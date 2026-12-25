@@ -224,28 +224,31 @@ One item is worked on at a time, in this order.
   reference: it carries a set of paths and dies when any of them would kill it.
 - [ ] **3. Proof: closures that capture references.** A non-escaping function value,
   passed to a function such as `map` and called there, any number of times.
-- [ ] **4. Build: typed core and reference interpreter.** The core representation and
-  interning of the [architecture](iona-architecture.md), a plain textual form of the
-  typed core for tests (not the language's syntax), and an interpreter that runs it.
-  No proof above changes the parts already proven, so it can start from them.
-- [ ] **5. Build: ownership checker.** The `Own` pass over the typed core, one case
-  per Lean rule, with differential tests against the model.
-- [ ] **6. Build: SIR, verifier, MIR and bytecode.** Explicit ownership actions and
-  drops, checked and lowered to the back end.
-- [ ] **7. Proof: reads.** A body reads only what its row declares, and its result
+- [ ] **4. Proof: reads.** A body reads only what its row declares, and its result
   depends on nothing else. Commutation needs both.
-- [ ] **8. Proof: commutation (P4).** Terms commute when neither writes or consumes a
+- [ ] **5. Proof: commutation (P4).** Terms commute when neither writes or consumes a
   path comparable with one the other reads, writes or consumes, and their host labels
   commute. Disjoint write sets are not enough (`order_write_then_read`).
-- [ ] **9. Build: automatic parallelism.** Scheduling of commuting subterms.
-- [ ] **10. Proof: splitting buffers (P2).** `[*]` abstraction of element indices,
+- [ ] **6. Proof: splitting buffers (P2).** `[*]` abstraction of element indices,
   resize as a write, and a split into disjoint parts, without which two parts of one
-  buffer are never incomparable. Then buffers in the checker and the back end.
-- [ ] **11. Build: type and effect inference,** then generics by monomorphization.
-- [ ] **12. Build: sessions and tasks,** from the literature. Channels carry values by
+  buffer are never incomparable.
+- [ ] **7. Design: IR forms.** Settle the typed core, the SIR and the MIR as a written
+  specification, starting from what the proofs require them to carry. The build stages
+  work from it.
+- [ ] **8. Build: typed core and reference interpreter.** The core representation and
+  interning of the [architecture](iona-architecture.md), a plain textual form of the
+  typed core for tests (not the language's syntax), and an interpreter that runs it.
+  It follows the IR specification.
+- [ ] **9. Build: ownership checker.** The `Own` pass over the typed core, one case
+  per Lean rule, with differential tests against the model.
+- [ ] **10. Build: SIR, verifier, MIR and bytecode.** Explicit ownership actions and
+  drops, checked and lowered to the back end.
+- [ ] **11. Build: automatic parallelism.** Scheduling of commuting subterms, including parts of a split buffer.
+- [ ] **12. Build: type and effect inference,** then generics by monomorphization.
+- [ ] **13. Build: sessions and tasks,** from the literature. Channels carry values by
   move or copy, never references. Lending is a protocol that sends a value and receives
   it back, and it must say what a crashed borrower loses.
-- [ ] **13. Build: front end.** Lexer, parser, resolution and desugaring, once the
+- [ ] **14. Build: front end.** Lexer, parser, resolution and desugaring, once the
   surface syntax is designed.
 
 ### Later formalization
