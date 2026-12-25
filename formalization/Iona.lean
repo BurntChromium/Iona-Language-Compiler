@@ -11,11 +11,14 @@ import Iona.Core.Typing
 import Iona.Core.Eval
 import Iona.Core.Row
 import Iona.Core.Alias
+
 import Iona.Core.Frame
 import Iona.Core.Callee
+import Iona.Core.FrameSoundness
 import Iona.Core.Soundness
 import Iona.Examples.Store
 import Iona.Examples.Core
 import Iona.Examples.MatchRef
 import Iona.Examples.Reborrow
 import Iona.Examples.Alias
+import Iona.Examples.FrameCall

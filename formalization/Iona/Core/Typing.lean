@@ -64,7 +64,10 @@ inductive HasCmd (E : Row) : Ctx → Cmd → Ctx → Prop where
 
 /-- Every entry that is not owned stays non-owned under any command, so a reference
 entry is never turned into an owner. Used to end a payload reference's scope. -/
-theorem hasCmd_keeps {Γ Γ' : Ctx} {c : Cmd} (h : HasCmd closed Γ c Γ') :
+theorem hasCmd_keeps {E : Row} {Γ Γ' : Ctx} {c : Cmd}
+    (hK : ∀ (w : Path) (tw : Ty) (Δ : Ctx) (z : Var),
+      E.kill w tw Δ z = Δ z ∨ E.kill w tw Δ z = some .gone)
+    (h : HasCmd E Γ c Γ') :
     ∀ (z : Var) (e : Entry), Γ z = some e → (∀ τ, e ≠ .owned τ) →
       ∃ e', Γ' z = some e' ∧ ∀ τ, e' ≠ .owned τ := by
   induction h with
@@ -114,7 +117,7 @@ theorem hasCmd_keeps {Γ Γ' : Ctx} {c : Cmd} (h : HasCmd closed Γ c Γ') :
   | @assign Γ r y p τ hr hy hcr hw =>
     intro z e hz hn
     obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ y z hz hn
-    exact keeps_of_or (killW_or p (consumeVar Γ y) z) h₁ hn₁
+    exact keeps_of_or (hK p τ (consumeVar Γ y) z) h₁ hn₁
   | @drop Γ x τ hx =>
     intro z e hz hn
     exact consumeVar_keeps Γ x z hz hn
