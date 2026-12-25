@@ -5,10 +5,10 @@ Returned references (P1b). A call may return a reference: the callee's result is
 caller's `dst` as a reference whose path is the caller's argument path, rebased by `argPath`. The
 returned reference must point into a parameter, and the callee may own nothing at its end.
 
-Limitation (documented, not a bug): a payload reference (one with an `inl` or `inr` step) can only
-be made by `matchRef`, and `matchRef`'s two arms must leave the same context. So a payload
-reference cannot leave the arm that made it, and a call cannot return one. The examples here
-therefore return only plain references (fields, whole parameters).
+Limitation (documented): a match joins its arms (`Below`). A reference that the arms disagree on
+becomes `gone` in the join, so a call cannot return a reference that depends on the arm taken. The
+examples here return only plain references (fields, whole parameters) or references that every arm
+agrees on.
 
 Each rejection has a control that differs only in the offending part.
 -/
@@ -258,9 +258,12 @@ def sumRow : Row := callRow (consumeVar sumCtx 4) 30 31 (disRel 30 31 false) [] 
 def sumMid : Ctx := consumeVar sumGetCtx 10
 
 /-- Rejected: the arms return references into different parameters (7 in one, 13 in the other).
-A `matchRef` needs its arms to leave the same context, so the callee cannot return a reference
-that depends on the arm taken. -/
+The join of the two arms is `gone` at the result slot 6, since the arms hold different references
+there, so the callee does not return a reference and the call is rejected. This is a documented
+limitation: `return a or b` is not expressible, because the joined entry is `gone`. -/
 def matchBad : Cmd := .seq (.drop 10) (.matchRef 7 11 (.refcopy 6 7) (.refcopy 6 13))
+
+/-- Control: both arms return parameter 7, so the join keeps the reference at 6. -/
 def matchGood : Cmd := .seq (.drop 10) (.matchRef 7 11 (.refcopy 6 7) (.refcopy 6 7))
 
 def sumCallBad : Cmd := .call 7 13 1 3 10 4 6 8 30 31 declSumRd matchBad
@@ -269,7 +272,7 @@ def sumCallGood : Cmd := .call 7 13 1 3 10 4 6 8 30 31 declSumRd matchGood
 theorem match_bad_rejected : ¬ ∃ Γ', HasCmd closed sumCtx sumCallBad Γ' := by
   rintro ⟨Γ', h⟩
   cases h with
-  | call hxa hr1 hr2 _ _ _ _ _ hbody _ =>
+  | call hxa hr1 hr2 _ _ _ _ _ hbody hret =>
     have e0 : sumCtx 4 = some (.owned .int) := by decide
     obtain rfl := Entry.owned.inj (Option.some.inj (hxa.symm.trans e0))
     have f1 : consumeVar sumCtx 4 1 = some (.ref .edit ⟨2, []⟩ (.sum .int .int)) := by decide
@@ -281,68 +284,69 @@ theorem match_bad_rejected : ¬ ∃ Γ', HasCmd closed sumCtx sumCallBad Γ' := 
       cases h1 with
       | @drop E0 Γ0 x0 τ0 hx0 =>
       cases h2 with
-      | @matchRef E Γ Γ₁ Γ₂ r y c₁ c₂ m p a b hr hy h1' h2' hΓ hrd =>
+      | @matchRef Ea Γa0 Γ₁ Γ₂ D r y c₁ c₂ m p a b hr hy h1' h2' hb1 hb2 hyg hrd =>
         cases h1' with
-        | @refcopy E'' Γa r' s' m' p' τ' hr1 hs1 =>
+        | @refcopy Eb Γb r₁ s₁ m₁ p₁ τ₁ hr1' hs1 =>
           cases h2' with
-          | @refcopy E''' Γb r'' s'' m'' p'' τ'' hr2 hs2 =>
+          | @refcopy Ec Γc r₂ s₂ m₂ p₂ τ₂ hr2' hs2 =>
             rw [setC_ne _ _ (show (7 : Var) ≠ 11 by decide)] at hs1
             rw [setC_ne _ _ (show (13 : Var) ≠ 11 by decide)] at hs2
             have e7 : sumMid 7 = some (.ref .edit ⟨30, []⟩ (.sum .int .int)) := by decide
             have e13 : sumMid 13 = some (.ref .edit ⟨31, []⟩ (.sum .int .int)) := by decide
-            obtain ⟨rfl, rfl, -⟩ := Entry.ref.inj (Option.some.inj (e7.symm.trans hs1))
-            obtain ⟨rfl, rfl, -⟩ := Entry.ref.inj (Option.some.inj (e13.symm.trans hs2))
-            have h6 := congrFun hΓ 6
-            simp [setC] at h6
+            obtain ⟨rfl, rfl, rfl⟩ := Entry.ref.inj (Option.some.inj (e7.symm.trans hs1))
+            obtain ⟨rfl, rfl, rfl⟩ := Entry.ref.inj (Option.some.inj (e13.symm.trans hs2))
+            have hg := below_clash (x := 6) hb1 hb2 (setC_self _ _ _) (setC_self _ _ _)
+              (by decide)
+            cases hret with
+            | @owned tr hout _ _ =>
+              rw [hg] at hout
+              cases hout
+            | @ref mm q t hout _ _ _ =>
+              rw [hg] at hout
+              cases hout
 
-theorem good_body_typed : ∃ Δ, HasCmd sumRow sumGetCtx matchGood Δ :=
-  ⟨_, .seq (.drop (x := 10) (τ := .int) (by decide))
-    (.matchRef (r := 7) (y := 11) (m := .edit) (p := ⟨30, []⟩) (a := .int) (b := .int)
-      (by decide) (by decide)
+/-- The good control's output: the arms' common context with `11` ended. -/
+def goodΔ : Ctx :=
+  setC (setC (setC sumMid 11 (some (.ref .edit ((⟨30, []⟩ : Path).ext .inl) .int)))
+    6 (some (.ref .edit ⟨30, []⟩ (.sum .int .int)))) 11 (some .gone)
+
+theorem good_body : HasCmd sumRow sumGetCtx matchGood goodΔ :=
+  .seq (.drop (x := 10) (τ := .int) (by decide))
+    (matchRef_eq (E := sumRow)
+      (fun w tw Δ z => killA_or (fun z => decide (z = 30 ∨ z = 31)) (disRel 30 31 false) w tw Δ z)
+      (r := 7) (y := 11)
+      (m := .edit) (p := ⟨30, []⟩) (a := .int) (b := .int) (by decide) (by decide)
       (.refcopy (r := 6) (s := 7) (m := .edit) (p := ⟨30, []⟩) (τ := .sum .int .int)
         (by decide) (by decide))
       (.refcopy (r := 6) (s := 7) (m := .edit) (p := ⟨30, []⟩) (τ := .sum .int .int)
         (by decide) (by decide))
-      (by funext z; by_cases hz : z = 11 <;> simp [setC, hz]) (by decide))⟩
+      (by funext z; by_cases hz : z = 11 <;> simp [setC, sumMid, hz]) (by decide))
 
-theorem good_out {Δ : Ctx} (h : HasCmd sumRow sumGetCtx matchGood Δ) :
-    Δ 6 = some (.ref .edit ⟨30, []⟩ (.sum .int .int)) ∧ ∀ x τ, Δ x ≠ some (.owned τ) := by
-  cases h with
-  | seq h1 h2 =>
-    cases h1 with
-    | @drop E Γ x τ hx =>
-      cases h2 with
-      | @matchRef E' Γ' Γ₁ Γ₂ r y c₁ c₂ m p a b hr hy h1' h2' hΓ hrd =>
-        cases h1' with
-        | @refcopy E'' Γa r' s' m' p' τ' hr1 hs1 =>
-          rw [setC_ne _ _ (show (7 : Var) ≠ 11 by decide)] at hs1
-          have e7 : sumMid 7 = some (.ref .edit ⟨30, []⟩ (.sum .int .int)) := by decide
-          obtain ⟨rfl, rfl, rfl⟩ := Entry.ref.inj (Option.some.inj (e7.symm.trans hs1))
-          refine ⟨?_, ?_⟩
-          · rw [setC_ne _ _ (show (6 : Var) ≠ 11 by decide), setC_self]
-          · intro x τ'' hx'
-            by_cases hx11 : x = 11
-            · subst hx11
-              rw [setC_self] at hx'
-              cases hx'
-            · rw [setC_ne _ _ hx11] at hx'
-              by_cases hx6 : x = 6
-              · subst hx6
-                rw [setC_self] at hx'
-                cases hx'
-              · rw [setC_ne _ _ hx6, setC_ne _ _ hx11] at hx'
-                have h10 := consumeVar_owned hx'
-                exact h10.1 (calleeCtx_owned (consumeVar sumCtx 4) 7 13 10 30 31 .edit .edit
-                  (.sum .int .int) (.sum .int .int) .int x τ'' h10.2)
+theorem good_noown : ∀ x τ, goodΔ x ≠ some (.owned τ) := by
+  intro x τ hx'
+  unfold goodΔ at hx'
+  by_cases hx11 : x = 11
+  · subst hx11
+    rw [setC_self] at hx'
+    cases hx'
+  · rw [setC_ne _ _ hx11] at hx'
+    by_cases hx6 : x = 6
+    · subst hx6
+      rw [setC_self] at hx'
+      cases hx'
+    · rw [setC_ne _ _ hx6, setC_ne _ _ hx11] at hx'
+      have h10 := consumeVar_owned hx'
+      exact h10.1 (calleeCtx_owned (consumeVar sumCtx 4) 7 13 10 30 31 .edit .edit
+        (.sum .int .int) (.sum .int .int) .int x τ h10.2)
 
 theorem match_good_accepted : ∃ Γ', HasCmd closed sumCtx sumCallGood Γ' := by
-  obtain ⟨Δ, hB⟩ := good_body_typed
-  obtain ⟨h6, hno⟩ := good_out hB
+  have h6 : goodΔ 6 = some (.ref .edit ⟨30, []⟩ (.sum .int .int)) := by decide
   exact ⟨_, .call (E := closed) (Γ := sumCtx) (a₁ := 7) (a₂ := 13) (r₁ := 1) (r₂ := 3)
     (xp := 10) (xa := 4) (out := 6) (dst := 8) (ρ₁ := 30) (ρ₂ := 31) (decl := declSumRd)
     (body := matchGood) (m₁ := .edit) (m₂ := .edit) (p₁ := ⟨2, []⟩) (p₂ := ⟨2, []⟩)
     (t₁ := .sum .int .int) (t₂ := .sum .int .int) (t := .int)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (fun h => absurd h (by decide)) hB (RetBind.ref h6 (Or.inl rfl) hno (by decide))⟩
+    (fun h => absurd h (by decide)) good_body
+    (RetBind.ref h6 (Or.inl rfl) good_noown (by decide))⟩
 
 end Iona

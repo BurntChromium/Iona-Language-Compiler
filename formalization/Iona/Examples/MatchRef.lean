@@ -33,7 +33,7 @@ theorem matchRef_typecheck : ∃ Γ', HasCmd closed exCtxSum
         (.seq (.lit 3 6) (.seq (.assign 2 3) (.read 4 2))))) Γ' :=
   ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
       (by decide) (by decide) (by decide) (by decide))
-    (.matchRef (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
+    (matchRef_eq closed_keeps (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
       (.seq (.lit (by decide))
         (.seq (.assign (p := ⟨0, [.inl]⟩) (τ := .int) (by decide) (by decide) (by decide))
           (.read (m := .edit) (p := ⟨0, [.inl]⟩) (τ := .int) (by decide) (by decide) .int)))
@@ -54,7 +54,7 @@ theorem matchRef_scrutinee_write_control : ∃ Γ', HasCmd closed exCtxSum2
       (.matchRef 1 2 (.assign 1 5) (.assign 1 5))) Γ' :=
   ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
       (by decide) (by decide) (by decide) (by decide))
-    (.matchRef (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
+    (matchRef_eq closed_keeps (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
       (.assign (p := ⟨0, []⟩) (τ := .sum .int .int) (by decide) (by decide) (by decide))
       (.assign (p := ⟨0, []⟩) (τ := .sum .int .int) (by decide) (by decide) (by decide))
       (by
@@ -100,7 +100,7 @@ theorem matchRef_pair_overwrite_control : ∃ Γ', HasCmd closed exCtxPair
       (by decide) (by decide) (by decide) (by decide))
     (.seq (.borrow (τ₀ := .prod (.sum .int .int) .int) (τ := .prod (.sum .int .int) .int)
         (by decide) (by decide) (by decide) (by decide))
-      (.matchRef (m := .edit) (p := ⟨0, [.fst]⟩) (a := .int) (b := .int) (by decide) (by decide)
+      (matchRef_eq closed_keeps (m := .edit) (p := ⟨0, [.fst]⟩) (a := .int) (b := .int) (by decide) (by decide)
         (.assign (p := ⟨0, []⟩) (τ := .prod (.sum .int .int) .int) (by decide) (by decide)
           (by decide))
         (.assign (p := ⟨0, []⟩) (τ := .prod (.sum .int .int) .int) (by decide) (by decide)
@@ -149,7 +149,7 @@ theorem matchRef_drop_root_control : ∃ Γ', HasCmd closed exCtxSum
       (.matchRef 1 2 (.drop 0) (.drop 0))) Γ' :=
   ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
       (by decide) (by decide) (by decide) (by decide))
-    (.matchRef (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
+    (matchRef_eq closed_keeps (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
       (.drop (τ := .sum .int .int) (by decide)) (.drop (τ := .sum .int .int) (by decide))
       (by
         funext z
@@ -188,7 +188,7 @@ theorem matchRef_move_root_control : ∃ Γ', HasCmd closed exCtxSum
       (.matchRef 1 2 (.move 3 0) (.move 3 0))) Γ' :=
   ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
       (by decide) (by decide) (by decide) (by decide))
-    (.matchRef (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
+    (matchRef_eq closed_keeps (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
       (.move (τ := .sum .int .int) (by decide) (by decide))
         (.move (τ := .sum .int .int) (by decide) (by decide))
       (by

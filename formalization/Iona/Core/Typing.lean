@@ -1,5 +1,6 @@
 import Iona.Core.Row
 import Iona.Core.CallEntry
+import Iona.Core.Join
 
 /-!
 The typing judgment `HasCmd` for commands, with the lemma that non-owned
@@ -60,11 +61,14 @@ inductive HasCmd : Row → Ctx → Cmd → Ctx → Prop where
       Γ x = some (.owned (.prod τa τb)) → Γ a = none → Γ b = none → a ≠ b →
         HasCmd E Γ (.unpair a b x)
           (setC (setC (consumeVar Γ x) a (some (.owned τa))) b (some (.owned τb)))
-  | case {E : Row} {Γ Γ₁ Γ₂ : Ctx} {x y : Var} {c₁ c₂ : Cmd} {a b : Ty} :
+  /-- A case on an owned sum. The arms may leave different contexts; the result `Γ'` is below
+  each of them (`Below`): owned entries agree, and an entry the arms disagree on is `gone`. -/
+  | case {E : Row} {Γ Γ₁ Γ₂ Γ' : Ctx} {x y : Var} {c₁ c₂ : Cmd} {a b : Ty} :
       Γ x = some (.owned (.sum a b)) → Γ y = none →
       HasCmd E (setC (consumeVar Γ x) y (some (.owned a))) c₁ Γ₁ →
-      HasCmd E (setC (consumeVar Γ x) y (some (.owned b))) c₂ Γ₂ → Γ₁ = Γ₂ →
-        HasCmd E Γ (.case x y c₁ c₂) Γ₁
+      HasCmd E (setC (consumeVar Γ x) y (some (.owned b))) c₂ Γ₂ →
+      Below Γ' Γ₁ → Below Γ' Γ₂ →
+        HasCmd E Γ (.case x y c₁ c₂) Γ'
   | borrow {E : Row} {Γ : Ctx} {r : Var} {m : Mode} {p : Path} {τ₀ τ : Ty} :
       Γ r = none → Γ p.root = some (.owned τ₀) → Ty.at τ₀ p.steps = some τ →
       plainS p.steps = true → HasCmd E Γ (.borrow r m p) (setC Γ r (some (.ref m p τ)))
@@ -77,12 +81,15 @@ inductive HasCmd : Row → Ctx → Cmd → Ctx → Prop where
         HasCmd E Γ (.assign r y) (E.kill p τ (consumeVar Γ y))
   | drop {E : Row} {Γ : Ctx} {x : Var} {τ : Ty} :
       Γ x = some (.owned τ) → HasCmd E Γ (.drop x) (consumeVar Γ x)
-  | matchRef {E : Row} {Γ Γ₁ Γ₂ : Ctx} {r y : Var} {c₁ c₂ : Cmd} {m : Mode} {p : Path} {a b : Ty} :
+  /-- A match on a reference to a sum. The payload reference `y` lives in each arm only; the result
+  `Γ'` is below each arm and ends `y`, so a reference made in one arm survives only if the other
+  arm makes the same one. -/
+  | matchRef {E : Row} {Γ Γ₁ Γ₂ Γ' : Ctx} {r y : Var} {c₁ c₂ : Cmd} {m : Mode} {p : Path} {a b : Ty} :
       Γ r = some (.ref m p (.sum a b)) → Γ y = none →
       HasCmd E (setC Γ y (some (.ref m (p.ext .inl) a))) c₁ Γ₁ →
       HasCmd E (setC Γ y (some (.ref m (p.ext .inr) b))) c₂ Γ₂ →
-      setC Γ₁ y (some .gone) = setC Γ₂ y (some .gone) →
-        (hrd : E.canRead p = true := by decide) → HasCmd E Γ (.matchRef r y c₁ c₂) (setC Γ₁ y (some .gone))
+      Below Γ' Γ₁ → Below Γ' Γ₂ → Γ' y = some .gone →
+        (hrd : E.canRead p = true := by decide) → HasCmd E Γ (.matchRef r y c₁ c₂) Γ'
   /-- A reference to a record component of a reference to a record: the new reference's path
   extends the old one by a projection, so it is killed by any write above it. -/
   | reborrow {E : Row} {Γ : Ctx} {r s : Var} {m : Mode} {p : Path} {a b τ : Ty} (step : Step) :
@@ -172,10 +179,11 @@ theorem hasCmd_keeps {E : Row} {Γ Γ' : Ctx} {c : Cmd}
     obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ x z hz hn
     exact ⟨e₁, ((setC_ne _ _ (ne_of_some_none hz hb)).trans
       (setC_ne _ _ (ne_of_some_none hz ha))).trans h₁, hn₁⟩
-  | @case E Γ Γ₁ Γ₂ x y c₁ c₂ a b hx hy h1 h2 hΓ ih1 ih2 =>
+  | @case E Γ Γ₁ Γ₂ Γ' x y c₁ c₂ a b hx hy h1 h2 hb1 hb2 ih1 ih2 =>
     intro z e hz hn
     obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ x z hz hn
-    exact ih1 hK z e₁ ((setC_ne _ _ (ne_of_some_none hz hy)).trans h₁) hn₁
+    obtain ⟨e₂, h₂, hn₂⟩ := ih1 hK z e₁ ((setC_ne _ _ (ne_of_some_none hz hy)).trans h₁) hn₁
+    exact below_keeps hb1 h₂ hn₂
   | @borrow E Γ r m p τ₀ τ hr hp hat hpl =>
     intro z e hz hn
     exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hr)).trans hz, hn⟩
@@ -189,10 +197,10 @@ theorem hasCmd_keeps {E : Row} {Γ Γ' : Ctx} {c : Cmd}
   | @drop E Γ x τ hx =>
     intro z e hz hn
     exact consumeVar_keeps Γ x z hz hn
-  | @matchRef E Γ Γ₁ Γ₂ r y c₁ c₂ m p a b hr hy h1 h2 hΓ hrd ih1 ih2 =>
+  | @matchRef E Γ Γ₁ Γ₂ Γ' r y c₁ c₂ m p a b hr hy h1 h2 hb1 hb2 hΓ' hrd ih1 ih2 =>
     intro z e hz hn
     obtain ⟨e₁, h₁, hn₁⟩ := ih1 hK z e ((setC_ne _ _ (ne_of_some_none hz hy)).trans hz) hn
-    exact ⟨e₁, (setC_ne _ _ (ne_of_some_none hz hy)).trans h₁, hn₁⟩
+    exact below_keeps hb1 h₁ hn₁
   | @reborrow E Γ r s m p a b τ step hr hs hat =>
     intro z e hz hn
     exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hr)).trans hz, hn⟩
@@ -209,5 +217,60 @@ theorem hasCmd_keeps {E : Row} {Γ Γ' : Ctx} {c : Cmd}
     · rw [hzd, hret.dst_none] at h₂
       cases h₂
     · exact ⟨_, (setC_ne _ _ hzd).trans h₂, hn₂⟩
+
+/-- The closed row keeps every entry: a write only turns a reference into `gone`. -/
+theorem closed_keeps : ∀ (w : Path) (tw : Ty) (Δ : Ctx) (z : Var),
+    closed.kill w tw Δ z = Δ z ∨ closed.kill w tw Δ z = some .gone :=
+  fun w _ Δ z => killW_or w Δ z
+
+/-- The `matchRef` rule with a join. The payload entry `y` is non-owned in each arm by
+`hasCmd_keeps`, so its join is `gone`; the other variables must satisfy the join `hj`. -/
+theorem matchRef_intro {E : Row}
+    (hK : ∀ (w : Path) (tw : Ty) (Δ : Ctx) (z : Var),
+      E.kill w tw Δ z = Δ z ∨ E.kill w tw Δ z = some .gone)
+    {Γ Γ₁ Γ₂ Γ' : Ctx} {r y : Var} {c₁ c₂ : Cmd} {m : Mode} {p : Path} {a b : Ty}
+    (hr : Γ r = some (.ref m p (.sum a b))) (hy : Γ y = none)
+    (h1 : HasCmd E (setC Γ y (some (.ref m (p.ext .inl) a))) c₁ Γ₁)
+    (h2 : HasCmd E (setC Γ y (some (.ref m (p.ext .inr) b))) c₂ Γ₂)
+    (hj : ∀ x, x ≠ y → BelowE (Γ' x) (Γ₁ x) ∧ BelowE (Γ' x) (Γ₂ x))
+    (hyg : Γ' y = some .gone) (hrd : E.canRead p = true := by decide) :
+    HasCmd E Γ (.matchRef r y c₁ c₂) Γ' := by
+  have b1 : Below Γ' Γ₁ := by
+    intro x
+    by_cases hx : x = y
+    · rw [hx]
+      refine Or.inr ⟨hyg, ?_⟩
+      obtain ⟨e', he', hn'⟩ := hasCmd_keeps h1 hK y (.ref m (p.ext .inl) a)
+        (by rw [setC_self]) (fun τ h => by cases h)
+      intro τ hτ
+      rw [he'] at hτ
+      exact hn' τ (Option.some.inj hτ)
+    · exact (hj x hx).1
+  have b2 : Below Γ' Γ₂ := by
+    intro x
+    by_cases hx : x = y
+    · rw [hx]
+      refine Or.inr ⟨hyg, ?_⟩
+      obtain ⟨e', he', hn'⟩ := hasCmd_keeps h2 hK y (.ref m (p.ext .inr) b)
+        (by rw [setC_self]) (fun τ h => by cases h)
+      intro τ hτ
+      rw [he'] at hτ
+      exact hn' τ (Option.some.inj hτ)
+    · exact (hj x hx).2
+  exact HasCmd.matchRef hr hy h1 h2 b1 b2 hyg hrd
+
+/-- The `matchRef` rule for arms that agree once the payload is ended: the result is the arms'
+common context with `y` ended. -/
+theorem matchRef_eq {E : Row}
+    (hK : ∀ (w : Path) (tw : Ty) (Δ : Ctx) (z : Var),
+      E.kill w tw Δ z = Δ z ∨ E.kill w tw Δ z = some .gone)
+    {Γ Γ₁ Γ₂ : Ctx} {r y : Var} {c₁ c₂ : Cmd} {m : Mode} {p : Path} {a b : Ty}
+    (hr : Γ r = some (.ref m p (.sum a b))) (hy : Γ y = none)
+    (h1 : HasCmd E (setC Γ y (some (.ref m (p.ext .inl) a))) c₁ Γ₁)
+    (h2 : HasCmd E (setC Γ y (some (.ref m (p.ext .inr) b))) c₂ Γ₂)
+    (hΓ : setC Γ₁ y (some .gone) = setC Γ₂ y (some .gone))
+    (hrd : E.canRead p = true := by decide) :
+    HasCmd E Γ (.matchRef r y c₁ c₂) (setC Γ₁ y (some .gone)) :=
+  matchRef_intro hK hr hy h1 h2 (belowPair_of_eq hΓ) (setC_self _ _ _) hrd
 
 end Iona

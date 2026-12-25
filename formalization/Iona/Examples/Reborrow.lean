@@ -24,7 +24,7 @@ theorem reborrow_typecheck : ∃ Γ', HasCmd closed exCtxRb
     (.matchRef 1 3
       (.seq (.reborrow 4 3 .fst) (.seq (.read 5 4) (.assign 1 2)))
       (.seq (.reborrow 4 3 .fst) (.seq (.read 5 4) (.assign 1 2)))) Γ' :=
-  ⟨_, .matchRef (m := .edit) (p := ⟨10, []⟩) (a := .prod .int .int) (b := .prod .int .int)
+  ⟨_, matchRef_eq closed_keeps (m := .edit) (p := ⟨10, []⟩) (a := .prod .int .int) (b := .prod .int .int)
     (by decide) (by decide)
     (.seq (.reborrow (m := .edit) (p := ⟨10, [.inl]⟩) (a := .int) (b := .int) (τ := .int)
         .fst (by decide) (by decide) (by decide))
@@ -51,7 +51,7 @@ theorem reborrow_control_typecheck : ∃ Γ', HasCmd closed exCtxRb
     (.matchRef 1 3
       (.seq (.reborrow 4 3 .fst) (.assign 1 2))
       (.seq (.reborrow 4 3 .fst) (.assign 1 2))) Γ' :=
-  ⟨_, .matchRef (m := .edit) (p := ⟨10, []⟩) (a := .prod .int .int) (b := .prod .int .int)
+  ⟨_, matchRef_eq closed_keeps (m := .edit) (p := ⟨10, []⟩) (a := .prod .int .int) (b := .prod .int .int)
     (by decide) (by decide)
     (.seq (.reborrow (m := .edit) (p := ⟨10, [.inl]⟩) (a := .int) (b := .int) (τ := .int)
         .fst (by decide) (by decide) (by decide))

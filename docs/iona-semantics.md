@@ -217,7 +217,7 @@ One item is worked on at a time, in this order.
 
 ### Next
 
-- [ ] **1. Proof: joins.** After a match, a reference the arms disagree on is dead and
+- [x] **1. Proof: joins.** After a match, a reference the arms disagree on is dead and
   an owned entry must agree. Without this, a reference bound inside an arm makes the
   match ill typed.
 - [ ] **2. Proof: a reference with several origins.** `if c then a.x else b.y` as a

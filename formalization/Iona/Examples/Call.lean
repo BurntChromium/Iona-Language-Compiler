@@ -333,7 +333,7 @@ theorem twice_typed : ∃ Γ', HasCmd closed callCtx
 
 /-- Applying the soundness theorem to the call: from any invariant-respecting state of the caller,
 the call runs and the result satisfies the invariant of the context it leaves. -/
-theorem call_sound : ∃ Γ', ∀ σ R, Inv Frame.closed callCtx σ R →
+theorem call_example_sound : ∃ Γ', ∀ σ R, Inv Frame.closed callCtx σ R →
     ∃ σ' R', eval σ R callTerm = some (σ', R') ∧ Inv Frame.closed Γ' σ' R' := by
   obtain ⟨Γ', h⟩ := call_typed
   exact ⟨Γ', fun σ R hI => eval_sound h σ R hI⟩

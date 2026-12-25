@@ -293,51 +293,6 @@ theorem inv_bindRef {F : Frame} {Γ : Ctx} {σ : Store} {R : RefEnv} {y : Var} {
       · rw [hFT]
         exact h3
 
-/-- Ending a reference's scope: setting a non-owned entry to gone keeps the invariant. -/
-theorem inv_end {F : Frame} {Γ : Ctx} {σ : Store} {R : RefEnv} {y : Var}
-    (h : Inv F Γ σ R) (hy : ∀ τ, Γ y ≠ some (.owned τ)) :
-    Inv F (setC Γ y (some .gone)) σ R := by
-  obtain ⟨hwt, hnone, hT0, hgone, href⟩ := h
-  have hσy : F.T0 y = none → σ y = none := by
-    intro hT
-    cases hΓy : Γ y with
-    | none => exact (hnone y hΓy).1
-    | some e =>
-      cases e with
-      | owned τ => exact absurd hΓy (hy τ)
-      | ref m q τ => exact (href y m q τ hΓy).1
-      | gone => exact hgone y hΓy hT
-  have hFT : fTy F (setC Γ y (some .gone)) = fTy F Γ := fTy_congr (storeTyOf_setC_gone Γ y hy)
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · rw [hFT]
-    exact hwt
-  · intro z hz0
-    by_cases hzy : z = y
-    · rw [hzy, setC_self] at hz0
-      cases hz0
-    · rw [setC_ne _ _ hzy] at hz0
-      exact hnone z hz0
-  · intro z hz
-    by_cases hzy : z = y
-    · rw [hzy, setC_self]
-    · rw [setC_ne _ _ hzy]
-      exact hT0 z hz
-  · intro z hz0 hTz
-    by_cases hzy : z = y
-    · subst hzy
-      exact hσy hTz
-    · rw [setC_ne _ _ hzy] at hz0
-      exact hgone z hz0 hTz
-  · intro z m q τ hz0
-    by_cases hzy : z = y
-    · rw [hzy, setC_self] at hz0
-      cases hz0
-    · rw [setC_ne _ _ hzy] at hz0
-      obtain ⟨h1, h2, h3, h4, h5⟩ := href z m q τ hz0
-      refine ⟨h1, h2, ?_, h4, rootOK_setC hy h5⟩
-      · rw [hFT]
-        exact h3
-
 theorem inv_borrow {F : Frame} {Γ : Ctx} {σ : Store} {R : RefEnv} {r : Var} {m : Mode} {p : Path}
     {τ₀ τ : Ty} (h : Inv F Γ σ R) (hr : Γ r = none) (hp : Γ p.root = some (.owned τ₀))
     (hat : Ty.at τ₀ p.steps = some τ) (hpl : plainS p.steps = true) :

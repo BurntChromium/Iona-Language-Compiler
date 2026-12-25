@@ -37,4 +37,16 @@ theorem killA_no_abs (dis : Var → Var → Bool) (w : Path) (tw : Ty) (Γ : Ctx
     | gone => rfl
     | ref m q t => simp
 
+/-- The callee kill keeps every entry or ends it: a kill only turns a reference into `gone`. -/
+theorem killA_or (isAbs : Var → Bool) (dis : Var → Var → Bool) (w : Path) (tw : Ty) (Γ : Ctx)
+    (z : Var) : killA isAbs dis w tw Γ z = Γ z ∨ killA isAbs dis w tw Γ z = some .gone := by
+  unfold killA
+  match hz : Γ z with
+  | none => exact Or.inl rfl
+  | some (.owned _) => exact Or.inl rfl
+  | some .gone => exact Or.inl rfl
+  | some (.ref m q t) =>
+    dsimp only
+    split <;> simp
+
 end Iona
