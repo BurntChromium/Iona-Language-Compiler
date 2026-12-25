@@ -23,6 +23,11 @@ def closed : Row := ⟨killWT, fun _ => true, fun _ => true, fun _ _ => false⟩
 /-- A row with the given kill and no restriction on reads or writes or disjointness. -/
 def Row.allow (K : Kill) : Row := ⟨K, fun _ => true, fun _ => true, fun _ _ => false⟩
 
+/-- The disjointness relation of a callee's two parameter roots: the declared flag, for the pair of
+roots in either order, and false elsewhere. -/
+def disRel (ρ₁ ρ₂ : Var) (d : Bool) : Var → Var → Bool :=
+  fun a b => d && decide ((a = ρ₁ ∧ b = ρ₂) ∨ (a = ρ₂ ∧ b = ρ₁))
+
 /-- The row a call's body is checked under. Its parameter roots are `ρ₁`, `ρ₂`, declared
 disjoint by `dis'`; a write or read through a parameter root is allowed exactly when it is in
 the declared lists `W` and `Rd` (rooted at the parameter roots); any other path is a body-local

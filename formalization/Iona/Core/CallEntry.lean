@@ -261,7 +261,6 @@ theorem callee_entry {F : Frame} {Γc : Ctx} {σ : Store} {R : RefEnv} (hI : Inv
 theorem callee_args_disjoint {F : Frame} {Γc : Ctx} {dis : Var → Var → Bool} {p₁ p₂ : Path}
     (hF : ∀ a b, a ≠ b → F.isAbs a = true → F.isAbs b = true → dis a b = true →
       ¬ Path.Comparable (F.θ a) (F.θ b))
-    (hroots : ∀ a, F.isAbs a = true → Γc a = some .gone)
     (h₁ : RootOK F Γc p₁) (h₂ : RootOK F Γc p₂)
     (hinc : ¬ Path.Comparable p₁ p₂)
     (hwhy : p₁.root = p₂.root ∨ ¬ (F.isAbs p₁.root = true ∧ F.isAbs p₂.root = true) ∨

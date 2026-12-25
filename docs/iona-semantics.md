@@ -93,13 +93,15 @@ consumed and invalidated.
   type does not say which variant a sum holds, so a reference into a sum payload
   comes only from a by-reference match, whose arm knows the variant.
 - **Assign** through `ref[edit, π]`: `Write(π)`; the old value must be droppable.
-- **Call** `f : (x̄) →ε τ`: ε carries `Writes(φ̄)` and `Consumes(φ̄)` over paths
+- **Call** `f : (x̄) →ε τ`: ε carries `Reads(φ̄)`, `Writes(φ̄)` and `Consumes(φ̄)` over paths
   relative to the parameters. The call substitutes the argument paths and applies
   those events in Γ.
-- **Callee aliasing**: each reference parameter has an abstract root ρᵢ, and
-  ρᵢ ~ ρⱼ when their pointee types can overlap. An event under ρᵢ also kills
-  references derived from every ρⱼ ~ ρᵢ, unless the signature declares them
-  `disjoint`, which callers must then satisfy.
+- **Callee aliasing**: each reference parameter has an abstract root ρᵢ, and two
+  roots may alias unless the signature declares them `disjoint`, which callers must
+  satisfy. A write through ρᵢ of a value of type τ kills the references that strictly
+  extend the written path, and every reference under another, not disjoint, root
+  whose type sits inside a sum payload of τ, the parameter reference itself included.
+  Nothing else can dangle, because a write never changes the shape of a record.
 - **Join**: Γ₁ ⊓ Γ₂ pointwise, with `†` dominating. A droppable owner consumed on
   one branch is dropped on the other; a strict one is an error.
 - **Scope end**: every owner is `†` or droppable, and the compiler drops the
@@ -128,7 +130,7 @@ and keeps the store well typed.
 ## Effects
 
 An effect row lists host labels (`fs.read`, `net.send["host"]`), path effects
-(`Writes(φ)`, `Consumes(φ)`) and row variables for effect polymorphism. The checker
+(`Reads(φ)`, `Writes(φ)`, `Consumes(φ)`) and row variables for effect polymorphism. The checker
 infers rows. Public functions and published interfaces declare theirs, and the
 inferred row must be contained in the declared one. Host labels reach `main` only
 through a grant manifest. Unsafe and internal operations are labels too, so a
@@ -146,7 +148,8 @@ S ::= !τ.S | ?τ.S | ⊕{ℓ : S} | &{ℓ : S} | end
 Endpoints are strict. Spawning creates a fresh channel pair, so process topologies
 are trees, and tree topologies are deadlock free (as in CP and GV). The compiler may
 also run two subterms in parallel when their effect rows commute: their path effects
-touch incomparable paths and their host labels commute. That is an optimization,
+never write or consume a path comparable with one the other reads, writes or consumes,
+and their host labels commute. That is an optimization,
 not a semantic change, and the commutation theorem licenses it.
 
 Across nodes, Iona uses exceptional asynchronous session types: endpoints stay
@@ -174,10 +177,6 @@ details each layer.
 
 ## Open decisions
 
-- **Callee aliasing default.** Recommended: reference parameters whose types can
-  overlap may alias, with `disjoint` as an opt-out checked at call sites. The
-  alternative treats all reference parameters as distinct and rejects overlapping
-  arguments, which is simpler to prove and rejects more programs.
 - **Inferred separateness.** In the style of group borrowing: check a body assuming
   its reference parameters are separate, record the pairs where that mattered in the
   function's inferred contract, and check only those at call sites. Users would rarely
@@ -205,21 +204,25 @@ literature come last.
   a store-typing invariant: every valid reference resolves at its type.
 - [x] **P0c By-reference match.** A view or edit match on a sum binds a reference to
   the payload, scoped to its arm; a write at any prefix of the scrutinee kills it.
-- [ ] **P1 Calls and callee aliasing.** Path substitution at calls and the ρᵢ ~ ρⱼ
-  rule preserve the invariant; `disjoint` is checked at call sites. To be proven in
-  place of the type-overlap rule above: a reference under another parameter's root dies
-  only when its type can sit inside a sum payload of the written type, the parameter
-  reference included. Function summaries carry `Reads` as well as `Writes` and
-  `Consumes`.
+- [x] **P1a Calls and callee aliasing.** A body checked against abstract, possibly
+  aliasing parameter roots is safe for every instantiation and changes caller state
+  only within its declared writes. The `call` command substitutes argument paths,
+  checks `disjoint`, and composes under nesting. The core's calls are not recursive,
+  take two references and one owned value, and carry the callee body inline, so it is
+  checked at each call site.
+- [ ] **P1b Recursion and returned references.** A function table with each body checked
+  once, recursive calls, any number of parameters, and a returned `Ref` rooted at a
+  parameter.
 - [ ] **P2 Buffers.** `[*]` abstraction of element indices, resize as a write, and a
   split into disjoint parts, without which two parts of one buffer are never
   incomparable and cannot run in parallel.
 - [ ] **P3 Linear soundness.** Joins and scope ends: every strict owner is consumed
-  exactly once; no reference outlives its root.
+  exactly once; no reference outlives its root. The core requires both arms of a match
+  to leave identical contexts, which is stricter than the join above.
 - [ ] **P4 Commutation.** Terms whose effect rows touch incomparable paths and
-  commuting host labels evaluate to the same result in either order. Effect rows need
-  `Reads(φ)`: with only `Writes` and `Consumes`, a reader and a writer of one path
-  would count as commuting.
+  commuting host labels evaluate to the same result in either order. Disjoint write sets
+  are not enough (`order_write_then_read`). Rows carry `Reads`, but that a body reads
+  only what its row declares is not yet proven.
 - [ ] **P5 Speculation.** Restoring the written and consumed paths returns the entry
   store on those paths and leaves the rest unchanged.
 - [ ] **P6 Sessions.** Fidelity and deadlock freedom for tree topologies (CP/GV

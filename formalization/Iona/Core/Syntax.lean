@@ -22,6 +22,14 @@ abbrev Ctx := Var → Option Entry
 
 abbrev RefEnv := Var → Option (Mode × Path)
 
+/-- The declared signature of a callee: the writes it may perform (with their types), the reads it
+may perform, and whether its two reference parameters are declared disjoint. -/
+structure Decl where
+  W : List (Path × Ty)
+  Rd : List Path
+  disj : Bool
+  deriving DecidableEq, Repr
+
 inductive Cmd where
   | skip
   | seq (c₁ c₂ : Cmd)
@@ -42,7 +50,7 @@ inductive Cmd where
   /-- A non-recursive call. `a₁ a₂` are the callee's reference parameters, bound to the caller
   references `r₁ r₂`; `xp` is the owned parameter, filled from `xa`; `out` is the callee's result
   slot and `dst` the caller's; `ρ₁ ρ₂` are the abstract roots of the parameters in the body. -/
-  | call (a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ : Var) (body : Cmd)
+  | call (a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ : Var) (decl : Decl) (body : Cmd)
 
 inductive Copyable : Ty → Prop where
   | int : Copyable .int

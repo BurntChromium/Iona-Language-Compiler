@@ -253,9 +253,10 @@ theorem frame_sound {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd E Γ 
     exact ⟨σ, setR R r (some (m, (F.ι p).ext step)), by simp [eval, hRs], hI',
       fixed_conj hI (fixed_refl F σ)⟩
 
-  | @call E Γ a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ body m₁ m₂ p₁ p₂ t₁ t₂ t tr dis' W Rd Δ'
+  | @call E Γ a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ decl body m₁ m₂ p₁ p₂ t₁ t₂ t tr Δ'
       hxa hr1 hr2 hnd hnone hW hR hdis hbody hout hown hdst ihb =>
     intro F hK hD σ R hI
+    obtain ⟨W, Rd, disj⟩ := decl
     obtain ⟨v, hv, hty⟩ := inv_owned hI hxa
     have I1 := inv_consume hI hxa
     obtain ⟨-, hRr1, hpt1, -, hrok1⟩ := I1.2.2.2.2 r₁ m₁ p₁ t₁ hr1
@@ -269,7 +270,7 @@ theorem frame_sound {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd E Γ 
     have hdst_c : consumeVar Γ xa dst = none := killAll_none hK dst _ _ hdst
     have hxa_T0 : F.T0 xa = none := T0_none_of_owned hI hxa
     -- the two parameters are disjoint in the caller whenever the callee declares them so
-    have hdisj : (dis' ρ₁ ρ₂ = true ∨ dis' ρ₂ ρ₁ = true) →
+    have hdisj : disj = true →
         ¬ Path.Comparable (F.ι p₁) (F.ι p₂) := by
       intro hd
       obtain ⟨hinc, hwhy⟩ := hdis hd
@@ -285,12 +286,12 @@ theorem frame_sound {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd E Γ 
         · exact Or.inr (Or.inl fun hh => hnabs _ _ h hh.1)
         · exact Or.inr (Or.inl fun hh => hnabs _ _ h hh.2)
         · exact Or.inr (Or.inr h)
-      exact callee_args_disjoint hD (fun a ha => I1.2.2.1 a (Or.inr ha))
+      exact callee_args_disjoint hD
         hrok1 hrok2 hinc hwhy' (fun x hx => I1.2.2.1 x (Or.inl hx))
     -- the callee's frame is disjoint whenever the callee declares its parameters so
     have hD' : ∀ a b, a ≠ b → (calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).isAbs a = true →
         (calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).isAbs b = true →
-        (callRow (consumeVar Γ xa) ρ₁ ρ₂ dis' W Rd).dis a b = true →
+        (callRow (consumeVar Γ xa) ρ₁ ρ₂ (disRel ρ₁ ρ₂ disj) W Rd).dis a b = true →
         ¬ Path.Comparable ((calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).θ a)
           ((calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).θ b) := by
       intro a b hab ha hb hd
@@ -303,23 +304,25 @@ theorem frame_sound {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd E Γ 
           | exact hab (h1.trans (e.trans h2.symm))
           | exact hab (h1.trans (e.symm.trans h2.symm))
           | exact hab (h1.trans h2.symm)
-      have hd' : dis' a b = true := hd
+      have hd' : (disRel ρ₁ ρ₂ disj) a b = true := hd
       show ¬ Path.Comparable (F.ι (if a = ρ₁ then p₁ else p₂))
         (F.ι (if b = ρ₁ then p₁ else p₂))
       rcases ha' with h1 | h1 <;> rcases hb' with h2 | h2
       · exact absurd (h1.trans h2.symm) hab
       · rw [if_pos h1, if_neg (fun h => hne.symm (h2.symm.trans h))]
         rw [h1, h2] at hd'
-        exact hdisj (Or.inl hd')
+        have hj : disj = true := by simpa [disRel] using hd'
+        exact hdisj hj
       · rw [if_neg (fun h => hne.symm (h1.symm.trans h)), if_pos h2]
         rw [h1, h2] at hd'
-        exact fun hc => hdisj (Or.inr hd') (Or.symm hc)
+        have hj : disj = true := by simpa [disRel] using hd'
+        exact fun hc => hdisj hj (Or.symm hc)
       · exact absurd (h1.trans h2.symm) hab
     have hK' : KillSound (calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂)
-        (callRow (consumeVar Γ xa) ρ₁ ρ₂ dis' W Rd).kill := killA_sound hD'
+        (callRow (consumeVar Γ xa) ρ₁ ρ₂ (disRel ρ₁ ρ₂ disj) W Rd).kill := killA_sound hD'
     obtain ⟨σb, Rb, eb, Ib, Sb, Zb⟩ := ihb _ hK' hD' _ _ hE
     obtain ⟨vr, hvr, htyr⟩ := inv_owned Ib hout
-    have hev : eval σ R (.call a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ body) =
+    have hev : eval σ R (.call a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ (⟨W, Rd, disj⟩ : Decl) body) =
         some (setSlot (setSlot σb out none) dst (some vr), R) := by
       simp only [eval, hv, hRr1, hRr2, eb, hvr]
     -- the caller's view of the callee's result, with the callee's writes applied as kills
@@ -357,7 +360,7 @@ theorem frame_sound {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd E Γ 
         have hres' : ∃ u, resolve (setSlot (setSlot σ xa none) xp (some v)) q = some u := by
           rw [resolve_setSlot_ne _ _ _ _ hqxp]
           exact hres
-        have hwS : ∀ w, (callRow (consumeVar Γ xa) ρ₁ ρ₂ dis' W Rd).canWrite w = true →
+        have hwS : ∀ w, (callRow (consumeVar Γ xa) ρ₁ ρ₂ (disRel ρ₁ ρ₂ disj) W Rd).canWrite w = true →
             ¬ PayExt ((calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).ι w) q := by
           intro w hc
           by_cases hw : w.root = ρ₁ ∨ w.root = ρ₂
@@ -387,7 +390,7 @@ theorem frame_sound {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd E Γ 
       have hq' : fTy F (consumeVar Γ xa) q.root ≠ none := by
         rw [fTy_of_gone (I1.2.2.1 q.root (Or.inl hq))]
         exact hq
-      have hwT : ∀ w, (callRow (consumeVar Γ xa) ρ₁ ρ₂ dis' W Rd).canWrite w = true →
+      have hwT : ∀ w, (callRow (consumeVar Γ xa) ρ₁ ρ₂ (disRel ρ₁ ρ₂ disj) W Rd).canWrite w = true →
           ¬ Path.Comparable ((calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).ι w) q := by
         intro w hc
         by_cases hw : w.root = ρ₁ ∨ w.root = ρ₂
@@ -420,7 +423,7 @@ theorem frame_sound {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd E Γ 
       have hres' : ∃ u, resolve (setSlot (setSlot σ xa none) xp (some v)) q = some u := by
         rw [resolve_setSlot_ne _ _ _ _ hqxp, resolve_setSlot_ne _ _ _ _ hqxa]
         exact hres
-      have hwS : ∀ w, (callRow (consumeVar Γ xa) ρ₁ ρ₂ dis' W Rd).canWrite w = true →
+      have hwS : ∀ w, (callRow (consumeVar Γ xa) ρ₁ ρ₂ (disRel ρ₁ ρ₂ disj) W Rd).canWrite w = true →
           ¬ PayExt ((calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).ι w) q := by
         intro w hc
         by_cases hw : w.root = ρ₁ ∨ w.root = ρ₂

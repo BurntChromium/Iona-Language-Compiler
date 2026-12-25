@@ -26,3 +26,4 @@ import Iona.Examples.Reborrow
 import Iona.Examples.Alias
 import Iona.Examples.FrameCall
 import Iona.Examples.Call
+import Iona.Examples.CallNested

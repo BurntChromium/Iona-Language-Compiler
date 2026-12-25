@@ -66,27 +66,26 @@ inductive HasCmd : Row → Ctx → Cmd → Ctx → Prop where
   /-- A call. The callee's body is checked under `callRow`, the row of its declared writes and
   reads, with its parameters bound as in `calleeCtx`; the body is inline, not recursive. The
   writes of the call are applied to the caller's context as kills, then the result is bound. -/
-  | call {E : Row} {Γ : Ctx} {a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ : Var} {body : Cmd}
-      {m₁ m₂ : Mode} {p₁ p₂ : Path} {t₁ t₂ t tr : Ty} {dis' : Var → Var → Bool}
-      {W : List (Path × Ty)} {Rd : List Path} {Δ' : Ctx} :
+  | call {E : Row} {Γ : Ctx} {a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ : Var} {decl : Decl} {body : Cmd}
+      {m₁ m₂ : Mode} {p₁ p₂ : Path} {t₁ t₂ t tr : Ty} {Δ' : Ctx} :
       Γ xa = some (.owned t) →
       consumeVar Γ xa r₁ = some (.ref m₁ p₁ t₁) → consumeVar Γ xa r₂ = some (.ref m₂ p₂ t₂) →
       [a₁, a₂, xp, ρ₁, ρ₂, out].Nodup →
       (∀ x ∈ [a₁, a₂, xp, ρ₁, ρ₂, out], consumeVar Γ xa x = none) →
-      (∀ w ∈ W, (w.1.root = ρ₁ ∨ w.1.root = ρ₂) ∧
+      (∀ w ∈ decl.W, (w.1.root = ρ₁ ∨ w.1.root = ρ₂) ∧
         Ty.at (if w.1.root = ρ₁ then t₁ else t₂) w.1.steps = some w.2 ∧
         E.canWrite (argPath ρ₁ p₁ p₂ w.1) = true) →
-      (∀ w ∈ Rd, (w.root = ρ₁ ∨ w.root = ρ₂) ∧ E.canRead (argPath ρ₁ p₁ p₂ w) = true) →
-      ((dis' ρ₁ ρ₂ = true ∨ dis' ρ₂ ρ₁ = true) →
+      (∀ w ∈ decl.Rd, (w.root = ρ₁ ∨ w.root = ρ₂) ∧ E.canRead (argPath ρ₁ p₁ p₂ w) = true) →
+      (decl.disj = true →
         ¬ Path.Comparable p₁ p₂ ∧
         (p₁.root = p₂.root ∨ (∃ τ, consumeVar Γ xa p₁.root = some (.owned τ)) ∨
           (∃ τ, consumeVar Γ xa p₂.root = some (.owned τ)) ∨ E.dis p₁.root p₂.root = true)) →
-      HasCmd (callRow (consumeVar Γ xa) ρ₁ ρ₂ dis' W Rd)
+      HasCmd (callRow (consumeVar Γ xa) ρ₁ ρ₂ (disRel ρ₁ ρ₂ decl.disj) decl.W decl.Rd)
         (calleeCtx (consumeVar Γ xa) a₁ a₂ xp ρ₁ ρ₂ m₁ m₂ t₁ t₂ t) body Δ' →
       Δ' out = some (.owned tr) → (∀ x τ, Δ' x = some (.owned τ) → x = out) →
-      killAll E.kill (W.map fun w => (argPath ρ₁ p₁ p₂ w.1, w.2)) (consumeVar Γ xa) dst = none →
-      HasCmd E Γ (.call a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ body)
-        (setC (killAll E.kill (W.map fun w => (argPath ρ₁ p₁ p₂ w.1, w.2)) (consumeVar Γ xa))
+      killAll E.kill (decl.W.map fun w => (argPath ρ₁ p₁ p₂ w.1, w.2)) (consumeVar Γ xa) dst = none →
+      HasCmd E Γ (.call a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ decl body)
+        (setC (killAll E.kill (decl.W.map fun w => (argPath ρ₁ p₁ p₂ w.1, w.2)) (consumeVar Γ xa))
           dst (some (.owned tr)))
 
 /-- Kills keep every non-owned entry non-owned: each step leaves an entry or makes it `gone`. -/
@@ -168,7 +167,7 @@ theorem hasCmd_keeps {E : Row} {Γ Γ' : Ctx} {c : Cmd}
   | @reborrow E Γ r s m p a b τ step hr hs hat =>
     intro z e hz hn
     exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hr)).trans hz, hn⟩
-  | @call E Γ a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ body m₁ m₂ p₁ p₂ t₁ t₂ t tr dis' W Rd Δ'
+  | @call E Γ a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ decl body m₁ m₂ p₁ p₂ t₁ t₂ t tr Δ'
       hxa hr1 hr2 hnd hnone hW hR hdis hbody hout hown hdst ihb =>
     intro z e hz hn
     obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ xa z hz hn
