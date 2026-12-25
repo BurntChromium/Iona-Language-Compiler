@@ -1,3 +1,14 @@
 -- | Iona core semantics: the ownership and reference model of docs/iona-semantics.md.
-import Iona.Store
-import Iona.Core
+-- Every leaf is imported so that `lake build` checks all of them, examples included.
+import Iona.Store.Basic
+import Iona.Store.Typing
+import Iona.Store.Lemmas
+import Iona.Core.Syntax
+import Iona.Core.Context
+import Iona.Core.Invariant
+import Iona.Core.Typing
+import Iona.Core.Eval
+import Iona.Core.Soundness
+import Iona.Examples.Store
+import Iona.Examples.Core
+import Iona.Examples.MatchRef

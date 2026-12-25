@@ -31,3 +31,4 @@ Every change is held to these.
 - Committed proofs contain no `sorry`, `axiom`, `admit` or `native_decide`.
 - A theorem that turns out false is reported with its counterexample, never weakened silently.
 - Proof obligations are tracked as checkboxes in the [specification](docs/iona-semantics.md).
+- One concern per file. Examples live under `formalization/Iona/Examples`, apart from the soundness proofs, and a file is split when it passes about 500 lines.

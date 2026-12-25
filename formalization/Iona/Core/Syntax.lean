@@ -1,0 +1,47 @@
+import Iona.Store.Basic
+
+/-!
+Syntax of the first-order core: modes, context entries, runtime reference
+environments, commands and copyability.
+-/
+
+namespace Iona
+
+inductive Mode where
+  | view
+  | edit
+  deriving DecidableEq, Repr
+
+inductive Entry where
+  | owned (τ : Ty)
+  | ref (m : Mode) (p : Path) (τ : Ty)
+  | gone
+  deriving DecidableEq, Repr
+
+abbrev Ctx := Var → Option Entry
+
+abbrev RefEnv := Var → Option (Mode × Path)
+
+inductive Cmd where
+  | skip
+  | seq (c₁ c₂ : Cmd)
+  | lit (x : Var) (n : Int)
+  | move (x y : Var)
+  | copy (x y : Var)
+  | pair (x a b : Var)
+  | inl (x a : Var) (t : Ty)
+  | inr (x b : Var) (s : Ty)
+  | unpair (a b x : Var)
+  | case (x y : Var) (c₁ c₂ : Cmd)
+  | borrow (r : Var) (m : Mode) (p : Path)
+  | read (x r : Var)
+  | assign (r y : Var)
+  | drop (x : Var)
+  | matchRef (r y : Var) (c₁ c₂ : Cmd)
+
+inductive Copyable : Ty → Prop where
+  | int : Copyable .int
+  | prod {a b : Ty} : Copyable a → Copyable b → Copyable (.prod a b)
+  | sum {a b : Ty} : Copyable a → Copyable b → Copyable (.sum a b)
+
+end Iona
