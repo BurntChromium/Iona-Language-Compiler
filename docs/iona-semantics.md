@@ -197,8 +197,8 @@ literature come last.
 - [x] **P0b Core soundness, first order.** Preservation and progress for let, move,
   copy, borrow, read, assign, drop, construct and match over records and sums, with
   a store-typing invariant: every valid reference resolves at its type.
-- [ ] **P0c By-reference match.** A view or edit match on a sum binds a reference to
-  the payload; a write at any prefix of the scrutinee kills it.
+- [x] **P0c By-reference match.** A view or edit match on a sum binds a reference to
+  the payload, scoped to its arm; a write at any prefix of the scrutinee kills it.
 - [ ] **P1 Calls and callee aliasing.** Path substitution at calls and the ρᵢ ~ ρⱼ
   rule preserve the invariant; `disjoint` is checked at call sites.
 - [ ] **P2 Buffers.** `[*]` abstraction of element indices, resize as a write.

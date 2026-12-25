@@ -36,6 +36,7 @@ inductive Cmd where
   | read (x r : Var)
   | assign (r y : Var)
   | drop (x : Var)
+  | matchRef (r y : Var) (c₁ c₂ : Cmd)
 
 inductive Copyable : Ty → Prop where
   | int : Copyable .int
@@ -84,6 +85,9 @@ def plainS : List Step → Bool
   | .fst :: s => plainS s
   | .snd :: s => plainS s
   | _ :: _ => false
+
+/-- The path of a payload: the scrutinee's path extended by one variant step. -/
+def Path.ext (p : Path) (s : Step) : Path := ⟨p.root, p.steps ++ [s]⟩
 
 /-- A context binds each variable to an owned value, a reference, or nothing. -/
 def setC (Γ : Ctx) (x : Var) (e : Option Entry) : Ctx := fun z => if z = x then e else Γ z
@@ -479,54 +483,205 @@ theorem inv_bind {Γ : Ctx} {σ : Store} {R : RefEnv} {x : Var} {τ : Ty} {v : V
       · obtain ⟨τ₀, hτ₀⟩ := h5
         exact ⟨τ₀, by rw [setC_ne _ _ hne]; exact hτ₀⟩
 
-theorem inv_borrow {Γ : Ctx} {σ : Store} {R : RefEnv} {r : Var} {m : Mode} {p : Path}
-    {τ₀ τ : Ty} (h : Inv Γ σ R) (hr : Γ r = none) (hp : Γ p.root = some (.owned τ₀))
-    (hat : Ty.at τ₀ p.steps = some τ) (hpl : plainS p.steps = true) :
-    Inv (setC Γ r (some (.ref m p τ))) σ (setR R r (some (m, p))) := by
+theorem resolve_ext (σ : Store) (p : Path) (s : Step) :
+    resolve σ (p.ext s) = (resolve σ p).bind (fun v => v.get [s]) := by
+  have hroot : (p.ext s).root = p.root := rfl
+  have hsteps : (p.ext s).steps = p.steps ++ [s] := rfl
+  unfold resolve
+  rw [hroot, hsteps]
+  cases hσ : σ p.root with
+  | none => rfl
+  | some R => exact get_append p.steps [s] R
+
+theorem resolve_ext_inl {σ : Store} {p : Path} {w : Val} {a : Ty}
+    (h : resolve σ p = some (.inl w)) (hw : HasTy w a) :
+    resolve σ (p.ext .inl) = some w := by
+  rw [resolve_ext, h]
+  exact get_nil_of_ne_hole hw.ne_hole
+
+theorem pathTy_ext (T : StoreTy) (p : Path) (s : Step) :
+    pathTy T (p.ext s) = (pathTy T p).bind (fun τ => Ty.at τ [s]) := by
+  have hroot : (p.ext s).root = p.root := rfl
+  have hsteps : (p.ext s).steps = p.steps ++ [s] := rfl
+  unfold pathTy
+  rw [hroot, hsteps]
+  cases hT : T p.root with
+  | none => rfl
+  | some τR => exact Ty.at_append p.steps [s] τR
+
+theorem pathTy_ext_inl {T : StoreTy} {p : Path} {a b : Ty}
+    (h : pathTy T p = some (.sum a b)) : pathTy T (p.ext .inl) = some a := by
+  rw [pathTy_ext, h]
+  simp [Ty.at]
+
+theorem pathTy_ext_inr {T : StoreTy} {p : Path} {a b : Ty}
+    (h : pathTy T p = some (.sum a b)) : pathTy T (p.ext .inr) = some b := by
+  rw [pathTy_ext, h]
+  simp [Ty.at]
+
+theorem resolve_ext_inr {σ : Store} {p : Path} {w : Val} {b : Ty}
+    (h : resolve σ p = some (.inr w)) (hw : HasTy w b) :
+    resolve σ (p.ext .inr) = some w := by
+  rw [resolve_ext, h]
+  exact get_nil_of_ne_hole hw.ne_hole
+
+theorem hasTy_sum_cases {v : Val} {a b : Ty} (h : HasTy v (.sum a b)) :
+    (∃ w, v = .inl w ∧ HasTy w a) ∨ (∃ w, v = .inr w ∧ HasTy w b) := by
+  cases h with
+  | inl hw => exact Or.inl ⟨_, rfl, hw⟩
+  | inr hw => exact Or.inr ⟨_, rfl, hw⟩
+
+theorem ne_of_some_none {Γ : Ctx} {z x : Var} {e : Entry} (hz : Γ z = some e)
+    (hx : Γ x = none) : z ≠ x := by
+  intro h
+  rw [h, hx] at hz
+  cases hz
+
+theorem consumeVar_or (Γ : Ctx) (y z : Var) :
+    consumeVar Γ y z = Γ z ∨ consumeVar Γ y z = some .gone := by
+  by_cases h : z = y
+  · rw [h]
+    right
+    exact consumeVar_self Γ y
+  · exact consumeVar_ne_or Γ y z h
+
+/-- A context entry that changes only to a non-owned entry stays non-owned. -/
+theorem keeps_of_or {Δ Δ' : Ctx} {z : Var} {e : Entry}
+    (h : Δ' z = Δ z ∨ Δ' z = some .gone) (hΔ : Δ z = some e) (hn : ∀ τ, e ≠ .owned τ) :
+    ∃ e', Δ' z = some e' ∧ ∀ τ, e' ≠ .owned τ := by
+  rcases h with h | h
+  · exact ⟨e, h.trans hΔ, hn⟩
+  · exact ⟨.gone, h, fun τ e' => by cases e'⟩
+
+theorem consumeVar_keeps (Γ : Ctx) (y z : Var) {e : Entry} (hz : Γ z = some e)
+    (hn : ∀ τ, e ≠ .owned τ) : ∃ e', consumeVar Γ y z = some e' ∧ ∀ τ, e' ≠ .owned τ :=
+  keeps_of_or (consumeVar_or Γ y z) hz hn
+
+/-- Binding a reference to a valid path under a fresh name: the payload-reference
+analogue of `inv_borrow`, with the path's resolution and static type given. -/
+theorem inv_bindRef {Γ : Ctx} {σ : Store} {R : RefEnv} {y : Var} {m : Mode} {q : Path}
+    {τ : Ty} (h : Inv Γ σ R) (hy : Γ y = none) (hq : ∃ τ₀, Γ q.root = some (.owned τ₀))
+    (hpt : pathTy (storeTyOf Γ) q = some τ) (hres : ∃ u, resolve σ q = some u) :
+    Inv (setC Γ y (some (.ref m q τ))) σ (setR R y (some (m, q))) := by
   obtain ⟨hwt, hnone, hgone, href⟩ := h
-  have hT : storeTyOf Γ p.root = some τ₀ := by simp [storeTyOf, hp]
-  have hrne : p.root ≠ r := by
+  have hST := storeTy_setC_ref Γ y m q τ hy
+  obtain ⟨τ₀, hτ₀⟩ := hq
+  have hyr : q.root ≠ y := by
     intro e
-    rw [e, hr] at hp
-    cases hp
-  obtain ⟨v, hv, hvty⟩ := inv_owned ⟨hwt, hnone, hgone, href⟩ hp
-  have hres : ∃ u, resolve σ p = some u := by
-    obtain ⟨u, hu⟩ := get_plain p.steps v τ₀ τ hvty hpl hat
-    exact ⟨u, by unfold resolve; rw [hv]; exact hu⟩
-  have hST := storeTy_setC_ref Γ r m p τ hr
+    rw [e, hy] at hτ₀
+    cases hτ₀
   refine ⟨?_, ?_, ?_, ?_⟩
-  · rw [hST]; exact hwt
+  · rw [hST]
+    exact hwt
   · intro z hz0
-    have hz : z ≠ r := by
-      intro e; rw [e, setC_self] at hz0; cases hz0
+    have hz : z ≠ y := by
+      intro e
+      rw [e, setC_self] at hz0
+      cases hz0
     rw [setC_ne _ _ hz] at hz0
     rw [setR_ne _ _ _ _ hz]
     exact hnone z hz0
   · intro z hz0
-    have hz : z ≠ r := by
-      intro e; rw [e, setC_self] at hz0; cases hz0
+    have hz : z ≠ y := by
+      intro e
+      rw [e, setC_self] at hz0
+      cases hz0
     rw [setC_ne _ _ hz] at hz0
     exact hgone z hz0
-  · intro z m' q τq hz0
-    by_cases hz : z = r
+  · intro z m' q' τq hz0
+    by_cases hz : z = y
     · rw [hz, setC_self] at hz0
       simp only [Option.some.injEq, Entry.ref.injEq] at hz0
       obtain ⟨rfl, rfl, rfl⟩ := hz0
-      refine ⟨by rw [hz]; exact (hnone r hr).1, by rw [hz, setR_self], ?_, hres, ⟨τ₀, by rw [setC_ne _ _ hrne]; exact hp⟩⟩
-      unfold pathTy
-      rw [hST, hT]
-      exact hat
+      refine ⟨by rw [hz]; exact (hnone y hy).1, by rw [hz, setR_self], ?_, hres, τ₀, ?_⟩
+      · rw [hST]
+        exact hpt
+      · rw [setC_ne _ _ hyr]
+        exact hτ₀
     · rw [setC_ne _ _ hz] at hz0
-      obtain ⟨h1, h2, h3, h4, h5⟩ := href z m' q τq hz0
-      have hne : q.root ≠ r := by
+      obtain ⟨h1, h2, h3, h4, h5⟩ := href z m' q' τq hz0
+      have hne : q'.root ≠ y := by
         obtain ⟨τ₁, hτ₁⟩ := h5
         intro e
-        rw [e, hr] at hτ₁
+        rw [e, hy] at hτ₁
         cases hτ₁
       refine ⟨h1, by rw [setR_ne _ _ _ _ hz]; exact h2, ?_, h4, ?_⟩
-      · rw [hST]; exact h3
+      · rw [hST]
+        exact h3
       · obtain ⟨τ₁, hτ₁⟩ := h5
         exact ⟨τ₁, by rw [setC_ne _ _ hne]; exact hτ₁⟩
+
+/-- Ending a reference's scope: setting a non-owned entry to gone keeps the invariant,
+since the store has no value there. -/
+theorem inv_end {Γ : Ctx} {σ : Store} {R : RefEnv} {y : Var}
+    (h : Inv Γ σ R) (hy : ∀ τ, Γ y ≠ some (.owned τ)) :
+    Inv (setC Γ y (some .gone)) σ R := by
+  obtain ⟨hwt, hnone, hgone, href⟩ := h
+  have hσy : σ y = none := by
+    cases hΓy : Γ y with
+    | none => exact (hnone y hΓy).1
+    | some e =>
+      cases e with
+      | owned τ => exact absurd hΓy (hy τ)
+      | ref m q τ => exact (href y m q τ hΓy).1
+      | gone => exact hgone y hΓy
+  have hTy : ∀ z, z ≠ y → storeTyOf (setC Γ y (some .gone)) z = storeTyOf Γ z := by
+    intro z hz
+    simp [storeTyOf, setC, hz]
+  have hTyy : storeTyOf (setC Γ y (some .gone)) y = none := by
+    simp [storeTyOf, setC_self]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro z
+    by_cases hz : z = y
+    · subst hz
+      left
+      exact ⟨hσy, hTyy⟩
+    · rw [hTy z hz]
+      exact hwt z
+  · intro x hx
+    by_cases hxy : x = y
+    · subst hxy
+      rw [setC_self] at hx
+      cases hx
+    · rw [setC_ne _ _ hxy] at hx
+      exact hnone x hx
+  · intro x hx
+    by_cases hxy : x = y
+    · subst hxy
+      exact hσy
+    · rw [setC_ne _ _ hxy] at hx
+      exact hgone x hx
+  · intro x m q τ hx
+    by_cases hxy : x = y
+    · subst hxy
+      rw [setC_self] at hx
+      cases hx
+    · rw [setC_ne _ _ hxy] at hx
+      obtain ⟨h1, h2, h3, h4, h5⟩ := href x m q τ hx
+      obtain ⟨τ₀, hτ₀⟩ := h5
+      have hne : q.root ≠ y := by
+        intro e
+        rw [e] at hτ₀
+        exact hy τ₀ hτ₀
+      refine ⟨h1, h2, ?_, h4, τ₀, ?_⟩
+      · exact (pathTy_congr (hTy q.root hne)).trans h3
+      · rw [setC_ne _ _ hne]
+        exact hτ₀
+
+theorem inv_borrow {Γ : Ctx} {σ : Store} {R : RefEnv} {r : Var} {m : Mode} {p : Path}
+    {τ₀ τ : Ty} (h : Inv Γ σ R) (hr : Γ r = none) (hp : Γ p.root = some (.owned τ₀))
+    (hat : Ty.at τ₀ p.steps = some τ) (hpl : plainS p.steps = true) :
+    Inv (setC Γ r (some (.ref m p τ))) σ (setR R r (some (m, p))) := by
+  have hT : storeTyOf Γ p.root = some τ₀ := by simp [storeTyOf, hp]
+  obtain ⟨v, hv, hvty⟩ := inv_owned h hp
+  have hres : ∃ u, resolve σ p = some u := by
+    obtain ⟨u, hu⟩ := get_plain p.steps v τ₀ τ hvty hpl hat
+    exact ⟨u, by unfold resolve; rw [hv]; exact hu⟩
+  have hpt : pathTy (storeTyOf Γ) p = some τ := by
+    unfold pathTy
+    rw [hT]
+    exact hat
+  exact inv_bindRef h hr ⟨τ₀, hp⟩ hpt hres
 
 theorem ne_of_none_owned {Γ : Ctx} {x y : Var} {τ : Ty} (hx : Γ x = none)
     (hy : Γ y = some (.owned τ)) : x ≠ y := by
@@ -655,6 +810,73 @@ inductive HasCmd : Ctx → Cmd → Ctx → Prop where
         HasCmd Γ (.assign r y) (killW p (consumeVar Γ y))
   | drop {Γ : Ctx} {x : Var} {τ : Ty} :
       Γ x = some (.owned τ) → HasCmd Γ (.drop x) (consumeVar Γ x)
+  | matchRef {Γ Γ₁ Γ₂ : Ctx} {r y : Var} {c₁ c₂ : Cmd} {m : Mode} {p : Path} {a b : Ty} :
+      Γ r = some (.ref m p (.sum a b)) → Γ y = none →
+      HasCmd (setC Γ y (some (.ref m (p.ext .inl) a))) c₁ Γ₁ →
+      HasCmd (setC Γ y (some (.ref m (p.ext .inr) b))) c₂ Γ₂ →
+      setC Γ₁ y (some .gone) = setC Γ₂ y (some .gone) →
+        HasCmd Γ (.matchRef r y c₁ c₂) (setC Γ₁ y (some .gone))
+
+/-- Every entry that is not owned stays non-owned under any command, so a reference
+entry is never turned into an owner. Used to end a payload reference's scope. -/
+theorem hasCmd_keeps {Γ Γ' : Ctx} {c : Cmd} (h : HasCmd Γ c Γ') :
+    ∀ (z : Var) (e : Entry), Γ z = some e → (∀ τ, e ≠ .owned τ) →
+      ∃ e', Γ' z = some e' ∧ ∀ τ, e' ≠ .owned τ := by
+  induction h with
+  | skip Γ => intro z e hz hn; exact ⟨e, hz, hn⟩
+  | @seq Γ Γ₁ Γ₂ c₁ c₂ h1 h2 ih1 ih2 =>
+    intro z e hz hn
+    obtain ⟨e₁, hz₁, hn₁⟩ := ih1 z e hz hn
+    exact ih2 z e₁ hz₁ hn₁
+  | @lit Γ x n hx =>
+    intro z e hz hn
+    exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hx)).trans hz, hn⟩
+  | @move Γ x y τ hx hy =>
+    intro z e hz hn
+    obtain ⟨e', h', hn'⟩ := consumeVar_keeps Γ y z hz hn
+    exact ⟨e', (setC_ne _ _ (ne_of_some_none hz hx)).trans h', hn'⟩
+  | @copy Γ x y τ hx hy hc =>
+    intro z e hz hn
+    exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hx)).trans hz, hn⟩
+  | @pair Γ x a b τa τb hx ha hb =>
+    intro z e hz hn
+    obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ a z hz hn
+    obtain ⟨e₂, h₂, hn₂⟩ := consumeVar_keeps (consumeVar Γ a) b z h₁ hn₁
+    exact ⟨e₂, (setC_ne _ _ (ne_of_some_none hz hx)).trans h₂, hn₂⟩
+  | @inl Γ x a τa t hx ha =>
+    intro z e hz hn
+    obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ a z hz hn
+    exact ⟨e₁, (setC_ne _ _ (ne_of_some_none hz hx)).trans h₁, hn₁⟩
+  | @inr Γ x b τb s hx hb =>
+    intro z e hz hn
+    obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ b z hz hn
+    exact ⟨e₁, (setC_ne _ _ (ne_of_some_none hz hx)).trans h₁, hn₁⟩
+  | @unpair Γ a b x τa τb hx ha hb hab =>
+    intro z e hz hn
+    obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ x z hz hn
+    exact ⟨e₁, ((setC_ne _ _ (ne_of_some_none hz hb)).trans
+      (setC_ne _ _ (ne_of_some_none hz ha))).trans h₁, hn₁⟩
+  | @case Γ Γ₁ Γ₂ x y c₁ c₂ a b hx hy h1 h2 hΓ ih1 ih2 =>
+    intro z e hz hn
+    obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ x z hz hn
+    exact ih1 z e₁ ((setC_ne _ _ (ne_of_some_none hz hy)).trans h₁) hn₁
+  | @borrow Γ r m p τ₀ τ hr hp hat hpl =>
+    intro z e hz hn
+    exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hr)).trans hz, hn⟩
+  | @read Γ x r m p τ hx hr hc =>
+    intro z e hz hn
+    exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hx)).trans hz, hn⟩
+  | @assign Γ r y p τ hr hy hcr =>
+    intro z e hz hn
+    obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ y z hz hn
+    exact keeps_of_or (killW_or p (consumeVar Γ y) z) h₁ hn₁
+  | @drop Γ x τ hx =>
+    intro z e hz hn
+    exact consumeVar_keeps Γ x z hz hn
+  | @matchRef Γ Γ₁ Γ₂ r y c₁ c₂ m p a b hr hy h1 h2 hΓ ih1 ih2 =>
+    intro z e hz hn
+    obtain ⟨e₁, h₁, hn₁⟩ := ih1 z e ((setC_ne _ _ (ne_of_some_none hz hy)).trans hz) hn
+    exact ⟨e₁, (setC_ne _ _ (ne_of_some_none hz hy)).trans h₁, hn₁⟩
 
 /-- The reference-aware evaluator. Stuck cases return `none`; it performs no invalidation. -/
 def eval : Store → RefEnv → Cmd → Option (Store × RefEnv)
@@ -710,6 +932,14 @@ def eval : Store → RefEnv → Cmd → Option (Store × RefEnv)
           | none => none)
       | _, _ => none)
   | σ, R, .drop x => some (setSlot σ x none, R)
+  | σ, R, .matchRef r y c₁ c₂ =>
+    (match R r with
+      | some (m, p) =>
+        (match resolve σ p with
+          | some (.inl _) => eval σ (setR R y (some (m, p.ext .inl))) c₁
+          | some (.inr _) => eval σ (setR R y (some (m, p.ext .inr))) c₂
+          | _ => none)
+      | none => none)
 
 /-- Progress and preservation together: a well-typed command runs from any invariant-respecting
 state, and the state it reaches satisfies the invariant of the context it leaves. -/
@@ -825,6 +1055,42 @@ theorem eval_sound {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd Γ c Γ') :
   | @drop Γ x τ hx =>
     intro σ R hI
     exact ⟨setSlot σ x none, R, rfl, inv_consume hI hx⟩
+  | @matchRef Γ Γ₁ Γ₂ r y c₁ c₂ m p a b hr hy h1 h2 hΓ ih1 ih2 =>
+    intro σ R hI
+    obtain ⟨-, hRr, hpt, hu, hpo⟩ := hI.2.2.2 r m p (.sum a b) hr
+    obtain ⟨u, hu⟩ := hu
+    have hty : HasTy u (.sum a b) := resolve_wellTyped hI.1 hu hpt
+    rcases hasTy_sum_cases hty with ⟨w, rfl, hw⟩ | ⟨w, rfl, hw⟩
+    · have hev : eval σ R (.matchRef r y c₁ c₂)
+          = eval σ (setR R y (some (m, p.ext .inl))) c₁ := by
+        simp [eval, hRr, hu]
+      have hy1 : ∀ τ, Γ₁ y ≠ some (.owned τ) := by
+        obtain ⟨e', he', hn'⟩ := hasCmd_keeps h1 y (.ref m (p.ext .inl) a)
+          (by rw [setC_self]) (fun τ h => by cases h)
+        intro τ e
+        exact hn' τ (Option.some.inj (he'.symm.trans e))
+      obtain ⟨σ1, R1, e1, I1⟩ := ih1 σ _
+        (inv_bindRef (q := p.ext .inl) hI hy hpo (pathTy_ext_inl hpt)
+          ⟨w, resolve_ext_inl hu hw⟩)
+      refine ⟨σ1, R1, ?_, inv_end I1 hy1⟩
+      rw [hev]
+      exact e1
+    · have hev : eval σ R (.matchRef r y c₁ c₂)
+          = eval σ (setR R y (some (m, p.ext .inr))) c₂ := by
+        simp [eval, hRr, hu]
+      have hy2 : ∀ τ, Γ₂ y ≠ some (.owned τ) := by
+        obtain ⟨e', he', hn'⟩ := hasCmd_keeps h2 y (.ref m (p.ext .inr) b)
+          (by rw [setC_self]) (fun τ h => by cases h)
+        intro τ e
+        exact hn' τ (Option.some.inj (he'.symm.trans e))
+      obtain ⟨σ2, R2, e2, I2⟩ := ih2 σ _
+        (inv_bindRef (q := p.ext .inr) hI hy hpo (pathTy_ext_inr hpt)
+          ⟨w, resolve_ext_inr hu hw⟩)
+      refine ⟨σ2, R2, ?_, ?_⟩
+      · rw [hev]
+        exact e2
+      · rw [hΓ]
+        exact inv_end I2 hy2
 
 /-- Context with one owned integer at variable 0. -/
 def exCtx0 : Ctx := fun z => if z = 0 then some (.owned .int) else none
@@ -867,5 +1133,217 @@ theorem write_kills_extension : ¬ ∃ Γ', HasCmd exCtx1
           | read hx hr hc =>
             obtain ⟨rfl, -⟩ := hr5
             simp_all [exCtx1, killW, consumeVar, killC, setC, compB, pref, strictB, stepsPre]
+
+/-- Context with one owned sum of integers at variable 0. -/
+def exCtxSum : Ctx := fun z => if z = 0 then some (.owned (.sum .int .int)) else none
+
+/-- Context with two owned sums of integers, at variables 0 and 5. -/
+def exCtxSum2 : Ctx := fun z =>
+  if z = 0 then some (.owned (.sum .int .int))
+  else if z = 5 then some (.owned (.sum .int .int)) else none
+
+/-- Context with two owned pairs whose first component is a sum, at variables 0 and 5. -/
+def exCtxPair : Ctx := fun z =>
+  if z = 0 then some (.owned (.prod (.sum .int .int) .int))
+  else if z = 5 then some (.owned (.prod (.sum .int .int) .int)) else none
+
+/-- Boundary control: borrow an edit reference to a sum, match it by reference, and in each
+arm assign through the payload reference and read it back. A write through the payload
+reference keeps it usable; the negatives below instead write or move the scrutinee's
+root, which kills it. -/
+theorem matchRef_typecheck : ∃ Γ', HasCmd exCtxSum
+    (.seq (.borrow 1 .edit ⟨0, []⟩)
+      (.matchRef 1 2
+        (.seq (.lit 3 5) (.seq (.assign 2 3) (.read 4 2)))
+        (.seq (.lit 3 6) (.seq (.assign 2 3) (.read 4 2))))) Γ' :=
+  ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
+      (by decide) (by decide) (by decide) (by decide))
+    (.matchRef (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
+      (.seq (.lit (by decide))
+        (.seq (.assign (p := ⟨0, [.inl]⟩) (τ := .int) (by decide) (by decide) (by decide))
+          (.read (m := .edit) (p := ⟨0, [.inl]⟩) (τ := .int) (by decide) (by decide) .int)))
+      (.seq (.lit (by decide))
+        (.seq (.assign (p := ⟨0, [.inr]⟩) (τ := .int) (by decide) (by decide) (by decide))
+          (.read (m := .edit) (p := ⟨0, [.inr]⟩) (τ := .int) (by decide) (by decide) .int)))
+      (by
+        funext z
+        rcases z with _ | _ | _ | _ | _ | _ | z
+        all_goals first
+          | decide
+          | simp [exCtxSum, setC, killW, consumeVar, killC]))⟩
+
+/-- Control for `matchRef_scrutinee_write_kills_payload`: both arms write the whole sum
+through the scrutinee, and nothing reads the payload. Typechecks. -/
+theorem matchRef_scrutinee_write_control : ∃ Γ', HasCmd exCtxSum2
+    (.seq (.borrow 1 .edit ⟨0, []⟩)
+      (.matchRef 1 2 (.assign 1 5) (.assign 1 5))) Γ' :=
+  ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
+      (by decide) (by decide) (by decide) (by decide))
+    (.matchRef (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
+      (.assign (p := ⟨0, []⟩) (τ := .sum .int .int) (by decide) (by decide) (by decide))
+      (.assign (p := ⟨0, []⟩) (τ := .sum .int .int) (by decide) (by decide) (by decide))
+      (by
+        funext z
+        rcases z with _ | _ | _ | _ | _ | _ | z
+        all_goals first
+          | decide
+          | simp [exCtxSum2, setC, killW, consumeVar, killC]))⟩
+
+/-- Negative for `matchRef_scrutinee_write_control`: the same program with a read through
+the payload reference after the write, in both arms. Untypeable: the write to the whole sum
+kills the payload reference. -/
+theorem matchRef_scrutinee_write_kills_payload : ¬ ∃ Γ', HasCmd exCtxSum2
+    (.seq (.borrow 1 .edit ⟨0, []⟩)
+      (.matchRef 1 2 (.seq (.assign 1 5) (.read 4 2))
+        (.seq (.assign 1 5) (.read 4 2)))) Γ' := by
+  rintro ⟨Γ', h⟩
+  cases h with
+  | seq hb h2 =>
+    cases hb
+    cases h2 with
+    | matchRef hr0 _ h1 _ _ =>
+      simp [setC, Entry.ref.injEq] at hr0
+      obtain ⟨rfl, rfl, -⟩ := hr0
+      cases h1 with
+      | seq h3 h4 =>
+        cases h3 with
+        | assign hr3 _ _ =>
+          simp [setC, Entry.ref.injEq] at hr3
+          obtain ⟨rfl, rfl⟩ := hr3
+          cases h4 with
+          | read _ hr _ =>
+            simp [killW, consumeVar, killC, setC, Path.ext, compB, pref, strictB,
+              stepsPre] at hr
+
+/-- Control for `matchRef_pair_overwrite_kills_payload`: both arms overwrite the whole pair,
+which is a strict prefix of the scrutinee. Typechecks. -/
+theorem matchRef_pair_overwrite_control : ∃ Γ', HasCmd exCtxPair
+    (.seq (.borrow 1 .edit ⟨0, [.fst]⟩)
+      (.seq (.borrow 4 .edit ⟨0, []⟩)
+        (.matchRef 1 2 (.assign 4 5) (.assign 4 5)))) Γ' :=
+  ⟨_, .seq (.borrow (τ₀ := .prod (.sum .int .int) .int) (τ := .sum .int .int)
+      (by decide) (by decide) (by decide) (by decide))
+    (.seq (.borrow (τ₀ := .prod (.sum .int .int) .int) (τ := .prod (.sum .int .int) .int)
+        (by decide) (by decide) (by decide) (by decide))
+      (.matchRef (m := .edit) (p := ⟨0, [.fst]⟩) (a := .int) (b := .int) (by decide) (by decide)
+        (.assign (p := ⟨0, []⟩) (τ := .prod (.sum .int .int) .int) (by decide) (by decide)
+          (by decide))
+        (.assign (p := ⟨0, []⟩) (τ := .prod (.sum .int .int) .int) (by decide) (by decide)
+          (by decide))
+        (by
+          funext z
+          rcases z with _ | _ | _ | _ | _ | _ | z
+          all_goals first
+            | decide
+            | simp [exCtxPair, setC, killW, consumeVar, killC])))⟩
+
+/-- Negative for `matchRef_pair_overwrite_control`: the same program with a read through
+the payload reference after the overwrite, in both arms. Untypeable: the write at the pair,
+a strict prefix of the scrutinee, kills the payload reference. -/
+theorem matchRef_pair_overwrite_kills_payload : ¬ ∃ Γ', HasCmd exCtxPair
+    (.seq (.borrow 1 .edit ⟨0, [.fst]⟩)
+      (.seq (.borrow 4 .edit ⟨0, []⟩)
+        (.matchRef 1 2 (.seq (.assign 4 5) (.read 6 2))
+          (.seq (.assign 4 5) (.read 6 2))))) Γ' := by
+  rintro ⟨Γ', h⟩
+  cases h with
+  | seq hb1 h2 =>
+    cases hb1
+    cases h2 with
+    | seq hb2 h4 =>
+      cases hb2
+      cases h4 with
+      | matchRef hr0 _ h1 _ _ =>
+        simp [setC, Entry.ref.injEq] at hr0
+        obtain ⟨rfl, rfl, -⟩ := hr0
+        cases h1 with
+        | seq h5 h6 =>
+          cases h5 with
+          | assign hr5 _ _ =>
+            simp [setC, Entry.ref.injEq] at hr5
+            obtain ⟨rfl, rfl⟩ := hr5
+            cases h6 with
+            | read _ hr _ =>
+              simp [killW, consumeVar, killC, setC, Path.ext, compB, pref, strictB,
+                stepsPre] at hr
+
+/-- Control for `matchRef_drop_root_kills_payload`: both arms drop the root owner, with
+nothing reading the payload. Typechecks. -/
+theorem matchRef_drop_root_control : ∃ Γ', HasCmd exCtxSum
+    (.seq (.borrow 1 .edit ⟨0, []⟩)
+      (.matchRef 1 2 (.drop 0) (.drop 0))) Γ' :=
+  ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
+      (by decide) (by decide) (by decide) (by decide))
+    (.matchRef (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
+      (.drop (τ := .sum .int .int) (by decide)) (.drop (τ := .sum .int .int) (by decide))
+      (by
+        funext z
+        rcases z with _ | _ | _ | _ | _ | _ | z
+        all_goals first
+          | decide
+          | simp [exCtxSum, setC, consumeVar, killC]))⟩
+
+/-- Negative for `matchRef_drop_root_control`: the same program with a read through the
+payload reference after the drop, in both arms. Untypeable: consuming the root kills the
+payload reference. -/
+theorem matchRef_drop_root_kills_payload : ¬ ∃ Γ', HasCmd exCtxSum
+    (.seq (.borrow 1 .edit ⟨0, []⟩)
+      (.matchRef 1 2 (.seq (.drop 0) (.read 4 2))
+        (.seq (.drop 0) (.read 4 2)))) Γ' := by
+  rintro ⟨Γ', h⟩
+  cases h with
+  | seq hb h2 =>
+    cases hb
+    cases h2 with
+    | matchRef hr0 _ h1 _ _ =>
+      simp [setC, Entry.ref.injEq] at hr0
+      obtain ⟨rfl, rfl, -⟩ := hr0
+      cases h1 with
+      | seq h3 h4 =>
+        cases h3 with
+        | drop _ =>
+          cases h4 with
+          | read _ hr _ =>
+            simp [consumeVar, killC, setC, Path.ext, compB, pref, stepsPre] at hr
+
+/-- Control for `matchRef_move_root_kills_payload`: both arms move the root owner into
+variable 3, with nothing reading the payload. Typechecks. -/
+theorem matchRef_move_root_control : ∃ Γ', HasCmd exCtxSum
+    (.seq (.borrow 1 .edit ⟨0, []⟩)
+      (.matchRef 1 2 (.move 3 0) (.move 3 0))) Γ' :=
+  ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
+      (by decide) (by decide) (by decide) (by decide))
+    (.matchRef (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
+      (.move (τ := .sum .int .int) (by decide) (by decide))
+        (.move (τ := .sum .int .int) (by decide) (by decide))
+      (by
+        funext z
+        rcases z with _ | _ | _ | _ | _ | _ | z
+        all_goals first
+          | decide
+          | simp [exCtxSum, setC, consumeVar, killC]))⟩
+
+/-- Negative for `matchRef_move_root_control`: the same program with a read through the
+payload reference after the move, in both arms. Untypeable: moving the root kills the
+payload reference. -/
+theorem matchRef_move_root_kills_payload : ¬ ∃ Γ', HasCmd exCtxSum
+    (.seq (.borrow 1 .edit ⟨0, []⟩)
+      (.matchRef 1 2 (.seq (.move 3 0) (.read 4 2))
+        (.seq (.move 3 0) (.read 4 2)))) Γ' := by
+  rintro ⟨Γ', h⟩
+  cases h with
+  | seq hb h2 =>
+    cases hb
+    cases h2 with
+    | matchRef hr0 _ h1 _ _ =>
+      simp [setC, Entry.ref.injEq] at hr0
+      obtain ⟨rfl, rfl, -⟩ := hr0
+      cases h1 with
+      | seq h3 h4 =>
+        cases h3 with
+        | move _ _ =>
+          cases h4 with
+          | read _ hr _ =>
+            simp [consumeVar, killC, setC, Path.ext, compB, pref, stepsPre] at hr
 
 end Iona
