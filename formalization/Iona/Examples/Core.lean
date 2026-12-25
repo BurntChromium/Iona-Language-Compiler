@@ -18,7 +18,7 @@ def exCtx1 : Ctx := fun z =>
 
 /-- Two edit references to the same integer, one assign through either, then a read through
 the other: well typed, since aliased writable references are allowed. -/
-theorem aliased_edits_typecheck : ∃ Γ', HasCmd killWT exCtx0
+theorem aliased_edits_typecheck : ∃ Γ', HasCmd closed exCtx0
     (.seq (.borrow 1 .edit ⟨0, []⟩)
       (.seq (.borrow 2 .edit ⟨0, []⟩)
         (.seq (.lit 3 2) (.seq (.assign 1 3) (.read 4 2))))) Γ' :=
@@ -30,7 +30,7 @@ theorem aliased_edits_typecheck : ∃ Γ', HasCmd killWT exCtx0
 
 /-- A view of a field, then an assign that overwrites the whole pair: the view dies, so the
 later read is ill typed. -/
-theorem write_kills_extension : ¬ ∃ Γ', HasCmd killWT exCtx1
+theorem write_kills_extension : ¬ ∃ Γ', HasCmd closed exCtx1
     (.seq (.borrow 2 .edit ⟨0, []⟩)
       (.seq (.borrow 3 .view ⟨0, [.fst]⟩)
         (.seq (.assign 2 1) (.read 4 3)))) Γ' := by

@@ -26,7 +26,7 @@ def exCtxPair : Ctx := fun z =>
 arm assign through the payload reference and read it back. A write through the payload
 reference keeps it usable; the negatives below instead write or move the scrutinee's
 root, which kills it. -/
-theorem matchRef_typecheck : ∃ Γ', HasCmd killWT exCtxSum
+theorem matchRef_typecheck : ∃ Γ', HasCmd closed exCtxSum
     (.seq (.borrow 1 .edit ⟨0, []⟩)
       (.matchRef 1 2
         (.seq (.lit 3 5) (.seq (.assign 2 3) (.read 4 2)))
@@ -49,7 +49,7 @@ theorem matchRef_typecheck : ∃ Γ', HasCmd killWT exCtxSum
 
 /-- Control for `matchRef_scrutinee_write_kills_payload`: both arms write the whole sum
 through the scrutinee, and nothing reads the payload. Typechecks. -/
-theorem matchRef_scrutinee_write_control : ∃ Γ', HasCmd killWT exCtxSum2
+theorem matchRef_scrutinee_write_control : ∃ Γ', HasCmd closed exCtxSum2
     (.seq (.borrow 1 .edit ⟨0, []⟩)
       (.matchRef 1 2 (.assign 1 5) (.assign 1 5))) Γ' :=
   ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
@@ -67,7 +67,7 @@ theorem matchRef_scrutinee_write_control : ∃ Γ', HasCmd killWT exCtxSum2
 /-- Negative for `matchRef_scrutinee_write_control`: the same program with a read through
 the payload reference after the write, in both arms. Untypeable: the write to the whole sum
 kills the payload reference. -/
-theorem matchRef_scrutinee_write_kills_payload : ¬ ∃ Γ', HasCmd killWT exCtxSum2
+theorem matchRef_scrutinee_write_kills_payload : ¬ ∃ Γ', HasCmd closed exCtxSum2
     (.seq (.borrow 1 .edit ⟨0, []⟩)
       (.matchRef 1 2 (.seq (.assign 1 5) (.read 4 2))
         (.seq (.assign 1 5) (.read 4 2)))) Γ' := by
@@ -92,7 +92,7 @@ theorem matchRef_scrutinee_write_kills_payload : ¬ ∃ Γ', HasCmd killWT exCtx
 
 /-- Control for `matchRef_pair_overwrite_kills_payload`: both arms overwrite the whole pair,
 which is a strict prefix of the scrutinee. Typechecks. -/
-theorem matchRef_pair_overwrite_control : ∃ Γ', HasCmd killWT exCtxPair
+theorem matchRef_pair_overwrite_control : ∃ Γ', HasCmd closed exCtxPair
     (.seq (.borrow 1 .edit ⟨0, [.fst]⟩)
       (.seq (.borrow 4 .edit ⟨0, []⟩)
         (.matchRef 1 2 (.assign 4 5) (.assign 4 5)))) Γ' :=
@@ -115,7 +115,7 @@ theorem matchRef_pair_overwrite_control : ∃ Γ', HasCmd killWT exCtxPair
 /-- Negative for `matchRef_pair_overwrite_control`: the same program with a read through
 the payload reference after the overwrite, in both arms. Untypeable: the write at the pair,
 a strict prefix of the scrutinee, kills the payload reference. -/
-theorem matchRef_pair_overwrite_kills_payload : ¬ ∃ Γ', HasCmd killWT exCtxPair
+theorem matchRef_pair_overwrite_kills_payload : ¬ ∃ Γ', HasCmd closed exCtxPair
     (.seq (.borrow 1 .edit ⟨0, [.fst]⟩)
       (.seq (.borrow 4 .edit ⟨0, []⟩)
         (.matchRef 1 2 (.seq (.assign 4 5) (.read 6 2))
@@ -144,7 +144,7 @@ theorem matchRef_pair_overwrite_kills_payload : ¬ ∃ Γ', HasCmd killWT exCtxP
 
 /-- Control for `matchRef_drop_root_kills_payload`: both arms drop the root owner, with
 nothing reading the payload. Typechecks. -/
-theorem matchRef_drop_root_control : ∃ Γ', HasCmd killWT exCtxSum
+theorem matchRef_drop_root_control : ∃ Γ', HasCmd closed exCtxSum
     (.seq (.borrow 1 .edit ⟨0, []⟩)
       (.matchRef 1 2 (.drop 0) (.drop 0))) Γ' :=
   ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
@@ -161,7 +161,7 @@ theorem matchRef_drop_root_control : ∃ Γ', HasCmd killWT exCtxSum
 /-- Negative for `matchRef_drop_root_control`: the same program with a read through the
 payload reference after the drop, in both arms. Untypeable: consuming the root kills the
 payload reference. -/
-theorem matchRef_drop_root_kills_payload : ¬ ∃ Γ', HasCmd killWT exCtxSum
+theorem matchRef_drop_root_kills_payload : ¬ ∃ Γ', HasCmd closed exCtxSum
     (.seq (.borrow 1 .edit ⟨0, []⟩)
       (.matchRef 1 2 (.seq (.drop 0) (.read 4 2))
         (.seq (.drop 0) (.read 4 2)))) Γ' := by
@@ -183,7 +183,7 @@ theorem matchRef_drop_root_kills_payload : ¬ ∃ Γ', HasCmd killWT exCtxSum
 
 /-- Control for `matchRef_move_root_kills_payload`: both arms move the root owner into
 variable 3, with nothing reading the payload. Typechecks. -/
-theorem matchRef_move_root_control : ∃ Γ', HasCmd killWT exCtxSum
+theorem matchRef_move_root_control : ∃ Γ', HasCmd closed exCtxSum
     (.seq (.borrow 1 .edit ⟨0, []⟩)
       (.matchRef 1 2 (.move 3 0) (.move 3 0))) Γ' :=
   ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
@@ -201,7 +201,7 @@ theorem matchRef_move_root_control : ∃ Γ', HasCmd killWT exCtxSum
 /-- Negative for `matchRef_move_root_control`: the same program with a read through the
 payload reference after the move, in both arms. Untypeable: moving the root kills the
 payload reference. -/
-theorem matchRef_move_root_kills_payload : ¬ ∃ Γ', HasCmd killWT exCtxSum
+theorem matchRef_move_root_kills_payload : ¬ ∃ Γ', HasCmd closed exCtxSum
     (.seq (.borrow 1 .edit ⟨0, []⟩)
       (.matchRef 1 2 (.seq (.move 3 0) (.read 4 2))
         (.seq (.move 3 0) (.read 4 2)))) Γ' := by

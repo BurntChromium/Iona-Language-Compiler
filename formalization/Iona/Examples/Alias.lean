@@ -34,7 +34,7 @@ def exCtxAl2 : Ctx :=
 
 /-- Write through one edit integer parameter, read the other: well typed, since the roots are
 different and an integer is not a payload of an integer. -/
-theorem alias_int_typecheck : ∃ Γ', HasCmd (killA isAbsEx disNone) exCtxAl1
+theorem alias_int_typecheck : ∃ Γ', HasCmd (Row.allow (killA isAbsEx disNone)) exCtxAl1
     (.seq (.lit 4 3) (.seq (.assign 1 4) (.read 5 2))) Γ' :=
   ⟨_, .seq (.lit (by decide))
     (.seq (.assign (r := 1) (y := 4) (p := ⟨10, []⟩) (τ := .int) (by decide) (by decide)
@@ -44,7 +44,7 @@ theorem alias_int_typecheck : ∃ Γ', HasCmd (killA isAbsEx disNone) exCtxAl1
 /-- Write a sum through the edit parameter, then read the integer view parameter into the
 other root: the write may change the payload the view refers to, so the view is killed and the
 read is rejected. -/
-theorem alias_sum_read_rejected : ¬ ∃ Γ', HasCmd (killA isAbsEx disNone) exCtxAl2
+theorem alias_sum_read_rejected : ¬ ∃ Γ', HasCmd (Row.allow (killA isAbsEx disNone)) exCtxAl2
     (.seq (.lit 4 1) (.seq (.inl 5 4 .int) (.seq (.assign 1 5) (.read 6 2)))) Γ' := by
   rintro ⟨Γ', h⟩
   cases h with
@@ -70,7 +70,7 @@ theorem alias_sum_read_rejected : ¬ ∃ Γ', HasCmd (killA isAbsEx disNone) exC
                   isAbsEx, disNone, Ty.inPayloadB, Ty.reachB, exCtxAl2] at hr
 
 /-- Control for `alias_sum_read_rejected`: the same write without the read. -/
-theorem alias_sum_control_typecheck : ∃ Γ', HasCmd (killA isAbsEx disNone) exCtxAl2
+theorem alias_sum_control_typecheck : ∃ Γ', HasCmd (Row.allow (killA isAbsEx disNone)) exCtxAl2
     (.seq (.lit 4 1) (.seq (.inl 5 4 .int) (.assign 1 5))) Γ' :=
   ⟨_, .seq (.lit (by decide))
     (.seq (.inl (τa := .int) .int (by decide) (by decide))
@@ -78,7 +78,7 @@ theorem alias_sum_control_typecheck : ∃ Γ', HasCmd (killA isAbsEx disNone) ex
         (by decide) (by decide)))⟩
 
 /-- With the two roots declared disjoint, the same read after the write is well typed. -/
-theorem alias_sum_disjoint_typecheck : ∃ Γ', HasCmd (killA isAbsEx disPair) exCtxAl2
+theorem alias_sum_disjoint_typecheck : ∃ Γ', HasCmd (Row.allow (killA isAbsEx disPair)) exCtxAl2
     (.seq (.lit 4 1) (.seq (.inl 5 4 .int) (.seq (.assign 1 5) (.read 6 2)))) Γ' :=
   ⟨_, .seq (.lit (by decide))
     (.seq (.inl (τa := .int) .int (by decide) (by decide))
@@ -104,6 +104,37 @@ yet the results differ, because the read observes what the other command writes.
 theorem order_read_then_write :
     (eval sOrd rOrd (.seq (.read 6 3) (.assign 1 4))).bind
       (fun p => resolve p.1 ⟨6, []⟩) = some (.int 0) := by
+  decide
+
+/-- Aliasing is covered: both parameters are instantiated at the same caller location 20, which
+holds 0. The two-edit body (`alias_int_typecheck`) writes 3 through parameter 1 and reads 3
+through parameter 2. Its declared kill does not kill parameter 2, because the roots are not
+declared disjoint. -/
+def sAlias : Store := fun z => if z = 20 then some (.int 0) else none
+
+/-- Both edit parameters point at caller location 20. -/
+def rAlias : RefEnv := fun z =>
+  if z = 1 then some (.edit, ⟨20, []⟩) else if z = 2 then some (.edit, ⟨20, []⟩) else none
+
+theorem alias_same_location_reads_written :
+    (eval sAlias rAlias (.seq (.lit 4 3) (.seq (.assign 1 4) (.read 5 2)))).bind
+      (fun p => resolve p.1 ⟨5, []⟩) = some (.int 3) := by
+  decide
+
+/-- Disjointness is necessary. Roots 10 and 11 are declared disjoint, but this instantiation
+puts parameter 1 at caller location 20 and parameter 2 at its payload 20.inr. Location 20 holds
+an `inr`, so the view of 20.inr is valid before the body runs. The body of
+`alias_sum_disjoint_typecheck` writes an `inl` over it and then reads 20.inr: the read gets stuck. -/
+def sNec : Store := fun z => if z = 20 then some (.inr (.int 5)) else none
+
+/-- Parameter 1 is the edit sum at 20, parameter 2 the view of its `inr` payload. -/
+def rNec : RefEnv := fun z =>
+  if z = 1 then some (.edit, ⟨20, []⟩)
+  else if z = 2 then some (.view, ⟨20, [.inr]⟩) else none
+
+theorem disjoint_necessary_stuck :
+    eval sNec rNec (.seq (.lit 4 1) (.seq (.inl 5 4 .int) (.seq (.assign 1 5) (.read 6 2))))
+      = none := by
   decide
 
 end Iona

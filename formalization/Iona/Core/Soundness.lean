@@ -12,7 +12,7 @@ namespace Iona
 
 /-- Progress and preservation together: a well-typed command runs from any invariant-respecting
 state, and the state it reaches satisfies the invariant of the context it leaves. -/
-theorem eval_sound {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd killWT Γ c Γ') :
+theorem eval_sound {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd closed Γ c Γ') :
     ∀ (σ : Store) (R : RefEnv), Inv Γ σ R →
       ∃ σ' R', eval σ R c = some (σ', R') ∧ Inv Γ' σ' R' := by
   induction h with
@@ -106,13 +106,13 @@ theorem eval_sound {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd killWT Γ c Γ')
   | @borrow Γ r m p τ₀ τ hr hp hat hpl =>
     intro σ R hI
     exact ⟨σ, setR R r (some (m, p)), rfl, inv_borrow hI hr hp hat hpl⟩
-  | @read Γ x r m p τ hx hr hc =>
+  | @read Γ x r m p τ hx hr hc hrd =>
     intro σ R hI
     obtain ⟨-, hRr, hpt, hu, -⟩ := hI.2.2.2 r m p τ hr
     obtain ⟨u, hu⟩ := hu
     have hty : HasTy u τ := resolve_wellTyped hI.1 hu hpt
     exact ⟨setSlot σ x (some u), R, by simp [eval, hRr, hu], inv_bind hI hx hty⟩
-  | @assign Γ r y p τ hr hy hcr =>
+  | @assign Γ r y p τ hr hy hcr hw =>
     intro σ R hI
     obtain ⟨v, hv, hty⟩ := inv_owned hI hy
     have I1 := inv_consume hI hy
@@ -124,7 +124,7 @@ theorem eval_sound {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd killWT Γ c Γ')
   | @drop Γ x τ hx =>
     intro σ R hI
     exact ⟨setSlot σ x none, R, rfl, inv_consume hI hx⟩
-  | @matchRef Γ Γ₁ Γ₂ r y c₁ c₂ m p a b hr hy h1 h2 hΓ ih1 ih2 =>
+  | @matchRef Γ Γ₁ Γ₂ r y c₁ c₂ m p a b hr hy h1 h2 hΓ hrd ih1 ih2 =>
     intro σ R hI
     obtain ⟨-, hRr, hpt, hu, hpo⟩ := hI.2.2.2 r m p (.sum a b) hr
     obtain ⟨u, hu⟩ := hu

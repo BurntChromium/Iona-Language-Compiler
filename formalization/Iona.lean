@@ -9,7 +9,9 @@ import Iona.Core.Context
 import Iona.Core.Invariant
 import Iona.Core.Typing
 import Iona.Core.Eval
+import Iona.Core.Row
 import Iona.Core.Alias
+import Iona.Core.Callee
 import Iona.Core.Soundness
 import Iona.Examples.Store
 import Iona.Examples.Core

@@ -20,7 +20,7 @@ def exCtxRb : Ctx :=
 
 /-- Positive: each arm projects the first component of the record, reads it, and then
 overwrites the whole sum through the scrutinee. -/
-theorem reborrow_typecheck : ∃ Γ', HasCmd killWT exCtxRb
+theorem reborrow_typecheck : ∃ Γ', HasCmd closed exCtxRb
     (.matchRef 1 3
       (.seq (.reborrow 4 3 .fst) (.seq (.read 5 4) (.assign 1 2)))
       (.seq (.reborrow 4 3 .fst) (.seq (.read 5 4) (.assign 1 2)))) Γ' :=
@@ -47,7 +47,7 @@ theorem reborrow_typecheck : ∃ Γ', HasCmd killWT exCtxRb
 
 /-- Control: the same match with the read removed. Both arms overwrite the sum and end the
 projection's scope by killing it. -/
-theorem reborrow_control_typecheck : ∃ Γ', HasCmd killWT exCtxRb
+theorem reborrow_control_typecheck : ∃ Γ', HasCmd closed exCtxRb
     (.matchRef 1 3
       (.seq (.reborrow 4 3 .fst) (.assign 1 2))
       (.seq (.reborrow 4 3 .fst) (.assign 1 2))) Γ' :=
@@ -69,7 +69,7 @@ theorem reborrow_control_typecheck : ∃ Γ', HasCmd killWT exCtxRb
         | simp [exCtxRb, setC, killWT, killW, consumeVar, killC])⟩
 
 /-- Negative: each arm reads the projection after the overwrite, which kills it. -/
-theorem reborrow_read_after_overwrite_rejected : ¬ ∃ Γ', HasCmd killWT exCtxRb
+theorem reborrow_read_after_overwrite_rejected : ¬ ∃ Γ', HasCmd closed exCtxRb
     (.matchRef 1 3
       (.seq (.reborrow 4 3 .fst) (.seq (.assign 1 2) (.read 5 4)))
       (.seq (.reborrow 4 3 .fst) (.seq (.assign 1 2) (.read 5 4)))) Γ' := by
