@@ -2,8 +2,8 @@
 
 Linear Iona is a functional language with effects, built on linear logic, linear types and
 session types. This repository holds its specification, its compiler architecture and the Lean
-proofs of its core semantics. The implementation language is not yet chosen
-([architecture](docs/iona-architecture.md#implementation-language-open)).
+proofs of its core semantics. The compiler is written in Rust
+([architecture](docs/iona-architecture.md#implementation-language)).
 
 ## Acceptance criteria
 
@@ -18,6 +18,12 @@ Every change is held to these.
 - **Tests show correctness without pinning internals.** Tests assert observable behavior: a
   program's result, or the diagnostic code and span it gets. They do not pin instruction
   counts, IR shapes, record fields or which phase reported an error.
+
+## Compiler
+
+- Build and test with `cargo build` and `cargo test` from the repository root.
+- `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` pass.
+- The dependency policy is open; ask before adding a crate from outside the workspace.
 
 ## Proofs
 

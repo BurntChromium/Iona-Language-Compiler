@@ -2,8 +2,8 @@
 
 How the Iona compiler is organized: which layer decides each fact, the order the
 analyses run in, how data moves between layers, and how each layer represents its
-program. It implements [the specification](iona-semantics.md) and assumes no
-implementation language; the choice of one is the last section. Choices marked
+program. It implements [the specification](iona-semantics.md); the compiler is written in
+Rust ([implementation language](#implementation-language)). Choices marked
 *proposed* are directions to confirm, not settled design.
 
 ## Rules
@@ -280,10 +280,14 @@ The interpreter back end emits bytecode for the C VM. For native code, proposed:
 lower MIR to an existing code generator rather than writing instruction selection
 and register allocation. Cranelift fits best (fast compilation, a clean SSA input
 close to MIR, usable as a library); LLVM generates faster code at a much higher
-compile-time and build cost and can be a later release target. Both depend on the
-implementation language and on relaxing the no-dependency rule.
+compile-time and build cost and can be a later release target. Both depend on relaxing
+the no-dependency rule.
 
-## Implementation language (open)
+## Implementation language
+
+The compiler is written in Rust. Lean is kept for the specification and the oracle
+decision procedure. The Cargo workspace is at the repository root and takes its crates
+from `crates/`, so that layers can be split into their own crates as they are built.
 
 The compiler needs:
 
@@ -304,13 +308,11 @@ The compiler needs:
 | Zig | Data-oriented layout is the house style | Pre-1.0 and changing; no memory safety; weaker static guarantees |
 | Haskell | Existing code and skills | Flat data needs hand-managed byte arrays; GHC builds were already a bottleneck; layout and parallelism are harder to control |
 
-Recommendation: Rust for the compiler, with Lean kept for the specification and the
-oracle decision procedure. Rust meets every criterion except build speed, which
-splitting into crates by layer manages, and it gives the native back end through
-Cranelift instead of a project of its own. If proof correspondence matters more than
-the native back end, the Own pass alone could be written in Lean and called from the
-Rust driver, which keeps the most novel rules provably identical to their
-specification.
+Rust meets every criterion except build speed, which splitting into crates by layer
+manages, and it gives the native back end through Cranelift instead of a project of
+its own. If proof correspondence ever matters more than the native back end, the Own
+pass alone could be written in Lean and called from the Rust driver, which keeps the
+most novel rules provably identical to their specification.
 
 ## Open questions
 
