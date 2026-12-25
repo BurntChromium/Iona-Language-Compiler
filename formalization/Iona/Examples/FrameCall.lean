@@ -126,7 +126,12 @@ theorem frame_alias_int : ∃ Γ' σ' R', eval exσ0 exR0 exBody = some (σ', R'
     (∀ q : Path, exFrame.T0 q.root ≠ none →
       (∀ w, (Row.allow (killA isAbsEx disNone)).canWrite w = true →
         ¬ Path.Comparable (exFrame.ι w) q) →
-      resolve σ' q = resolve exσ0 q) := by
+      resolve σ' q = resolve exσ0 q) ∧
+    (∀ (q : Path) (t : Ty), exFrame.T0 q.root ≠ none → pathTy exFrame.T0 q = some t →
+      (∃ u, resolve exσ0 q = some u) →
+      (∀ w, (Row.allow (killA isAbsEx disNone)).canWrite w = true →
+        ¬ PayExt (exFrame.ι w) q) →
+      ∃ u', resolve σ' q = some u' ∧ HasTy u' t) := by
   obtain ⟨Γ', h⟩ := exBody_typed
   obtain ⟨σ', R', e, I, S⟩ := frame_sound exKill h exσ0 exR0 exInv0
   exact ⟨Γ', σ', R', e, I, S⟩
