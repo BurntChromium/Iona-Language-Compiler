@@ -178,6 +178,12 @@ details each layer.
   overlap may alias, with `disjoint` as an opt-out checked at call sites. The
   alternative treats all reference parameters as distinct and rejects overlapping
   arguments, which is simpler to prove and rejects more programs.
+- **Inferred separateness.** In the style of group borrowing: check a body assuming
+  its reference parameters are separate, record the pairs where that mattered in the
+  function's inferred contract, and check only those at call sites. Users would rarely
+  write `disjoint`. Open: the fixed point for recursive functions, a representation
+  that is not quadratic in the number of parameters, and diagnostics for a requirement
+  the user never wrote.
 - **Stored references.** Second class for the first version; path-parametric types
   would admit scope guards and structs that share a subsystem.
 - **Shared servers.** Sessions beyond tree topologies need priorities for deadlock
@@ -200,14 +206,24 @@ literature come last.
 - [x] **P0c By-reference match.** A view or edit match on a sum binds a reference to
   the payload, scoped to its arm; a write at any prefix of the scrutinee kills it.
 - [ ] **P1 Calls and callee aliasing.** Path substitution at calls and the ρᵢ ~ ρⱼ
-  rule preserve the invariant; `disjoint` is checked at call sites.
-- [ ] **P2 Buffers.** `[*]` abstraction of element indices, resize as a write.
+  rule preserve the invariant; `disjoint` is checked at call sites. To be proven in
+  place of the type-overlap rule above: a reference under another parameter's root dies
+  only when its type can sit inside a sum payload of the written type, the parameter
+  reference included. Function summaries carry `Reads` as well as `Writes` and
+  `Consumes`.
+- [ ] **P2 Buffers.** `[*]` abstraction of element indices, resize as a write, and a
+  split into disjoint parts, without which two parts of one buffer are never
+  incomparable and cannot run in parallel.
 - [ ] **P3 Linear soundness.** Joins and scope ends: every strict owner is consumed
   exactly once; no reference outlives its root.
 - [ ] **P4 Commutation.** Terms whose effect rows touch incomparable paths and
-  commuting host labels evaluate to the same result in either order.
+  commuting host labels evaluate to the same result in either order. Effect rows need
+  `Reads(φ)`: with only `Writes` and `Consumes`, a reader and a writer of one path
+  would count as commuting.
 - [ ] **P5 Speculation.** Restoring the written and consumed paths returns the entry
   store on those paths and leaves the rest unchanged.
 - [ ] **P6 Sessions.** Fidelity and deadlock freedom for tree topologies (CP/GV
-  results), then exceptional asynchronous sessions.
+  results), then exceptional asynchronous sessions. Channels carry values by move or
+  copy, never references. Lending is a protocol that sends a value and receives it
+  back, and it must say what a crashed borrower loses.
 - [ ] Deferred: generics, closures, stored references, counted objects.
