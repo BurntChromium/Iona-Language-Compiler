@@ -14,6 +14,7 @@ import Iona.Core.Alias
 
 import Iona.Core.Frame
 import Iona.Core.Callee
+import Iona.Core.CallEntry
 import Iona.Core.FrameSoundness
 import Iona.Core.Soundness
 import Iona.Examples.Store
