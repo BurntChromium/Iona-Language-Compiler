@@ -44,7 +44,7 @@ theorem exBody_result : (eval exσ0 exR0 exBody).map (fun p => p.1 5) = some (so
 /-- The frame's write kill is sound for its abstract roots: the two roots have no declared
 disjointness, so the premise is vacuous. -/
 theorem exKill : KillSound exFrame (killA exFrame.isAbs disNone) :=
-  killA_sound (F := exFrame) (dis := disNone) (fun a b _ _ h => by simp [disNone] at h)
+  killA_sound (F := exFrame) (dis := disNone) (fun a b _ _ _ h => by simp [disNone] at h)
 
 theorem exFrCtx_not_owned (x : Var) (τ : Ty) : exFrCtx x ≠ some (.owned τ) := by
   unfold exFrCtx setC
@@ -133,11 +133,12 @@ theorem frame_alias_int : ∃ Γ' σ' R', eval exσ0 exR0 exBody = some (σ', R'
         ¬ PayExt (exFrame.ι w) q) →
       ∃ u', resolve σ' q = some u' ∧ HasTy u' t) := by
   obtain ⟨Γ', h⟩ := exBody_typed
-  obtain ⟨σ', R', e, I, S⟩ := frame_sound exKill h exσ0 exR0 exInv0
+  obtain ⟨σ', R', e, I, S⟩ := frame_sound h exFrame exKill
+    (fun a b _ _ _ hd => by simp [Row.allow] at hd) exσ0 exR0 exInv0
   exact ⟨Γ', σ', R', e, I, S⟩
 
 /-- The row that may not write through root 10. -/
-def noWrite10 : Row := ⟨killA isAbsEx disNone, fun w => decide (w.root ≠ 10), fun _ => true⟩
+def noWrite10 : Row := ⟨killA isAbsEx disNone, fun w => decide (w.root ≠ 10), fun _ => true, fun _ _ => false⟩
 
 /-- Rejected: the same body, but writing through parameter 1, which is rooted at 10, a path the
 row does not allow writing. -/

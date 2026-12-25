@@ -16,6 +16,7 @@ import Iona.Core.Frame
 import Iona.Core.Callee
 import Iona.Core.CallEntry
 import Iona.Core.CallReturn
+import Iona.Core.FrameLemmas
 import Iona.Core.FrameSoundness
 import Iona.Core.Soundness
 import Iona.Examples.Store
@@ -24,3 +25,4 @@ import Iona.Examples.MatchRef
 import Iona.Examples.Reborrow
 import Iona.Examples.Alias
 import Iona.Examples.FrameCall
+import Iona.Examples.Call

@@ -1,4 +1,5 @@
 import Iona.Core.Row
+import Iona.Core.CallEntry
 
 /-!
 The typing judgment `HasCmd` for commands, with the lemma that non-owned
@@ -8,49 +9,49 @@ entries stay non-owned.
 namespace Iona
 
 /-- The typing rules: a command takes a context to the context it leaves behind. -/
-inductive HasCmd (E : Row) : Ctx → Cmd → Ctx → Prop where
-  | skip (Γ : Ctx) : HasCmd E Γ .skip Γ
-  | seq {Γ Γ₁ Γ₂ : Ctx} {c₁ c₂ : Cmd} :
+inductive HasCmd : Row → Ctx → Cmd → Ctx → Prop where
+  | skip {E : Row} (Γ : Ctx) : HasCmd E Γ .skip Γ
+  | seq {E : Row} {Γ Γ₁ Γ₂ : Ctx} {c₁ c₂ : Cmd} :
       HasCmd E Γ c₁ Γ₁ → HasCmd E Γ₁ c₂ Γ₂ → HasCmd E Γ (.seq c₁ c₂) Γ₂
-  | lit {Γ : Ctx} {x : Var} {n : Int} :
+  | lit {E : Row} {Γ : Ctx} {x : Var} {n : Int} :
       Γ x = none → HasCmd E Γ (.lit x n) (setC Γ x (some (.owned .int)))
-  | move {Γ : Ctx} {x y : Var} {τ : Ty} :
+  | move {E : Row} {Γ : Ctx} {x y : Var} {τ : Ty} :
       Γ x = none → Γ y = some (.owned τ) →
         HasCmd E Γ (.move x y) (setC (consumeVar Γ y) x (some (.owned τ)))
-  | copy {Γ : Ctx} {x y : Var} {τ : Ty} :
+  | copy {E : Row} {Γ : Ctx} {x y : Var} {τ : Ty} :
       Γ x = none → Γ y = some (.owned τ) → Copyable τ →
         HasCmd E Γ (.copy x y) (setC Γ x (some (.owned τ)))
-  | pair {Γ : Ctx} {x a b : Var} {τa τb : Ty} :
+  | pair {E : Row} {Γ : Ctx} {x a b : Var} {τa τb : Ty} :
       Γ x = none → Γ a = some (.owned τa) → consumeVar Γ a b = some (.owned τb) →
         HasCmd E Γ (.pair x a b) (setC (consumeVar (consumeVar Γ a) b) x (some (.owned (.prod τa τb))))
-  | inl {Γ : Ctx} {x a : Var} {τa : Ty} (t : Ty) :
+  | inl {E : Row} {Γ : Ctx} {x a : Var} {τa : Ty} (t : Ty) :
       Γ x = none → Γ a = some (.owned τa) →
         HasCmd E Γ (.inl x a t) (setC (consumeVar Γ a) x (some (.owned (.sum τa t))))
-  | inr {Γ : Ctx} {x b : Var} {τb : Ty} (s : Ty) :
+  | inr {E : Row} {Γ : Ctx} {x b : Var} {τb : Ty} (s : Ty) :
       Γ x = none → Γ b = some (.owned τb) →
         HasCmd E Γ (.inr x b s) (setC (consumeVar Γ b) x (some (.owned (.sum s τb))))
-  | unpair {Γ : Ctx} {a b x : Var} {τa τb : Ty} :
+  | unpair {E : Row} {Γ : Ctx} {a b x : Var} {τa τb : Ty} :
       Γ x = some (.owned (.prod τa τb)) → Γ a = none → Γ b = none → a ≠ b →
         HasCmd E Γ (.unpair a b x)
           (setC (setC (consumeVar Γ x) a (some (.owned τa))) b (some (.owned τb)))
-  | case {Γ Γ₁ Γ₂ : Ctx} {x y : Var} {c₁ c₂ : Cmd} {a b : Ty} :
+  | case {E : Row} {Γ Γ₁ Γ₂ : Ctx} {x y : Var} {c₁ c₂ : Cmd} {a b : Ty} :
       Γ x = some (.owned (.sum a b)) → Γ y = none →
       HasCmd E (setC (consumeVar Γ x) y (some (.owned a))) c₁ Γ₁ →
       HasCmd E (setC (consumeVar Γ x) y (some (.owned b))) c₂ Γ₂ → Γ₁ = Γ₂ →
         HasCmd E Γ (.case x y c₁ c₂) Γ₁
-  | borrow {Γ : Ctx} {r : Var} {m : Mode} {p : Path} {τ₀ τ : Ty} :
+  | borrow {E : Row} {Γ : Ctx} {r : Var} {m : Mode} {p : Path} {τ₀ τ : Ty} :
       Γ r = none → Γ p.root = some (.owned τ₀) → Ty.at τ₀ p.steps = some τ →
       plainS p.steps = true → HasCmd E Γ (.borrow r m p) (setC Γ r (some (.ref m p τ)))
-  | read {Γ : Ctx} {x r : Var} {m : Mode} {p : Path} {τ : Ty} :
+  | read {E : Row} {Γ : Ctx} {x r : Var} {m : Mode} {p : Path} {τ : Ty} :
       Γ x = none → Γ r = some (.ref m p τ) → Copyable τ → (hrd : E.canRead p = true := by decide) →
         HasCmd E Γ (.read x r) (setC Γ x (some (.owned τ)))
-  | assign {Γ : Ctx} {r y : Var} {p : Path} {τ : Ty} :
+  | assign {E : Row} {Γ : Ctx} {r y : Var} {p : Path} {τ : Ty} :
       Γ r = some (.ref .edit p τ) → Γ y = some (.owned τ) →
       consumeVar Γ y r = some (.ref .edit p τ) → (hw : E.canWrite p = true := by decide) →
         HasCmd E Γ (.assign r y) (E.kill p τ (consumeVar Γ y))
-  | drop {Γ : Ctx} {x : Var} {τ : Ty} :
+  | drop {E : Row} {Γ : Ctx} {x : Var} {τ : Ty} :
       Γ x = some (.owned τ) → HasCmd E Γ (.drop x) (consumeVar Γ x)
-  | matchRef {Γ Γ₁ Γ₂ : Ctx} {r y : Var} {c₁ c₂ : Cmd} {m : Mode} {p : Path} {a b : Ty} :
+  | matchRef {E : Row} {Γ Γ₁ Γ₂ : Ctx} {r y : Var} {c₁ c₂ : Cmd} {m : Mode} {p : Path} {a b : Ty} :
       Γ r = some (.ref m p (.sum a b)) → Γ y = none →
       HasCmd E (setC Γ y (some (.ref m (p.ext .inl) a))) c₁ Γ₁ →
       HasCmd E (setC Γ y (some (.ref m (p.ext .inr) b))) c₂ Γ₂ →
@@ -58,75 +59,123 @@ inductive HasCmd (E : Row) : Ctx → Cmd → Ctx → Prop where
         (hrd : E.canRead p = true := by decide) → HasCmd E Γ (.matchRef r y c₁ c₂) (setC Γ₁ y (some .gone))
   /-- A reference to a record component of a reference to a record: the new reference's path
   extends the old one by a projection, so it is killed by any write above it. -/
-  | reborrow {Γ : Ctx} {r s : Var} {m : Mode} {p : Path} {a b τ : Ty} (step : Step) :
+  | reborrow {E : Row} {Γ : Ctx} {r s : Var} {m : Mode} {p : Path} {a b τ : Ty} (step : Step) :
       Γ r = none → Γ s = some (.ref m p (.prod a b)) → Ty.at (.prod a b) [step] = some τ →
         HasCmd E Γ (.reborrow r s step) (setC Γ r (some (.ref m (p.ext step) τ)))
+
+  /-- A call. The callee's body is checked under `callRow`, the row of its declared writes and
+  reads, with its parameters bound as in `calleeCtx`; the body is inline, not recursive. The
+  writes of the call are applied to the caller's context as kills, then the result is bound. -/
+  | call {E : Row} {Γ : Ctx} {a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ : Var} {body : Cmd}
+      {m₁ m₂ : Mode} {p₁ p₂ : Path} {t₁ t₂ t tr : Ty} {dis' : Var → Var → Bool}
+      {W : List (Path × Ty)} {Rd : List Path} {Δ' : Ctx} :
+      Γ xa = some (.owned t) →
+      consumeVar Γ xa r₁ = some (.ref m₁ p₁ t₁) → consumeVar Γ xa r₂ = some (.ref m₂ p₂ t₂) →
+      [a₁, a₂, xp, ρ₁, ρ₂, out].Nodup →
+      (∀ x ∈ [a₁, a₂, xp, ρ₁, ρ₂, out], consumeVar Γ xa x = none) →
+      (∀ w ∈ W, (w.1.root = ρ₁ ∨ w.1.root = ρ₂) ∧
+        Ty.at (if w.1.root = ρ₁ then t₁ else t₂) w.1.steps = some w.2 ∧
+        E.canWrite (argPath ρ₁ p₁ p₂ w.1) = true) →
+      (∀ w ∈ Rd, (w.root = ρ₁ ∨ w.root = ρ₂) ∧ E.canRead (argPath ρ₁ p₁ p₂ w) = true) →
+      ((dis' ρ₁ ρ₂ = true ∨ dis' ρ₂ ρ₁ = true) →
+        ¬ Path.Comparable p₁ p₂ ∧
+        (p₁.root = p₂.root ∨ (∃ τ, consumeVar Γ xa p₁.root = some (.owned τ)) ∨
+          (∃ τ, consumeVar Γ xa p₂.root = some (.owned τ)) ∨ E.dis p₁.root p₂.root = true)) →
+      HasCmd (callRow (consumeVar Γ xa) ρ₁ ρ₂ dis' W Rd)
+        (calleeCtx (consumeVar Γ xa) a₁ a₂ xp ρ₁ ρ₂ m₁ m₂ t₁ t₂ t) body Δ' →
+      Δ' out = some (.owned tr) → (∀ x τ, Δ' x = some (.owned τ) → x = out) →
+      killAll E.kill (W.map fun w => (argPath ρ₁ p₁ p₂ w.1, w.2)) (consumeVar Γ xa) dst = none →
+      HasCmd E Γ (.call a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ body)
+        (setC (killAll E.kill (W.map fun w => (argPath ρ₁ p₁ p₂ w.1, w.2)) (consumeVar Γ xa))
+          dst (some (.owned tr)))
+
+/-- Kills keep every non-owned entry non-owned: each step leaves an entry or makes it `gone`. -/
+theorem killAll_keeps {K : Kill}
+    (hK : ∀ (w : Path) (tw : Ty) (Δ : Ctx) (z : Var), K w tw Δ z = Δ z ∨ K w tw Δ z = some .gone) :
+    ∀ (ws : List (Path × Ty)) (Γ : Ctx) (z : Var) (e : Entry), Γ z = some e →
+      (∀ τ, e ≠ .owned τ) → ∃ e', killAll K ws Γ z = some e' ∧ ∀ τ, e' ≠ .owned τ
+  | [], _, _, _, hz, hn => ⟨_, hz, hn⟩
+  | w :: ws, Γ, z, e, hz, hn => by
+    obtain ⟨e₁, h₁, hn₁⟩ : ∃ e₁, K w.1 w.2 Γ z = some e₁ ∧ ∀ τ, e₁ ≠ .owned τ := by
+      rcases hK w.1 w.2 Γ z with h | h
+      · exact ⟨e, h.trans hz, hn⟩
+      · exact ⟨.gone, h, fun τ h' => by cases h'⟩
+    exact killAll_keeps hK ws _ z e₁ h₁ hn₁
 
 /-- Every entry that is not owned stays non-owned under any command, so a reference
 entry is never turned into an owner. Used to end a payload reference's scope. -/
 theorem hasCmd_keeps {E : Row} {Γ Γ' : Ctx} {c : Cmd}
+    (h : HasCmd E Γ c Γ')
     (hK : ∀ (w : Path) (tw : Ty) (Δ : Ctx) (z : Var),
-      E.kill w tw Δ z = Δ z ∨ E.kill w tw Δ z = some .gone)
-    (h : HasCmd E Γ c Γ') :
+      E.kill w tw Δ z = Δ z ∨ E.kill w tw Δ z = some .gone) :
     ∀ (z : Var) (e : Entry), Γ z = some e → (∀ τ, e ≠ .owned τ) →
       ∃ e', Γ' z = some e' ∧ ∀ τ, e' ≠ .owned τ := by
   induction h with
   | skip Γ => intro z e hz hn; exact ⟨e, hz, hn⟩
-  | @seq Γ Γ₁ Γ₂ c₁ c₂ h1 h2 ih1 ih2 =>
+  | @seq E Γ Γ₁ Γ₂ c₁ c₂ h1 h2 ih1 ih2 =>
     intro z e hz hn
-    obtain ⟨e₁, hz₁, hn₁⟩ := ih1 z e hz hn
-    exact ih2 z e₁ hz₁ hn₁
-  | @lit Γ x n hx =>
+    obtain ⟨e₁, hz₁, hn₁⟩ := ih1 hK z e hz hn
+    exact ih2 hK z e₁ hz₁ hn₁
+  | @lit E Γ x n hx =>
     intro z e hz hn
     exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hx)).trans hz, hn⟩
-  | @move Γ x y τ hx hy =>
+  | @move E Γ x y τ hx hy =>
     intro z e hz hn
     obtain ⟨e', h', hn'⟩ := consumeVar_keeps Γ y z hz hn
     exact ⟨e', (setC_ne _ _ (ne_of_some_none hz hx)).trans h', hn'⟩
-  | @copy Γ x y τ hx hy hc =>
+  | @copy E Γ x y τ hx hy hc =>
     intro z e hz hn
     exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hx)).trans hz, hn⟩
-  | @pair Γ x a b τa τb hx ha hb =>
+  | @pair E Γ x a b τa τb hx ha hb =>
     intro z e hz hn
     obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ a z hz hn
     obtain ⟨e₂, h₂, hn₂⟩ := consumeVar_keeps (consumeVar Γ a) b z h₁ hn₁
     exact ⟨e₂, (setC_ne _ _ (ne_of_some_none hz hx)).trans h₂, hn₂⟩
-  | @inl Γ x a τa t hx ha =>
+  | @inl E Γ x a τa t hx ha =>
     intro z e hz hn
     obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ a z hz hn
     exact ⟨e₁, (setC_ne _ _ (ne_of_some_none hz hx)).trans h₁, hn₁⟩
-  | @inr Γ x b τb s hx hb =>
+  | @inr E Γ x b τb s hx hb =>
     intro z e hz hn
     obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ b z hz hn
     exact ⟨e₁, (setC_ne _ _ (ne_of_some_none hz hx)).trans h₁, hn₁⟩
-  | @unpair Γ a b x τa τb hx ha hb hab =>
+  | @unpair E Γ a b x τa τb hx ha hb hab =>
     intro z e hz hn
     obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ x z hz hn
     exact ⟨e₁, ((setC_ne _ _ (ne_of_some_none hz hb)).trans
       (setC_ne _ _ (ne_of_some_none hz ha))).trans h₁, hn₁⟩
-  | @case Γ Γ₁ Γ₂ x y c₁ c₂ a b hx hy h1 h2 hΓ ih1 ih2 =>
+  | @case E Γ Γ₁ Γ₂ x y c₁ c₂ a b hx hy h1 h2 hΓ ih1 ih2 =>
     intro z e hz hn
     obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ x z hz hn
-    exact ih1 z e₁ ((setC_ne _ _ (ne_of_some_none hz hy)).trans h₁) hn₁
-  | @borrow Γ r m p τ₀ τ hr hp hat hpl =>
+    exact ih1 hK z e₁ ((setC_ne _ _ (ne_of_some_none hz hy)).trans h₁) hn₁
+  | @borrow E Γ r m p τ₀ τ hr hp hat hpl =>
     intro z e hz hn
     exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hr)).trans hz, hn⟩
-  | @read Γ x r m p τ hx hr hc hrd =>
+  | @read E Γ x r m p τ hx hr hc hrd =>
     intro z e hz hn
     exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hx)).trans hz, hn⟩
-  | @assign Γ r y p τ hr hy hcr hw =>
+  | @assign E Γ r y p τ hr hy hcr hw =>
     intro z e hz hn
     obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ y z hz hn
     exact keeps_of_or (hK p τ (consumeVar Γ y) z) h₁ hn₁
-  | @drop Γ x τ hx =>
+  | @drop E Γ x τ hx =>
     intro z e hz hn
     exact consumeVar_keeps Γ x z hz hn
-  | @matchRef Γ Γ₁ Γ₂ r y c₁ c₂ m p a b hr hy h1 h2 hΓ hrd ih1 ih2 =>
+  | @matchRef E Γ Γ₁ Γ₂ r y c₁ c₂ m p a b hr hy h1 h2 hΓ hrd ih1 ih2 =>
     intro z e hz hn
-    obtain ⟨e₁, h₁, hn₁⟩ := ih1 z e ((setC_ne _ _ (ne_of_some_none hz hy)).trans hz) hn
+    obtain ⟨e₁, h₁, hn₁⟩ := ih1 hK z e ((setC_ne _ _ (ne_of_some_none hz hy)).trans hz) hn
     exact ⟨e₁, (setC_ne _ _ (ne_of_some_none hz hy)).trans h₁, hn₁⟩
-  | @reborrow Γ r s m p a b τ step hr hs hat =>
+  | @reborrow E Γ r s m p a b τ step hr hs hat =>
     intro z e hz hn
     exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hr)).trans hz, hn⟩
+  | @call E Γ a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ body m₁ m₂ p₁ p₂ t₁ t₂ t tr dis' W Rd Δ'
+      hxa hr1 hr2 hnd hnone hW hR hdis hbody hout hown hdst ihb =>
+    intro z e hz hn
+    obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ xa z hz hn
+    obtain ⟨e₂, h₂, hn₂⟩ := killAll_keeps hK _ _ z e₁ h₁ hn₁
+    by_cases hzd : z = dst
+    · rw [hzd, hdst] at h₂
+      cases h₂
+    · exact ⟨e₂, (setC_ne _ _ hzd).trans h₂, hn₂⟩
 
 end Iona

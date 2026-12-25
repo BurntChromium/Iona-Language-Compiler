@@ -87,4 +87,9 @@ structure KillSound (F : Frame) (K : Kill) : Prop where
     ¬ ((F.ι q).root = (F.ι w).root ∧ ∃ s, (F.ι q).steps = (F.ι w).steps ++ s ∧
       (Step.inl ∈ s ∨ Step.inr ∈ s))
 
+/-- A write to `π` reaches `q` by a payload step: `q` is `π` followed by a path that passes
+through a sum variant. -/
+def PayExt (π q : Path) : Prop :=
+  q.root = π.root ∧ ∃ s, q.steps = π.steps ++ s ∧ (Step.inl ∈ s ∨ Step.inr ∈ s)
+
 end Iona

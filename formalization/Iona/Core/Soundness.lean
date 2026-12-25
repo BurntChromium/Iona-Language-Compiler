@@ -14,7 +14,8 @@ theorem eval_sound {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd closed Γ c Γ')
     ∀ (σ : Store) (R : RefEnv), Inv Frame.closed Γ σ R →
       ∃ σ' R', eval σ R c = some (σ', R') ∧ Inv Frame.closed Γ' σ' R' := by
   intro σ R hI
-  obtain ⟨σ', R', e, I, -⟩ := frame_sound killWT_sound h σ R hI
+  obtain ⟨σ', R', e, I, -⟩ := frame_sound h Frame.closed killWT_sound
+    (fun a b _ _ _ hd => by simp [closed] at hd) σ R hI
   exact ⟨σ', R', e, I⟩
 
 end Iona

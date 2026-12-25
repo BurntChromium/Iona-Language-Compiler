@@ -1,6 +1,9 @@
 import Iona.Core.Invariant
 import Iona.Core.Typing
 import Iona.Core.Eval
+import Iona.Core.CallEntry
+import Iona.Core.CallReturn
+import Iona.Core.FrameLemmas
 
 /-!
 Soundness of a well-typed command under a frame and a row: progress, preservation of `Inv`, and
@@ -10,104 +13,13 @@ the row is comparable with it. Closed programs are the instance `Frame.closed` w
 
 namespace Iona
 
-/-- Two stores agree on every caller slot of the frame. -/
-def CallerFixed (F : Frame) (σ' σ : Store) : Prop := ∀ z, F.T0 z ≠ none → σ' z = σ z
-
-theorem fixed_refl (F : Frame) (σ : Store) : CallerFixed F σ σ := fun _ _ => rfl
-
-theorem fixed_setSlot {F : Frame} {σ' σ : Store} (x : Var) (o : Option Val)
-    (hT : F.T0 x = none) (h : CallerFixed F σ' σ) : CallerFixed F (setSlot σ' x o) σ := by
-  intro z hz
-  have hzx : z ≠ x := by
-    intro e
-    rw [e] at hz
-    exact hz hT
-  rw [setSlot_ne _ _ _ _ hzx]
-  exact h z hz
-
-theorem resolve_fixed {F : Frame} {σ' σ : Store} (h : CallerFixed F σ' σ) (p : Path)
-    (hp : F.T0 p.root ≠ none) : resolve σ' p = resolve σ p := by
-  unfold resolve
-  rw [h p.root hp]
-
-theorem T0_none_of_none {F : Frame} {Γ : Ctx} {σ : Store} {R : RefEnv} {x : Var}
-    (h : Inv F Γ σ R) (hx : Γ x = none) : F.T0 x = none := by
-  obtain ⟨hwt, hnone, -, -, -⟩ := h
-  rcases hwt x with ⟨-, h2⟩ | ⟨v, τ', hv, -, -⟩
-  · have hs : storeTyOf Γ x = none := by simp [storeTyOf, hx]
-    exact (fTy_of_none hs).symm.trans h2
-  · rw [(hnone x hx).1] at hv
-    cases hv
-
-theorem T0_none_of_owned {F : Frame} {Γ : Ctx} {σ : Store} {R : RefEnv} {x : Var} {τ : Ty}
-    (h : Inv F Γ σ R) (hx : Γ x = some (.owned τ)) : F.T0 x = none := by
-  cases hT : F.T0 x with
-  | none => rfl
-  | some a =>
-    have := h.2.2.1 x (Or.inl (by rw [hT]; simp))
-    rw [hx] at this
-    cases this
-
-/-- A root condition passes to a step-extension of the path. -/
-theorem rootOK_ext {F : Frame} {Γ : Ctx} {p : Path} (s : Step) (h : RootOK F Γ p) :
-    RootOK F Γ (p.ext s) := by
-  rcases h with ⟨ha, τ₀, hτ⟩ | ⟨ha, hT⟩
-  · exact Or.inl ⟨ha, τ₀, hτ⟩
-  · refine Or.inr ⟨ha, ?_⟩
-    rw [ι_ext]
-    exact hT
-
-/-- A write to `π` reaches `q` by a payload step: `q` is `π` followed by a path that passes
-through a sum variant. -/
-def PayExt (π q : Path) : Prop :=
-  q.root = π.root ∧ ∃ s, q.steps = π.steps ++ s ∧ (Step.inl ∈ s ∨ Step.inr ∈ s)
-
-/-- The static type of a caller path is its frame type, for a state satisfying `Inv`. -/
-theorem pathTy_T0 {F : Frame} {Γ : Ctx} {σ : Store} {R : RefEnv} {q : Path}
-    (h : Inv F Γ σ R) (hq : F.T0 q.root ≠ none) : pathTy (fTy F Γ) q = pathTy F.T0 q := by
-  have hg : Γ q.root = some .gone := h.2.2.1 q.root (Or.inl hq)
-  exact pathTy_congr (fTy_of_none (by simp [storeTyOf, hg]))
-
-/-- A caller path that resolves survives a store that agrees with the caller slots, at its
-frame type. -/
-theorem surv_of_fixed {F : Frame} {Γ : Ctx} {σ σ' : Store} {R : RefEnv}
-    (hI : Inv F Γ σ R) (hfx : CallerFixed F σ' σ) (q : Path) (t : Ty)
-    (hq : F.T0 q.root ≠ none) (hpt : pathTy F.T0 q = some t)
-    (hres : ∃ u, resolve σ q = some u) :
-    ∃ u', resolve σ' q = some u' ∧ HasTy u' t := by
-  obtain ⟨u, hu⟩ := hres
-  have hpt' : pathTy (fTy F Γ) q = some t := (pathTy_T0 hI hq).trans hpt
-  exact ⟨u, by rw [resolve_fixed hfx q hq]; exact hu, resolve_wellTyped hI.1 hu hpt'⟩
-
-/-- Both conjuncts of a step that changes caller slots by nothing: stability and survival. -/
-theorem fixed_conj {F : Frame} {E : Row} {Γ : Ctx} {σ σ' : Store} {R : RefEnv}
-    (hI : Inv F Γ σ R) (hfx : CallerFixed F σ' σ) :
-    (∀ q : Path, F.T0 q.root ≠ none →
-      (∀ w, E.canWrite w = true → ¬ Path.Comparable (F.ι w) q) → resolve σ' q = resolve σ q) ∧
-    (∀ (q : Path) (t : Ty), F.T0 q.root ≠ none → pathTy F.T0 q = some t →
-      (∃ u, resolve σ q = some u) → (∀ w, E.canWrite w = true → ¬ PayExt (F.ι w) q) →
-      ∃ u', resolve σ' q = some u' ∧ HasTy u' t) :=
-  ⟨fun q hq _ => resolve_fixed hfx q hq,
-    fun q t hq hpt hres _ => surv_of_fixed hI hfx q t hq hpt hres⟩
-
-/-- Survival through a store that is itself reached by a survival-preserving step. -/
-theorem surv_comp {F : Frame} {Γ : Ctx} {σ σ2 σ' : Store} {R : RefEnv} {E : Row}
-    (hI : Inv F Γ σ R) (hf : CallerFixed F σ2 σ)
-    (hz : ∀ (q : Path) (t : Ty), F.T0 q.root ≠ none → pathTy F.T0 q = some t →
-      (∃ u, resolve σ2 q = some u) → (∀ w, E.canWrite w = true → ¬ PayExt (F.ι w) q) →
-      ∃ u', resolve σ' q = some u' ∧ HasTy u' t) :
-    ∀ (q : Path) (t : Ty), F.T0 q.root ≠ none → pathTy F.T0 q = some t →
-      (∃ u, resolve σ q = some u) → (∀ w, E.canWrite w = true → ¬ PayExt (F.ι w) q) →
-      ∃ u', resolve σ' q = some u' ∧ HasTy u' t :=
-  fun q t hq hpt hres hall => by
-    obtain ⟨u2, h2, -⟩ := surv_of_fixed hI hf q t hq hpt hres
-    exact hz q t hq hpt ⟨u2, h2⟩ hall
-
 /-- The frame soundness theorem: preservation of `Inv`, stability of caller paths outside the
 writable paths, and survival of caller paths through the writes of the row. -/
-theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
-    (hK : KillSound F E.kill) (h : HasCmd E Γ c Γ') :
-    ∀ (σ : Store) (R : RefEnv), Inv F Γ σ R →
+theorem frame_sound {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd E Γ c Γ') :
+    ∀ (F : Frame) (_hK : KillSound F E.kill)
+      (_hD : ∀ a b, a ≠ b → F.isAbs a = true → F.isAbs b = true → E.dis a b = true →
+        ¬ Path.Comparable (F.θ a) (F.θ b))
+      (σ : Store) (R : RefEnv), Inv F Γ σ R →
       ∃ σ' R', eval σ R c = some (σ', R') ∧ Inv F Γ' σ' R' ∧
         (∀ q : Path, F.T0 q.root ≠ none →
           (∀ w, E.canWrite w = true → ¬ Path.Comparable (F.ι w) q) →
@@ -115,28 +27,25 @@ theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
         (∀ (q : Path) (t : Ty), F.T0 q.root ≠ none → pathTy F.T0 q = some t →
           (∃ u, resolve σ q = some u) → (∀ w, E.canWrite w = true → ¬ PayExt (F.ι w) q) →
           ∃ u', resolve σ' q = some u' ∧ HasTy u' t) := by
-  have hKw : ∀ (w : Path) (tw : Ty) (Δ : Ctx) (z : Var),
-      E.kill w tw Δ z = Δ z ∨ E.kill w tw Δ z = some .gone :=
-    fun w tw Δ z => (hK.keep w tw Δ z).elim Or.inl (fun h => Or.inr h.1)
   induction h with
-  | skip Γ =>
-    intro σ R hI
+  | @skip E Γ =>
+    intro F hK hD σ R hI
     exact ⟨σ, R, rfl, hI, fixed_conj hI (fixed_refl F σ)⟩
-  | @seq Γ Γ₁ Γ₂ c₁ c₂ h1 h2 ih1 ih2 =>
-    intro σ R hI
-    obtain ⟨σ1, R1, e1, I1, S1, Z1⟩ := ih1 σ R hI
-    obtain ⟨σ2, R2, e2, I2, S2, Z2⟩ := ih2 σ1 R1 I1
+  | @seq E Γ Γ₁ Γ₂ c₁ c₂ h1 h2 ih1 ih2 =>
+    intro F hK hD σ R hI
+    obtain ⟨σ1, R1, e1, I1, S1, Z1⟩ := ih1 F hK hD σ R hI
+    obtain ⟨σ2, R2, e2, I2, S2, Z2⟩ := ih2 F hK hD σ1 R1 I1
     exact ⟨σ2, R2, by simp [eval, e1, e2], I2,
       fun q hq hall => (S2 q hq hall).trans (S1 q hq hall),
       fun q t hq hpt hres hall => by
         obtain ⟨u1, h1, -⟩ := Z1 q t hq hpt hres hall
         exact Z2 q t hq hpt ⟨u1, h1⟩ hall⟩
-  | @lit Γ x n hx =>
-    intro σ R hI
+  | @lit E Γ x n hx =>
+    intro F hK hD σ R hI
     exact ⟨setSlot σ x (some (.int n)), R, rfl, inv_bind hI hx (HasTy.int n),
       fixed_conj hI (fixed_setSlot x _ (T0_none_of_none hI hx) (fixed_refl F σ))⟩
-  | @move Γ x y τ hx hy =>
-    intro σ R hI
+  | @move E Γ x y τ hx hy =>
+    intro F hK hD σ R hI
     obtain ⟨v, hv, hty⟩ := inv_owned hI hy
     have I1 := inv_consume hI hy
     have hx' : consumeVar Γ y x = none :=
@@ -144,13 +53,13 @@ theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
     exact ⟨setSlot (setSlot σ y none) x (some v), R, by simp [eval, hv], inv_bind I1 hx' hty,
       fixed_conj hI (fixed_setSlot x _ (T0_none_of_none hI hx)
         (fixed_setSlot y none (T0_none_of_owned hI hy) (fixed_refl F σ)))⟩
-  | @copy Γ x y τ hx hy hc =>
-    intro σ R hI
+  | @copy E Γ x y τ hx hy hc =>
+    intro F hK hD σ R hI
     obtain ⟨v, hv, hty⟩ := inv_owned hI hy
     exact ⟨setSlot σ x (some v), R, by simp [eval, hv], inv_bind hI hx hty,
       fixed_conj hI (fixed_setSlot x _ (T0_none_of_none hI hx) (fixed_refl F σ))⟩
-  | @pair Γ x a b τa τb hx ha hb =>
-    intro σ R hI
+  | @pair E Γ x a b τa τb hx ha hb =>
+    intro F hK hD σ R hI
     obtain ⟨va, hva, htya⟩ := inv_owned hI ha
     have I1 := inv_consume hI ha
     obtain ⟨vb, hvb, htyb⟩ := inv_owned I1 hb
@@ -170,8 +79,8 @@ theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
       fixed_conj hI (fixed_setSlot x _ (T0_none_of_none hI hx)
         (fixed_setSlot b none (T0_none_of_owned I1 hb)
           (fixed_setSlot a none (T0_none_of_owned hI ha) (fixed_refl F σ))))⟩
-  | @inl Γ x a τa t hx ha =>
-    intro σ R hI
+  | @inl E Γ x a τa t hx ha =>
+    intro F hK hD σ R hI
     obtain ⟨v, hv, hty⟩ := inv_owned hI ha
     have I1 := inv_consume hI ha
     have hx' : consumeVar Γ a x = none :=
@@ -180,8 +89,8 @@ theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
       inv_bind I1 hx' (HasTy.inl hty),
       fixed_conj hI (fixed_setSlot x _ (T0_none_of_none hI hx)
         (fixed_setSlot a none (T0_none_of_owned hI ha) (fixed_refl F σ)))⟩
-  | @inr Γ x b τb s hx hb =>
-    intro σ R hI
+  | @inr E Γ x b τb s hx hb =>
+    intro F hK hD σ R hI
     obtain ⟨v, hv, hty⟩ := inv_owned hI hb
     have I1 := inv_consume hI hb
     have hx' : consumeVar Γ b x = none :=
@@ -190,8 +99,8 @@ theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
       inv_bind I1 hx' (HasTy.inr hty),
       fixed_conj hI (fixed_setSlot x _ (T0_none_of_none hI hx)
         (fixed_setSlot b none (T0_none_of_owned hI hb) (fixed_refl F σ)))⟩
-  | @unpair Γ a b x τa τb hx ha hb hab =>
-    intro σ R hI
+  | @unpair E Γ a b x τa τb hx ha hb hab =>
+    intro F hK hD σ R hI
     obtain ⟨v, hv, hty⟩ := inv_owned hI hx
     obtain ⟨va, vb, rfl, hta, htb⟩ : ∃ va vb, v = .pair va vb ∧ HasTy va τa ∧ HasTy vb τb := by
       cases hty with
@@ -209,8 +118,8 @@ theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
       fixed_conj hI (fixed_setSlot b _ (T0_none_of_none I2 hb1)
         (fixed_setSlot a _ (T0_none_of_none I1 ha1)
           (fixed_setSlot x none (T0_none_of_owned hI hx) (fixed_refl F σ))))⟩
-  | @case Γ Γ₁ Γ₂ x y c₁ c₂ a b hx hy h1 h2 hΓ ih1 ih2 =>
-    intro σ R hI
+  | @case E Γ Γ₁ Γ₂ x y c₁ c₂ a b hx hy h1 h2 hΓ ih1 ih2 =>
+    intro F hK hD σ R hI
     obtain ⟨w, hw, hty⟩ := inv_owned hI hx
     have hy' : consumeVar Γ x y = none :=
       (consumeVar_of_nonref Γ x y (ne_of_none_owned hy hx) (nonref_of_none hy)).trans hy
@@ -218,7 +127,7 @@ theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
     cases hty with
     | inl h' =>
       have I2 := inv_bind I1 hy' h'
-      obtain ⟨σ', R', e, I', S, Z⟩ := ih1 _ R I2
+      obtain ⟨σ', R', e, I', S, Z⟩ := ih1 F hK hD _ R I2
       exact ⟨σ', R', by simp only [eval, hw]; exact e, I',
         fun q hq hall => (S q hq hall).trans (resolve_fixed
           (fixed_setSlot y _ (T0_none_of_none I1 hy') (fixed_setSlot x none
@@ -227,28 +136,28 @@ theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
           (T0_none_of_owned hI hx) (fixed_refl F σ))) Z⟩
     | inr h' =>
       have I2 := inv_bind I1 hy' h'
-      obtain ⟨σ', R', e, I', S, Z⟩ := ih2 _ R I2
+      obtain ⟨σ', R', e, I', S, Z⟩ := ih2 F hK hD _ R I2
       exact ⟨σ', R', by simp only [eval, hw]; exact e, by rw [hΓ]; exact I',
         fun q hq hall => (S q hq hall).trans (resolve_fixed
           (fixed_setSlot y _ (T0_none_of_none I1 hy') (fixed_setSlot x none
             (T0_none_of_owned hI hx) (fixed_refl F σ))) q hq),
         surv_comp hI (fixed_setSlot y _ (T0_none_of_none I1 hy') (fixed_setSlot x none
           (T0_none_of_owned hI hx) (fixed_refl F σ))) Z⟩
-  | @borrow Γ r m p τ₀ τ hr hp hat hpl =>
-    intro σ R hI
+  | @borrow E Γ r m p τ₀ τ hr hp hat hpl =>
+    intro F hK hD σ R hI
     have hι : F.ι p = p := ι_of_free (nongone_free hI p.root (by rw [hp]; simp)).2
     have I' := inv_borrow (m := m) hI hr hp hat hpl
     rw [hι] at I'
     exact ⟨σ, setR R r (some (m, p)), rfl, I', fixed_conj hI (fixed_refl F σ)⟩
-  | @read Γ x r m p τ hx hr hc hrd =>
-    intro σ R hI
+  | @read E Γ x r m p τ hx hr hc hrd =>
+    intro F hK hD σ R hI
     obtain ⟨-, hRr, hpt, hu, -⟩ := hI.2.2.2.2 r m p τ hr
     obtain ⟨u, hu⟩ := hu
     have hty : HasTy u τ := resolve_wellTyped hI.1 hu hpt
     exact ⟨setSlot σ x (some u), R, by simp [eval, hRr, hu], inv_bind hI hx hty,
       fixed_conj hI (fixed_setSlot x _ (T0_none_of_none hI hx) (fixed_refl F σ))⟩
-  | @assign Γ r y p τ hr hy hcr hcw =>
-    intro σ R hI
+  | @assign E Γ r y p τ hr hy hcr hcw =>
+    intro F hK hD σ R hI
     obtain ⟨v, hv, hty⟩ := inv_owned hI hy
     have I1 := inv_consume hI hy
     obtain ⟨-, hRr, hpt, hu, hpo⟩ := I1.2.2.2.2 r .edit p τ hcr
@@ -266,12 +175,12 @@ theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
           exact hu
         have hτ : pathTy (fTy F (consumeVar Γ y)) q = some t := (pathTy_T0 I1 hq).trans hpq
         exact write_survives I1.1 hpt hty hw hu' hτ (hall p hcw)⟩
-  | @drop Γ x τ hx =>
-    intro σ R hI
+  | @drop E Γ x τ hx =>
+    intro F hK hD σ R hI
     exact ⟨setSlot σ x none, R, rfl, inv_consume hI hx,
       fixed_conj hI (fixed_setSlot x none (T0_none_of_owned hI hx) (fixed_refl F σ))⟩
-  | @matchRef Γ Γ₁ Γ₂ r y c₁ c₂ m p a b hr hy h1 h2 hΓ hrd ih1 ih2 =>
-    intro σ R hI
+  | @matchRef E Γ Γ₁ Γ₂ r y c₁ c₂ m p a b hr hy h1 h2 hΓ hrd ih1 ih2 =>
+    intro F hK hD σ R hI
     obtain ⟨-, hRr, hpt, hu, hpo⟩ := hI.2.2.2.2 r m p (.sum a b) hr
     obtain ⟨u, hu⟩ := hu
     have hty : HasTy u (.sum a b) := resolve_wellTyped hI.1 hu hpt
@@ -280,7 +189,7 @@ theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
           = eval σ (setR R y (some (m, (F.ι p).ext .inl))) c₁ := by
         simp [eval, hRr, hu]
       have hy1 : ∀ τ, Γ₁ y ≠ some (.owned τ) := by
-        obtain ⟨e', he', hn'⟩ := hasCmd_keeps hKw h1 y (.ref m (p.ext .inl) a)
+        obtain ⟨e', he', hn'⟩ := hasCmd_keeps h1 (kill_weak hK) y (.ref m (p.ext .inl) a)
           (by rw [setC_self]) (fun τ h => by cases h)
         intro τ e
         exact hn' τ (Option.some.inj (he'.symm.trans e))
@@ -292,7 +201,7 @@ theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
         exact ⟨w, resolve_ext_inl hu hw⟩
       have hb := inv_bindRef (m := m) (q := p.ext .inl) hI hy (rootOK_ext _ hpo) hpt' hres
       rw [ι_ext] at hb
-      obtain ⟨σ1, R1, e1, I1, S1, Z1⟩ := ih1 σ _ hb
+      obtain ⟨σ1, R1, e1, I1, S1, Z1⟩ := ih1 F hK hD σ _ hb
       refine ⟨σ1, R1, ?_, inv_end I1 hy1, S1, Z1⟩
       rw [hev]
       exact e1
@@ -300,7 +209,7 @@ theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
           = eval σ (setR R y (some (m, (F.ι p).ext .inr))) c₂ := by
         simp [eval, hRr, hu]
       have hy2 : ∀ τ, Γ₂ y ≠ some (.owned τ) := by
-        obtain ⟨e', he', hn'⟩ := hasCmd_keeps hKw h2 y (.ref m (p.ext .inr) b)
+        obtain ⟨e', he', hn'⟩ := hasCmd_keeps h2 (kill_weak hK) y (.ref m (p.ext .inr) b)
           (by rw [setC_self]) (fun τ h => by cases h)
         intro τ e
         exact hn' τ (Option.some.inj (he'.symm.trans e))
@@ -312,14 +221,14 @@ theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
         exact ⟨w, resolve_ext_inr hu hw⟩
       have hb := inv_bindRef (m := m) (q := p.ext .inr) hI hy (rootOK_ext _ hpo) hpt' hres
       rw [ι_ext] at hb
-      obtain ⟨σ2, R2, e2, I2, S2, Z2⟩ := ih2 σ _ hb
+      obtain ⟨σ2, R2, e2, I2, S2, Z2⟩ := ih2 F hK hD σ _ hb
       refine ⟨σ2, R2, ?_, ?_, S2, Z2⟩
       · rw [hev]
         exact e2
       · rw [hΓ]
         exact inv_end I2 hy2
-  | @reborrow Γ r s m p a b τ step hr hs hat =>
-    intro σ R hI
+  | @reborrow E Γ r s m p a b τ step hr hs hat =>
+    intro F hK hD σ R hI
     obtain ⟨-, hRs, hpt, hu, hpo⟩ := hI.2.2.2.2 s m p (.prod a b) hs
     obtain ⟨u, hu⟩ := hu
     have hty : HasTy u (.prod a b) := resolve_wellTyped hI.1 hu hpt
@@ -343,5 +252,192 @@ theorem frame_sound {F : Frame} {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx}
     rw [ι_ext] at hI'
     exact ⟨σ, setR R r (some (m, (F.ι p).ext step)), by simp [eval, hRs], hI',
       fixed_conj hI (fixed_refl F σ)⟩
+
+  | @call E Γ a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ body m₁ m₂ p₁ p₂ t₁ t₂ t tr dis' W Rd Δ'
+      hxa hr1 hr2 hnd hnone hW hR hdis hbody hout hown hdst ihb =>
+    intro F hK hD σ R hI
+    obtain ⟨v, hv, hty⟩ := inv_owned hI hxa
+    have I1 := inv_consume hI hxa
+    obtain ⟨-, hRr1, hpt1, -, hrok1⟩ := I1.2.2.2.2 r₁ m₁ p₁ t₁ hr1
+    obtain ⟨-, hRr2, hpt2, -, hrok2⟩ := I1.2.2.2.2 r₂ m₂ p₂ t₂ hr2
+    have hnd' : [a₁, a₂, xp, ρ₁, ρ₂].Nodup := hnd.sublist (by simp)
+    have hE := callee_entry I1 hr1 hr2
+      ⟨hnone a₁ (by simp), hnone a₂ (by simp), hnone xp (by simp),
+        hnone ρ₁ (by simp), hnone ρ₂ (by simp)⟩ hnd' hty
+    have hout_c : consumeVar Γ xa out = none := hnone out (by simp)
+    have hxp_c : consumeVar Γ xa xp = none := hnone xp (by simp)
+    have hdst_c : consumeVar Γ xa dst = none := killAll_none hK dst _ _ hdst
+    have hxa_T0 : F.T0 xa = none := T0_none_of_owned hI hxa
+    -- the two parameters are disjoint in the caller whenever the callee declares them so
+    have hdisj : (dis' ρ₁ ρ₂ = true ∨ dis' ρ₂ ρ₁ = true) →
+        ¬ Path.Comparable (F.ι p₁) (F.ι p₂) := by
+      intro hd
+      obtain ⟨hinc, hwhy⟩ := hdis hd
+      have hnabs : ∀ x τ, consumeVar Γ xa x = some (.owned τ) → F.isAbs x = true → False := by
+        intro x τ hx ha
+        have h := I1.2.2.1 x (Or.inr ha)
+        rw [h] at hx
+        cases hx
+      have hwhy' : p₁.root = p₂.root ∨ ¬ (F.isAbs p₁.root = true ∧ F.isAbs p₂.root = true) ∨
+          E.dis p₁.root p₂.root = true := by
+        rcases hwhy with h | ⟨τ, h⟩ | ⟨τ, h⟩ | h
+        · exact Or.inl h
+        · exact Or.inr (Or.inl fun hh => hnabs _ _ h hh.1)
+        · exact Or.inr (Or.inl fun hh => hnabs _ _ h hh.2)
+        · exact Or.inr (Or.inr h)
+      exact callee_args_disjoint hD (fun a ha => I1.2.2.1 a (Or.inr ha))
+        hrok1 hrok2 hinc hwhy' (fun x hx => I1.2.2.1 x (Or.inl hx))
+    -- the callee's frame is disjoint whenever the callee declares its parameters so
+    have hD' : ∀ a b, a ≠ b → (calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).isAbs a = true →
+        (calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).isAbs b = true →
+        (callRow (consumeVar Γ xa) ρ₁ ρ₂ dis' W Rd).dis a b = true →
+        ¬ Path.Comparable ((calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).θ a)
+          ((calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).θ b) := by
+      intro a b hab ha hb hd
+      have ha' : a = ρ₁ ∨ a = ρ₂ := by simpa [calleeFrame] using ha
+      have hb' : b = ρ₁ ∨ b = ρ₂ := by simpa [calleeFrame] using hb
+      have hne : ρ₁ ≠ ρ₂ := by
+        intro e
+        rcases ha' with h1 | h1 <;> rcases hb' with h2 | h2
+        all_goals first
+          | exact hab (h1.trans (e.trans h2.symm))
+          | exact hab (h1.trans (e.symm.trans h2.symm))
+          | exact hab (h1.trans h2.symm)
+      have hd' : dis' a b = true := hd
+      show ¬ Path.Comparable (F.ι (if a = ρ₁ then p₁ else p₂))
+        (F.ι (if b = ρ₁ then p₁ else p₂))
+      rcases ha' with h1 | h1 <;> rcases hb' with h2 | h2
+      · exact absurd (h1.trans h2.symm) hab
+      · rw [if_pos h1, if_neg (fun h => hne.symm (h2.symm.trans h))]
+        rw [h1, h2] at hd'
+        exact hdisj (Or.inl hd')
+      · rw [if_neg (fun h => hne.symm (h1.symm.trans h)), if_pos h2]
+        rw [h1, h2] at hd'
+        exact fun hc => hdisj (Or.inr hd') (Or.symm hc)
+      · exact absurd (h1.trans h2.symm) hab
+    have hK' : KillSound (calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂)
+        (callRow (consumeVar Γ xa) ρ₁ ρ₂ dis' W Rd).kill := killA_sound hD'
+    obtain ⟨σb, Rb, eb, Ib, Sb, Zb⟩ := ihb _ hK' hD' _ _ hE
+    obtain ⟨vr, hvr, htyr⟩ := inv_owned Ib hout
+    have hev : eval σ R (.call a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ body) =
+        some (setSlot (setSlot σb out none) dst (some vr), R) := by
+      simp only [eval, hv, hRr1, hRr2, eb, hvr]
+    -- the caller's view of the callee's result, with the callee's writes applied as kills
+    have hW' : ∀ w ∈ W, (w.1.root = ρ₁ ∨ w.1.root = ρ₂) ∧
+        pathTy (fTy F (consumeVar Γ xa)) (F.ι (argPath ρ₁ p₁ p₂ w.1)) = some w.2 :=
+      fun w hw => ⟨(hW w hw).1, by
+        rw [pathTy_argPath hpt1 hpt2 w.1 (hW w hw).1]
+        exact (hW w hw).2.1⟩
+    -- an entry local to the callee has no caller type, so it is not a caller path
+    have hlocal : ∀ (w q : Path), ¬ (w.root = ρ₁ ∨ w.root = ρ₂) →
+        consumeVar Γ xa w.root = none → F.T0 q.root ≠ none →
+        (calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).ι w = w ∧ w.root ≠ q.root := by
+      intro w q hw hcw hq
+      refine ⟨ι_of_free (decide_eq_false hw), ?_⟩
+      intro e
+      have h := I1.2.2.1 q.root (Or.inl hq)
+      rw [← e, hcw] at h
+      cases h
+    have hlocal' : ∀ (w q : Path), ¬ (w.root = ρ₁ ∨ w.root = ρ₂) →
+        consumeVar Γ xa w.root = none → fTy F (consumeVar Γ xa) q.root ≠ none →
+        (calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).ι w = w ∧ w.root ≠ q.root := by
+      intro w q hw hcw hq
+      refine ⟨ι_of_free (decide_eq_false hw), ?_⟩
+      intro e
+      apply hq
+      rw [← e]
+      exact fTy_none_of I1 hcw
+    have hcaller_return := caller_return hK I1 Ib hout_c hown hrok1 hrok2 hW'
+      (by
+        intro q t hq hpt hres hall
+        have hqxp : q.root ≠ xp := fun e => by
+          apply hq
+          rw [e]
+          exact fTy_none_of I1 hxp_c
+        have hres' : ∃ u, resolve (setSlot (setSlot σ xa none) xp (some v)) q = some u := by
+          rw [resolve_setSlot_ne _ _ _ _ hqxp]
+          exact hres
+        have hwS : ∀ w, (callRow (consumeVar Γ xa) ρ₁ ρ₂ dis' W Rd).canWrite w = true →
+            ¬ PayExt ((calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).ι w) q := by
+          intro w hc
+          by_cases hw : w.root = ρ₁ ∨ w.root = ρ₂
+          · rw [callRow_canWrite_abs hw] at hc
+            obtain ⟨x, hx, hxw⟩ := List.any_eq_true.mp hc
+            have hxw' : x.1 = w := of_decide_eq_true hxw
+            rw [← hxw']
+            exact hall x hx
+          · rw [callRow_canWrite_loc hw] at hc
+            have hcw : consumeVar Γ xa w.root = none := by simpa using hc
+            obtain ⟨hι, hne⟩ := hlocal' w q hw hcw hq
+            rw [hι]
+            intro hp
+            exact hne (hp.1.symm)
+        obtain ⟨u', hu', hty'⟩ := Zb q t hq hpt hres' hwS
+        exact ⟨u', hu', hty'⟩)
+    have hdst_T0 : F.T0 dst = none := T0_none_of_none I1 hdst_c
+    have hout_T0 : F.T0 out = none := T0_none_of_none I1 hout_c
+    have hxp_T0 : F.T0 xp = none := T0_none_of_none I1 hxp_c
+    refine ⟨setSlot (setSlot σb out none) dst (some vr), R, hev,
+      inv_bind hcaller_return hdst htyr, ?_, ?_⟩
+    · intro q hq hstab
+      have hqd : q.root ≠ dst := fun e => hq (by rw [e]; exact hdst_T0)
+      have hqout : q.root ≠ out := fun e => hq (by rw [e]; exact hout_T0)
+      have hqxp : q.root ≠ xp := fun e => hq (by rw [e]; exact hxp_T0)
+      have hqxa : q.root ≠ xa := fun e => hq (by rw [e]; exact hxa_T0)
+      have hq' : fTy F (consumeVar Γ xa) q.root ≠ none := by
+        rw [fTy_of_gone (I1.2.2.1 q.root (Or.inl hq))]
+        exact hq
+      have hwT : ∀ w, (callRow (consumeVar Γ xa) ρ₁ ρ₂ dis' W Rd).canWrite w = true →
+          ¬ Path.Comparable ((calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).ι w) q := by
+        intro w hc
+        by_cases hw : w.root = ρ₁ ∨ w.root = ρ₂
+        · rw [callRow_canWrite_abs hw] at hc
+          obtain ⟨x, hx, hxw⟩ := List.any_eq_true.mp hc
+          have hxw' : x.1 = w := of_decide_eq_true hxw
+          have hι : (calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).ι w =
+              F.ι (argPath ρ₁ p₁ p₂ x.1) := by
+            rw [← hxw']
+            exact iota_callee_arg x.1 (hW x hx).1
+          rw [hι]
+          exact hstab _ (hW x hx).2.2
+        · rw [callRow_canWrite_loc hw] at hc
+          have hcw : consumeVar Γ xa w.root = none := by simpa using hc
+          obtain ⟨hι, hne⟩ := hlocal w q hw hcw hq
+          rw [hι]
+          intro hc'
+          exact hne (hc'.elim (fun h => h.1) (fun h => h.1.symm))
+      rw [resolve_setSlot_ne _ _ _ _ hqd, resolve_setSlot_ne _ _ _ _ hqout,
+        Sb q hq' hwT, resolve_setSlot_ne _ _ _ _ hqxp, resolve_setSlot_ne _ _ _ _ hqxa]
+    · intro q t hq hpt hres hall
+      have hq' : fTy F (consumeVar Γ xa) q.root ≠ none := by
+        rw [fTy_of_gone (I1.2.2.1 q.root (Or.inl hq))]
+        exact hq
+      have hqd : q.root ≠ dst := fun e => hq (by rw [e]; exact hdst_T0)
+      have hqout : q.root ≠ out := fun e => hq (by rw [e]; exact hout_T0)
+      have hqxp : q.root ≠ xp := fun e => hq (by rw [e]; exact hxp_T0)
+      have hqxa : q.root ≠ xa := fun e => hq (by rw [e]; exact hxa_T0)
+      have hpt' : pathTy (fTy F (consumeVar Γ xa)) q = some t := (pathTy_T0 I1 hq).trans hpt
+      have hres' : ∃ u, resolve (setSlot (setSlot σ xa none) xp (some v)) q = some u := by
+        rw [resolve_setSlot_ne _ _ _ _ hqxp, resolve_setSlot_ne _ _ _ _ hqxa]
+        exact hres
+      have hwS : ∀ w, (callRow (consumeVar Γ xa) ρ₁ ρ₂ dis' W Rd).canWrite w = true →
+          ¬ PayExt ((calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).ι w) q := by
+        intro w hc
+        by_cases hw : w.root = ρ₁ ∨ w.root = ρ₂
+        · rw [callRow_canWrite_abs hw] at hc
+          obtain ⟨x, hx, hxw⟩ := List.any_eq_true.mp hc
+          have hxw' : x.1 = w := of_decide_eq_true hxw
+          rw [← hxw', iota_callee_arg x.1 (hW x hx).1]
+          exact hall _ (hW x hx).2.2
+        · rw [callRow_canWrite_loc hw] at hc
+          have hcw : consumeVar Γ xa w.root = none := by simpa using hc
+          obtain ⟨hι, hne⟩ := hlocal w q hw hcw hq
+          rw [hι]
+          intro hp
+          exact hne hp.1.symm
+      obtain ⟨u', hu', hty'⟩ := Zb q t hq' hpt' hres' hwS
+      refine ⟨u', ?_, hty'⟩
+      rw [resolve_setSlot_ne _ _ _ _ hqd, resolve_setSlot_ne _ _ _ _ hqout]
+      exact hu'
 
 end Iona

@@ -1,5 +1,5 @@
 import Iona.Core.CallEntry
-import Iona.Core.FrameSoundness
+import Iona.Core.Row
 
 /-!
 Returning from a callee. The callee's declared writes are applied to the caller's context as
@@ -9,14 +9,6 @@ cleared. A caller reference that survives every such kill keeps its resolution a
 -/
 
 namespace Iona
-
-/-- Apply a caller's kill once for each path the callee may write. -/
-def killAll (K : Kill) (ws : List (Path × Ty)) (Γ : Ctx) : Ctx :=
-  ws.foldl (fun Γ w => K w.1 w.2 Γ) Γ
-
-/-- The callee path `w`, rooted at one of the two parameter roots, as a caller path. -/
-def argPath (ρ₁ : Var) (p₁ p₂ : Path) (w : Path) : Path :=
-  ⟨(if w.root = ρ₁ then p₁ else p₂).root, (if w.root = ρ₁ then p₁ else p₂).steps ++ w.steps⟩
 
 /-- The concrete image of a path extended by steps is the image of the path, extended. -/
 theorem ι_append (F : Frame) (p : Path) (s : List Step) :

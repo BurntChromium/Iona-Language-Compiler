@@ -259,7 +259,7 @@ theorem callee_entry {F : Frame} {Γc : Ctx} {σ : Store} {R : RefEnv} (hI : Inv
 /-- (b) What a caller checks for two parameters declared disjoint gives disjoint images.
 `dis` is the caller's own declared relation on its abstract roots. -/
 theorem callee_args_disjoint {F : Frame} {Γc : Ctx} {dis : Var → Var → Bool} {p₁ p₂ : Path}
-    (hF : ∀ a b, F.isAbs a = true → F.isAbs b = true → dis a b = true →
+    (hF : ∀ a b, a ≠ b → F.isAbs a = true → F.isAbs b = true → dis a b = true →
       ¬ Path.Comparable (F.θ a) (F.θ b))
     (hroots : ∀ a, F.isAbs a = true → Γc a = some .gone)
     (h₁ : RootOK F Γc p₁) (h₂ : RootOK F Γc p₂)
@@ -319,7 +319,7 @@ theorem callee_args_disjoint {F : Frame} {Γc : Ctx} {dis : Var → Var → Bool
         · exact absurd hab h
         · exact h
       intro hc
-      apply hF _ _ hab.1 hab.2 hdis
+      apply hF _ _ hr hab.1 hab.2 hdis
       have P1 : Path.Prefix (F.θ p₁.root) (F.ι p₁) :=
         prefix_theta (isAbs := F.isAbs) (θ := F.θ) (x := p₁) hab.1
       have P2 : Path.Prefix (F.θ p₂.root) (F.ι p₂) :=

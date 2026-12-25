@@ -58,7 +58,7 @@ disjoint abstract roots are incomparable. Then the concrete image of `q` is not 
 extension of the concrete image of `w`, so the write leaves it resolvable (`write_survives`). -/
 theorem kill_sound {isAbs : Var → Bool} {dis : Var → Var → Bool} {θ : Var → Path} {T : StoreTy}
     {w q : Path} {t tw : Ty}
-    (hdis : ∀ a b, isAbs a = true → isAbs b = true → dis a b = true →
+    (hdis : ∀ a b, a ≠ b → isAbs a = true → isAbs b = true → dis a b = true →
       ¬ Path.Comparable (θ a) (θ b))
     (hmix₁ : isAbs w.root = true → isAbs q.root = false → (inst isAbs θ w).root ≠ q.root)
     (hmix₂ : isAbs q.root = true → isAbs w.root = false → (inst isAbs θ q).root ≠ w.root)
@@ -96,7 +96,7 @@ theorem kill_sound {isAbs : Var → Bool} {dis : Var → Var → Bool} {θ : Var
         have p1 : Path.Prefix (θ w.root) (inst isAbs θ q) :=
           prefix_trans (prefix_theta hA) pw
         have p2 : Path.Prefix (θ q.root) (inst isAbs θ q) := prefix_theta hB
-        exact hdis w.root q.root hA hB hd (comparable_of_prefixes p1 p2)
+        exact hdis w.root q.root hrw hA hB hd (comparable_of_prefixes p1 p2)
       · have hd' : dis w.root q.root = false := by simpa using hd
         have he := path_eq_append hroot.symm hs
         rw [he, pathTy_append, hpw] at hpq
@@ -123,7 +123,7 @@ theorem kill_sound {isAbs : Var → Bool} {dis : Var → Var → Bool} {θ : Var
 /-- The callee write kill satisfies `KillSound` for any frame whose declared-disjoint abstract
 roots have incomparable instantiations. -/
 theorem killA_sound {F : Frame} {dis : Var → Var → Bool}
-    (hdis : ∀ a b, F.isAbs a = true → F.isAbs b = true → dis a b = true →
+    (hdis : ∀ a b, a ≠ b → F.isAbs a = true → F.isAbs b = true → dis a b = true →
       ¬ Path.Comparable (F.θ a) (F.θ b)) :
     KillSound F (killA F.isAbs dis) where
   keep := by
