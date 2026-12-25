@@ -258,7 +258,7 @@ theorem inv_borrow {Γ : Ctx} {σ : Store} {R : RefEnv} {r : Var} {m : Mode} {p 
   have hT : storeTyOf Γ p.root = some τ₀ := by simp [storeTyOf, hp]
   obtain ⟨v, hv, hvty⟩ := inv_owned h hp
   have hres : ∃ u, resolve σ p = some u := by
-    obtain ⟨u, hu⟩ := get_plain p.steps v τ₀ τ hvty hpl hat
+    obtain ⟨u, hu⟩ := get_fst_snd p.steps v τ₀ τ hvty (plainS_mem p.steps hpl) hat
     exact ⟨u, by unfold resolve; rw [hv]; exact hu⟩
   have hpt : pathTy (storeTyOf Γ) p = some τ := by
     unfold pathTy

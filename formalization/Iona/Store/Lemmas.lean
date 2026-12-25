@@ -1,4 +1,5 @@
 import Iona.Store.Typing
+import Iona.Store.Payload
 
 /-!
 The store lemmas of proof obligation P0a (docs/iona-semantics.md): writes and
@@ -137,5 +138,59 @@ theorem consume_incomparable {σ σ' : Store} {π q : Path}
       have hslot : setSlot σ π.root none q.root = σ q.root := by
         simp [setSlot, hne]
       simp only [resolve, hslot]
+
+/-- Survival under a write (P1 step 1). After a well-typed write of a value of type `τ` at `π`,
+every path `q` that resolved before, at static type `τq`, still resolves at `τq`, unless `q`
+extends `π` by steps containing a variant step (`inl` or `inr`). -/
+theorem write_survives {T : StoreTy} {σ σ' : Store} {π q : Path} {v : Val} {τ τq : Ty} {u : Val}
+    (hwt : WellTyped T σ) (hπ : pathTy T π = some τ) (hv : HasTy v τ)
+    (hw : write σ π v = some σ') (hres : resolve σ q = some u) (hτq : pathTy T q = some τq)
+    (hnot : ¬ (q.root = π.root ∧ ∃ s, q.steps = π.steps ++ s ∧ (Step.inl ∈ s ∨ Step.inr ∈ s))) :
+    ∃ u', resolve σ' q = some u' ∧ HasTy u' τq := by
+  by_cases hc : Path.Comparable π q
+  · rcases hc with hpq | hqp
+    · obtain ⟨hroot, t, ht⟩ := hpq
+      have hvar : ¬ (Step.inl ∈ t ∨ Step.inr ∈ t) := fun h => hnot ⟨hroot.symm, t, ht, h⟩
+      have hfs : ∀ x ∈ t, x = .fst ∨ x = .snd := by
+        intro x hx
+        cases x with
+        | fst => exact Or.inl rfl
+        | snd => exact Or.inr rfl
+        | inl => exact absurd (Or.inl hx) hvar
+        | inr => exact absurd (Or.inr hx) hvar
+      have e : q = ⟨π.root, π.steps ++ t⟩ := path_eq_append hroot ht
+      have hτ' : pathTy T ⟨π.root, π.steps ++ t⟩ = some τq := by rw [← e]; exact hτq
+      rw [pathTy_append, hπ] at hτ'
+      have hat : Ty.at τ t = some τq := hτ'
+      have hvne : v ≠ .hole := hv.ne_hole
+      obtain ⟨u', hu'⟩ := get_fst_snd t v τ τq hv hfs hat
+      have hq : resolve σ' q = (resolve σ' π).bind (fun x => x.get t) := by
+        rw [e]
+        simp only [resolve]
+        cases hσ : σ' π.root with
+        | none => rfl
+        | some R => exact get_append π.steps t R
+      refine ⟨u', ?_, get_typed t v u' τ τq hv hu' hat⟩
+      rw [hq, write_self hw hvne]
+      simp [hu']
+    · exact write_prefix_typed hwt hπ hv hw hqp hτq
+  · exact ⟨u, by rw [write_incomparable hw hc]; exact hres, resolve_wellTyped hwt hres hτq⟩
+
+/-- The corollary used by the kill rules: a path whose static type is not a payload type of
+the written type survives the write. -/
+theorem write_survives_of_not_payload {T : StoreTy} {σ σ' : Store} {π q : Path} {v : Val}
+    {τ τq : Ty} {u : Val}
+    (hwt : WellTyped T σ) (hπ : pathTy T π = some τ) (hv : HasTy v τ)
+    (hw : write σ π v = some σ') (hres : resolve σ q = some u) (hτq : pathTy T q = some τq)
+    (hnp : ¬ Ty.inPayload τq τ) :
+    ∃ u', resolve σ' q = some u' ∧ HasTy u' τq := by
+  refine write_survives hwt hπ hv hw hres hτq ?_
+  rintro ⟨hr, s, hs, hvar⟩
+  apply hnp
+  refine ⟨s, hvar, ?_⟩
+  have e : q = ⟨π.root, π.steps ++ s⟩ := path_eq_append hr.symm hs
+  have hτ' : pathTy T ⟨π.root, π.steps ++ s⟩ = some τq := by rw [← e]; exact hτq
+  rw [pathTy_append, hπ] at hτ'
+  exact hτ'
 
 end Iona

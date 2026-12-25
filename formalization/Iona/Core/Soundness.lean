@@ -12,7 +12,7 @@ namespace Iona
 
 /-- Progress and preservation together: a well-typed command runs from any invariant-respecting
 state, and the state it reaches satisfies the invariant of the context it leaves. -/
-theorem eval_sound {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd Γ c Γ') :
+theorem eval_sound {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd killWT Γ c Γ') :
     ∀ (σ : Store) (R : RefEnv), Inv Γ σ R →
       ∃ σ' R', eval σ R c = some (σ', R') ∧ Inv Γ' σ' R' := by
   induction h with
@@ -160,5 +160,27 @@ theorem eval_sound {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd Γ c Γ') :
         exact e2
       · rw [hΓ]
         exact inv_end I2 hy2
+  | @reborrow Γ r s m p a b τ step hr hs hat =>
+    intro σ R hI
+    obtain ⟨-, hRs, hpt, hu, hpo⟩ := hI.2.2.2 s m p (.prod a b) hs
+    obtain ⟨u, hu⟩ := hu
+    have hty : HasTy u (.prod a b) := resolve_wellTyped hI.1 hu hpt
+    have hfs : ∀ x ∈ [step], x = .fst ∨ x = .snd := by
+      intro x hx
+      rw [List.mem_singleton] at hx
+      rw [hx]
+      cases step with
+      | fst => exact Or.inl rfl
+      | snd => exact Or.inr rfl
+      | inl => simp [Ty.at] at hat
+      | inr => simp [Ty.at] at hat
+    obtain ⟨w, hw⟩ := get_fst_snd [step] u (.prod a b) τ hty hfs hat
+    have hres : ∃ w', resolve σ (p.ext step) = some w' :=
+      ⟨w, by rw [resolve_ext, hu]; simp [hw]⟩
+    have hpt' : pathTy (storeTyOf Γ) (p.ext step) = some τ := by
+      rw [pathTy_ext, hpt]
+      exact hat
+    exact ⟨σ, setR R r (some (m, p.ext step)), by simp [eval, hRs],
+      inv_bindRef hI hr hpo hpt' hres⟩
 
 end Iona

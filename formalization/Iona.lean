@@ -3,12 +3,16 @@
 import Iona.Store.Basic
 import Iona.Store.Typing
 import Iona.Store.Lemmas
+import Iona.Store.Payload
 import Iona.Core.Syntax
 import Iona.Core.Context
 import Iona.Core.Invariant
 import Iona.Core.Typing
 import Iona.Core.Eval
+import Iona.Core.Alias
 import Iona.Core.Soundness
 import Iona.Examples.Store
 import Iona.Examples.Core
 import Iona.Examples.MatchRef
+import Iona.Examples.Reborrow
+import Iona.Examples.Alias

@@ -69,5 +69,9 @@ def eval : Store → RefEnv → Cmd → Option (Store × RefEnv)
           | some (.inr _) => eval σ (setR R y (some (m, p.ext .inr))) c₂
           | _ => none)
       | none => none)
+  | σ, R, .reborrow r s step =>
+    (match R s with
+      | some (m, p) => some (σ, setR R r (some (m, p.ext step)))
+      | none => none)
 
 end Iona

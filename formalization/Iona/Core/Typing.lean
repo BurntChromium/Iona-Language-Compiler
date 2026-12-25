@@ -8,58 +8,63 @@ entries stay non-owned.
 namespace Iona
 
 /-- The typing rules: a command takes a context to the context it leaves behind. -/
-inductive HasCmd : Ctx → Cmd → Ctx → Prop where
-  | skip (Γ : Ctx) : HasCmd Γ .skip Γ
+inductive HasCmd (K : Kill) : Ctx → Cmd → Ctx → Prop where
+  | skip (Γ : Ctx) : HasCmd K Γ .skip Γ
   | seq {Γ Γ₁ Γ₂ : Ctx} {c₁ c₂ : Cmd} :
-      HasCmd Γ c₁ Γ₁ → HasCmd Γ₁ c₂ Γ₂ → HasCmd Γ (.seq c₁ c₂) Γ₂
+      HasCmd K Γ c₁ Γ₁ → HasCmd K Γ₁ c₂ Γ₂ → HasCmd K Γ (.seq c₁ c₂) Γ₂
   | lit {Γ : Ctx} {x : Var} {n : Int} :
-      Γ x = none → HasCmd Γ (.lit x n) (setC Γ x (some (.owned .int)))
+      Γ x = none → HasCmd K Γ (.lit x n) (setC Γ x (some (.owned .int)))
   | move {Γ : Ctx} {x y : Var} {τ : Ty} :
       Γ x = none → Γ y = some (.owned τ) →
-        HasCmd Γ (.move x y) (setC (consumeVar Γ y) x (some (.owned τ)))
+        HasCmd K Γ (.move x y) (setC (consumeVar Γ y) x (some (.owned τ)))
   | copy {Γ : Ctx} {x y : Var} {τ : Ty} :
       Γ x = none → Γ y = some (.owned τ) → Copyable τ →
-        HasCmd Γ (.copy x y) (setC Γ x (some (.owned τ)))
+        HasCmd K Γ (.copy x y) (setC Γ x (some (.owned τ)))
   | pair {Γ : Ctx} {x a b : Var} {τa τb : Ty} :
       Γ x = none → Γ a = some (.owned τa) → consumeVar Γ a b = some (.owned τb) →
-        HasCmd Γ (.pair x a b) (setC (consumeVar (consumeVar Γ a) b) x (some (.owned (.prod τa τb))))
+        HasCmd K Γ (.pair x a b) (setC (consumeVar (consumeVar Γ a) b) x (some (.owned (.prod τa τb))))
   | inl {Γ : Ctx} {x a : Var} {τa : Ty} (t : Ty) :
       Γ x = none → Γ a = some (.owned τa) →
-        HasCmd Γ (.inl x a t) (setC (consumeVar Γ a) x (some (.owned (.sum τa t))))
+        HasCmd K Γ (.inl x a t) (setC (consumeVar Γ a) x (some (.owned (.sum τa t))))
   | inr {Γ : Ctx} {x b : Var} {τb : Ty} (s : Ty) :
       Γ x = none → Γ b = some (.owned τb) →
-        HasCmd Γ (.inr x b s) (setC (consumeVar Γ b) x (some (.owned (.sum s τb))))
+        HasCmd K Γ (.inr x b s) (setC (consumeVar Γ b) x (some (.owned (.sum s τb))))
   | unpair {Γ : Ctx} {a b x : Var} {τa τb : Ty} :
       Γ x = some (.owned (.prod τa τb)) → Γ a = none → Γ b = none → a ≠ b →
-        HasCmd Γ (.unpair a b x)
+        HasCmd K Γ (.unpair a b x)
           (setC (setC (consumeVar Γ x) a (some (.owned τa))) b (some (.owned τb)))
   | case {Γ Γ₁ Γ₂ : Ctx} {x y : Var} {c₁ c₂ : Cmd} {a b : Ty} :
       Γ x = some (.owned (.sum a b)) → Γ y = none →
-      HasCmd (setC (consumeVar Γ x) y (some (.owned a))) c₁ Γ₁ →
-      HasCmd (setC (consumeVar Γ x) y (some (.owned b))) c₂ Γ₂ → Γ₁ = Γ₂ →
-        HasCmd Γ (.case x y c₁ c₂) Γ₁
+      HasCmd K (setC (consumeVar Γ x) y (some (.owned a))) c₁ Γ₁ →
+      HasCmd K (setC (consumeVar Γ x) y (some (.owned b))) c₂ Γ₂ → Γ₁ = Γ₂ →
+        HasCmd K Γ (.case x y c₁ c₂) Γ₁
   | borrow {Γ : Ctx} {r : Var} {m : Mode} {p : Path} {τ₀ τ : Ty} :
       Γ r = none → Γ p.root = some (.owned τ₀) → Ty.at τ₀ p.steps = some τ →
-      plainS p.steps = true → HasCmd Γ (.borrow r m p) (setC Γ r (some (.ref m p τ)))
+      plainS p.steps = true → HasCmd K Γ (.borrow r m p) (setC Γ r (some (.ref m p τ)))
   | read {Γ : Ctx} {x r : Var} {m : Mode} {p : Path} {τ : Ty} :
       Γ x = none → Γ r = some (.ref m p τ) → Copyable τ →
-        HasCmd Γ (.read x r) (setC Γ x (some (.owned τ)))
+        HasCmd K Γ (.read x r) (setC Γ x (some (.owned τ)))
   | assign {Γ : Ctx} {r y : Var} {p : Path} {τ : Ty} :
       Γ r = some (.ref .edit p τ) → Γ y = some (.owned τ) →
       consumeVar Γ y r = some (.ref .edit p τ) →
-        HasCmd Γ (.assign r y) (killW p (consumeVar Γ y))
+        HasCmd K Γ (.assign r y) (K p τ (consumeVar Γ y))
   | drop {Γ : Ctx} {x : Var} {τ : Ty} :
-      Γ x = some (.owned τ) → HasCmd Γ (.drop x) (consumeVar Γ x)
+      Γ x = some (.owned τ) → HasCmd K Γ (.drop x) (consumeVar Γ x)
   | matchRef {Γ Γ₁ Γ₂ : Ctx} {r y : Var} {c₁ c₂ : Cmd} {m : Mode} {p : Path} {a b : Ty} :
       Γ r = some (.ref m p (.sum a b)) → Γ y = none →
-      HasCmd (setC Γ y (some (.ref m (p.ext .inl) a))) c₁ Γ₁ →
-      HasCmd (setC Γ y (some (.ref m (p.ext .inr) b))) c₂ Γ₂ →
+      HasCmd K (setC Γ y (some (.ref m (p.ext .inl) a))) c₁ Γ₁ →
+      HasCmd K (setC Γ y (some (.ref m (p.ext .inr) b))) c₂ Γ₂ →
       setC Γ₁ y (some .gone) = setC Γ₂ y (some .gone) →
-        HasCmd Γ (.matchRef r y c₁ c₂) (setC Γ₁ y (some .gone))
+        HasCmd K Γ (.matchRef r y c₁ c₂) (setC Γ₁ y (some .gone))
+  /-- A reference to a record component of a reference to a record: the new reference's path
+  extends the old one by a projection, so it is killed by any write above it. -/
+  | reborrow {Γ : Ctx} {r s : Var} {m : Mode} {p : Path} {a b τ : Ty} (step : Step) :
+      Γ r = none → Γ s = some (.ref m p (.prod a b)) → Ty.at (.prod a b) [step] = some τ →
+        HasCmd K Γ (.reborrow r s step) (setC Γ r (some (.ref m (p.ext step) τ)))
 
 /-- Every entry that is not owned stays non-owned under any command, so a reference
 entry is never turned into an owner. Used to end a payload reference's scope. -/
-theorem hasCmd_keeps {Γ Γ' : Ctx} {c : Cmd} (h : HasCmd Γ c Γ') :
+theorem hasCmd_keeps {Γ Γ' : Ctx} {c : Cmd} (h : HasCmd killWT Γ c Γ') :
     ∀ (z : Var) (e : Entry), Γ z = some e → (∀ τ, e ≠ .owned τ) →
       ∃ e', Γ' z = some e' ∧ ∀ τ, e' ≠ .owned τ := by
   induction h with
@@ -117,5 +122,8 @@ theorem hasCmd_keeps {Γ Γ' : Ctx} {c : Cmd} (h : HasCmd Γ c Γ') :
     intro z e hz hn
     obtain ⟨e₁, h₁, hn₁⟩ := ih1 z e ((setC_ne _ _ (ne_of_some_none hz hy)).trans hz) hn
     exact ⟨e₁, (setC_ne _ _ (ne_of_some_none hz hy)).trans h₁, hn₁⟩
+  | @reborrow Γ r s m p a b τ step hr hs hat =>
+    intro z e hz hn
+    exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hr)).trans hz, hn⟩
 
 end Iona

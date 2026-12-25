@@ -38,6 +38,7 @@ inductive Cmd where
   | assign (r y : Var)
   | drop (x : Var)
   | matchRef (r y : Var) (c₁ c₂ : Cmd)
+  | reborrow (r s : Var) (step : Step)
 
 inductive Copyable : Ty → Prop where
   | int : Copyable .int

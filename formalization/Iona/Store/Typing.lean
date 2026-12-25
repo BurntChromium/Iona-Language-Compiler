@@ -160,6 +160,49 @@ theorem pathTy_ext (T : StoreTy) (p : Path) (s : Step) :
   | none => rfl
   | some τR => exact Ty.at_append p.steps [s] τR
 
+/-- Reading along steps that are all projections of a pair gives a value at the static type. -/
+theorem get_fst_snd (s : List Step) : ∀ (v : Val) (τ τ' : Ty),
+    HasTy v τ → (∀ x ∈ s, x = .fst ∨ x = .snd) → Ty.at τ s = some τ' → ∃ u, v.get s = some u := by
+  induction s with
+  | nil => intro v τ τ' hv _ _; exact ⟨v, get_nil_of_ne_hole hv.ne_hole⟩
+  | cons x s ih =>
+    intro v τ τ' hv hp hat
+    have hx : x = .fst ∨ x = .snd := hp x (by simp)
+    have hs : ∀ y ∈ s, y = .fst ∨ y = .snd := fun y hy => hp y (by simp [hy])
+    cases x with
+    | fst =>
+      cases hv with
+      | pair ha hb => exact ih _ _ _ ha hs hat
+      | int => simp [Ty.at] at hat
+      | inl => simp [Ty.at] at hat
+      | inr => simp [Ty.at] at hat
+    | snd =>
+      cases hv with
+      | pair ha hb => exact ih _ _ _ hb hs hat
+      | int => simp [Ty.at] at hat
+      | inl => simp [Ty.at] at hat
+      | inr => simp [Ty.at] at hat
+    | inl => simp at hx
+    | inr => simp at hx
+
+/-- The static type of a path extended by a step list, from the type of its prefix. -/
+theorem pathTy_append (T : StoreTy) (r : Var) (s t : List Step) :
+    pathTy T ⟨r, s ++ t⟩ = (pathTy T ⟨r, s⟩).bind (fun τ => Ty.at τ t) := by
+  unfold pathTy
+  cases hT : T r with
+  | none => rfl
+  | some τR => exact Ty.at_append s t τR
+
+/-- A path whose root and steps are given as an extension is that path. -/
+theorem path_eq_append {q π : Path} {t : List Step} (hroot : π.root = q.root)
+    (ht : q.steps = π.steps ++ t) : q = ⟨π.root, π.steps ++ t⟩ := by
+  cases q with
+  | mk r ss =>
+    simp only at hroot ht
+    subst hroot
+    subst ht
+    rfl
+
 theorem pathTy_ext_inl {T : StoreTy} {p : Path} {a b : Ty}
     (h : pathTy T p = some (.sum a b)) : pathTy T (p.ext .inl) = some a := by
   rw [pathTy_ext, h]

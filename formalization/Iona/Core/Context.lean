@@ -51,6 +51,22 @@ def plainS : List Step → Bool
   | .snd :: s => plainS s
   | _ :: _ => false
 
+/-- Product-only step lists are made of projections. -/
+theorem plainS_mem : ∀ (s : List Step), plainS s = true → ∀ x ∈ s, x = .fst ∨ x = .snd
+  | [], _, x, hx => by simp at hx
+  | y :: s, h, x, hx => by
+    cases y with
+    | fst =>
+      rcases List.mem_cons.mp hx with rfl | hx'
+      · exact Or.inl rfl
+      · exact plainS_mem s (by simpa [plainS] using h) x hx'
+    | snd =>
+      rcases List.mem_cons.mp hx with rfl | hx'
+      · exact Or.inr rfl
+      · exact plainS_mem s (by simpa [plainS] using h) x hx'
+    | inl => simp [plainS] at h
+    | inr => simp [plainS] at h
+
 /-- A context binds each variable to an owned value, a reference, or nothing. -/
 def setC (Γ : Ctx) (x : Var) (e : Option Entry) : Ctx := fun z => if z = x then e else Γ z
 
@@ -65,6 +81,13 @@ def killC (p : Path) (Γ : Ctx) : Ctx := fun z =>
   match Γ z with
   | some (.ref _ q _) => if compB p q then some .gone else Γ z
   | _ => Γ z
+
+/-- A write-kill function: given the written path, the type written there and a context, the
+context after the write. Closed programs use `killWT`; callee bodies use `killA`. -/
+abbrev Kill := Path → Ty → Ctx → Ctx
+
+/-- The closed-program write kill: `killW`, which ignores the written type. -/
+def killWT : Kill := fun p _ Γ => killW p Γ
 
 /-- Consume the owner in variable `y`, killing every reference into it. -/
 def consumeVar (Γ : Ctx) (y : Var) : Ctx := killC ⟨y, []⟩ (setC Γ y (some .gone))
@@ -216,28 +239,6 @@ theorem setR_self (R : RefEnv) (x : Var) (e : Option (Mode × Path)) : setR R x 
 theorem setR_ne (R : RefEnv) (x z : Var) (e : Option (Mode × Path)) (h : z ≠ x) :
     setR R x e z = R z := by
   simp [setR, h]
-
-theorem get_plain (s : List Step) : ∀ (v : Val) (τ τ' : Ty),
-    HasTy v τ → plainS s = true → Ty.at τ s = some τ' → ∃ u, v.get s = some u := by
-  induction s with
-  | nil => intro v τ τ' hv _ _; exact ⟨v, get_nil_of_ne_hole hv.ne_hole⟩
-  | cons x s ih =>
-    intro v τ τ' hv hp hat
-    cases x with
-    | fst =>
-      cases hv with
-      | pair ha hb => exact ih _ _ _ ha hp hat
-      | int => simp [Ty.at] at hat
-      | inl => simp [Ty.at] at hat
-      | inr => simp [Ty.at] at hat
-    | snd =>
-      cases hv with
-      | pair ha hb => exact ih _ _ _ hb hp hat
-      | int => simp [Ty.at] at hat
-      | inl => simp [Ty.at] at hat
-      | inr => simp [Ty.at] at hat
-    | inl => simp [plainS] at hp
-    | inr => simp [plainS] at hp
 
 theorem ne_of_some_none {Γ : Ctx} {z x : Var} {e : Entry} (hz : Γ z = some e)
     (hx : Γ x = none) : z ≠ x := by
