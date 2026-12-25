@@ -190,10 +190,14 @@ details each layer.
 - **Mutable record fields.** Admitted by the path rules; whether the surface
   language exposes them before buffers settle is open.
 
-## Proof obligations, by priority
+## Roadmap
 
-Priority is novelty times how much rests on the claim. Results already in the
-literature come last.
+Proofs come first where the idea is new, because a failure there changes the design.
+Formalizing known results can wait. The compiler is built from the core outward;
+surface syntax, lexing and parsing come last and do not block the stages before them.
+One item is worked on at a time, in this order.
+
+### Proven
 
 - [x] **P0a Store lemmas.** On value-tree stores: a write of π's static type keeps
   the store well typed, leaves every incomparable path unchanged and every prefix
@@ -207,26 +211,54 @@ literature come last.
 - [x] **P1a Calls and callee aliasing.** A body checked against abstract, possibly
   aliasing parameter roots is safe for every instantiation and changes caller state
   only within its declared writes. The `call` command substitutes argument paths,
-  checks `disjoint`, and composes under nesting. The core's calls are not recursive,
-  take two references and one owned value, and carry the callee body inline, so it is
-  checked at each call site.
-- [ ] **P1b Recursion and returned references.** A function table with each body checked
-  once, recursive calls, any number of parameters, and a returned `Ref` rooted at a
-  parameter.
-- [ ] **P2 Buffers.** `[*]` abstraction of element indices, resize as a write, and a
-  split into disjoint parts, without which two parts of one buffer are never
-  incomparable and cannot run in parallel.
-- [ ] **P3 Linear soundness.** Joins and scope ends: every strict owner is consumed
-  exactly once; no reference outlives its root. The core requires both arms of a match
-  to leave identical contexts, which is stricter than the join above.
-- [ ] **P4 Commutation.** Terms whose effect rows touch incomparable paths and
-  commuting host labels evaluate to the same result in either order. Disjoint write sets
-  are not enough (`order_write_then_read`). Rows carry `Reads`, but that a body reads
-  only what its row declares is not yet proven.
+  checks `disjoint`, and composes under nesting. A call may return a reference rooted
+  at one parameter. The core's calls are not recursive, take two references and one
+  owned value, and carry the callee body inline, so it is checked at each call site.
+
+### Next
+
+- [ ] **1. Proof: joins.** After a match, a reference the arms disagree on is dead and
+  an owned entry must agree. Without this, a reference bound inside an arm makes the
+  match ill typed.
+- [ ] **2. Proof: a reference with several origins.** `if c then a.x else b.y` as a
+  reference: it carries a set of paths and dies when any of them would kill it.
+- [ ] **3. Proof: closures that capture references.** A non-escaping function value,
+  passed to a function such as `map` and called there, any number of times.
+- [ ] **4. Build: typed core and reference interpreter.** The core representation and
+  interning of the [architecture](iona-architecture.md), a plain textual form of the
+  typed core for tests (not the language's syntax), and an interpreter that runs it.
+  No proof above changes the parts already proven, so it can start from them.
+- [ ] **5. Build: ownership checker.** The `Own` pass over the typed core, one case
+  per Lean rule, with differential tests against the model.
+- [ ] **6. Build: SIR, verifier, MIR and bytecode.** Explicit ownership actions and
+  drops, checked and lowered to the back end.
+- [ ] **7. Proof: reads.** A body reads only what its row declares, and its result
+  depends on nothing else. Commutation needs both.
+- [ ] **8. Proof: commutation (P4).** Terms commute when neither writes or consumes a
+  path comparable with one the other reads, writes or consumes, and their host labels
+  commute. Disjoint write sets are not enough (`order_write_then_read`).
+- [ ] **9. Build: automatic parallelism.** Scheduling of commuting subterms.
+- [ ] **10. Proof: splitting buffers (P2).** `[*]` abstraction of element indices,
+  resize as a write, and a split into disjoint parts, without which two parts of one
+  buffer are never incomparable. Then buffers in the checker and the back end.
+- [ ] **11. Build: type and effect inference,** then generics by monomorphization.
+- [ ] **12. Build: sessions and tasks,** from the literature. Channels carry values by
+  move or copy, never references. Lending is a protocol that sends a value and receives
+  it back, and it must say what a crashed borrower loses.
+- [ ] **13. Build: front end.** Lexer, parser, resolution and desugaring, once the
+  surface syntax is designed.
+
+### Later formalization
+
+Standard results, or extensions of what is proven, to formalize once the compiler
+exists.
+
+- [ ] **Recursion.** A function table with each body checked once, recursive calls and
+  any number of parameters.
+- [ ] **P3 Linear soundness.** Every strict owner is consumed exactly once, and no
+  reference outlives its root.
 - [ ] **P5 Speculation.** Restoring the written and consumed paths returns the entry
   store on those paths and leaves the rest unchanged.
 - [ ] **P6 Sessions.** Fidelity and deadlock freedom for tree topologies (CP/GV
-  results), then exceptional asynchronous sessions. Channels carry values by move or
-  copy, never references. Lending is a protocol that sends a value and receives it
-  back, and it must say what a crashed borrower loses.
-- [ ] Deferred: generics, closures, stored references, counted objects.
+  results), then exceptional asynchronous sessions.
+- [ ] Generics, stored references, counted objects.
