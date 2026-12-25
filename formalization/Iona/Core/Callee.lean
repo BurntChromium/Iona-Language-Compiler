@@ -1,4 +1,5 @@
 import Iona.Core.Alias
+import Iona.Core.Frame
 import Iona.Store.Lemmas
 
 /-!
@@ -17,11 +18,6 @@ callee bodies do not rename caller names.
 -/
 
 namespace Iona
-
-/-- The concrete path of a callee path: an abstract root goes to its caller path, with the
-callee steps appended; any other path is its own concrete path. -/
-def inst (isAbs : Var → Bool) (θ : Var → Path) (q : Path) : Path :=
-  if isAbs q.root then ⟨(θ q.root).root, (θ q.root).steps ++ q.steps⟩ else q
 
 /-- Two prefixes of one path are comparable. -/
 theorem list_prefix_cases : ∀ (l m t1 t2 : List Step), l ++ t1 = m ++ t2 →
@@ -123,5 +119,68 @@ theorem kill_sound {isAbs : Var → Bool} {dis : Var → Var → Bool} {θ : Var
       have hq : inst isAbs θ q = q := by simp [inst, hB']
       rw [hw, hq] at hroot
       exact hrw hroot.symm
+
+/-- The callee write kill satisfies `KillSound` for any frame whose declared-disjoint abstract
+roots have incomparable instantiations. -/
+theorem killA_sound {F : Frame} {dis : Var → Var → Bool}
+    (hdis : ∀ a b, F.isAbs a = true → F.isAbs b = true → dis a b = true →
+      ¬ Path.Comparable (F.θ a) (F.θ b)) :
+    KillSound F (killA F.isAbs dis) where
+  keep := by
+    intro w tw Γ z
+    cases hΓ : Γ z with
+    | none => exact Or.inl (by simp [killA, hΓ])
+    | some e =>
+      cases e with
+      | owned τ => exact Or.inl (by simp [killA, hΓ])
+      | gone => exact Or.inl (by simp [killA, hΓ])
+      | ref m q t =>
+        by_cases hc : (strictB w q || (F.isAbs w.root && F.isAbs q.root &&
+            decide (w.root ≠ q.root) && !dis w.root q.root && Ty.inPayloadB t tw)) = true
+        · have hK : killA F.isAbs dis w tw Γ z = some .gone := by
+            simp only [killA, hΓ]
+            rw [if_pos hc]
+          exact Or.inr ⟨hK, m, q, t, rfl⟩
+        · exact Or.inl (by simp only [killA, hΓ]; rw [if_neg hc])
+  survive := by
+    intro Γ z m q t w tw hpre hΓ hKz hpw hpq hRq hRw
+    have hk : (strictB w q || (F.isAbs w.root && F.isAbs q.root &&
+        decide (w.root ≠ q.root) && !dis w.root q.root && Ty.inPayloadB t tw)) = false := by
+      cases hc : (strictB w q || (F.isAbs w.root && F.isAbs q.root &&
+          decide (w.root ≠ q.root) && !dis w.root q.root && Ty.inPayloadB t tw)) with
+      | false => rfl
+      | true =>
+        have h2 : killA F.isAbs dis w tw Γ z = some .gone := by
+          simp only [killA, hΓ]
+          rw [if_pos hc]
+        rw [h2, hΓ] at hKz
+        cases hKz
+    have hmix1 : F.isAbs w.root = true → F.isAbs q.root = false →
+        (inst F.isAbs F.θ w).root ≠ q.root := by
+      intro hwa hqa e
+      rcases hRq with ⟨-, τ₀, hτ⟩ | ⟨hqa', -⟩
+      · rcases hRw with ⟨hwa', -⟩ | ⟨-, hT⟩
+        · rw [hwa'] at hwa
+          cases hwa
+        · have hT' : F.T0 q.root ≠ none := by
+            rw [← e]
+            exact hT
+          exact hT' (hpre q.root (by rw [hτ]; simp)).1
+      · rw [hqa'] at hqa
+        cases hqa
+    have hmix2 : F.isAbs q.root = true → F.isAbs w.root = false →
+        (inst F.isAbs F.θ q).root ≠ w.root := by
+      intro hqa hwa e
+      rcases hRw with ⟨-, τ₀, hτ⟩ | ⟨hwa', -⟩
+      · rcases hRq with ⟨hqa', -⟩ | ⟨-, hT⟩
+        · rw [hqa'] at hqa
+          cases hqa
+        · have hT' : F.T0 w.root ≠ none := by
+            rw [← e]
+            exact hT
+          exact hT' (hpre w.root (by rw [hτ]; simp)).1
+      · rw [hwa'] at hwa
+        cases hwa
+    exact kill_sound hdis hmix1 hmix2 hpw hpq hk
 
 end Iona

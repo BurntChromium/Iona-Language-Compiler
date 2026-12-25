@@ -2,6 +2,7 @@ import Iona.Core.Invariant
 import Iona.Core.Typing
 import Iona.Core.Eval
 import Iona.Store.Typing
+import Iona.Core.KillSound
 
 /-!
 Soundness of the core (proof obligation P0b, extended by P0c): progress and
@@ -13,8 +14,8 @@ namespace Iona
 /-- Progress and preservation together: a well-typed command runs from any invariant-respecting
 state, and the state it reaches satisfies the invariant of the context it leaves. -/
 theorem eval_sound {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd closed Γ c Γ') :
-    ∀ (σ : Store) (R : RefEnv), Inv Γ σ R →
-      ∃ σ' R', eval σ R c = some (σ', R') ∧ Inv Γ' σ' R' := by
+    ∀ (σ : Store) (R : RefEnv), Inv Frame.closed Γ σ R →
+      ∃ σ' R', eval σ R c = some (σ', R') ∧ Inv Frame.closed Γ' σ' R' := by
   induction h with
   | skip Γ =>
     intro σ R hI
@@ -108,7 +109,8 @@ theorem eval_sound {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd closed Γ c Γ')
     exact ⟨σ, setR R r (some (m, p)), rfl, inv_borrow hI hr hp hat hpl⟩
   | @read Γ x r m p τ hx hr hc hrd =>
     intro σ R hI
-    obtain ⟨-, hRr, hpt, hu, -⟩ := hI.2.2.2 r m p τ hr
+    obtain ⟨-, hRr, hpt, hu, -⟩ := hI.2.2.2.2 r m p τ hr
+    simp only [ι_closed] at hRr hpt hu
     obtain ⟨u, hu⟩ := hu
     have hty : HasTy u τ := resolve_wellTyped hI.1 hu hpt
     exact ⟨setSlot σ x (some u), R, by simp [eval, hRr, hu], inv_bind hI hx hty⟩
@@ -116,17 +118,20 @@ theorem eval_sound {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd closed Γ c Γ')
     intro σ R hI
     obtain ⟨v, hv, hty⟩ := inv_owned hI hy
     have I1 := inv_consume hI hy
-    obtain ⟨-, hRr, hpt, hu, hpo⟩ := I1.2.2.2 r .edit p τ hcr
+    obtain ⟨-, hRr, hpt, hu, hpo⟩ := I1.2.2.2.2 r .edit p τ hcr
+    simp only [ι_closed] at hRr
     obtain ⟨u, hu'⟩ := hu
     obtain ⟨σ2, hw⟩ := write_exists v hu'
-    obtain ⟨τ₀, hpo'⟩ := hpo
-    exact ⟨σ2, R, by simp [eval, hRr, hv, hw], inv_write I1 hpt hty hpo' hw⟩
+    have hw' := hw
+    simp only [ι_closed] at hw'
+    exact ⟨σ2, R, by simp [eval, hRr, hv, hw'], inv_write killWT_sound I1 hpt hty hpo hw⟩
   | @drop Γ x τ hx =>
     intro σ R hI
     exact ⟨setSlot σ x none, R, rfl, inv_consume hI hx⟩
   | @matchRef Γ Γ₁ Γ₂ r y c₁ c₂ m p a b hr hy h1 h2 hΓ hrd ih1 ih2 =>
     intro σ R hI
-    obtain ⟨-, hRr, hpt, hu, hpo⟩ := hI.2.2.2 r m p (.sum a b) hr
+    obtain ⟨-, hRr, hpt, hu, hpo⟩ := hI.2.2.2.2 r m p (.sum a b) hr
+    simp only [ι_closed] at hRr hpt hu
     obtain ⟨u, hu⟩ := hu
     have hty : HasTy u (.sum a b) := resolve_wellTyped hI.1 hu hpt
     rcases hasTy_sum_cases hty with ⟨w, rfl, hw⟩ | ⟨w, rfl, hw⟩
@@ -162,7 +167,8 @@ theorem eval_sound {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd closed Γ c Γ')
         exact inv_end I2 hy2
   | @reborrow Γ r s m p a b τ step hr hs hat =>
     intro σ R hI
-    obtain ⟨-, hRs, hpt, hu, hpo⟩ := hI.2.2.2 s m p (.prod a b) hs
+    obtain ⟨-, hRs, hpt, hu, hpo⟩ := hI.2.2.2.2 s m p (.prod a b) hs
+    simp only [ι_closed] at hRs hpt hu
     obtain ⟨u, hu⟩ := hu
     have hty : HasTy u (.prod a b) := resolve_wellTyped hI.1 hu hpt
     have hfs : ∀ x ∈ [step], x = .fst ∨ x = .snd := by
@@ -177,7 +183,7 @@ theorem eval_sound {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd closed Γ c Γ')
     obtain ⟨w, hw⟩ := get_fst_snd [step] u (.prod a b) τ hty hfs hat
     have hres : ∃ w', resolve σ (p.ext step) = some w' :=
       ⟨w, by rw [resolve_ext, hu]; simp [hw]⟩
-    have hpt' : pathTy (storeTyOf Γ) (p.ext step) = some τ := by
+    have hpt' : pathTy (fTy Frame.closed Γ) (p.ext step) = some τ := by
       rw [pathTy_ext, hpt]
       exact hat
     exact ⟨σ, setR R r (some (m, p.ext step)), by simp [eval, hRs],
