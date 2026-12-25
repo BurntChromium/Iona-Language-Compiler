@@ -1,0 +1,213 @@
+# Iona language specification (draft)
+
+Iona's semantics, stated precisely enough to mechanize. The Lean development under
+`formalization/Iona/` is the authority for what is proven; this document is the
+specification it targets, and [the compiler architecture](iona-architecture.md)
+describes how the compiler implements it.
+
+## Overview
+
+To users, Iona looks like a standard functional programming language with effects.
+Underneath, it is built on linear logic, linear types and session types, which give
+memory safety, deadlock freedom and concurrency without a garbage collector or
+locks. Asynchronous session types extend the same guarantees from tasks on one
+node to processes across a network.
+
+Effects enforce least privilege. A function's effect row states every host
+capability it can use, so a dependency cannot reach the file system, the network or
+the clock unless its signature says so and the program's grants allow it.
+
+Iona descends from two earlier designs. It keeps the functional syntax of the first
+Iona and the ownership, effects and sessions of IsoRev. It does not keep IsoRev's
+reversibility, whose cost did not pay off; speculation is a snapshot on entry and a
+restore on failure instead.
+
+## Values and capabilities
+
+Every owner is consumed exactly once. References are not owners: they may be copied
+and dropped freely, but they are usable only while valid. Copying and dropping an
+owner are explicit operations that a type has or lacks, and the compiler inserts
+them where the use modes call for them.
+
+Each type has a capability, the meet over its fields:
+
+| Capability | Copy | Drop | Examples |
+| --- | --- | --- | --- |
+| plain | bits | yes | `Int`, `Bool`, references |
+| counted | retain | yes | `String`, `Bytes`: immutable and reference counted |
+| owned | none | yes | records and buffers of droppable parts |
+| strict | none | no | session endpoints, resources, anything that holds one |
+
+A strict value must be consumed by an operation that closes it, such as completing
+its protocol. Writable locations are buffer slots and fields of owned records.
+Counted objects are immutable.
+
+## Use modes
+
+Every occurrence of a variable has one use mode, inferred by the checker:
+
+- **Move** transfers ownership.
+- **Copy** gives the occurrence its own owner through the type's copy.
+- **View** creates a read-only reference.
+- **Edit** creates a writable reference. Edits are not exclusive: several edit and
+  view references may point to the same place.
+
+A parameter's contract summarizes the modes of its uses in the body.
+
+## Types and paths
+
+```
+τ ::= Int | Bool | D[τ̄] | Buf[τ] | Ref[m, π, τ] | (τ̄) →ε τ | Chan[S]     m ∈ {view, edit}
+π ::= x | π.f | π.C.i | π[*]
+```
+
+A path names a location by its route from an owner: a variable, then field and
+variant steps. `[*]` stands for every element of a buffer; recursive types
+summarize at recursion points the same way. `≤` is the prefix order, and two paths
+are comparable when one is a prefix of the other.
+
+## Events and invalidation
+
+- `Write(π)` replaces the value at π with one of π's type. It kills every reference
+  whose path strictly extends π. References at π or a prefix of π stay valid: the
+  shape they see is unchanged.
+- `Consume(π)` moves or drops the value at π. It kills every reference whose path is
+  comparable with π: extensions lose their target, and prefixes would see a
+  partially moved value.
+- Resizing a buffer is a `Write` of the buffer.
+
+Both rules are necessary as well as sufficient: without them a reference dangles
+(changing a sum's variant under a deeper reference) or sees a hole (moving a field
+out under a reference to its record).
+
+## Typing judgment
+
+`Δ; Γ ⊢ e : τ ! ε ⊣ Γ′`, flow typed: Γ maps each variable to `owned τ`,
+`ref[m, π] τ`, or `†` (gone), and the output context records what the expression
+consumed and invalidated.
+
+- **Move** `x`: requires `owned τ`; yields `x : †`, then `Consume(x)`.
+- **Copy** `x`: requires a copyable type; Γ is unchanged.
+- **Borrow** `&m π`: π is valid and has type τ. For `edit`, π is rooted in an owned
+  local or an edit reference. π steps only through product fields: a path's static
+  type does not say which variant a sum holds, so a reference into a sum payload
+  comes only from a by-reference match, whose arm knows the variant.
+- **Assign** through `ref[edit, π]`: `Write(π)`; the old value must be droppable.
+- **Call** `f : (x̄) →ε τ`: ε carries `Writes(φ̄)` and `Consumes(φ̄)` over paths
+  relative to the parameters. The call substitutes the argument paths and applies
+  those events in Γ.
+- **Callee aliasing**: each reference parameter has an abstract root ρᵢ, and
+  ρᵢ ~ ρⱼ when their pointee types can overlap. An event under ρᵢ also kills
+  references derived from every ρⱼ ~ ρᵢ, unless the signature declares them
+  `disjoint`, which callers must then satisfy.
+- **Join**: Γ₁ ⊓ Γ₂ pointwise, with `†` dominating. A droppable owner consumed on
+  one branch is dropped on the other; a strict one is an error.
+- **Scope end**: every owner is `†` or droppable, and the compiler drops the
+  droppable ones. Leaving a scope consumes its roots, which kills every reference
+  into them, so a function cannot return a reference to its own local. A returned
+  `Ref[m, π, τ]` has π rooted at a parameter.
+- **Task boundary**: send and spawn move their values, which kills every reference
+  into them; a type that contains `Ref` is not sendable.
+
+References are second class: they can be returned (rooted at a parameter) and
+captured by closures that do not escape, but they cannot be stored in data.
+
+## Soundness
+
+Soundness is stated against a store typing that fixes each variable's type, with
+the static type of a path read from it. A value does not determine its type
+(`inl a` inhabits `sum s t` for every `t`), so a write of π's type is any value of
+π's static type, and changing a sum's variant is such a write.
+
+The operational model maps variables to value trees, since owned data forms a tree.
+A reference is its path: a dangling reference is a path that does not resolve, or
+resolves to a value of another type. Evaluation is sequential, left to right.
+Soundness means that a well-typed program never reads through a dangling reference
+and keeps the store well typed.
+
+## Effects
+
+An effect row lists host labels (`fs.read`, `net.send["host"]`), path effects
+(`Writes(φ)`, `Consumes(φ)`) and row variables for effect polymorphism. The checker
+infers rows. Public functions and published interfaces declare theirs, and the
+inferred row must be contained in the declared one. Host labels reach `main` only
+through a grant manifest. Unsafe and internal operations are labels too, so a
+library's escape hatches appear in its row.
+
+## Concurrency and sessions
+
+Evaluation is sequential. Concurrency is explicit: `spawn` creates a task and a
+fresh channel pair, and the two ends communicate by a session type:
+
+```
+S ::= !τ.S | ?τ.S | ⊕{ℓ : S} | &{ℓ : S} | end
+```
+
+Endpoints are strict. Spawning creates a fresh channel pair, so process topologies
+are trees, and tree topologies are deadlock free (as in CP and GV). The compiler may
+also run two subterms in parallel when their effect rows commute: their path effects
+touch incomparable paths and their host labels commute. That is an optimization,
+not a semantic change, and the commutation theorem licenses it.
+
+Across nodes, Iona uses exceptional asynchronous session types: endpoints stay
+linear in typing, and a crashed peer is a cancellation that propagates through the
+sessions that depend on it. Values that cross a node must be serializable, which
+excludes references and closures whose code the peer lacks.
+
+## Speculation
+
+`speculate e` runs `e` and, if it fails, restores the paths in `e`'s `Writes` and
+`Consumes` to their state on entry. `e` admits no host effects. The implementation
+keeps an undo log over exactly those paths.
+
+## Compiler pipeline
+
+Source is lexed, parsed, resolved and desugared into the core language. The checker
+infers types and effects on that core, producing a typed tree, and then runs the
+ownership judgment above on it, which fixes use modes, references, drops and path
+effects. The typed core lowers to the Structured IR (SIR), a tree of regions in
+which every type, effect, ownership action and drop is explicit and checked by a
+verifier rather than inferred again. SIR lowers to the Machine IR (MIR), a flat,
+platform-independent SSA form where optimization happens, and MIR is packaged as
+interpreter bytecode or native code. The [architecture](iona-architecture.md)
+details each layer.
+
+## Open decisions
+
+- **Callee aliasing default.** Recommended: reference parameters whose types can
+  overlap may alias, with `disjoint` as an opt-out checked at call sites. The
+  alternative treats all reference parameters as distinct and rejects overlapping
+  arguments, which is simpler to prove and rejects more programs.
+- **Stored references.** Second class for the first version; path-parametric types
+  would admit scope guards and structs that share a subsystem.
+- **Shared servers.** Sessions beyond tree topologies need priorities for deadlock
+  freedom; deferred.
+- **Mutable record fields.** Admitted by the path rules; whether the surface
+  language exposes them before buffers settle is open.
+
+## Proof obligations, by priority
+
+Priority is novelty times how much rests on the claim. Results already in the
+literature come last.
+
+- [x] **P0a Store lemmas.** On value-tree stores: a write of π's static type keeps
+  the store well typed, leaves every incomparable path unchanged and every prefix
+  of π resolving at its type; a consume at π leaves every incomparable path
+  unchanged. Counterexamples show both kill rules are necessary.
+- [x] **P0b Core soundness, first order.** Preservation and progress for let, move,
+  copy, borrow, read, assign, drop, construct and match over records and sums, with
+  a store-typing invariant: every valid reference resolves at its type.
+- [ ] **P0c By-reference match.** A view or edit match on a sum binds a reference to
+  the payload; a write at any prefix of the scrutinee kills it.
+- [ ] **P1 Calls and callee aliasing.** Path substitution at calls and the ρᵢ ~ ρⱼ
+  rule preserve the invariant; `disjoint` is checked at call sites.
+- [ ] **P2 Buffers.** `[*]` abstraction of element indices, resize as a write.
+- [ ] **P3 Linear soundness.** Joins and scope ends: every strict owner is consumed
+  exactly once; no reference outlives its root.
+- [ ] **P4 Commutation.** Terms whose effect rows touch incomparable paths and
+  commuting host labels evaluate to the same result in either order.
+- [ ] **P5 Speculation.** Restoring the written and consumed paths returns the entry
+  store on those paths and leaves the rest unchanged.
+- [ ] **P6 Sessions.** Fidelity and deadlock freedom for tree topologies (CP/GV
+  results), then exceptional asynchronous sessions.
+- [ ] Deferred: generics, closures, stored references, counted objects.

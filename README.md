@@ -1,1 +1,7 @@
-# linear-iona
+# Linear Iona
+
+A functional language with effects, built on linear logic, linear types and session types.
+
+- [Language specification](docs/iona-semantics.md): semantics, open decisions and the prioritized proof obligations.
+- [Compiler architecture](docs/iona-architecture.md): draft layers, analysis order, representations and implementation language.
+- `formalization/`: the Lean 4 proofs (`lake build` from that directory). P0a (store lemmas) and P0b (first-order core soundness) are proven.
