@@ -83,28 +83,30 @@ theorem innerBody_typed : ∃ Δ, HasCmd (callRow (consumeVar gOuter 22) 50 51
     (.read (m := .edit) (p := ⟨51, []⟩) (τ := .int) (by decide) (by decide) .int (by decide))⟩
 
 /-- The inner call is well typed in the outer callee body, when the outer declares its parameters
-disjoint (the inner premise then holds through the outer row). -/
+disjoint (the inner premise then holds through the outer row). Its result is the owned int 60. -/
 theorem innerCall_typed : ∃ Δ, HasCmd (callRow (consumeVar nestCtx 4) 30 31
-    (disRel 30 31 true) [(⟨30, []⟩, .int)] [⟨31, []⟩]) gOuter innerCall Δ := by
+    (disRel 30 31 true) [(⟨30, []⟩, .int)] [⟨31, []⟩]) gOuter innerCall Δ ∧ Δ 60 = some (.owned .int) := by
   obtain ⟨Δb, hB⟩ := innerBody_typed
   obtain ⟨h43o, h43u⟩ := innerBody_out hB
   exact ⟨_, .call (E := callRow (consumeVar nestCtx 4) 30 31 (disRel 30 31 true)
     [(⟨30, []⟩, .int)] [⟨31, []⟩]) (Γ := gOuter) (a₁ := 40) (a₂ := 41) (r₁ := 20) (r₂ := 21)
     (xp := 42) (xa := 22) (out := 43) (dst := 60) (ρ₁ := 50) (ρ₂ := 51) (decl := declInner)
     (body := innerBody) (m₁ := .edit) (m₂ := .edit) (p₁ := ⟨30, []⟩) (p₂ := ⟨31, []⟩)
-    (t₁ := .int) (t₂ := .int) (t := .int) (tr := .int)
+    (t₁ := .int) (t₂ := .int) (t := .int)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     (fun _ => ⟨by rintro (h | h) <;> exact absurd h.1 (by decide),
-      Or.inr (Or.inr (Or.inr (by decide)))⟩) hB h43o h43u (by decide)⟩
+      Or.inr (Or.inr (Or.inr (by decide)))⟩) hB (RetBind.owned h43o h43u (by decide)),
+    setC_self _ _ _⟩
 
-/-- The output of the inner call, as a context: the destination 60 is the single owned int. -/
-theorem innerCall_out {Δ : Ctx}
+/-- The destination 60 of the inner call is the only owned entry of its result. -/
+theorem innerCall_unique {Δ : Ctx}
     (h : HasCmd (callRow (consumeVar nestCtx 4) 30 31 (disRel 30 31 true)
       [(⟨30, []⟩, .int)] [⟨31, []⟩]) gOuter innerCall Δ) :
-    ∃ tr, Δ 60 = some (.owned tr) ∧ ∀ x τ, Δ x = some (.owned τ) → x = 60 := by
+    ∀ x τ, Δ x = some (.owned τ) → x = 60 := by
   cases h with
-  | call _ _ _ _ _ _ _ _ _ _ _ _ =>
-    refine ⟨_, setC_self _ _ _, fun x τ hx' => ?_⟩
+  | call _ _ _ _ _ _ _ _ _ hret =>
+    obtain ⟨v, rfl⟩ := hret.setC_eq
+    intro x τ hx'
     by_cases hx : x = 60
     · exact hx
     · exfalso
@@ -115,15 +117,15 @@ theorem innerCall_out {Δ : Ctx}
 
 /-- Control: the nested call with the outer parameters declared disjoint is accepted. -/
 theorem nested_declared_disjoint_accepted : ∃ Γ', HasCmd closed nestCtx (outerTerm true) Γ' := by
-  obtain ⟨Δ, hB⟩ := innerCall_typed
-  obtain ⟨tr, h60o, h60u⟩ := innerCall_out hB
+  obtain ⟨Δ, hB, h60o⟩ := innerCall_typed
+  have h60u := innerCall_unique hB
   exact ⟨_, .call (E := closed) (Γ := nestCtx) (a₁ := 20) (a₂ := 21) (r₁ := 1) (r₂ := 6)
     (xp := 22) (xa := 4) (out := 60) (dst := 8) (ρ₁ := 30) (ρ₂ := 31) (decl := declOuter true)
     (body := innerCall) (m₁ := .edit) (m₂ := .edit) (p₁ := ⟨2, []⟩) (p₂ := ⟨13, []⟩)
-    (t₁ := .int) (t₂ := .int) (t := .int) (tr := tr)
+    (t₁ := .int) (t₂ := .int) (t := .int)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     (fun _ => ⟨by rintro (h | h) <;> exact absurd h.1 (by decide),
-      Or.inr (Or.inl ⟨.int, by decide⟩)⟩) hB h60o h60u (by decide)⟩
+      Or.inr (Or.inl ⟨.int, by decide⟩)⟩) hB (RetBind.owned h60o h60u (by decide))⟩
 
 /-- Rejected: the outer parameters are not declared disjoint, so the inner call's disjointness
 premise (which needs the outer declaration) cannot hold. -/
@@ -131,7 +133,7 @@ theorem nested_undeclared_disjoint_rejected :
     ¬ ∃ Γ', HasCmd closed nestCtx (outerTerm false) Γ' := by
   rintro ⟨Γ', h⟩
   cases h with
-  | call hxa hr1 hr2 _ _ _ _ _ hbody _ _ _ =>
+  | call hxa hr1 hr2 _ _ _ _ _ hbody _ =>
     have e0 : nestCtx 4 = some (.owned .int) := by decide
     obtain rfl := Entry.owned.inj (Option.some.inj (hxa.symm.trans e0))
     have e1 : consumeVar nestCtx 4 1 = some (.ref .edit ⟨2, []⟩ .int) := by decide
@@ -139,7 +141,7 @@ theorem nested_undeclared_disjoint_rejected :
     obtain ⟨rfl, rfl, rfl⟩ := Entry.ref.inj (Option.some.inj (e1.symm.trans hr1))
     obtain ⟨rfl, rfl, rfl⟩ := Entry.ref.inj (Option.some.inj (e2.symm.trans hr2))
     cases hbody with
-    | call _ hq1 hq2 _ _ _ _ hdis _ _ _ _ =>
+    | call _ hq1 hq2 _ _ _ _ hdis _ _ =>
       have f1 : consumeVar gOuter 22 20 = some (.ref .edit ⟨30, []⟩ .int) := by decide
       have f2 : consumeVar gOuter 22 21 = some (.ref .edit ⟨31, []⟩ .int) := by decide
       obtain ⟨-, rfl, -⟩ := Entry.ref.inj (Option.some.inj (f1.symm.trans hq1))

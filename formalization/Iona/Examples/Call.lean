@@ -313,9 +313,9 @@ theorem call1_typed : HasCmd closed callCtx callTerm callΓ1 := by
   exact .call (E := closed) (Γ := callCtx) (a₁ := 7) (a₂ := 8) (r₁ := 1) (r₂ := 3) (xp := 9)
     (xa := 4) (out := 5) (dst := 6) (ρ₁ := 10) (ρ₂ := 11) (decl := declAlias) (body := callBody)
     (m₁ := .edit) (m₂ := .edit) (p₁ := ⟨2, []⟩) (p₂ := ⟨2, []⟩) (t₁ := .int) (t₂ := .int)
-    (t := .int) (tr := .int)
+    (t := .int)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (fun h => absurd h (by decide)) hB h5o h5u (by decide)
+    (fun h => absurd h (by decide)) hB (RetBind.owned h5o h5u (by decide))
 
 theorem call_typed : ∃ Γ', HasCmd closed callCtx callTerm Γ' := ⟨_, call1_typed⟩
 
@@ -327,9 +327,9 @@ theorem twice_typed : ∃ Γ', HasCmd closed callCtx
   exact ⟨_, .seq call1_typed (.call (E := closed) (Γ := callΓ1) (a₁ := 7) (a₂ := 8) (r₁ := 1)
     (r₂ := 3) (xp := 9) (xa := 12) (out := 5) (dst := 13) (ρ₁ := 10) (ρ₂ := 11)
     (decl := declAlias) (body := callBody) (m₁ := .edit) (m₂ := .edit) (p₁ := ⟨2, []⟩)
-    (p₂ := ⟨2, []⟩) (t₁ := .int) (t₂ := .int) (t := .int) (tr := .int)
+    (p₂ := ⟨2, []⟩) (t₁ := .int) (t₂ := .int) (t := .int)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (fun h => absurd h (by decide)) hB h5o h5u (by decide))⟩
+    (fun h => absurd h (by decide)) hB (RetBind.owned h5o h5u (by decide)))⟩
 
 /-- Applying the soundness theorem to the call: from any invariant-respecting state of the caller,
 the call runs and the result satisfies the invariant of the context it leaves. -/
@@ -350,7 +350,7 @@ def callCtxBad : Ctx := setC callCtx 1 (some (.ref .edit ⟨4, []⟩ .int))
 theorem call_move_with_ref_rejected : ¬ ∃ Γ', HasCmd closed callCtxBad callTerm Γ' := by
   rintro ⟨Γ', h⟩
   cases h with
-  | call _ hr1 _ _ _ _ _ _ _ _ _ _ =>
+  | call _ hr1 _ _ _ _ _ _ _ _ =>
     have hg : consumeVar callCtxBad 4 1 = some .gone := by decide
     rw [hg] at hr1
     cases hr1
@@ -366,20 +366,21 @@ theorem call_sum_read_rejected : ¬ ∃ Γ', HasCmd closed csCtx
   cases h with
   | seq h1 h2 =>
     cases h1 with
-    | call _ hr1 hr2 _ _ _ _ _ _ _ _ _ =>
+    | call _ hr1 hr2 _ _ _ _ _ _ hret =>
+      obtain ⟨v, hv⟩ := hret.setC_eq
       cases h2 with
       | @read E Γ x r m p τ hx hr hc hrd =>
         have e1 : consumeVar csCtx 4 1 = some (.ref .edit ⟨2, []⟩ (.sum .int .int)) := by decide
         have e2 : consumeVar csCtx 4 6 = some (.ref .edit ⟨5, []⟩ .int) := by decide
         obtain ⟨-, rfl, -⟩ := Entry.ref.inj (Option.some.inj (e1.symm.trans hr1))
         obtain ⟨-, rfl, -⟩ := Entry.ref.inj (Option.some.inj (e2.symm.trans hr2))
-        have hg : ∀ tr, (setC (killAll closed.kill
+        have hg : ∀ v', (setC (killAll closed.kill
             (declSum.W.map fun w => (argPath 30 ⟨2, []⟩ ⟨5, []⟩ w.1, w.2)) (consumeVar csCtx 4))
-            8 (some (.owned tr))) 3 = some .gone := by
-          intro tr
+            8 (some v')) 3 = some .gone := by
+          intro v'
           rw [setC_ne _ _ (by decide)]
           decide
-        rw [hg] at hr
+        rw [hv, hg] at hr
         cases hr
 
 /-- Control (sum): the same call without the read of the payload reference. -/
@@ -389,16 +390,16 @@ theorem call_sum_control_accepted : ∃ Γ', HasCmd closed csCtx callSumT Γ' :=
   exact ⟨_, .call (E := closed) (Γ := csCtx) (a₁ := 20) (a₂ := 21) (r₁ := 1) (r₂ := 6)
     (xp := 22) (xa := 4) (out := 7) (dst := 8) (ρ₁ := 30) (ρ₂ := 31) (decl := declSum)
     (body := callSumBody) (m₁ := .edit) (m₂ := .edit) (p₁ := ⟨2, []⟩) (p₂ := ⟨5, []⟩)
-    (t₁ := .sum .int .int) (t₂ := .int) (t := .sum .int .int) (tr := .int)
+    (t₁ := .sum .int .int) (t₂ := .int) (t := .sum .int .int)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (fun h => absurd h (by decide)) hB h7o h7u (by decide)⟩
+    (fun h => absurd h (by decide)) hB (RetBind.owned h7o h7u (by decide))⟩
 
 /-- Rejected (write): the body writes through its second parameter, rooted at 11, which the
 declaration does not list as writable. -/
 theorem call_undeclared_write_rejected : ¬ ∃ Γ', HasCmd closed cvSep callTermIv Γ' := by
   rintro ⟨Γ', h⟩
   cases h with
-  | call _ _ _ _ _ _ _ _ hbody _ _ _ =>
+  | call _ _ _ _ _ _ _ _ hbody _ =>
     cases hbody with
     | seq h1 h2 =>
       cases h1 with
@@ -414,16 +415,16 @@ theorem call_declared_write_accepted : ∃ Γ', HasCmd closed cvSep callTermIvOK
   exact ⟨_, .call (E := closed) (Γ := cvSep) (a₁ := 7) (a₂ := 8) (r₁ := 1) (r₂ := 3) (xp := 9)
     (xa := 4) (out := 5) (dst := 6) (ρ₁ := 10) (ρ₂ := 11) (decl := declIvOK)
     (body := callBody2) (m₁ := .edit) (m₂ := .edit) (p₁ := ⟨2, []⟩) (p₂ := ⟨13, []⟩)
-    (t₁ := .int) (t₂ := .int) (t := .int) (tr := .int)
+    (t₁ := .int) (t₂ := .int) (t := .int)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (fun h => absurd h (by decide)) hB h5o h5u (by decide)⟩
+    (fun h => absurd h (by decide)) hB (RetBind.owned h5o h5u (by decide))⟩
 
 /-- Rejected (overlap): both parameters are declared disjoint, and both references point to slot
 2, so the two arguments are comparable. -/
 theorem call_overlap_rejected : ¬ ∃ Γ', HasCmd closed cvOver callTermDis Γ' := by
   rintro ⟨Γ', h⟩
   cases h with
-  | call _ hr1 hr2 _ _ _ _ hdis _ _ _ _ =>
+  | call _ hr1 hr2 _ _ _ _ hdis _ _ =>
     have e1 : consumeVar cvOver 4 1 = some (.ref .edit ⟨2, []⟩ .int) := by decide
     have e2 : consumeVar cvOver 4 3 = some (.ref .edit ⟨2, []⟩ .int) := by decide
     obtain ⟨-, rfl, -⟩ := Entry.ref.inj (Option.some.inj (e1.symm.trans hr1))
@@ -437,17 +438,17 @@ theorem call_separate_accepted : ∃ Γ', HasCmd closed cvSep callTermDis Γ' :=
   exact ⟨_, .call (E := closed) (Γ := cvSep) (a₁ := 7) (a₂ := 8) (r₁ := 1) (r₂ := 3) (xp := 9)
     (xa := 4) (out := 5) (dst := 6) (ρ₁ := 10) (ρ₂ := 11) (decl := declDis) (body := callBody)
     (m₁ := .edit) (m₂ := .edit) (p₁ := ⟨2, []⟩) (p₂ := ⟨13, []⟩) (t₁ := .int) (t₂ := .int)
-    (t := .int) (tr := .int)
+    (t := .int)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     (fun _ => ⟨by rintro (h | h) <;> exact absurd h.1 (by decide),
-      Or.inr (Or.inl ⟨.int, by decide⟩)⟩) hB h5o h5u (by decide)⟩
+      Or.inr (Or.inl ⟨.int, by decide⟩)⟩) hB (RetBind.owned h5o h5u (by decide))⟩
 
 /-- Rejected (read): the body reads through its second parameter, rooted at 11, which the
 declaration does not list as readable. -/
 theorem call_undeclared_read_rejected : ¬ ∃ Γ', HasCmd closed cvSep callTermNoRd Γ' := by
   rintro ⟨Γ', h⟩
   cases h with
-  | call _ _ _ _ _ _ _ _ hbody _ _ _ =>
+  | call _ _ _ _ _ _ _ _ hbody _ =>
     cases hbody with
     | seq h1 h2 =>
       cases h1 with

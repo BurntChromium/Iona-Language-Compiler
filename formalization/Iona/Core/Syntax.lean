@@ -47,6 +47,8 @@ inductive Cmd where
   | drop (x : Var)
   | matchRef (r y : Var) (c₁ c₂ : Cmd)
   | reborrow (r s : Var) (step : Step)
+  /-- Copy a reference: `r` denotes the same reference as `s`, which is freely copyable. -/
+  | refcopy (r s : Var)
   /-- A non-recursive call. `a₁ a₂` are the callee's reference parameters, bound to the caller
   references `r₁ r₂`; `xp` is the owned parameter, filled from `xa`; `out` is the callee's result
   slot and `dst` the caller's; `ρ₁ ρ₂` are the abstract roots of the parameters in the body. -/

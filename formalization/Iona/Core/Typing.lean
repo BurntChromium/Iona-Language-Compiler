@@ -8,6 +8,32 @@ entries stay non-owned.
 
 namespace Iona
 
+/-- The result step of a call, shared by all calls. The callee's output `out` becomes the caller's
+`dst`, with `Γk` the caller's context after the callee's declared writes were killed (the kills
+come before `dst` is bound, so they do not affect a returned reference). An owned result is moved.
+A reference result must point into a parameter; its path is rebased onto the caller's argument
+path, and the callee may own nothing at its end. -/
+inductive RetBind (Γk Δ' : Ctx) (out dst ρ₁ ρ₂ : Var) (p₁ p₂ : Path) : Ctx → Prop
+  | owned {tr : Ty} : Δ' out = some (.owned tr) → (∀ x τ, Δ' x = some (.owned τ) → x = out) →
+      Γk dst = none → RetBind Γk Δ' out dst ρ₁ ρ₂ p₁ p₂ (setC Γk dst (some (.owned tr)))
+  | ref {m : Mode} {q : Path} {t : Ty} : Δ' out = some (.ref m q t) →
+      (q.root = ρ₁ ∨ q.root = ρ₂) → (∀ x τ, Δ' x ≠ some (.owned τ)) → Γk dst = none →
+      RetBind Γk Δ' out dst ρ₁ ρ₂ p₁ p₂ (setC Γk dst (some (.ref m (argPath ρ₁ p₁ p₂ q) t)))
+
+theorem RetBind.dst_none {Γk Δ' : Ctx} {out dst ρ₁ ρ₂ : Var} {p₁ p₂ : Path} {Γ' : Ctx}
+    (h : RetBind Γk Δ' out dst ρ₁ ρ₂ p₁ p₂ Γ') : Γk dst = none := by
+  cases h <;> assumption
+
+theorem RetBind.own_out {Γk Δ' : Ctx} {out dst ρ₁ ρ₂ : Var} {p₁ p₂ : Path} {Γ' : Ctx}
+    (h : RetBind Γk Δ' out dst ρ₁ ρ₂ p₁ p₂ Γ') : ∀ x τ, Δ' x = some (.owned τ) → x = out := by
+  cases h with
+  | @owned tr h1 h2 h3 => exact h2
+  | @ref m q t h1 h2 h3 h4 => intro x τ hx; exact absurd hx (h3 x τ)
+
+theorem RetBind.setC_eq {Γk Δ' : Ctx} {out dst ρ₁ ρ₂ : Var} {p₁ p₂ : Path} {Γ' : Ctx}
+    (h : RetBind Γk Δ' out dst ρ₁ ρ₂ p₁ p₂ Γ') : ∃ v, Γ' = setC Γk dst (some v) := by
+  cases h <;> exact ⟨_, rfl⟩
+
 /-- The typing rules: a command takes a context to the context it leaves behind. -/
 inductive HasCmd : Row → Ctx → Cmd → Ctx → Prop where
   | skip {E : Row} (Γ : Ctx) : HasCmd E Γ .skip Γ
@@ -62,12 +88,17 @@ inductive HasCmd : Row → Ctx → Cmd → Ctx → Prop where
   | reborrow {E : Row} {Γ : Ctx} {r s : Var} {m : Mode} {p : Path} {a b τ : Ty} (step : Step) :
       Γ r = none → Γ s = some (.ref m p (.prod a b)) → Ty.at (.prod a b) [step] = some τ →
         HasCmd E Γ (.reborrow r s step) (setC Γ r (some (.ref m (p.ext step) τ)))
+  /-- Copying a reference: the new name denotes the same reference, so it has the same mode, path
+  and type, and the copy is never an owner. -/
+  | refcopy {E : Row} {Γ : Ctx} {r s : Var} {m : Mode} {p : Path} {τ : Ty} :
+      Γ r = none → Γ s = some (.ref m p τ) → HasCmd E Γ (.refcopy r s) (setC Γ r (some (.ref m p τ)))
 
   /-- A call. The callee's body is checked under `callRow`, the row of its declared writes and
   reads, with its parameters bound as in `calleeCtx`; the body is inline, not recursive. The
-  writes of the call are applied to the caller's context as kills, then the result is bound. -/
+  writes of the call are applied to the caller's context as kills, then the result is bound by
+  `RetBind`, which lets the result be an owned value or a reference into a parameter. -/
   | call {E : Row} {Γ : Ctx} {a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ : Var} {decl : Decl} {body : Cmd}
-      {m₁ m₂ : Mode} {p₁ p₂ : Path} {t₁ t₂ t tr : Ty} {Δ' : Ctx} :
+      {m₁ m₂ : Mode} {p₁ p₂ : Path} {t₁ t₂ t : Ty} {Δ' Γ' : Ctx} :
       Γ xa = some (.owned t) →
       consumeVar Γ xa r₁ = some (.ref m₁ p₁ t₁) → consumeVar Γ xa r₂ = some (.ref m₂ p₂ t₂) →
       [a₁, a₂, xp, ρ₁, ρ₂, out].Nodup →
@@ -82,11 +113,9 @@ inductive HasCmd : Row → Ctx → Cmd → Ctx → Prop where
           (∃ τ, consumeVar Γ xa p₂.root = some (.owned τ)) ∨ E.dis p₁.root p₂.root = true)) →
       HasCmd (callRow (consumeVar Γ xa) ρ₁ ρ₂ (disRel ρ₁ ρ₂ decl.disj) decl.W decl.Rd)
         (calleeCtx (consumeVar Γ xa) a₁ a₂ xp ρ₁ ρ₂ m₁ m₂ t₁ t₂ t) body Δ' →
-      Δ' out = some (.owned tr) → (∀ x τ, Δ' x = some (.owned τ) → x = out) →
-      killAll E.kill (decl.W.map fun w => (argPath ρ₁ p₁ p₂ w.1, w.2)) (consumeVar Γ xa) dst = none →
-      HasCmd E Γ (.call a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ decl body)
-        (setC (killAll E.kill (decl.W.map fun w => (argPath ρ₁ p₁ p₂ w.1, w.2)) (consumeVar Γ xa))
-          dst (some (.owned tr)))
+      RetBind (killAll E.kill (decl.W.map fun w => (argPath ρ₁ p₁ p₂ w.1, w.2)) (consumeVar Γ xa))
+        Δ' out dst ρ₁ ρ₂ p₁ p₂ Γ' →
+      HasCmd E Γ (.call a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ decl body) Γ'
 
 /-- Kills keep every non-owned entry non-owned: each step leaves an entry or makes it `gone`. -/
 theorem killAll_keeps {K : Kill}
@@ -167,14 +196,18 @@ theorem hasCmd_keeps {E : Row} {Γ Γ' : Ctx} {c : Cmd}
   | @reborrow E Γ r s m p a b τ step hr hs hat =>
     intro z e hz hn
     exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hr)).trans hz, hn⟩
-  | @call E Γ a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ decl body m₁ m₂ p₁ p₂ t₁ t₂ t tr Δ'
-      hxa hr1 hr2 hnd hnone hW hR hdis hbody hout hown hdst ihb =>
+  | @refcopy E Γ r s m p τ hr hs =>
+    intro z e hz hn
+    exact ⟨e, (setC_ne _ _ (ne_of_some_none hz hr)).trans hz, hn⟩
+  | @call E Γ a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ decl body m₁ m₂ p₁ p₂ t₁ t₂ t Δ' Γ'
+      hxa hr1 hr2 hnd hnone hW hR hdis hbody hret ihb =>
     intro z e hz hn
     obtain ⟨e₁, h₁, hn₁⟩ := consumeVar_keeps Γ xa z hz hn
     obtain ⟨e₂, h₂, hn₂⟩ := killAll_keeps hK _ _ z e₁ h₁ hn₁
+    obtain ⟨v, rfl⟩ := hret.setC_eq
     by_cases hzd : z = dst
-    · rw [hzd, hdst] at h₂
+    · rw [hzd, hret.dst_none] at h₂
       cases h₂
-    · exact ⟨e₂, (setC_ne _ _ hzd).trans h₂, hn₂⟩
+    · exact ⟨_, (setC_ne _ _ hzd).trans h₂, hn₂⟩
 
 end Iona

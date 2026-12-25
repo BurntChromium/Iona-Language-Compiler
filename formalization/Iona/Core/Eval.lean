@@ -73,15 +73,20 @@ def eval : Store → RefEnv → Cmd → Option (Store × RefEnv)
     (match R s with
       | some (m, p) => some (σ, setR R r (some (m, p.ext step)))
       | none => none)
+  | σ, R, .refcopy r s =>
+    (match R s with
+      | some e => some (σ, setR R r (some e))
+      | none => none)
   | σ, R, .call a₁ a₂ r₁ r₂ xp xa out dst _ _ _ body =>
     (match σ xa, R r₁, R r₂ with
       | some v, some (m₁, q₁), some (m₂, q₂) =>
         (match eval (setSlot (setSlot σ xa none) xp (some v))
             (setR (setR R a₁ (some (m₁, q₁))) a₂ (some (m₂, q₂))) body with
-          | some (σ', _) =>
-            (match σ' out with
-              | some vr => some (setSlot (setSlot σ' out none) dst (some vr), R)
-              | none => none)
+          | some (σ', R') =>
+            (match σ' out, R' out with
+              | some vr, _ => some (setSlot (setSlot σ' out none) dst (some vr), R)
+              | none, some e => some (σ', setR R dst (some e))
+              | none, none => none)
           | none => none)
       | _, _, _ => none)
 
