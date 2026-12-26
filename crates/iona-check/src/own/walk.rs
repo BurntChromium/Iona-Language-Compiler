@@ -26,6 +26,7 @@ pub struct Residue {
     pub scope_drops: Vec<ScopeDrop>,
     pub node_roots: Vec<NodeRoots>,
     pub returns: Vec<u32>,
+    pub assigns_full: Vec<u32>,
 }
 
 /// What a function does to its reference parameters, as seen from a call. Writes are recorded
@@ -123,6 +124,8 @@ pub struct Walker<'a, 'e> {
     /// are kept only when the diagnostics are reported, since only that pass leaves residue.
     scope_drops: Vec<ScopeDrop>,
     node_roots: Vec<NodeRoots>,
+    /// The assignments whose target held a value, so that the old value is dropped.
+    assigns_full: Vec<u32>,
     report: bool,
     frames: Vec<MatchFrame>,
     vals: Vec<Val>,
@@ -146,6 +149,8 @@ pub fn check_body(
     scope_drops.sort_unstable_by_key(|d| (d.scope, std::cmp::Reverse(d.local)));
     let mut node_roots = walker.node_roots;
     node_roots.sort_unstable_by_key(|r| r.node);
+    let mut assigns_full = walker.assigns_full;
+    assigns_full.sort_unstable();
     let returns: Vec<u32> = walker
         .contract
         .returns
@@ -159,6 +164,7 @@ pub fn check_body(
         scope_drops,
         node_roots,
         returns,
+        assigns_full,
     };
     (walker.contract, walker.diags, residue)
 }
@@ -195,6 +201,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             report,
             scope_drops: Vec::new(),
             node_roots: Vec::new(),
+            assigns_full: Vec::new(),
             frames: Vec::new(),
             vals: Vec::new(),
         };
@@ -681,6 +688,9 @@ impl<'a, 'e> Walker<'a, 'e> {
                 self.store.set_local(chain.root, Entry::Dead(None));
             }
             Some(Entry::Owned) => {
+                if self.report {
+                    self.assigns_full.push(i as u32);
+                }
                 let root = self.root_origin(chain.root, now);
                 let targets = self.derive(&[root], &steps, now);
                 self.write_targets(&targets, chain.span, now);
@@ -690,6 +700,10 @@ impl<'a, 'e> Walker<'a, 'e> {
                 origins,
                 span: borrow,
             }) => {
+                if self.report {
+                    // A place behind a reference is full: it is not moved out of.
+                    self.assigns_full.push(i as u32);
+                }
                 if mode == RefMode::View {
                     let view = self.local_name(chain.root);
                     self.error(diag::edit_through_view(&name, &view, chain.span, borrow));
@@ -958,6 +972,24 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
     }
 
+    /// The locals the arms of a match bind, sorted. Each arm node lists its binders in the body's
+    /// extra payload, and a match's children are its scrutinee and its arms.
+    fn arm_binders(&self, node: usize) -> Vec<u32> {
+        let body = self.body;
+        let start = node + 1 - body.size[node] as usize;
+        let mut out = Vec::new();
+        let mut end = node;
+        while end > start {
+            let child = end - 1;
+            if body.kind[child] == Kind::Arm {
+                out.extend_from_slice(body.list(body.payload[child]));
+            }
+            end = child + 1 - body.size[child] as usize;
+        }
+        out.sort_unstable();
+        out
+    }
+
     fn match_end(&mut self, node: usize) {
         let Some(frame) = self.frames.pop() else {
             self.vals.push(Val::Error);
@@ -973,6 +1005,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             .flat_map(|a| a.deltas.iter().map(|(id, e)| (*id, e.clone())))
             .collect();
         rows.sort_unstable_by_key(|r| r.0);
+        let arm_binders = self.arm_binders(node);
         let mut released = Vec::new();
         let mut start = 0;
         while start < rows.len() {
@@ -980,6 +1013,12 @@ impl<'a, 'e> Walker<'a, 'e> {
             let end = start + rows[start..].iter().take_while(|r| r.0 == id).count();
             let mut entries: Vec<Option<Entry>> =
                 rows[start..end].iter().map(|r| r.1.clone()).collect();
+            if arm_binders.binary_search(&id).is_ok() {
+                // A binder of one of the arms is out of scope after the match: the join and the
+                // release leave it alone.
+                start = end;
+                continue;
+            }
             let pre = self.store.locals[id as usize].clone();
             if end - start < arms {
                 entries.push(pre);
@@ -1088,18 +1127,20 @@ impl<'a, 'e> Walker<'a, 'e> {
                     local: id,
                 });
             }
-            if self.env.deref(ty).is_some() {
-                continue;
+            if self.env.deref(ty).is_none() {
+                let time = self.store.tick();
+                let node = self.root_origin(id, time).node;
+                let span = self.body.origin[body_top];
+                self.store.apply(Event::Consume {
+                    node,
+                    time,
+                    span,
+                    kind: CauseKind::Dropped,
+                });
             }
-            let time = self.store.tick();
-            let node = self.root_origin(id, time).node;
-            let span = self.body.origin[body_top];
-            self.store.apply(Event::Consume {
-                node,
-                time,
-                span,
-                kind: CauseKind::Dropped,
-            });
+            // The local is no longer bound. Recorded as a change, so an enclosing match's join
+            // sees it leave the scope in the arm that bound it and does not drop it after.
+            self.store.end_local(id);
         }
     }
 

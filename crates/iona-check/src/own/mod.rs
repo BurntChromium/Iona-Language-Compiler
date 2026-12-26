@@ -27,6 +27,7 @@ pub fn check(program: &mut Program) -> Vec<Diagnostic> {
             body.scope_drops = residue.scope_drops;
             body.node_roots = residue.node_roots;
             body.returns = residue.returns;
+            body.assigns_full = residue.assigns_full;
         }
     }
     diags

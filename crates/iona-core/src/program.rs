@@ -132,6 +132,9 @@ pub struct Body {
     /// Own's residue: the parameters the result may refer to, sorted. Empty when the result is
     /// not a reference.
     pub returns: Vec<u32>,
+    /// Own's residue: the `Assign` nodes whose target holds a value, so the old value is dropped
+    /// (`replace`); the others fill an empty target. Sorted.
+    pub assigns_full: Vec<u32>,
 }
 
 impl Body {

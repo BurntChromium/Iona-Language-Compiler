@@ -502,6 +502,15 @@ impl Store {
         }
     }
 
+    /// Ends a local's scope: it is no longer bound. Logged like any change, so an arm that bound
+    /// a local records it as unbound, and the join of the arms agrees about it.
+    pub fn end_local(&mut self, id: u32) {
+        let old = self.locals[id as usize].take();
+        if self.logging {
+            self.undo.push(Undo::Local { id, old });
+        }
+    }
+
     /// Binds a pattern's local. A binder is unique to its arm and out of scope after it, so a
     /// rollback need not restore it, and nothing is recorded for it.
     pub fn bind_local(&mut self, id: u32, entry: Entry) {
