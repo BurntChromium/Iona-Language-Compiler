@@ -64,16 +64,16 @@ pub(super) fn is_flat(body: &Body, kids: &[usize]) -> bool {
     let Some(&first) = arms.first() else {
         return true;
     };
-    let kind_of = |arm: usize| body.kind[children(body, arm)[1]];
+    let kind_of = |arm: usize| body.kind[body.children(arm)[1]];
     match kind_of(first) {
         Kind::PCtor => {
             let mut seen: HashSet<u32> = HashSet::with_capacity(arms.len());
             for &arm in arms {
-                let pattern = children(body, arm)[1];
+                let pattern = body.children(arm)[1];
                 if body.kind[pattern] != Kind::PCtor {
                     return false;
                 }
-                let subs = children(body, pattern);
+                let subs = body.children(pattern);
                 if subs.iter().any(|&s| body.kind[s] != Kind::PVar) {
                     return false;
                 }
@@ -87,7 +87,7 @@ pub(super) fn is_flat(body: &Body, kids: &[usize]) -> bool {
         Kind::PLit => {
             let mut seen: HashSet<i64> = HashSet::with_capacity(arms.len());
             for (k, &arm) in arms.iter().enumerate() {
-                let pattern = children(body, arm)[1];
+                let pattern = body.children(arm)[1];
                 match body.kind[pattern] {
                     Kind::PLit => {
                         let v = body.literals[body.payload[pattern] as usize];
@@ -223,7 +223,7 @@ impl<'a> Lowering<'a> {
             .ok_or_else(|| bug("a pattern names a non-constructor", String::new()))?;
         let fields: Vec<Field> = self.m.fields_of(ctor).to_vec();
         let data = self.m.ctors[ctor.ix()].data;
-        let subs = children(body, p);
+        let subs = body.children(p);
         if subs.len() != fields.len() {
             return Err(bug(
                 "a constructor pattern has the wrong arity",
@@ -284,7 +284,7 @@ impl<'a> Lowering<'a> {
                 (Phase::Bind, Kind::PVar) => {
                     let core = body.payload[sub];
                     let ty = self.ty(body.ty[sub])?;
-                    let roots = if self.is_ref(ty) {
+                    let roots = if self.m.is_ref(ty) {
                         match mode {
                             MatchMode::Ref(_) => Roots::Inherit(place.local),
                             MatchMode::Move => self.roots_of(sub, ty)?.unwrap_or(Roots::None),

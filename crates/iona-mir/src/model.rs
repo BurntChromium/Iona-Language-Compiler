@@ -468,6 +468,21 @@ pub struct Inst {
     pub span: Option<SpanId>,
 }
 
+impl Inst {
+    /// The registers a call or intrinsic needs for its window: as many as its arguments, or its
+    /// results when there are more. The verifier checks that the results are the callee's, so
+    /// this is the one width the verifier and the allocator both use. Other instructions need no
+    /// window.
+    pub fn window_width(&self) -> usize {
+        match self.op {
+            Op::Call { args, .. } | Op::Intrinsic { args, .. } => {
+                args.count().max(self.results.count())
+            }
+            _ => 0,
+        }
+    }
+}
+
 /// A jump target: a block and the values passed to its parameters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {

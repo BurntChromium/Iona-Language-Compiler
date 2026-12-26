@@ -359,10 +359,6 @@ impl<'a> Lowering<'a> {
         Ok(base)
     }
 
-    fn is_ref(&self, ty: TyId) -> bool {
-        matches!(self.m.ty(ty), Ty::Ref(..))
-    }
-
     fn lower_span(&mut self, span: CoreSpan) -> Span {
         let file = match self.file_syms.get(&span.file) {
             Some(&sym) => sym,
@@ -407,7 +403,7 @@ impl<'a> Lowering<'a> {
         self.local_of = vec![None; body.local_count as usize];
 
         let ret = self.m.fns[fid.0 as usize].ret;
-        self.tail_ok = !self.is_ref(ret);
+        self.tail_ok = !self.m.is_ref(ret);
         let root = self.open_region();
         debug_assert_eq!(root, 0);
         // The result is `_0`, local 0 of region 0. Its roots are set once the parameters exist.
@@ -426,7 +422,7 @@ impl<'a> Lowering<'a> {
             self.local_of[k] = Some(local);
             params_out.push(local);
         }
-        if self.is_ref(ret) {
+        if self.m.is_ref(ret) {
             let mut list = Vec::with_capacity(body.returns.len());
             for &p in &body.returns {
                 let Some(local) = self.local_of.get(p as usize).copied().flatten() else {
@@ -510,7 +506,7 @@ impl<'a> Lowering<'a> {
 
     fn visit(&mut self, i: usize) -> Result<(), LowerError> {
         let body = self.body();
-        let kids = children(body, i);
+        let kids = body.children(i);
         match body.kind[i] {
             Kind::Lit => {
                 let value = body.literals[body.payload[i] as usize];
@@ -632,7 +628,7 @@ impl<'a> Lowering<'a> {
         let body = self.body();
         match body.kind[i] {
             Kind::Call => {
-                let n = children(body, i).len();
+                let n = body.children(i).len();
                 let args = self.pop_operands(n)?;
                 let ty = self.ty(body.ty[i])?;
                 let roots = self.roots_of(i, ty)?;
@@ -658,7 +654,7 @@ impl<'a> Lowering<'a> {
                 });
             }
             Kind::Construct => {
-                let n = children(body, i).len();
+                let n = body.children(i).len();
                 let fields = self.pop_operands(n)?;
                 let ty = self.ty(body.ty[i])?;
                 let roots = self.roots_of(i, ty)?;
@@ -843,7 +839,7 @@ impl<'a> Lowering<'a> {
         let roots = self.roots_of(i, ty)?;
         let dst = if self.is_tail(i) {
             for &arm in &kids[1..] {
-                let arm_kids = children(body, arm);
+                let arm_kids = body.children(arm);
                 self.mark_tail(arm_kids[2]);
             }
             self.result_local()
@@ -928,9 +924,9 @@ impl<'a> Lowering<'a> {
         let data = frame.data;
         // A reference scrutinee is held in a temporary that carries its roots; the match reads
         // its referent, and the temporary is released after the match.
-        let through_ref = self.is_ref(val.ty);
+        let through_ref = self.m.is_ref(val.ty);
         let roots = if through_ref {
-            let scrut_node = children(self.body(), i)[0];
+            let scrut_node = self.body().children(i)[0];
             self.roots_of(scrut_node, val.ty)?
         } else {
             None
@@ -1035,7 +1031,7 @@ impl<'a> Lowering<'a> {
                 }
                 let ctor = self.ctor_of[body.payload[pattern] as usize]
                     .ok_or_else(|| bug("a pattern names a non-constructor", String::new()))?;
-                let subs = children(body, pattern);
+                let subs = body.children(pattern);
                 let fields = self.m.fields_of(ctor).len();
                 if subs.len() != fields {
                     return Err(bug(
@@ -1053,7 +1049,7 @@ impl<'a> Lowering<'a> {
                     }
                     let core = body.payload[sub];
                     let ty = self.ty(body.ty[sub])?;
-                    let roots = if self.is_ref(ty) {
+                    let roots = if self.m.is_ref(ty) {
                         match (mode, scrut_place) {
                             (MatchMode::Ref(_), Some(place)) => Roots::Inherit(place.local),
                             _ => self.roots_of(sub, ty)?.unwrap_or(Roots::None),
@@ -1272,7 +1268,8 @@ impl<'a> Lowering<'a> {
         let core = body.payload[cur];
         let local = self.local_of[core as usize]
             .ok_or_else(|| bug("a path names an undeclared local", format!("local {core}")))?;
-        let deref = self.is_ref(self.locals[local.0 as usize].ty) && (forced || !fields.is_empty());
+        let deref =
+            self.m.is_ref(self.locals[local.0 as usize].ty) && (forced || !fields.is_empty());
         let start = self.steps.len() as u32;
         self.steps.extend(fields.iter().rev());
         let path = Range {
@@ -1285,7 +1282,7 @@ impl<'a> Lowering<'a> {
     /// The roots of a reference-valued node, from Own's residue. A node that is not a reference
     /// has none.
     fn roots_of(&mut self, node: usize, ty: TyId) -> Result<Option<Roots>, LowerError> {
-        if !self.is_ref(ty) {
+        if !self.m.is_ref(ty) {
             return Ok(None);
         }
         let body = self.body();
@@ -1506,19 +1503,4 @@ fn ref_mode(mode: CoreRef) -> RefMode {
         CoreRef::View => RefMode::View,
         CoreRef::Edit => RefMode::Edit,
     }
-}
-
-/// The children of a node, left to right. A node's subtree is the `size` nodes that end at it, so
-/// the last child ends just before the node and each earlier child ends just before the next.
-fn children(body: &Body, i: usize) -> Vec<usize> {
-    let start = i + 1 - body.size[i] as usize;
-    let mut out = Vec::new();
-    let mut end = i;
-    while end > start {
-        let child = end - 1;
-        out.push(child);
-        end = child + 1 - body.size[child] as usize;
-    }
-    out.reverse();
-    out
 }

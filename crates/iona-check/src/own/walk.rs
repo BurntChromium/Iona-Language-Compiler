@@ -328,7 +328,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             }
             Kind::Call => self.call(i),
             Kind::Construct => {
-                let n = self.children(i).len();
+                let n = self.body.children(i).len();
                 self.pop_n(n);
                 self.vals.push(Val::Value);
             }
@@ -377,20 +377,6 @@ impl<'a, 'e> Walker<'a, 'e> {
             .get(id as usize)
             .cloned()
             .unwrap_or_else(|| "value".to_string())
-    }
-
-    /// The top nodes of the children of `i`, in order.
-    fn children(&self, i: usize) -> Vec<usize> {
-        let start = i + 1 - self.body.size[i] as usize;
-        let mut out = Vec::new();
-        let mut cursor = i;
-        while cursor > start {
-            let child = cursor - 1;
-            out.push(child);
-            cursor = child + 1 - self.body.size[child] as usize;
-        }
-        out.reverse();
-        out
     }
 
     fn chain(&self, top: usize) -> Chain {
@@ -734,7 +720,7 @@ impl<'a, 'e> Walker<'a, 'e> {
     fn call(&mut self, i: usize) {
         let body = self.body;
         let def_index = body.payload[i] as usize;
-        let arg_tops = self.children(i);
+        let arg_tops = self.body.children(i);
         let args = self.pop_n(arg_tops.len());
         let spans: Vec<Span> = arg_tops.iter().map(|&t| body.origin[t]).collect();
         let call_span = body.origin[i];
@@ -889,7 +875,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                     let ctor = DefId::new(self.body.payload[n] as usize);
                     let index = self.env.ctor_index(ctor);
                     let fields = self.env.ctor_fields(ctor);
-                    for (field, child) in self.children(n).into_iter().enumerate() {
+                    for (field, child) in self.body.children(n).into_iter().enumerate() {
                         let ty = fields
                             .get(field)
                             .and_then(|named| named.ty)

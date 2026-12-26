@@ -453,6 +453,11 @@ impl Module {
         &self.fields[self.ctors[ctor.ix()].fields.ix()]
     }
 
+    /// Whether a type is a reference: `ref[mode] T`, which owns nothing.
+    pub fn is_ref(&self, ty: TyId) -> bool {
+        matches!(self.ty(ty), Ty::Ref(..))
+    }
+
     /// Whether a type is owned: a data type that is owned, and never a scalar or a reference.
     pub fn is_owned(&self, ty: TyId) -> bool {
         match self.ty(ty) {

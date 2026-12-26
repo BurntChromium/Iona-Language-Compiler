@@ -54,10 +54,11 @@ pub(super) fn check_body(program: &Program, body: &Body) -> Vec<Diagnostic> {
     for node in 0..body.len() {
         match body.kind[node] {
             Kind::Match => {
-                let arms: Vec<usize> = children(body, node)
+                let arms: Vec<usize> = body
+                    .children(node)
                     .into_iter()
                     .skip(1)
-                    .map(|arm| children(body, arm)[1])
+                    .map(|arm| body.children(arm)[1])
                     .collect();
                 // A catch-all arm matches every value, so nothing needs checking.
                 if arms.iter().any(|&p| body.kind[p] == Kind::PVar) {
@@ -71,7 +72,7 @@ pub(super) fn check_body(program: &Program, body: &Body) -> Vec<Diagnostic> {
                 }
             }
             Kind::Let => {
-                let pattern = children(body, node)[2];
+                let pattern = body.children(node)[2];
                 let span = body.origin[pattern];
                 match check.exhaustive(body, &[pattern]) {
                     Ok(true) => {}
@@ -85,20 +86,6 @@ pub(super) fn check_body(program: &Program, body: &Body) -> Vec<Diagnostic> {
     diags
 }
 
-/// The sub-patterns of a pattern, or the children of any node, left to right.
-fn children(body: &Body, i: usize) -> Vec<usize> {
-    let start = i + 1 - body.size[i] as usize;
-    let mut out = Vec::new();
-    let mut end = i;
-    while end > start {
-        let child = end - 1;
-        out.push(child);
-        end = child + 1 - body.size[child] as usize;
-    }
-    out.reverse();
-    out
-}
-
 /// Reads a pattern node into the checker's form. A pattern nested deeper than `MAX_NEST` is
 /// reported as a stop, before the recursion gets deep.
 fn build(body: &Body, node: usize, depth: u32) -> Result<Pat, Stop> {
@@ -109,7 +96,8 @@ fn build(body: &Body, node: usize, depth: u32) -> Result<Pat, Stop> {
         Kind::PVar => Pat::Wild,
         Kind::PLit => Pat::Lit,
         Kind::PCtor => {
-            let subs = children(body, node)
+            let subs = body
+                .children(node)
                 .into_iter()
                 .map(|sub| build(body, sub, depth + 1))
                 .collect::<Result<Vec<_>, _>>()?;

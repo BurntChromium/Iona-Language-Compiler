@@ -139,6 +139,21 @@ pub struct Body {
 }
 
 impl Body {
+    /// The top nodes of the children of `i`, left to right. A node's children are the subtrees
+    /// that end just before it.
+    pub fn children(&self, i: usize) -> Vec<usize> {
+        let start = i + 1 - self.size[i] as usize;
+        let mut out = Vec::new();
+        let mut end = i;
+        while end > start {
+            let child = end - 1;
+            out.push(child);
+            end = child + 1 - self.size[child] as usize;
+        }
+        out.reverse();
+        out
+    }
+
     pub fn len(&self) -> usize {
         self.kind.len()
     }

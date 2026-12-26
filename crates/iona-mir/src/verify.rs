@@ -26,7 +26,7 @@
 
 use crate::cfg::Cfg;
 use crate::model::{
-    BlockId, Callee, Effect, Function, Module, Op, Signature, SpanId, Target, Term, Ty, ValueId,
+    BlockId, Callee, Effect, Function, Module, Op, SpanId, Target, Term, Ty, ValueId,
 };
 
 /// The class of a verification error. Each has a short name for tests and reports.
@@ -126,24 +126,6 @@ fn operands(func: &Function, op: &Op, out: &mut Vec<ValueId>) {
             out.extend_from_slice(func.list(args));
         }
         Op::Intrinsic { args, .. } => out.extend_from_slice(func.list(args)),
-    }
-}
-
-/// The largest number of registers an operation's window needs, for the frame check.
-fn window_width(op: &Op, sigs: &[Sig], intrinsics: &[Sig], local: &[Signature]) -> usize {
-    match *op {
-        Op::Call { callee, args, .. } => {
-            let results = match callee {
-                Callee::Direct(g) => sigs[g.ix()].results.len(),
-                Callee::Indirect { sig, .. } => local[sig.ix()].results.len(),
-            };
-            args.count().max(results)
-        }
-        Op::Intrinsic { id, args } => {
-            let sig = &intrinsics[id.ix()];
-            args.count().max(sig.results.len())
-        }
-        _ => 0,
     }
 }
 
@@ -690,7 +672,7 @@ fn check_function(
     let params = func.params().len();
     let mut window = func.results.len();
     for inst in &func.insts {
-        window = window.max(window_width(&inst.op, sigs, intrinsics, &func.sigs));
+        window = window.max(inst.window_width());
     }
     for block in &func.blocks {
         match block.term {

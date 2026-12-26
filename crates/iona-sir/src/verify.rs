@@ -369,10 +369,6 @@ impl<'a> Checker<'a> {
         self.f.locals[l.ix()].ty
     }
 
-    fn is_ref(&self, ty: TyId) -> bool {
-        matches!(self.m.ty(ty), Ty::Ref(..))
-    }
-
     /// The type of a place: the local's type, dereferenced, then stepped through its fields.
     fn place_ty(&self, place: Place) -> TyId {
         let mut ty = self.ty_of(place.local);
@@ -452,7 +448,7 @@ impl<'a> Checker<'a> {
         let mut stack = vec![l];
         while let Some(x) = stack.pop() {
             let local = &self.f.locals[x.ix()];
-            if !self.is_ref(local.ty) || local.kind == LocalKind::Param {
+            if !self.m.is_ref(local.ty) || local.kind == LocalKind::Param {
                 out.push(x);
                 continue;
             }
@@ -476,7 +472,7 @@ impl<'a> Checker<'a> {
             .map(|i| LocalId(i as u32))
             .filter(|&x| {
                 let local = &self.f.locals[x.ix()];
-                !self.is_ref(local.ty) || local.kind == LocalKind::Param
+                !self.m.is_ref(local.ty) || local.kind == LocalKind::Param
             })
             .collect()
     }
@@ -611,7 +607,7 @@ impl<'a> Checker<'a> {
     fn consume(&mut self, place: Place) {
         self.clock += 1;
         self.set_place(place, St::Empty);
-        if self.is_ref(self.ty_of(place.local)) {
+        if self.m.is_ref(self.ty_of(place.local)) {
             return;
         }
         let root = self.states[place.local.ix()].clone();
@@ -899,7 +895,11 @@ impl<'a> Checker<'a> {
         let arm: Arm = self.f.arms[frame.arms.ix().start + index as usize];
         let clock = self.clock;
         for &b in self.f.binders_of(&arm) {
-            let made = if self.is_ref(self.ty_of(b)) { clock } else { 0 };
+            let made = if self.m.is_ref(self.ty_of(b)) {
+                clock
+            } else {
+                0
+            };
             self.set(
                 b,
                 LState {
@@ -966,7 +966,7 @@ impl<'a> Checker<'a> {
             Stmt::Release(l) => {
                 self.in_scope(l)?;
                 self.clock += 1;
-                if self.is_ref(self.ty_of(l)) {
+                if self.m.is_ref(self.ty_of(l)) {
                     self.set(
                         l,
                         LState {
@@ -1410,7 +1410,7 @@ impl<'a> Checker<'a> {
                 "the result is not full at the end of the function",
             ));
         }
-        if self.is_ref(self.f.locals[0].ty) {
+        if self.m.is_ref(self.f.locals[0].ty) {
             for &root in self.flat_roots(result).iter() {
                 if self.f.locals[root.ix()].kind != LocalKind::Param {
                     return Err(self.e(
