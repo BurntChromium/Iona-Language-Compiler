@@ -1,0 +1,393 @@
+//! A property test of the ownership checker against the interpreter. The generator makes small
+//! programs over records, sums, references, writes, moves, matches and calls, from fixed seeds,
+//! so every run checks the same programs. Each program the checker accepts must run without a
+//! compiler bug: the checker may reject more than it must, but it must not accept a program
+//! that the interpreter cannot run.
+
+use iona_base::{Severity, SourceMap};
+use iona_core::read;
+use iona_eval::{Options, Outcome, check_intrinsics, run};
+
+const HEADER: &str = "(data Point (P (x Int) (y Int)))
+(data Opt (None) (Some (v Int)))
+(fn bump ((p (ref edit Point))) Unit (seq (assign p.x 9) (new Unit)))
+(fn setopt ((o (ref edit Opt))) Unit (seq (assign o (new None)) (new Unit)))
+(fn get ((p (ref view Point))) (ref view Int) (view p.x))
+(fn pair ((a (ref edit Int)) (b (ref view Int))) Int (disjoint a b)
+  (seq (assign a 1) (copy b)))
+";
+
+/// A xorshift generator: small, deterministic, and std only.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
+}
+
+/// What a name in scope holds.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Int,
+    Point,
+    Opt,
+    ViewInt,
+    EditInt,
+    ViewPoint,
+    EditPoint,
+}
+
+struct Gen {
+    rng: Rng,
+    next_name: usize,
+    scope: Vec<(String, Kind)>,
+}
+
+impl Gen {
+    fn fresh(&mut self) -> String {
+        self.next_name += 1;
+        format!("v{}", self.next_name)
+    }
+
+    /// The places holding an integer that can be read, as paths.
+    fn readable_ints(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (name, kind) in &self.scope {
+            match kind {
+                Kind::Int | Kind::ViewInt | Kind::EditInt => out.push(name.clone()),
+                Kind::Point | Kind::ViewPoint | Kind::EditPoint => {
+                    out.push(format!("{name}.x"));
+                    out.push(format!("{name}.y"));
+                }
+                Kind::Opt => {}
+            }
+        }
+        out
+    }
+
+    /// The places holding an integer that can be written: owned, or reached by an edit.
+    fn writable_ints(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (name, kind) in &self.scope {
+            match kind {
+                Kind::Int | Kind::EditInt => out.push(name.clone()),
+                Kind::Point | Kind::EditPoint => {
+                    out.push(format!("{name}.x"));
+                    out.push(format!("{name}.y"));
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Names of one kind, for the forms that take a specific kind.
+    fn names_of(&self, wanted: &[Kind]) -> Vec<String> {
+        self.scope
+            .iter()
+            .filter(|(_, k)| wanted.contains(k))
+            .map(|(n, _)| n.clone())
+            .collect()
+    }
+
+    fn pick(&mut self, items: &[String]) -> Option<String> {
+        if items.is_empty() {
+            None
+        } else {
+            Some(items[self.rng.below(items.len())].clone())
+        }
+    }
+
+    fn literal(&mut self) -> String {
+        self.rng.below(10).to_string()
+    }
+
+    /// An expression of type `Int`.
+    fn int_expr(&mut self, depth: usize) -> String {
+        if depth == 0 || self.rng.chance(20) {
+            return match self.pick(&self.readable_ints()) {
+                Some(place) if self.rng.chance(70) => format!("(copy {place})"),
+                _ => self.literal(),
+            };
+        }
+        match self.rng.below(10) {
+            0 | 1 => {
+                let a = self.int_expr(depth - 1);
+                let b = self.int_expr(depth - 1);
+                format!("(call add {a} {b})")
+            }
+            2 => {
+                let name = self.fresh();
+                let value = self.int_expr(depth - 1);
+                self.scope.push((name.clone(), Kind::Int));
+                let body = self.int_expr(depth - 1);
+                self.scope.pop();
+                format!("(let (bind {name} Int) {value} {body})")
+            }
+            3 => {
+                let Some(place) = self.pick(&self.readable_ints()) else {
+                    return self.literal();
+                };
+                let name = self.fresh();
+                let view = self.rng.chance(60);
+                let (mode, kind) = if view {
+                    ("view", Kind::ViewInt)
+                } else {
+                    ("edit", Kind::EditInt)
+                };
+                let placed = if view || self.writable_ints().contains(&place) {
+                    place
+                } else {
+                    return self.literal();
+                };
+                self.scope.push((name.clone(), kind));
+                let body = self.int_expr(depth - 1);
+                self.scope.pop();
+                format!("(let (bind {name} (ref {mode} Int)) ({mode} {placed}) {body})")
+            }
+            4 => {
+                let names = self.names_of(&[Kind::Point, Kind::ViewPoint, Kind::EditPoint]);
+                let Some(point) = self.pick(&names) else {
+                    return self.literal();
+                };
+                let name = self.fresh();
+                if self.rng.chance(50) {
+                    self.scope.push((name.clone(), Kind::ViewInt));
+                    let body = self.int_expr(depth - 1);
+                    self.scope.pop();
+                    format!("(let (bind {name} (ref view Int)) (call get (view {point})) {body})")
+                } else {
+                    let owned = self.names_of(&[Kind::Point]);
+                    let Some(source) = self.pick(&owned) else {
+                        return self.literal();
+                    };
+                    let mode = if self.rng.chance(50) { "view" } else { "edit" };
+                    let kind = if mode == "view" {
+                        Kind::ViewPoint
+                    } else {
+                        Kind::EditPoint
+                    };
+                    self.scope.push((name.clone(), kind));
+                    let body = self.int_expr(depth - 1);
+                    self.scope.pop();
+                    format!("(let (bind {name} (ref {mode} Point)) ({mode} {source}) {body})")
+                }
+            }
+            5 => {
+                let names = self.names_of(&[Kind::Point]);
+                let Some(point) = self.pick(&names) else {
+                    return self.literal();
+                };
+                let name = self.fresh();
+                self.scope.push((name.clone(), Kind::Point));
+                let body = self.int_expr(depth - 1);
+                self.scope.pop();
+                let value = if self.rng.chance(50) {
+                    format!("(move {point})")
+                } else {
+                    let a = self.int_expr(depth - 1);
+                    format!("(new P {a} 2)")
+                };
+                format!("(let (bind {name} Point) {value} {body})")
+            }
+            6 => {
+                let names = self.names_of(&[Kind::Opt]);
+                let Some(opt) = self.pick(&names) else {
+                    return self.literal();
+                };
+                let name = self.fresh();
+                let arm1 = {
+                    self.scope.push((name.clone(), Kind::Int));
+                    let e = self.int_expr(depth - 1);
+                    self.scope.pop();
+                    e
+                };
+                let arm2 = self.int_expr(depth - 1);
+                if self.rng.chance(50) {
+                    format!(
+                        "(match (move {opt}) ((Some (bind {name} Int)) {arm1}) ((None) {arm2}))"
+                    )
+                } else {
+                    format!(
+                        "(match (view {opt}) ((Some (bind {name} (ref view Int))) {arm1}) ((None) {arm2}))"
+                    )
+                }
+            }
+            7 => {
+                let stmt = self.stmt(depth - 1);
+                let body = self.int_expr(depth - 1);
+                format!("(seq {stmt} {body})")
+            }
+            8 => {
+                let Some(target) = self.pick(&self.writable_ints()) else {
+                    return self.literal();
+                };
+                let Some(source) = self.pick(&self.readable_ints()) else {
+                    return self.literal();
+                };
+                format!("(call pair (edit {target}) (view {source}))")
+            }
+            _ => match self.rng.below(3) {
+                0 => match self.pick(&self.names_of(&[Kind::Int])) {
+                    Some(name) => format!("(move {name})"),
+                    None => self.literal(),
+                },
+                1 => match self.pick(&self.names_of(&[
+                    Kind::Point,
+                    Kind::ViewPoint,
+                    Kind::EditPoint,
+                ])) {
+                    Some(point) => format!("(move {point}.x)"),
+                    None => self.literal(),
+                },
+                _ => match self.pick(&self.names_of(&[Kind::ViewInt, Kind::EditInt])) {
+                    Some(name) => format!("(copy {name})"),
+                    None => self.literal(),
+                },
+            },
+        }
+    }
+
+    /// An expression of type `Unit`, for a sequence.
+    fn stmt(&mut self, depth: usize) -> String {
+        match self.rng.below(4) {
+            0 => {
+                let Some(target) = self.pick(&self.writable_ints()) else {
+                    return "(new Unit)".to_string();
+                };
+                let value = self.int_expr(depth.min(1));
+                format!("(assign {target} {value})")
+            }
+            1 => {
+                let names = self.names_of(&[Kind::Point, Kind::EditPoint]);
+                match self.pick(&names) {
+                    Some(point) => format!("(call bump (edit {point}))"),
+                    None => "(new Unit)".to_string(),
+                }
+            }
+            2 => {
+                let names = self.names_of(&[Kind::Opt]);
+                match self.pick(&names) {
+                    Some(opt) => format!("(call setopt (edit {opt}))"),
+                    None => "(new Unit)".to_string(),
+                }
+            }
+            _ => {
+                let names = self.names_of(&[Kind::Point]);
+                match self.pick(&names) {
+                    Some(point) => {
+                        let value = self.int_expr(0);
+                        format!("(assign {point} (new P {value} 0))")
+                    }
+                    None => "(new Unit)".to_string(),
+                }
+            }
+        }
+    }
+
+    /// A whole program: a fixed prefix of owned locals, then a random body of type `Int`.
+    fn program(&mut self) -> String {
+        self.scope = vec![
+            ("p".to_string(), Kind::Point),
+            ("o".to_string(), Kind::Opt),
+            ("n".to_string(), Kind::Int),
+        ];
+        let body = self.int_expr(4);
+        format!(
+            "{HEADER}(fn main () Int
+  (let (bind p Point) (new P 1 2)
+    (let (bind o Opt) (new Some 3)
+      (let (bind n Int) 4
+        {body}))))
+"
+        )
+    }
+}
+
+#[derive(Default, Debug)]
+struct Tally {
+    generated: usize,
+    unreadable: usize,
+    unreadable_by: std::collections::BTreeMap<String, usize>,
+    rejected: usize,
+    rejected_by: std::collections::BTreeMap<String, usize>,
+    accepted: usize,
+    ran_to_value: usize,
+    ran_to_stop: usize,
+    bugs: Vec<String>,
+}
+
+fn check_one(text: &str, tally: &mut Tally) {
+    let mut map = SourceMap::new();
+    let file = map
+        .add("generated.core".to_string(), text)
+        .expect("a generated file");
+    let mut read = read(&mut map, &[file]);
+    read.diagnostics.extend(check_intrinsics(&read.program));
+    if let Some(first) = read
+        .diagnostics
+        .iter()
+        .find(|d| d.severity() == Severity::Error)
+    {
+        tally.unreadable += 1;
+        *tally
+            .unreadable_by
+            .entry(first.code.name().to_string())
+            .or_default() += 1;
+        return;
+    }
+    let owned = iona_check::check(&read.program);
+    if let Some(first) = owned.iter().find(|d| d.severity() == Severity::Error) {
+        tally.rejected += 1;
+        *tally
+            .rejected_by
+            .entry(first.code.name().to_string())
+            .or_default() += 1;
+        return;
+    }
+    tally.accepted += 1;
+    match run(&read.program, Options::default()) {
+        Outcome::Value(_) => tally.ran_to_value += 1,
+        Outcome::Stop(_) => tally.ran_to_stop += 1,
+        Outcome::Bug(bug) => tally.bugs.push(format!("{bug:?}\n{text}")),
+    }
+}
+
+#[test]
+fn every_accepted_program_runs_without_a_bug() {
+    let mut tally = Tally::default();
+    for seed in 1..=2000u64 {
+        let mut generator = Gen {
+            rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
+            next_name: 0,
+            scope: Vec::new(),
+        };
+        let text = generator.program();
+        tally.generated += 1;
+        check_one(&text, &mut tally);
+    }
+    eprintln!("ownership property: {tally:?}");
+    assert!(
+        tally.bugs.is_empty(),
+        "accepted programs with a bug:\n{}",
+        tally.bugs.join("\n---\n")
+    );
+    assert!(
+        tally.accepted > 0,
+        "the generator produced no accepted program"
+    );
+}
