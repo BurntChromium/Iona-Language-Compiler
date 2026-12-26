@@ -25,13 +25,14 @@ once.
 
 ### How a use mode is inferred
 
-**Decided.** A use's mode follows from where it appears and from its type. Own decides it, and
+A use's mode follows from where it appears and from its type. Own decides it, and
 it never depends on later code.
 
 - **Where a reference is expected,** the use is a view. If the reference may be written, the
   use is an edit. A reference is expected for an argument to a reference parameter, a receiver
   taken by reference, the target of an assignment, and a path beneath one of these.
-- **Where a value is expected,** a plain type is copied and an owned type is moved. A value is
+- **Where a value is expected,** a copyable type (plain or counted) is copied, and any other
+  type is moved. A value is
   expected for an argument to a value parameter, a constructor field, a result, and the
   initializer of a `let`.
 - **A `match` on a place** takes it by move if an arm moves an owned binder. Otherwise it takes
@@ -41,8 +42,8 @@ it never depends on later code.
 - **A `let` never borrows a place.** A local holds a reference only when it is bound to a call
   that returns one, or to a binder of a by-reference match.
 - **There is no last-use rule.** Moving a plain value instead of copying it changes nothing a
-  program can observe. For a counted type, the optimizer turns a copy at a last use into a move
-  from ownership facts Own already decided.
+  program can observe. For a counted type, the optimizer turns a copy at a last use into a move,
+  using ownership facts Own already decided.
 
 So a later use of a moved value is `use-after-move` at that use. The message points at the move
 and says why it moved (for example, "`f` takes it by value"). To keep a value, pass it where a
@@ -53,7 +54,7 @@ reference is expected or copy it explicitly.
 | Fact | When | Open question |
 | --- | --- | --- |
 | That a parameter is a reference, and whether it may be written | Public signatures, at least. An interface is checked without the body. | Whether private functions infer it. |
-| `disjoint` between two reference parameters | When the body needs it | Inferred separateness (open in the specification) would remove most of these. Not inferred in the first version; closures use [capture kinds](iona-semantics.md#decisions) instead. |
+| `disjoint` between two reference parameters | When the body needs it | Inferred separateness ([open in the specification](iona-semantics.md#open-decisions)) would remove most of these. A function that receives a closure relies on its [capture kind](iona-semantics.md#typing-judgment). |
 | Effect rows, including host labels and their arguments (`net.send["host"]`) | Public functions | The notation, and row variables for effect polymorphism. |
 | That a closure may be called once | Function types that accept one | Creation infers it from the captures. |
 | Size contracts ("the result is smaller") | When termination needs it across a call | Whether these can always be inferred within a module. |
@@ -97,10 +98,4 @@ design, since a user who never wrote "drop" must understand a message about one.
 
 ## Questions to settle first
 
-1. ~~How use modes are inferred.~~ Decided: [position and type](#how-a-use-mode-is-inferred).
-2. ~~Whether separateness is inferred.~~ Decided: not in the first version. `disjoint` is
-   written where a body needs it, and closures carry a
-   [capture kind](iona-semantics.md#decisions). Inferring it later only accepts more programs.
-3. ~~Whether recursive values can be copied implicitly.~~ Decided: no. They are owned, and a
-   deep copy is an explicit call ([decisions](iona-semantics.md#decisions)).
-4. Whether record fields are mutable in the surface language, which buffers will bear on.
+- Whether record fields are mutable in the surface language, which buffers will bear on.

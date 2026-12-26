@@ -466,5 +466,3 @@ Each line gives the commit that fixed the finding, or why it was not fixed.
   interner is marked as not implemented.
 - **D6.** No drift. `iona-check/src/own/store.rs` is a trie per root with an undo log, which is
   what the architecture doc says.
-- **17 (found after the audit).** `Unit` is found by its name in the reader and in SIR
-  lowering. Not fixed; queued with its fix as roadmap item 10h.

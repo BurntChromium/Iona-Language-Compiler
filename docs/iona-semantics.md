@@ -72,6 +72,10 @@ Each type has a capability, the meet over its fields:
 | owned | none | yes | records and buffers of droppable parts |
 | strict | none | no | session endpoints, resources, anything that holds one |
 
+A recursive data type is owned whatever its fields, because copying one would be a hidden
+deep copy. A deep copy is an explicit call to the copy function generated from the
+declaration.
+
 A strict value must be consumed by an operation that closes it, such as completing
 its protocol. Writable locations are buffer slots and fields of owned records.
 Counted objects are immutable.
@@ -85,6 +89,12 @@ Every occurrence of a variable has one use mode, inferred by the checker:
 - **View** creates a read-only reference.
 - **Edit** creates a writable reference. Edits are not exclusive: several edit and
   view references may point to the same place.
+
+The mode follows from where the occurrence appears and from its type, never from later code.
+Where a reference is expected, it is a view, or an edit when the reference may be written.
+Where a value is expected, it is a copy for a copyable type and a move otherwise. A match on a
+place takes it by the strongest mode its arms use the binders in. The
+[syntax constraints](syntax-constraints.md#how-a-use-mode-is-inferred) give the positions.
 
 A parameter's contract summarizes the modes of its uses in the body.
 
@@ -153,6 +163,15 @@ may hold them: a sum or tuple returned by a call, which the caller must match at
 match binds the references, scoped to its arms, as a by-reference match does; the value is
 never bound to a variable, stored, passed or captured. This is how a total access returns a
 reference that may not exist (`Option[ref[view] T]`).
+
+A closure's function type records its call kind (reusable, or one-shot, which may own what it
+captures) and its **capture kind**: *none* (it captures no references), *view* (its captured
+references are only read) or *edit* (some may be written). Both are inferred where the closure is
+created. A weaker kind is accepted where a stronger one is expected: none, then view, then edit.
+A function that receives a closure sees only its type. The captured references are hidden
+parameter roots that may alias the function's own reference parameters, so calling a *view*
+closure kills nothing, and a write through one of the function's parameters kills a *view* or
+*edit* closure it holds. A *none* closure is never killed.
 
 ## Soundness
 
@@ -229,41 +248,6 @@ platform-independent SSA form where optimization happens, and MIR is packaged as
 interpreter bytecode or native code. The [architecture](iona-architecture.md)
 details each layer.
 
-## Decisions
-
-- **Recursive values are owned.** A recursive data type such as a list is never copied
-  implicitly. Deep copy is an explicit call to the copy function generated from the
-  declaration. Allowing implicit deep copy later would only accept more programs, but it would
-  hide an allocation and make ownership less visible.
-- **Use modes follow from position and type.** A use takes a reference where a reference is
-  expected and a value where a value is expected. A value of a plain type is copied and a value
-  of an owned type is moved. No later code is consulted. The rule is stated in the
-  [syntax constraints](syntax-constraints.md#how-a-use-mode-is-inferred).
-- **Closures passed to functions carry a capture kind.** When a function calls a closure it
-  cannot see into, it relies only on the closure's type. That type records the closure's call
-  kind (reusable or one-shot) and its capture kind: *none* (no captured references), *view*
-  (captured references are only read) or *edit* (some may be written). The kind is inferred
-  when the closure is created, and a weaker kind is accepted where a stronger one is expected
-  (none, then view, then edit). The receiving function treats captured references as hidden
-  parameter roots that may alias its own reference parameters. So calling a *view* closure
-  kills nothing, while a write through one of the function's parameters kills any *view* or
-  *edit* closure it holds. A *none* closure is never killed. So `map` over a list by
-  reference, `fold`, and an in-place `map` with a closure that captures no references are all
-  accepted. Rejected for now: an in-place update that calls a closure capturing references, and
-  a closure that writes captures while the function holds references into its own arguments.
-  These are what inferred separateness (below) would add, and adding it later only accepts more
-  programs. The supervisor had suggested inferred separateness directly. It is not chosen first
-  because it is the only path that needs open research (a fixed point, a representation that is
-  not quadratic, a proof, and errors about requirements nobody wrote) before closures could be
-  built at all.
-- **Parallel execution is structured fork-join, after the front end.** Roadmap item 11 comes
-  after item 14: nothing earlier depends on it. The heap design is chosen now so that items 12
-  to 14 do not close it off. Each task allocates in a heap of its own. A fork lends disjoint
-  parts to its branches as Rust mutable borrows within a scoped thread, the way a split buffer
-  lends its two sides. A value a branch allocates and returns is transferred to the parent's
-  heap at the join. There are no per-object locks, and `unsafe` is used only if a benchmark of
-  the safe form shows a problem.
-
 ## Open decisions
 
 - **Inferred separateness.** In the style of group borrowing: check a body assuming
@@ -271,8 +255,8 @@ details each layer.
   function's inferred contract, and check only those at call sites. Users would rarely
   write `disjoint`. Open: the fixed point for recursive functions, a representation
   that is not quadratic in the number of parameters, and diagnostics for a requirement
-  the user never wrote. Not in the first version: `disjoint` is written where a body needs it,
-  and closures use capture kinds (above).
+  the user never wrote. Until then, `disjoint` is written where a body needs it, and a closure's
+  capture kind ([Typing judgment](#typing-judgment)) is all a receiving function knows of it.
 - **Stored references.** Second class for the first version; path-parametric types
   would admit scope guards and structs that share a subsystem.
 - **Shared servers.** Sessions beyond tree topologies need priorities for deadlock
@@ -374,11 +358,22 @@ program choose a closure's reference arguments, so it does not cover a function 
 closure whose captures it cannot see. There the captured origins must be hidden parameter roots
 of the receiving function, which may alias its other parameters, so that the alias kill applies.
 That is the many-parameter form of item P1a and is not proven; capability-aware copy and drop of
-closures is not modelled either. Unblocked: the [capture kinds](#decisions) settle what such a
-function may assume. The many-parameter form is proven first, for hidden roots that may alias,
-and a *view* closure's call is shown to kill nothing (item 4: reads do not kill).
-- [ ] **10h. Build: the audit's remainder.** Three findings of the
-  [architecture audit](audit.md) are still open.
+closures is not modelled either. What such a function may assume is the closure's
+[capture kind](#typing-judgment). The many-parameter form is proven first, for hidden roots that
+may alias, and a *view* closure's call is shown to kill nothing (item 4: reads do not kill).
+- [x] **10g. Build: pattern compilation.** ~~Nested patterns, catch-all arms and constructor or
+  literal patterns in `let` compile to single-level matches, without duplicating arm bodies.
+  Today the reader and `Own` accept them and lowering reports them as not supported.~~
+  Nested patterns, catch-all arms and constructor or literal patterns in `let` compile without
+  duplicating an arm's body. A match that is not a single switch on tags or integers is tried
+  arm by arm in source order: each arm's test selects on tags and integers only, and the arm's
+  binders are bound after it is selected, in the match's mode. A `let` with a constructor pattern
+  needs a type with one constructor; any other refutable `let` pattern is a user diagnostic. A
+  match whose arms do not cover every value is the diagnostic `non-exhaustive-match`, decided once
+  when the body is read; a pattern nested past 256 levels, or a check over its budget, is
+  `match-too-complex`, and a catch-all arm fixes both.
+- [ ] **10h. Build: finish the first-order back end.** What items 10 and 10g left open,
+  including the findings of the [architecture audit](audit.md) that are still open.
   - *`Unit` is found by its name* in two layers: the reader (`iona-core/src/reader/expr.rs:203`)
     and SIR lowering (`iona-sir/src/lower.rs:233` and `:266`). This breaks architecture rules 1
     and 7 and the [lang item](iona-implementation.md#what-the-compiler-provides) rule. Fix: the
@@ -403,25 +398,35 @@ and a *view* closure's call is shown to kill nothing (item 4: reads do not kill)
     exactly one reader. Break a cycle by copying a source to the scratch register and
     redirecting its reader, found through an index from location to move rather than by a
     scan. Each move is queued once.
-- [x] **10g. Build: pattern compilation.** ~~Nested patterns, catch-all arms and constructor or
-  literal patterns in `let` compile to single-level matches, without duplicating arm bodies.
-  Today the reader and `Own` accept them and lowering reports them as not supported.~~
-  Nested patterns, catch-all arms and constructor or literal patterns in `let` compile without
-  duplicating an arm's body. A match that is not a single switch on tags or integers is tried
-  arm by arm in source order: each arm's test selects on tags and integers only, and the arm's
-  binders are bound after it is selected, in the match's mode. A `let` with a constructor pattern
-  needs a type with one constructor; any other refutable `let` pattern is a user diagnostic. A
-  match whose arms do not cover every value is the diagnostic `non-exhaustive-match`, decided once
-  when the body is read; a pattern nested past 256 levels, or a check over its budget, is
-  `match-too-complex`, and a catch-all arm fixes both.
-- [ ] **11. Build: automatic parallelism.** Scheduling of commuting subterms, including parts of a split buffer.
-  Comes after item 14, with the heap design in [Decisions](#decisions).
+  - *Deep trees exhaust the VM stack.* The generated drop and copy functions walk a list along
+    its spine (the last field of its own type) in constant frames, but recurse through any
+    other field of the type, so a deep tree reaches the stack limit. Fix: the glue keeps an
+    explicit worklist of pending subtrees in a heap object, so its frames are constant for
+    every shape ([generated glue](iona-implementation.md#heap-layout-and-generated-glue)).
+  - *A stale slot pointer can go unnoticed.* The VM checks a slot pointer only against the
+    current top of the slot stack, so a pointer into a returned frame is caught only until the
+    slot area is reused. The MIR verifier already rejects every way to make one, so only a
+    compiler bug can. Fix: a slot pointer carries its frame's generation, as a heap pointer
+    does ([Heap](iona-implementation.md#heap)), and a returned frame bumps it.
+  - *Results are rendered from the SIR module's types.* Fix: the driver renders from the unit's
+    type descriptors, as the [REPL](iona-implementation.md#grants-and-printing) does, so
+    running a unit needs no SIR.
 - [ ] **12. Build: type and effect inference,** then generics by monomorphization.
 - [ ] **13. Build: sessions and tasks,** from the literature. Channels carry values by
   move or copy, never references. Lending is a protocol that sends a value and receives
-  it back, and it must say what a crashed borrower loses.
+  it back, and it must say what a crashed borrower loses. A stopped task tree's memory is
+  reclaimed by marking from the surviving roots through the layouts' pointer maps
+  ([Stops](iona-implementation.md#stops)). The unit already carries the maps.
 - [ ] **14. Build: front end.** Lexer, parser, resolution and desugaring, once the
-  surface syntax is designed.
+  surface syntax is designed. With real programs to measure, check how often `Own` rejects a
+  safe program through its two summaries: the origin cap (past eight roots, a write to any local
+  kills every live reference) and recursion points (a write through a reference summarized there
+  ends that reference too). Either one is made more precise if it rejects programs people write
+  ([The origin cap](iona-implementation.md#the-origin-cap),
+  [Recursive types in the trie](iona-implementation.md#recursive-types-in-the-trie)).
+- [ ] **11. Build: automatic parallelism.** Scheduling of commuting subterms, including parts
+  of a split buffer, on the [per-task heaps](iona-implementation.md#heap). It comes after the
+  front end because nothing before it depends on it.
 
 ### Later formalization
 
