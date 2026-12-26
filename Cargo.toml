@@ -9,7 +9,6 @@ default-members = [
     "crates/iona-bc",
     "crates/iona-vm",
     "crates/iona-core",
-    "crates/iona-eval",
     "crates/iona-mir",
     "crates/iona-sir",
 ]

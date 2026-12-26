@@ -182,7 +182,6 @@ dependencies = [
  "iona-bc",
  "iona-check",
  "iona-core",
- "iona-eval",
  "iona-mir",
  "iona-sir",
  "iona-vm",
@@ -201,11 +200,11 @@ name = "iona-bench"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "iona",
  "iona-base",
  "iona-bc",
  "iona-check",
  "iona-core",
- "iona-eval",
  "iona-mir",
  "iona-sir",
  "iona-vm",
@@ -224,15 +223,6 @@ name = "iona-core"
 version = "0.1.0"
 dependencies = [
  "iona-base",
-]
-
-[[package]]
-name = "iona-eval"
-version = "0.1.0"
-dependencies = [
- "iona-base",
- "iona-check",
- "iona-core",
 ]
 
 [[package]]

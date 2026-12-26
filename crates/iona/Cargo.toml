@@ -12,7 +12,3 @@ iona-core = { path = "../iona-core" }
 iona-mir = { path = "../iona-mir" }
 iona-sir = { path = "../iona-sir" }
 iona-vm = { path = "../iona-vm" }
-
-# Temporary: the differential run against the interpreter, removed with iona-eval.
-[dev-dependencies]
-iona-eval = { path = "../iona-eval" }

@@ -2,7 +2,7 @@
 //! programs over records, sums, references, writes, moves, matches and calls, from fixed seeds,
 //! so every run checks the same programs. Each program the checker accepts must run without a
 //! compiler bug: the checker may reject more than it must, but it must not accept a program
-//! that the interpreter cannot run.
+//! that the VM cannot run.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,8 +10,6 @@ use iona::pipeline::{self, Failure, Ran};
 use iona_base::{Severity, SourceMap};
 use iona_core::read;
 use iona_vm::Limits;
-// Temporary, for the differential run against the interpreter: removed with iona-eval.
-use iona_eval::{Options, Outcome as InterpOutcome, check_intrinsics, run as interpret};
 
 const HEADER: &str = "(data Point (P (x Int) (y Int)))
 (data Opt (None) (Some (v Int)))
@@ -460,8 +458,6 @@ struct Tally {
     ran_to_value: usize,
     ran_to_stop: usize,
     bugs: Vec<String>,
-    /// Programs the interpreter and the VM disagree on, with both outcomes.
-    disagreements: Vec<String>,
 }
 
 fn check_one(text: &str, features: &BTreeSet<&'static str>, tally: &mut Tally) {
@@ -470,7 +466,8 @@ fn check_one(text: &str, features: &BTreeSet<&'static str>, tally: &mut Tally) {
         .add("generated.core".to_string(), text)
         .expect("a generated file");
     let mut read = read(&mut map, &[file]);
-    read.diagnostics.extend(check_intrinsics(&read.program));
+    read.diagnostics
+        .extend(pipeline::intrinsic_diagnostics(&read.program));
     if let Some(first) = read
         .diagnostics
         .iter()
@@ -496,34 +493,12 @@ fn check_one(text: &str, features: &BTreeSet<&'static str>, tally: &mut Tally) {
     for feature in features {
         *tally.features.entry(feature).or_default() += 1;
     }
-    let interp = interpret(&read.program, Options::default());
     let vm = pipeline::run_main(&read.program, &map, &Limits::default());
-    match &vm {
+    match vm {
         Ok(Ran::Value { .. }) => tally.ran_to_value += 1,
         Ok(Ran::Stop { .. }) => tally.ran_to_stop += 1,
         Err(Failure::Fault(_)) => {}
         Err(other) => tally.bugs.push(format!("{other:?}\n{text}")),
-    }
-    if let Some(reason) = disagreement(&interp, &vm) {
-        tally.disagreements.push(format!("{reason}\n{text}"));
-    }
-}
-
-/// Why the interpreter's outcome and the VM's differ, if they do. A stop matches under the
-/// surface name the VM reports; a fault in the interpreter (a bug there) matches a VM fault.
-fn disagreement(interp: &InterpOutcome, vm: &Result<Ran, Failure>) -> Option<String> {
-    match (interp, vm) {
-        (InterpOutcome::Value(a), Ok(Ran::Value { text, .. })) if a == text => None,
-        (InterpOutcome::Stop(stop), Ok(Ran::Stop { name, .. })) if stop.name() == *name => None,
-        (InterpOutcome::Bug(_), Err(Failure::Fault(_))) => None,
-        _ => Some(format!(
-            "interpreter {interp:?} but VM {}",
-            match vm {
-                Ok(Ran::Value { text, .. }) => format!("the value {text}"),
-                Ok(Ran::Stop { name, .. }) => format!("the stop {name}"),
-                Err(failure) => format!("{failure:?}"),
-            }
-        )),
     }
 }
 
@@ -554,12 +529,6 @@ fn every_accepted_program_runs_without_a_bug() {
         check_one(&text, &generator.features, &mut tally);
     }
     eprintln!("ownership property: {tally:?}");
-    assert!(
-        tally.disagreements.is_empty(),
-        "the interpreter and the VM disagree on {} programs:\n{}",
-        tally.disagreements.len(),
-        tally.disagreements.join("\n---\n")
-    );
     assert!(
         tally.bugs.is_empty(),
         "accepted programs with a bug:\n{}",
@@ -601,64 +570,4 @@ fn every_accepted_program_runs_without_a_bug() {
             "no accepted program has: {feature}"
         );
     }
-}
-
-/// Corpus files on which the two engines are known to differ, with the reason. Each is reported
-/// by name, so no other disagreement can hide behind them.
-const KNOWN_DIFFERENCES: &[(&str, &str)] = &[(
-    "tail_loop_million.core",
-    "the interpreter has no tail calls and stops at its frame limit; the VM runs the loop in a \
-     constant number of frames, as the corpus expects",
-)];
-
-/// The corpus, run on both engines: every program the checker accepts must agree.
-#[test]
-fn corpus_agrees_between_interpreter_and_vm() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus");
-    let mut disagreements = Vec::new();
-    let mut paths: Vec<_> = std::fs::read_dir(&dir)
-        .expect("the corpus directory exists")
-        .map(|e| e.expect("a directory entry").path())
-        .filter(|p| p.extension().is_some_and(|ext| ext == "core"))
-        .collect();
-    paths.sort();
-    for path in &paths {
-        let text = std::fs::read_to_string(path).expect("a readable corpus file");
-        let mut map = SourceMap::new();
-        let file = map
-            .add(path.display().to_string(), &text)
-            .expect("corpus file");
-        let mut read = read(&mut map, &[file]);
-        read.diagnostics.extend(check_intrinsics(&read.program));
-        if read
-            .diagnostics
-            .iter()
-            .any(|d| d.severity() == Severity::Error)
-        {
-            continue;
-        }
-        if iona_check::check(&mut read.program)
-            .iter()
-            .any(|d| d.severity() == Severity::Error)
-        {
-            continue;
-        }
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
-        if KNOWN_DIFFERENCES.iter().any(|(known, _)| *known == name) {
-            continue;
-        }
-        let interp = interpret(&read.program, Options::default());
-        let vm = pipeline::run_main(&read.program, &map, &Limits::default());
-        if let Some(reason) = disagreement(&interp, &vm) {
-            disagreements.push(format!("{}: {reason}", path.display()));
-        }
-    }
-    assert!(
-        disagreements.is_empty(),
-        "corpus disagreements:\n{}",
-        disagreements.join("\n")
-    );
 }

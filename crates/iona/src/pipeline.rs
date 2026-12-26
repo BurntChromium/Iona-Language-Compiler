@@ -4,7 +4,7 @@
 //! Every stage after the lowering is a compiler stage, so its failure is a compiler bug. A stop
 //! is the program's own outcome, and a fault of a checked program is a bug as well.
 
-use iona_base::{SourceMap, Span};
+use iona_base::{Code, Diagnostic, SourceMap, Span};
 use iona_bc::codec::{decode, encode};
 use iona_bc::verify::verify as verify_unit;
 use iona_core::Program;
@@ -181,6 +181,24 @@ fn read_word(bytes: &[u8], at: usize) -> u64 {
 }
 
 /// The intrinsics a program declares that the runtime does not implement, as diagnostic texts.
+/// A diagnostic for each declared intrinsic the pipeline does not implement, to be added to the
+/// read's diagnostics before the program is checked.
+pub fn intrinsic_diagnostics(program: &Program) -> Vec<Diagnostic> {
+    unimplemented_intrinsics(program)
+        .into_iter()
+        .map(|(name, span)| {
+            Diagnostic::new(
+                Code::UnknownName,
+                format!("no implementation of the intrinsic `{name}`"),
+            )
+            .with_primary(span, "this intrinsic is declared but not implemented")
+            .with_note(
+                "intrinsics are implemented by the runtime, and the pipeline lowers only the ones it names",
+            )
+        })
+        .collect()
+}
+
 pub fn unimplemented_intrinsics(program: &Program) -> Vec<(String, Span)> {
     program
         .defs

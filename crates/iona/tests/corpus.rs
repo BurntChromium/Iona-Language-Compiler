@@ -70,15 +70,8 @@ fn check(path: &Path, text: &str) -> Vec<String> {
         .add(path.display().to_string(), text)
         .expect("corpus file");
     let mut read = read(&mut map, &[file]);
-    for (name, span) in pipeline::unimplemented_intrinsics(&read.program) {
-        read.diagnostics.push(
-            iona_base::Diagnostic::new(
-                iona_base::Code::UnknownName,
-                format!("no implementation of the intrinsic `{name}`"),
-            )
-            .with_primary(span, "this intrinsic is declared but not implemented"),
-        );
-    }
+    read.diagnostics
+        .extend(pipeline::intrinsic_diagnostics(&read.program));
     // Ownership runs only on a program that read without errors.
     if !read
         .diagnostics

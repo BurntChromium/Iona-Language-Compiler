@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use iona::pipeline::{self, Failure, Ran};
 use iona_base::{
-    Code, Diagnostic, Options, Severity, SourceMap, color_enabled, exit_status, render, render_bug,
+    Code, Options, Severity, SourceMap, color_enabled, exit_status, render, render_bug,
     sort_diagnostics,
 };
 use iona_core::read;
@@ -71,16 +71,8 @@ fn run_file(path: &str) -> ExitCode {
         ),
     };
     let mut read = read(&mut map, &[file]);
-    for (name, span) in pipeline::unimplemented_intrinsics(&read.program) {
-        read.diagnostics.push(
-            Diagnostic::new(
-                Code::UnknownName,
-                format!("no implementation of the intrinsic `{name}`"),
-            )
-            .with_primary(span, "this intrinsic is declared but not implemented")
-            .with_note("intrinsics are implemented by the runtime, and the pipeline lowers only the ones it names"),
-        );
-    }
+    read.diagnostics
+        .extend(pipeline::intrinsic_diagnostics(&read.program));
     // Ownership runs only on a program that read without errors or compiler bugs.
     let read_clean = read.bugs.is_empty()
         && !read
