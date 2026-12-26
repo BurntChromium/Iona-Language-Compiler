@@ -102,6 +102,10 @@ Only the kind of a reference parameter is written
 - **A match on a place** takes it by move if an arm moves an owned binder, otherwise by edit if
   an arm writes through a binder, and otherwise by view. A match on any other expression moves
   it.
+- **A binder of a match by reference** is a reference. But one whose type is copyable, and
+  that the arm uses only as a value (never written, and never where a reference is expected),
+  is instead a copy of the field, taken when the arm is entered. So it outlives a move or a
+  write of the scrutinee.
 - **A `let` never borrows a place.** A local holds a reference only when bound to a call that
   returns one, or as a binder of a match by reference.
 - **There is no last-use rule.** Moving a plain value instead of copying it changes nothing
@@ -464,10 +468,14 @@ judgment. Not proven: calls with more than two reference arguments.
     land.
   - *First slice done:* `iona run` takes surface programs. Left from it: a piped `()` into a
     function with no parameters (`unit () |> f`) is still an arity error.
+  - *Copied binders* ([Use modes](#use-modes)): not yet built.
   - *One type checker.* The textual core reader only parses and resolves; its output is typed by
     the same pass as surface programs, since annotated code is the easy case of inference. This
     is done before generics, together with splitting the large files of the ownership, inference
     and desugaring passes along their concerns.
+  - *Later, in the optimizer:* where a copy of a large value is only read, pass a reference
+    or share a boxed value instead. It changes no program's meaning, and is worth doing once
+    the runtime benchmarks show copies that cost something.
 - [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
   bounds and `where` clauses, associated types,
   [higher-kinded types and GATs](iona-implementation.md#higher-kinded-types-and-gats), trait
