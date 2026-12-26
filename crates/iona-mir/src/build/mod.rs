@@ -34,7 +34,7 @@ pub struct BuildError {
 
 impl std::fmt::Display for BuildError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "build: {}", self.message)
+        f.write_str(&self.message)
     }
 }
 

@@ -296,11 +296,6 @@ impl Program {
             Ty::Int | Ty::Ref(..) => false,
         }
     }
-
-    /// Renders a type for a message.
-    pub fn show_type(&self, ty: TypeId) -> String {
-        self.types.show(ty, &self.defs)
-    }
 }
 
 /// Whether a match can be one switch. A match of constructors is flat when each names a constructor

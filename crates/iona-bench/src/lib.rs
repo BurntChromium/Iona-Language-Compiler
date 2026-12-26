@@ -247,15 +247,16 @@ pub fn run_program(map: &SourceMap, program: &Program) -> Result<Ran, Failure> {
     run_main(program, map, &Limits::default())
 }
 
-/// The whole pipeline: reads, checks and runs a program from its text. Errors in the read or
-/// the check are returned as the failure they are, not run.
+/// The whole pipeline: reads, checks and runs a program from its text, through the driver's own
+/// read and check. Errors in the read or the check are returned as the failure they are, not run.
 pub fn pipeline_text(text: &str) -> Result<Ran, Failure> {
-    let (map, mut read) = read_text(text);
+    let mut map = SourceMap::new();
+    let file = map
+        .add("bench.core", text)
+        .expect("a generated program fits in a source map");
+    let read = iona::pipeline::read_and_check(&mut map, file);
     if has_error(&read.diagnostics) {
-        return Err(Failure::Bug("the program has read errors".to_owned()));
-    }
-    if has_error(&check_ownership(&mut read.program)) {
-        return Err(Failure::Bug("the program has ownership errors".to_owned()));
+        return Err(Failure::Bug("the program has errors".to_owned()));
     }
     run_program(&map, &read.program)
 }

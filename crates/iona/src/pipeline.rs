@@ -4,11 +4,12 @@
 //! Every stage after the lowering is a compiler stage, so its failure is a compiler bug. A stop
 //! is the program's own outcome, and a fault of a checked program is a bug as well.
 
-use iona_base::{SourceMap, Span};
+use iona_base::{FileId, Severity, SourceMap, Span, sort_diagnostics};
 use iona_bc::codec::{decode, encode};
 use iona_bc::unit::StopCode;
 use iona_bc::verify::verify as verify_unit;
 use iona_core::Program;
+use iona_core::Read;
 use iona_mir::build::build;
 use iona_mir::layout::{TAG_OFFSET, field_offset};
 use iona_mir::{emit, verify};
@@ -33,6 +34,23 @@ pub enum Failure {
     Fault(String),
     /// A compiler stage failed or disagreed with another. The message names the stage.
     Bug(String),
+}
+
+/// Reads a file and checks it, as the driver does. The ownership check runs only on a program that
+/// read without errors or compiler bugs, and the diagnostics come back sorted for output.
+pub fn read_and_check(map: &mut SourceMap, file: FileId) -> Read {
+    let mut read = iona_core::read(map, &[file]);
+    let read_clean = read.bugs.is_empty()
+        && !read
+            .diagnostics
+            .iter()
+            .any(|d| d.severity() == Severity::Error);
+    if read_clean {
+        read.diagnostics
+            .extend(iona_check::check(&mut read.program));
+    }
+    sort_diagnostics(&mut read.diagnostics, map);
+    read
 }
 
 /// Runs `main` of a checked program on the VM under `limits`.

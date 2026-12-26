@@ -6,12 +6,14 @@ use std::process::ExitCode;
 use iona::pipeline::{self, Failure, Ran};
 use iona_base::{
     Code, Options, Severity, SourceMap, color_enabled, exit_status, render, render_bug,
-    sort_diagnostics,
 };
-use iona_core::read;
 use iona_vm::Limits;
 
 const USAGE: &str = "usage: iona explain <code>\n       iona run <file>";
+
+/// The exit status of a valid program that uses a form the compiler does not implement yet. It
+/// is not a compiler bug (101) and not a user error (1).
+const EXIT_UNSUPPORTED: u8 = 3;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -70,18 +72,7 @@ fn run_file(path: &str) -> ExitCode {
             std::env::var_os("NO_COLOR").is_some(),
         ),
     };
-    let mut read = read(&mut map, &[file]);
-    // Ownership runs only on a program that read without errors or compiler bugs.
-    let read_clean = read.bugs.is_empty()
-        && !read
-            .diagnostics
-            .iter()
-            .any(|d| d.severity() == Severity::Error);
-    if read_clean {
-        read.diagnostics
-            .extend(iona_check::check(&mut read.program));
-    }
-    sort_diagnostics(&mut read.diagnostics, &map);
+    let read = pipeline::read_and_check(&mut map, file);
     let mut stderr = String::new();
     for diagnostic in &read.diagnostics {
         stderr.push_str(&render(diagnostic, &map, &options));
@@ -114,7 +105,7 @@ fn run_file(path: &str) -> ExitCode {
                 .get(span.start as usize..span.end as usize)
                 .unwrap_or("");
             eprintln!("iona: not supported yet: {what} (at `{at}`)");
-            ExitCode::from(101)
+            ExitCode::from(EXIT_UNSUPPORTED)
         }
         Err(Failure::Fault(fault)) => {
             eprintln!("iona: compiler bug: the run faulted: {fault}");
