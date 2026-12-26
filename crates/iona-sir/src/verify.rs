@@ -1046,7 +1046,11 @@ impl<'a> Checker<'a> {
             if let Frame::Region { id, .. } = frame {
                 for &l in self.f.region_locals(*id) {
                     let ty = self.ty_of(l);
-                    if self.m.is_owned(ty) && self.states[l.ix()].st != St::Empty {
+                    // The result is the value the exiting path delivers, so it is full.
+                    if l != self.f.result()
+                        && self.m.is_owned(ty)
+                        && self.states[l.ix()].st != St::Empty
+                    {
                         return Err(self.e(
                             Code::Scope,
                             format!(
@@ -1086,6 +1090,11 @@ impl<'a> Checker<'a> {
         self.undo_to(block.base);
         if block.live == 0 {
             return self.dead_path();
+        }
+        // The body's block ends the function, and its locals (the result among them) are what the
+        // paths deliver, so they stay in scope for the join.
+        if block.id == RegionId(0) {
+            self.open[0] = true;
         }
         self.join_paths(block.diffs, block.live);
         Ok(())
@@ -1355,6 +1364,16 @@ impl<'a> Checker<'a> {
     /// Runs the statements of the frames until the body's region is closed.
     fn run(mut self) -> Result<(), VerifyError> {
         let body = RegionId(0);
+        // The body is a labelled block when an exit names it: a tail call exits to its end, which
+        // is the function's return, past the releases that follow in the body.
+        if self.targets[body.ix()] {
+            self.frames.push(Frame::Block(BlockFrame {
+                id: body,
+                base: self.log.len(),
+                diffs: Vec::new(),
+                live: 0,
+            }));
+        }
         self.enter_region(body)?;
         while let Some(frame) = self.frames.last() {
             match *frame {

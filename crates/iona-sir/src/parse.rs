@@ -1024,6 +1024,12 @@ impl<'a> Parser<'a> {
                     kind: RegionKind::Block(Some(name)),
                     ..
                 } if name == label => Some(*id),
+                // The body is labelled `r0`, as the printer names it: a tail call exits to it.
+                Frame::Region {
+                    id,
+                    kind: RegionKind::Body,
+                    ..
+                } if id.0 == 0 && label == "r0" => Some(*id),
                 _ => None,
             });
             let Some(target) = target else {

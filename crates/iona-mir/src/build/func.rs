@@ -162,6 +162,11 @@ fn forced_slots(f: &sir::Function) -> Vec<bool> {
     let mut work: Vec<sir::RegionId> = Vec::new();
     for stmt in &f.stmts {
         if let Stmt::Exit(id) = *stmt {
+            // An exit to the body ends the function: its join returns `_0`, which the paths that
+            // reach it fill from different blocks, so `_0` lives in a slot.
+            if id == sir::RegionId(0) {
+                forced[0] = true;
+            }
             work.push(id);
         }
     }
@@ -1064,6 +1069,13 @@ impl<'c, 'a> Lower<'c, 'a> {
             let ty = repr(self.sir(), self.ty_of(p));
             let v = self.e.param(entry, ty);
             self.fill_local(p, v);
+        }
+        // A body that an exit names is a labelled block: its end is the return.
+        if self.targets[0] {
+            self.frames.push(WFrame::Block(BlockFrame {
+                id: sir::RegionId(0),
+                join: None,
+            }));
         }
         self.frames.push(WFrame::Region {
             id: sir::RegionId(0),

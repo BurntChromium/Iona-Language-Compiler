@@ -31,7 +31,9 @@ fn tail_statements(m: &Module, f: &Function) -> Vec<bool> {
     let mut tail = vec![false; f.stmts.len()];
     // Whether the end of each block is in tail position, once its `Block` statement is seen. An
     // exit reaches the end of its block, which is seen before any exit to it.
+    // The body's end is the function's return, so an exit to the body ends in tail position.
     let mut block_end = vec![false; f.regions.len()];
+    block_end[0] = true;
     let mut work = vec![(RegionId(0), true)];
     while let Some((id, cont)) = work.pop() {
         let stmts = f.regions[id.ix()].stmts;

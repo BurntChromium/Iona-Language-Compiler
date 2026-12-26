@@ -1,0 +1,33 @@
+# A tail call in an arm drops the owned parameter before the call and exits the body, so the
+# call is a tail call and the body's releases after the match are skipped on that path.
+data Body = Body(x: Int, y: Int)
+data Bool lang bool = False | True
+intrinsic eq(p0: Int, p1: Int) -> Bool
+intrinsic sub(p0: Int, p1: Int) -> Int
+
+fn run(s: Body, n: Int) -> Int !{} {
+  let t: Bool;
+  let m: Int;
+  let b: Body;
+  t = call eq(copy n, 0);
+  match t by move {
+    True => {
+      _0 = 0;
+    }
+    False => {
+      m = call sub(copy n, 1);
+      b = construct Body(1, 2);
+      release s;
+      _0 = call run(move b, move m);
+      exit r0;
+    }
+  }
+  release n;
+  release s;
+}
+
+fn main() -> Int !{} {
+  let b: Body;
+  b = construct Body(1, 2);
+  _0 = call run(move b, 3);
+}

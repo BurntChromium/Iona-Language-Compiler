@@ -124,6 +124,8 @@ struct MatchFrame {
 
 enum Frame {
     Let {
+        /// The `let` node: its scope is the node.
+        node: usize,
         dst: LocalId,
         /// The levels a destructuring `let` opens for its pattern, which stay open for its body.
         levels: Vec<chain::Level>,
@@ -134,6 +136,8 @@ enum Frame {
     },
     Match(MatchFrame),
     Arm {
+        /// The arm node: its scope is the node.
+        node: usize,
         dst: LocalId,
         key: ArmKey,
         binders: Vec<LocalId>,
@@ -622,6 +626,7 @@ impl<'a> Lowering<'a> {
                 let value_ty = self.ty(body.ty[value])?;
                 let value_roots = self.roots_of(value, value_ty)?;
                 self.frames.push(Frame::Let {
+                    node: i,
                     dst,
                     levels: Vec::new(),
                     value_roots,
@@ -667,6 +672,18 @@ impl<'a> Lowering<'a> {
                 } else {
                     self.temp(ty, roots)
                 };
+                // A tail call drops what the scopes around it would drop after it, before it, and
+                // exits the body: the path ends at the call, so the call is a tail call.
+                let drops = if self.is_tail(i) {
+                    self.tail_drops(&args)?
+                } else {
+                    None
+                };
+                if let Some(drops) = &drops {
+                    for &l in drops {
+                        self.emit(Stmt::Release(l), i);
+                    }
+                }
                 self.emit(
                     Stmt::Assign {
                         dst: whole(t),
@@ -674,6 +691,9 @@ impl<'a> Lowering<'a> {
                     },
                     i,
                 );
+                if drops.is_some() {
+                    self.emit(Stmt::Exit(RegionId(0)), i);
+                }
                 self.vals.push(Val {
                     op: Operand::Move(whole(t)),
                     ty,
@@ -1134,7 +1154,12 @@ impl<'a> Lowering<'a> {
             }
             _ => return Err(bug("an arm has an unexpected pattern", String::new())),
         };
-        self.frames.push(Frame::Arm { dst, key, binders });
+        self.frames.push(Frame::Arm {
+            node: i,
+            dst,
+            key,
+            binders,
+        });
         self.tasks.push(Task::Finish(i));
         self.tasks.push(Task::Visit(body_node));
         Ok(())
@@ -1470,6 +1495,110 @@ impl<'a> Lowering<'a> {
     fn emit_here(&mut self, stmt: Stmt) {
         let region = self.cur();
         self.bufs[region].stmts.push((stmt, None));
+    }
+
+    /// The droppable locals a tail call at this point must drop before it: those the scopes around
+    /// the call drop at their ends, innermost first, except the owned locals the call moves. `None`
+    /// keeps the call an ordinary call, when a scope has state the call cannot drop early (a chain,
+    /// or a destructuring `let`), or when an argument borrows from a local that is dropped or a
+    /// local of this frame.
+    fn tail_drops(&self, args: &[Operand]) -> Result<Option<Vec<LocalId>>, LowerError> {
+        let body = self.body();
+        let mut pending = Vec::new();
+        for frame in self.frames.iter().rev() {
+            match frame {
+                Frame::Let { node, levels, .. } => {
+                    if !levels.is_empty() {
+                        return Ok(None);
+                    }
+                    self.scope_locals(*node as u32, &mut pending)?;
+                }
+                Frame::Arm { node, .. } => self.scope_locals(*node as u32, &mut pending)?,
+                Frame::Match(m) => {
+                    if m.chain {
+                        return Ok(None);
+                    }
+                    let drops = &body.drops;
+                    let mut k = drops.partition_point(|d| (d.matched as usize) < m.node);
+                    while k < drops.len() && drops[k].matched as usize == m.node {
+                        let local = self.local_of[drops[k].local as usize].ok_or_else(|| {
+                            bug("a match releases an undeclared local", String::new())
+                        })?;
+                        pending.push(local);
+                        k += 1;
+                    }
+                }
+                Frame::ChainArm(_) => return Ok(None),
+            }
+        }
+        self.scope_locals(FUNCTION_SCOPE, &mut pending)?;
+        let mut moved = Vec::new();
+        for op in args {
+            let (Operand::Move(p) | Operand::Copy(p)) = *op else {
+                continue;
+            };
+            let is_ref = self.m.is_ref(self.locals[p.local.ix()].ty);
+            if p.deref || is_ref {
+                if self.borrows_pending(p.local, &pending) {
+                    return Ok(None);
+                }
+            } else if pending.contains(&p.local) {
+                // A whole owned local moved into the call is the callee's, not dropped here.
+                if !matches!(op, Operand::Move(_)) || p.path.len != 0 {
+                    return Ok(None);
+                }
+                moved.push(p.local);
+            }
+        }
+        pending.retain(|l| !moved.contains(l));
+        Ok(Some(pending))
+    }
+
+    /// Whether a reference local borrows from a local that is dropped at a scope end (`pending`),
+    /// or from a local of this frame that is not a parameter, or from unknown roots.
+    fn borrows_pending(&self, l: LocalId, pending: &[LocalId]) -> bool {
+        let mut seen = vec![false; self.locals.len()];
+        let mut work = vec![l];
+        while let Some(x) = work.pop() {
+            if std::mem::replace(&mut seen[x.ix()], true) {
+                continue;
+            }
+            let roots: Vec<LocalId> = match self.locals[x.ix()].roots {
+                Roots::None => continue,
+                Roots::Unknown => return true,
+                Roots::Inherit(b) => vec![b],
+                Roots::List(r) => self.lists[r.start as usize..(r.start + r.len) as usize].to_vec(),
+            };
+            for root in roots {
+                if pending.contains(&root) {
+                    return true;
+                }
+                let local = &self.locals[root.ix()];
+                if local.kind == LocalKind::Param {
+                    continue;
+                }
+                if !self.m.is_ref(local.ty) {
+                    return true;
+                }
+                work.push(root);
+            }
+        }
+        false
+    }
+
+    /// The droppable locals a scope drops at its end, appended to `out` in Own's order.
+    fn scope_locals(&self, scope: u32, out: &mut Vec<LocalId>) -> Result<(), LowerError> {
+        let body = self.body();
+        let drops = &body.scope_drops;
+        let mut k = drops.partition_point(|d| d.scope < scope);
+        while k < drops.len() && drops[k].scope == scope {
+            out.push(
+                self.local_of[drops[k].local as usize]
+                    .ok_or_else(|| bug("a scope drops an undeclared local", String::new()))?,
+            );
+            k += 1;
+        }
+        Ok(())
     }
 
     /// Releases the locals a scope drops at its end, in Own's order.

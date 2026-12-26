@@ -1,0 +1,128 @@
+//! Tail calls and the owned values live at them. A call in tail position that no argument borrows
+//! from runs in constant space: the values the frame still owns are dropped before it. Each
+//! program iterates a few hundred thousand times, so a call that stayed an ordinary call would
+//! stop with stack-depth-exceeded, and a value kept alive across the calls would make the peak of
+//! live objects grow with the iterations. The tests assert the result and a bounded peak.
+
+use iona::pipeline::{Ran, load_program, run_main};
+use iona_base::SourceMap;
+use iona_vm::Limits;
+
+/// Runs a surface program, as `iona run` does, and returns its printed value and the heap's
+/// counters. `name` keeps the temporary directory of each test apart from the others.
+fn run(name: &str, text: &str) -> (String, iona_vm::HeapStats) {
+    let dir = std::env::temp_dir().join(format!("iona-tail-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a writable temporary directory");
+    let path = dir.join("tail.iona");
+    std::fs::write(&path, text).expect("the program is written");
+    let mut map = SourceMap::new();
+    let read = load_program(&mut map, &path).expect("the file reads");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(read.diagnostics.is_empty() && read.bugs.is_empty());
+    match run_main(&read.program, &map, &Limits::default()) {
+        Ok(Ran::Value { text, run }) => (text, run.heap),
+        Ok(Ran::Stop { name, .. }) => panic!("the program stopped: {name}"),
+        Err(_) => panic!("the program does not run to a value"),
+    }
+}
+
+/// Asserts the value and that no more than `bound` objects were live at once.
+fn check(name: &str, text: &str, value: &str, bound: usize) {
+    let (got, heap) = run(name, text);
+    assert_eq!(got, value);
+    assert!(
+        heap.peak_objects <= bound,
+        "peak live objects {} exceeds {bound}: {heap:?}",
+        heap.peak_objects
+    );
+}
+
+const BODY: &str = "type Body { x : Int, y : Int }\n";
+
+#[test]
+fn a_record_accumulator_is_dropped_before_the_call() {
+    let text = format!(
+        "{BODY}fn run (s : Body) (n : Int) -> Int = if n == 0 {{ 0 }} else {{ run (Body {{ x = s.x + 1, y = 2 }}) (n - 1) }}\n\
+         fn main () -> Int = run (Body {{ x = 1, y = 2 }}) 300000\n"
+    );
+    check("record", &text, "0", 4);
+}
+
+#[test]
+fn a_list_accumulator_is_dropped_before_the_call() {
+    let text = "type L { | Nil | Cons Int L }\n\
+         fn f (n : Int) (l : L) -> Int = if n == 0 { 0 } else { f (n - 1) (Cons n Nil) }\n\
+         fn main () -> Int = f 300000 Nil\n";
+    check("list", text, "0", 6);
+}
+
+#[test]
+fn a_nested_sum_accumulator_is_dropped_before_the_call() {
+    let text = format!(
+        "{BODY}type Opt {{ | None | Some Body }}\n\
+         fn g (n : Int) (o : Opt) -> Int = if n == 0 {{ 0 }} else {{ g (n - 1) (Some (Body {{ x = n, y = 1 }})) }}\n\
+         fn main () -> Int = g 300000 None\n"
+    );
+    check("nested", &text, "0", 6);
+}
+
+#[test]
+fn a_match_binder_not_moved_is_dropped_before_the_call() {
+    let text = "type L { | Nil | Cons Int L }\n\
+         fn h (n : Int) (l : L) -> Int = if n == 0 { 0 } else { match l {\n\
+           | Nil -> h (n - 1) Nil\n\
+           | Cons x t -> h (n - 1) (Cons (x + 1) Nil)\n\
+         } }\n\
+         fn main () -> Int = h 300000 (Cons 1 Nil)\n";
+    check("binder", text, "0", 8);
+}
+
+#[test]
+fn a_value_used_in_one_branch_is_dropped_in_the_other() {
+    let text = format!(
+        "{BODY}fn k (n : Int) (s : Body) -> Int = if n == 0 {{ s.x }} else {{ k (n - 1) (Body {{ x = n, y = 1 }}) }}\n\
+         fn main () -> Int = k 300000 (Body {{ x = 7, y = 1 }})\n"
+    );
+    // The last body built is the one at n = 1, whose x is 1.
+    check("one_branch", &text, "1", 6);
+}
+
+#[test]
+fn a_let_local_dead_at_the_call_is_dropped_before_it() {
+    let text = format!(
+        "{BODY}fn m (n : Int) -> Int = {{\n  let b = Body {{ x = n, y = 2 }}\n  if n == 0 {{ 0 }} else {{ m (n - 1) }}\n}}\n\
+         fn main () -> Int = m 300000\n"
+    );
+    check("let_local", &text, "0", 6);
+}
+
+#[test]
+fn mutual_recursion_drops_the_frame_before_each_call() {
+    let text = format!(
+        "{BODY}fn ev (n : Int) (s : Body) -> Int = if n == 0 {{ s.x }} else {{ od (n - 1) (Body {{ x = s.x + 1, y = 2 }}) }}\n\
+         fn od (n : Int) (s : Body) -> Int = if n == 0 {{ s.x }} else {{ ev (n - 1) (Body {{ x = s.x + 1, y = 2 }}) }}\n\
+         fn main () -> Int = ev 300000 (Body {{ x = 0, y = 1 }})\n"
+    );
+    check("mutual", &text, "300000", 6);
+}
+
+#[test]
+fn a_tail_call_passing_a_reference_parameter_is_a_loop() {
+    let text = format!(
+        "{BODY}fn last (b : view Body) (n : Int) -> Int = if n == 0 {{ b.x }} else {{ last b (n - 1) }}\n\
+         fn main () -> Int = {{\n  let b = Body {{ x = 42, y = 0 }}\n  last b 300000\n}}\n"
+    );
+    check("ref_param", &text, "42", 6);
+}
+
+#[test]
+fn a_tail_call_passing_a_reference_to_a_local_is_not_made_early() {
+    // The call borrows the local `b`, so `b` outlives the call: the value is read before the frame
+    // is gone, and the result is still the local's field.
+    let text = format!(
+        "{BODY}fn last (b : view Body) (n : Int) -> Int = if n == 0 {{ b.x }} else {{ last b (n - 1) }}\n\
+         fn w (n : Int) -> Int = {{\n  let b = Body {{ x = n, y = 2 }}\n  last b 5\n}}\n\
+         fn main () -> Int = w 7 + w 1\n"
+    );
+    check("ref_local", &text, "8", 1000);
+}
