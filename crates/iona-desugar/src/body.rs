@@ -1119,8 +1119,7 @@ fn block(ds: &mut Ds<'_>, node: usize) {
         if ds.kind(item) == NodeKind::Let {
             seq.extend(let_head(ds, item));
             if last {
-                // A block whose value would be a `let` has no value the specification gives.
-                ds.open_question(span, "a block that ends with `let`");
+                // A block whose last item is a `let` has the value `()`.
                 seq.push(Task::Leaf {
                     kind: Kind::Construct,
                     payload: ds.k().unit_ctor.raw(),

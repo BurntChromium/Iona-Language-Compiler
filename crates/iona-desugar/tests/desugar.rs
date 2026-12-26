@@ -419,9 +419,13 @@ fn a_write_is_an_assign_of_its_target_and_value() {
 }
 
 #[test]
-fn a_block_that_ends_with_let_is_an_open_question() {
+fn a_block_that_ends_with_let_has_the_value_unit() {
     let text = "fn q () -> Int = { let x = 1 }\n";
-    assert_eq!(diagnostics(text), vec!["not-supported-yet 1:20"]);
+    assert_eq!(diagnostics(text), Vec::<String>::new());
+    assert_eq!(
+        body(text, "q"),
+        "(let [x#0] (let-intro) (lit 1) (pvar x#0) (construct Unit))"
+    );
 }
 
 #[test]

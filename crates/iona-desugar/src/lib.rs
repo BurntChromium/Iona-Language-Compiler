@@ -187,20 +187,6 @@ impl<'r> Ds<'r> {
         );
     }
 
-    /// Reports a construct whose meaning the specification leaves open. Desugaring does not
-    /// choose a meaning for it: the report names the open question.
-    pub fn open_question(&mut self, span: Span, what: &str) {
-        self.diags.push(
-            Diagnostic::new(
-                Code::NotSupportedYet,
-                format!(
-                    "{what} has no defined meaning yet (an open question in the specification)"
-                ),
-            )
-            .with_primary(span, "the specification does not say what this means"),
-        );
-    }
-
     /// The core id of a resolver definition, if it has one.
     pub fn core_of(&self, def: RDefId) -> Option<DefId> {
         self.core.get(def.0 as usize).copied().flatten()
