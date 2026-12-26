@@ -1,0 +1,9 @@
+# A read one element past the end of an 8-byte object.
+# expect-fault: invalid-access:out-of-bounds
+entry main main
+layout cell 8 8
+fn main() -> 1 regs 3
+  alloc r1, cell
+  ld64 r0, r1[1]
+  ret r0, 1
+end
