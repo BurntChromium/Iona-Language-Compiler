@@ -777,3 +777,36 @@ fn a_long_chain_of_operators_resolves() {
     let p = prog(&[("main.iona", &text)]);
     p.expect_clean();
 }
+
+#[test]
+fn a_record_name_in_a_with_list_binds_its_type_and_constructor() {
+    let p = prog(&[
+        (
+            "main.iona",
+            "import util.m with Point\n\nfn mk (a : Int) -> Point = Point { x = a, y = a }\n",
+        ),
+        ("util/m.iona", "pub type Point { x : Int, y : Int }\n"),
+    ]);
+    p.expect_clean();
+    let p = prog(&[
+        (
+            "main.iona",
+            "import util.m with Point as P\n\nfn mk (a : Int) -> P = P { x = a, y = a }\n",
+        ),
+        ("util/m.iona", "pub type Point { x : Int, y : Int }\n"),
+    ]);
+    p.expect_clean();
+}
+
+#[test]
+fn a_pub_import_re_exports_a_record_name_as_type_and_constructor() {
+    let p = prog(&[
+        (
+            "main.iona",
+            "import front with Point\n\nfn mk (a : Int) -> Point = Point { x = a, y = a }\n",
+        ),
+        ("front.iona", "pub import util.m with Point\n"),
+        ("util/m.iona", "pub type Point { x : Int, y : Int }\n"),
+    ]);
+    p.expect_clean();
+}
