@@ -1,0 +1,9 @@
+; a destructuring let of a reference value matches through it, from a temporary that is released
+(data List (Nil) (Cons (h Int) (t List)))
+(data P (P (a List) (b List)))
+(fn main () Int
+  (let (bind s P) (new P (new Cons 1 (new Nil)) (new Nil))
+    (let (P (bind a (ref view List)) _) (view s)
+      (match (move a)
+        ((Nil) 0)
+        ((Cons (bind h (ref view Int)) _) (copy h)))))) ; expect: 1

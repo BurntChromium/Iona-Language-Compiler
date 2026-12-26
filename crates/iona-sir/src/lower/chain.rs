@@ -458,7 +458,7 @@ impl<'a> Lowering<'a> {
 }
 
 /// A deref of a reference local, as a place.
-fn deref_of(local: LocalId) -> Place {
+pub(super) fn deref_of(local: LocalId) -> Place {
     Place {
         deref: true,
         local,

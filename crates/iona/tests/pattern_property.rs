@@ -382,3 +382,398 @@ fn nested_and_catch_all_matches_agree_with_the_oracle() {
         );
     }
 }
+
+// Owned recursive parts: a pair of lists, matched by move, by view, or by edit.
+
+const LIST_HEADER: &str = "(data List (Nil) (Cons (h Int) (t List)))
+(data Pr (Pa (l List) (r List)))
+";
+
+/// The elements a list can hold, and the lengths it can have, bound the owned domain. Patterns
+/// are at most three constructors deep, so a list longer than three behaves like one of three.
+const ELEMS: [i64; 3] = [0, 1, 9];
+const MAX_LEN: usize = 3;
+
+/// A pattern for an element.
+#[derive(Clone, Debug, PartialEq)]
+enum Elem {
+    Wild,
+    /// A binder of the element, numbered within its arm.
+    Bind(u8),
+    Lit(i64),
+}
+
+/// A pattern for a list.
+#[derive(Clone, Debug, PartialEq)]
+enum ListPat {
+    Wild,
+    /// A binder of the whole list (the tail of a constructor, or a top-level part).
+    Bind(u8),
+    Nil,
+    Cons(Elem, Box<ListPat>),
+}
+
+/// The mode a list pair is matched in. A move takes owned parts; a view or an edit binds
+/// references to them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum OwnedMode {
+    Move,
+    View,
+    Edit,
+}
+
+/// What an arm's body does with the parts it binds.
+#[derive(Clone, Debug, PartialEq)]
+enum OwnedBody {
+    Lit(i64),
+    /// Copies the head of the left list, which the arm binds.
+    CopyHead,
+    /// Moves the tail of the left list (by move only), drops it, and yields the literal.
+    MoveTail(u8, i64),
+    /// Replaces the tail of the left list through its edit binder (by edit only), then yields
+    /// the literal.
+    EditTail(u8, i64),
+}
+
+#[derive(Clone, Debug)]
+struct OwnedArm {
+    /// The left list's pattern, the right list's pattern, or a whole-value catch-all.
+    pat: OwnedPat,
+    body: OwnedBody,
+}
+
+#[derive(Clone, Debug)]
+enum OwnedPat {
+    Pair(ListPat, ListPat),
+    /// `_`, or a binder of the whole pair (`(bind w Pr)`) which is dropped unread.
+    Catch {
+        bind: Option<u8>,
+    },
+}
+
+fn gen_elem(rng: &mut Rng, next: &mut u8) -> Elem {
+    match rng.below(4) {
+        0 => Elem::Wild,
+        1 | 2 => {
+            *next += 1;
+            Elem::Bind(*next)
+        }
+        _ => Elem::Lit(ELEMS[rng.below(2)]),
+    }
+}
+
+fn gen_list(rng: &mut Rng, depth: usize, next: &mut u8) -> ListPat {
+    if depth == 0 {
+        return match rng.below(3) {
+            0 => ListPat::Wild,
+            1 => {
+                *next += 1;
+                ListPat::Bind(*next)
+            }
+            _ => ListPat::Nil,
+        };
+    }
+    match rng.below(6) {
+        0 => ListPat::Wild,
+        1 => {
+            *next += 1;
+            ListPat::Bind(*next)
+        }
+        2 => ListPat::Nil,
+        _ => {
+            let head = gen_elem(rng, next);
+            let tail = gen_list(rng, depth - 1, next);
+            ListPat::Cons(head, Box::new(tail))
+        }
+    }
+}
+
+fn elem_ok(pat: &Elem, value: i64) -> bool {
+    match pat {
+        Elem::Wild | Elem::Bind(_) => true,
+        Elem::Lit(n) => *n == value,
+    }
+}
+
+fn list_ok(pat: &ListPat, value: &[i64]) -> bool {
+    match pat {
+        ListPat::Wild | ListPat::Bind(_) => true,
+        ListPat::Nil => value.is_empty(),
+        ListPat::Cons(head, tail) => match value.split_first() {
+            Some((first, rest)) => elem_ok(head, *first) && list_ok(tail, rest),
+            None => false,
+        },
+    }
+}
+
+fn owned_arm_matches(arm: &OwnedArm, left: &[i64], right: &[i64]) -> bool {
+    match &arm.pat {
+        OwnedPat::Catch { .. } => true,
+        OwnedPat::Pair(l, r) => list_ok(l, left) && list_ok(r, right),
+    }
+}
+
+/// The value of an arm on a matching pair: the literal, or the left head, which the arm binds
+/// only when its pattern says so, and which is therefore present.
+fn owned_arm_value(arm: &OwnedArm, left: &[i64]) -> i64 {
+    match arm.body {
+        OwnedBody::Lit(n) | OwnedBody::MoveTail(_, n) | OwnedBody::EditTail(_, n) => n,
+        OwnedBody::CopyHead => left[0],
+    }
+}
+
+/// The oracle over the owned domain: whether the arms cover every pair in it, and the value the
+/// scrutinee selects.
+fn owned_oracle(arms: &[OwnedArm], left: &[i64], right: &[i64]) -> Expect {
+    let select = |l: &[i64], r: &[i64]| {
+        arms.iter()
+            .find(|arm| owned_arm_matches(arm, l, r))
+            .map(|arm| owned_arm_value(arm, l))
+    };
+    let lists = domain_lists();
+    let exhaustive = lists
+        .iter()
+        .all(|l| lists.iter().all(|r| select(l, r).is_some()));
+    if !exhaustive {
+        return Expect::NonExhaustive;
+    }
+    Expect::Value(select(left, right).expect("exhaustive arms select every pair"))
+}
+
+/// Every list the owned domain holds, of length at most `MAX_LEN` over `ELEMS`.
+fn domain_lists() -> Vec<Vec<i64>> {
+    let mut out: Vec<Vec<i64>> = vec![Vec::new()];
+    let mut frontier = vec![Vec::new()];
+    for _ in 0..MAX_LEN {
+        let mut next = Vec::new();
+        for list in &frontier {
+            for &e in &ELEMS {
+                let mut grown = list.clone();
+                grown.push(e);
+                next.push(grown);
+            }
+        }
+        out.extend(next.iter().cloned());
+        frontier = next;
+    }
+    out
+}
+
+fn list_text(value: &[i64]) -> String {
+    let mut text = "(new Nil)".to_string();
+    for &e in value.iter().rev() {
+        text = format!("(new Cons {e} {text})");
+    }
+    text
+}
+
+fn mode_binder(mode: OwnedMode, ty: &str) -> String {
+    match mode {
+        OwnedMode::Move => ty.to_string(),
+        OwnedMode::View => format!("(ref view {ty})"),
+        OwnedMode::Edit => format!("(ref edit {ty})"),
+    }
+}
+
+fn render_elem(pat: &Elem, arm: usize, mode: OwnedMode) -> String {
+    match pat {
+        Elem::Wild => "_".to_string(),
+        Elem::Bind(id) => format!("(bind b{arm}_{id} {})", mode_binder(mode, "Int")),
+        Elem::Lit(n) => n.to_string(),
+    }
+}
+
+fn render_list(pat: &ListPat, arm: usize, mode: OwnedMode) -> String {
+    match pat {
+        ListPat::Wild => "_".to_string(),
+        ListPat::Bind(id) => format!("(bind b{arm}_{id} {})", mode_binder(mode, "List")),
+        ListPat::Nil => "(Nil)".to_string(),
+        ListPat::Cons(head, tail) => format!(
+            "(Cons {} {})",
+            render_elem(head, arm, mode),
+            render_list(tail, arm, mode)
+        ),
+    }
+}
+
+fn render_owned_arm(arm: &OwnedArm, index: usize, mode: OwnedMode) -> String {
+    let pat = match &arm.pat {
+        OwnedPat::Catch { bind: None } => "_".to_string(),
+        OwnedPat::Catch { bind: Some(id) } => {
+            format!("(bind b{index}_{id} {})", mode_binder(mode, "Pr"))
+        }
+        OwnedPat::Pair(l, r) => format!(
+            "(Pa {} {})",
+            render_list(l, index, mode),
+            render_list(r, index, mode)
+        ),
+    };
+    let body = match &arm.body {
+        OwnedBody::Lit(n) => n.to_string(),
+        OwnedBody::CopyHead => {
+            let OwnedPat::Pair(ListPat::Cons(Elem::Bind(id), _), _) = arm.pat else {
+                unreachable!("a head copy binds the left head");
+            };
+            format!("(copy b{index}_{id})")
+        }
+        OwnedBody::MoveTail(id, n) => {
+            format!("(let (bind z{index} List) (move b{index}_{id}) {n})")
+        }
+        OwnedBody::EditTail(id, n) => {
+            format!("(seq (assign b{index}_{id} (new Nil)) {n})")
+        }
+    };
+    format!("({pat} {body})")
+}
+
+/// The left tail binder of an arm, when its left pattern is `(Cons _ (bind t))`.
+fn left_tail_binder(pat: &OwnedPat) -> Option<u8> {
+    match pat {
+        OwnedPat::Pair(ListPat::Cons(_, tail), _) => match **tail {
+            ListPat::Bind(id) => Some(id),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn left_head_binder(pat: &OwnedPat) -> Option<u8> {
+    match pat {
+        OwnedPat::Pair(ListPat::Cons(Elem::Bind(id), _), _) => Some(*id),
+        _ => None,
+    }
+}
+
+fn random_owned_arm(rng: &mut Rng, mode: OwnedMode) -> OwnedArm {
+    let mut next = 0u8;
+    let pat = match rng.below(7) {
+        0 => OwnedPat::Catch { bind: None },
+        1 => {
+            next += 1;
+            OwnedPat::Catch { bind: Some(next) }
+        }
+        _ => OwnedPat::Pair(gen_list(rng, 3, &mut next), gen_list(rng, 2, &mut next)),
+    };
+    let body = match rng.below(5) {
+        0 => OwnedBody::CopyHead,
+        1 => match (mode, left_tail_binder(&pat)) {
+            (OwnedMode::Move, Some(id)) => OwnedBody::MoveTail(id, rng.below(10) as i64),
+            (OwnedMode::Edit, Some(id)) => OwnedBody::EditTail(id, rng.below(10) as i64),
+            _ => OwnedBody::Lit(rng.below(10) as i64),
+        },
+        _ => OwnedBody::Lit(rng.below(10) as i64),
+    };
+    // A head copy needs a left head binder, and a catch-all cannot bind a body value it does not
+    // have; both fall back to a literal.
+    let body = match body {
+        OwnedBody::CopyHead if left_head_binder(&pat).is_none() => {
+            OwnedBody::Lit(rng.below(10) as i64)
+        }
+        other => other,
+    };
+    OwnedArm { pat, body }
+}
+
+fn generate_owned(seed: u64) -> (Case, Vec<OwnedArm>, OwnedMode, Vec<i64>, Vec<i64>) {
+    let mut rng = Rng(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
+    let mode = [OwnedMode::Move, OwnedMode::View, OwnedMode::Edit][rng.below(3)];
+    let count = 1 + rng.below(4);
+    let mut arms: Vec<OwnedArm> = (0..count)
+        .map(|_| random_owned_arm(&mut rng, mode))
+        .collect();
+    if rng.below(3) == 0 {
+        arms.push(OwnedArm {
+            pat: OwnedPat::Catch { bind: None },
+            body: OwnedBody::Lit(rng.below(10) as i64),
+        });
+    }
+    let random_list = |rng: &mut Rng| -> Vec<i64> {
+        let len = rng.below(MAX_LEN + 1);
+        (0..len).map(|_| ELEMS[rng.below(ELEMS.len())]).collect()
+    };
+    let left = random_list(&mut rng);
+    let right = random_list(&mut rng);
+    let scrut = match mode {
+        OwnedMode::Move => "(move p)",
+        OwnedMode::View => "(view p)",
+        OwnedMode::Edit => "(edit p)",
+    };
+    let arm_texts: Vec<String> = arms
+        .iter()
+        .enumerate()
+        .map(|(i, arm)| render_owned_arm(arm, i, mode))
+        .collect();
+    let text = format!(
+        "{LIST_HEADER}(fn main () Int
+  (let (bind p Pr) (new Pa {} {})
+    (match {scrut}
+      {})))
+",
+        list_text(&left),
+        list_text(&right),
+        arm_texts.join("\n      ")
+    );
+    let expect = owned_oracle(&arms, &left, &right);
+    (Case { text, expect }, arms, mode, left, right)
+}
+
+#[test]
+fn owned_matches_agree_with_the_oracle_and_leave_no_leak() {
+    let mut tally = Tally::default();
+    let mut shapes: BTreeMap<&'static str, usize> = BTreeMap::new();
+    for seed in 1..=programs() {
+        let (case, arms, mode, _, _) = generate_owned(seed);
+        tally.generated += 1;
+        for arm in &arms {
+            let shape = match (&arm.body, mode) {
+                (OwnedBody::MoveTail(..), _) => "moved tail, then dropped",
+                (OwnedBody::EditTail(..), _) => "edit through a nested reference binder",
+                (OwnedBody::CopyHead, _) => "copy of a nested reference or element",
+                _ => "literal body",
+            };
+            *shapes.entry(shape).or_insert(0) += 1;
+            if let OwnedPat::Pair(l, r) = &arm.pat
+                && (has_unbound_owned(l) || has_unbound_owned(r))
+            {
+                *shapes.entry("owned part left unbound").or_insert(0) += 1;
+            }
+            if matches!(arm.pat, OwnedPat::Catch { bind: Some(_) }) {
+                *shapes
+                    .entry("whole value bound by a catch-all")
+                    .or_insert(0) += 1;
+            }
+        }
+        check_case(&case, &mut tally);
+    }
+    eprintln!("owned pattern property: {tally:?}\nshapes: {shapes:?}");
+    assert!(
+        tally.bugs.is_empty(),
+        "owned pattern bugs:\n{}",
+        tally.bugs.join("\n---\n")
+    );
+    assert!(
+        tally.ran_to_value > 0,
+        "the generator produced no runnable match"
+    );
+    for shape in [
+        "moved tail, then dropped",
+        "edit through a nested reference binder",
+        "owned part left unbound",
+        "whole value bound by a catch-all",
+    ] {
+        assert!(
+            shapes.get(shape).is_some_and(|&n| n > 0),
+            "the generator never offers: {shape}"
+        );
+    }
+}
+
+/// Whether a list pattern leaves an owned part unbound: a wildcard or a constructor's tail that
+/// no binder takes.
+fn has_unbound_owned(pat: &ListPat) -> bool {
+    match pat {
+        ListPat::Wild => true,
+        ListPat::Bind(_) | ListPat::Nil => false,
+        ListPat::Cons(_, tail) => has_unbound_owned(tail),
+    }
+}
