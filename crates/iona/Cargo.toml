@@ -11,4 +11,5 @@ iona-check = { path = "../iona-check" }
 iona-core = { path = "../iona-core" }
 iona-mir = { path = "../iona-mir" }
 iona-sir = { path = "../iona-sir" }
+iona-syntax = { path = "../iona-syntax" }
 iona-vm = { path = "../iona-vm" }

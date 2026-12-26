@@ -6,16 +6,18 @@ use std::process::ExitCode;
 use iona::pipeline::{self, Failure, Ran};
 use iona_base::{
     Code, Options, Severity, SourceMap, color_enabled, exit_status, render, render_bug,
+    sort_diagnostics,
 };
 use iona_vm::Limits;
 
-const USAGE: &str = "usage: iona explain <code>\n       iona run <file>";
+const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona run <file>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         ["explain", name] => explain(name),
+        ["parse", path] => parse_file(path),
         ["run", path] => run_file(path),
         _ => {
             eprintln!("{USAGE}");
@@ -40,6 +42,41 @@ fn explain(name: &str) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// Parses a file and prints its lexical and syntax diagnostics. Exit status: 0 when there are
+/// none, 1 when there are errors, and 1 when the file cannot be read.
+fn parse_file(path: &str) -> ExitCode {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("iona: cannot read `{path}`: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    let mut map = SourceMap::new();
+    let file = match map.add(path, text) {
+        Ok(file) => file,
+        Err(error) => {
+            eprintln!("iona: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    let options = Options {
+        color: color_enabled(
+            std::io::stderr().is_terminal(),
+            std::env::var_os("NO_COLOR").is_some(),
+        ),
+    };
+    let text = map.text(file).to_string();
+    let mut diagnostics = iona_syntax::parse(file, &text).diagnostics;
+    sort_diagnostics(&mut diagnostics, &map);
+    let mut stderr = String::new();
+    for diagnostic in &diagnostics {
+        stderr.push_str(&render(diagnostic, &map, &options));
+    }
+    eprint!("{stderr}");
+    ExitCode::from(exit_status(&diagnostics, false))
 }
 
 /// Reads a file, reports its diagnostics, and runs its `main`.

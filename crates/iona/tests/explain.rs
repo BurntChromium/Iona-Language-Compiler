@@ -36,7 +36,7 @@ fn missing_or_unknown_subcommand_prints_usage_and_fails() {
         assert_eq!(out.status.code(), Some(1), "{args:?}");
         assert_eq!(
             String::from_utf8(out.stderr).unwrap(),
-            "usage: iona explain <code>\n       iona run <file>\n"
+            "usage: iona explain <code>\n       iona parse <file>\n       iona run <file>\n"
         );
     }
 }

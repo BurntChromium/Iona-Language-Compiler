@@ -184,6 +184,7 @@ dependencies = [
  "iona-core",
  "iona-mir",
  "iona-sir",
+ "iona-syntax",
  "iona-vm",
 ]
 
@@ -210,6 +211,7 @@ dependencies = [
  "iona-core",
  "iona-mir",
  "iona-sir",
+ "iona-syntax",
  "iona-vm",
 ]
 

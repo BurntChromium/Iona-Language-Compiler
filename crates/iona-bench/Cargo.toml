@@ -12,6 +12,7 @@ iona-core = { path = "../iona-core" }
 iona-bc = { path = "../iona-bc" }
 iona-vm = { path = "../iona-vm" }
 iona-sir = { path = "../iona-sir" }
+iona-syntax = { path = "../iona-syntax" }
 
 [dev-dependencies]
 iona-mir = { path = "../iona-mir" }

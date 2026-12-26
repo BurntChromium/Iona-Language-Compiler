@@ -393,6 +393,13 @@ Each is checked by the layer named, with a diagnostic at the construct.
   error, and a pipe into a function becomes a call; each mentions its operand once. A pipe into a
   method, like any method call, is left for Infer, which needs the receiver's type.
 
+- **Nesting.** **Proposed.** The parser refuses to nest more than 256 expressions, blocks,
+  patterns, types, kinds or session types inside one another, counting prefix operators
+  (`-`, `not`) as well. Deeper input gives one `nesting-too-deep` diagnostic at the token where
+  the limit is reached, and the enclosing list then skips past the rest of the entry. The limit
+  is `iona_base::limits::MAX_SYNTAX_NESTING`. Operator, pipe, application and list chains are
+  loops and do not count.
+
 ### Spans for implicit events
 
 Ownership diagnostics point at events the user did not write: a borrow, a copy, a drop at the end
