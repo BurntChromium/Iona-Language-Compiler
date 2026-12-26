@@ -76,6 +76,26 @@ codes! {
         "For example, a use of `lenght` when the only definition is `length` reports `lenght` as ",
         "unknown. The fix is to correct the spelling.\n",
     );
+    TypeMismatch => "type-mismatch", Error, concat!(
+        "A value is used where a value of a different type is expected. Each expression has one ",
+        "type, and a position such as an argument, a field, a pattern or a branch of a match ",
+        "expects one type. The label on the expected type shows where that expectation comes from.\n\n",
+        "For example, passing `(copy p)` where the parameter is declared `(ref view Point)` is a ",
+        "mismatch: `copy` gives a `Point`, and the parameter wants a reference to one.\n",
+    );
+    DuplicateName => "duplicate-name", Error, concat!(
+        "A name is declared twice in the same scope. Top-level types, constructors, functions and ",
+        "intrinsics each have one name, and a pattern or parameter list binds each name once.\n\n",
+        "For example, two functions both named `total` in one file. Rename one of them, or remove ",
+        "the one that is not wanted.\n",
+    );
+    WrongArgumentCount => "wrong-argument-count", Error, concat!(
+        "A call, a constructor application or a constructor pattern gives a different number of ",
+        "arguments or fields than its declaration has. The label on the declaration shows how many ",
+        "it expects.\n\n",
+        "For example, `(new Pair x)` for a `Pair` declared with two fields is missing its second ",
+        "field.\n",
+    );
 }
 
 impl fmt::Display for Code {
