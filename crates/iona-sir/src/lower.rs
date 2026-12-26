@@ -357,6 +357,9 @@ impl<'a> Lowering<'a> {
                     current = inner;
                 }
                 CoreTy::Int => break self.int_ty,
+                CoreTy::Unknown => {
+                    return Err(bug("a type was not inferred before lowering", String::new()));
+                }
                 CoreTy::Data(def) => {
                     let data = self.data_of[def.index()]
                         .ok_or_else(|| bug("a type names a non-data definition", String::new()))?;
@@ -634,6 +637,12 @@ impl<'a> Lowering<'a> {
                     String::new(),
                 ));
             }
+            Kind::Member | Kind::Method | Kind::PipeName => {
+                return Err(bug(
+                    "a selector was not resolved by inference before lowering",
+                    String::new(),
+                ));
+            }
         }
         Ok(())
     }
@@ -886,6 +895,9 @@ impl<'a> Lowering<'a> {
                         (Some(data), mode, placed)
                     }
                     CoreTy::Int => (None, MatchMode::Move, None),
+                    CoreTy::Unknown => {
+                        return Err(bug("a type was not inferred before lowering", String::new()));
+                    }
                     _ => return Err(bug("a reference to a reference is matched", String::new())),
                 }
             }
@@ -901,6 +913,9 @@ impl<'a> Lowering<'a> {
                 }
             }
             CoreTy::Int => (None, MatchMode::Move, None),
+            CoreTy::Unknown => {
+                return Err(bug("a type was not inferred before lowering", String::new()));
+            }
         };
         // The reader decided the route once; a chain is every match that is not one switch.
         let chain = !body.flat[i];

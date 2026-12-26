@@ -33,6 +33,9 @@ pub enum Ty {
     Data(DefId),
     /// `ref[mode] T`: a reference to a place of type `T`.
     Ref(RefMode, TypeId),
+    /// The type of a node that no pass has decided yet. Desugaring leaves each node it cannot
+    /// type for inference, which replaces it; no later pass may read it.
+    Unknown,
 }
 
 /// The interning table. `get` is O(1); `intern` is one hash lookup.
@@ -83,6 +86,7 @@ impl Types {
                     }
                     match leaf {
                         Ty::Int => out.push_str("Int"),
+                        Ty::Unknown => out.push('?'),
                         Ty::Data(def) => out.push_str(&defs[def.index()].name),
                         Ty::Ref(..) => unreachable!("references are unwound above"),
                     }

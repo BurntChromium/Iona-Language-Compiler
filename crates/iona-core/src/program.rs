@@ -29,6 +29,19 @@ pub enum Kind {
     Call,
     /// A constructor application. Payload: the constructor. Children: the fields.
     Construct,
+    /// `x.name`, a field or a method read without arguments, on a value whose type Infer decides.
+    /// Payload: the symbol ([`Program::symbols`]). Children: the receiver. Only desugared programs
+    /// contain it; a later pass replaces it with a field access or a call.
+    Member,
+    /// `x.name args`, a method call whose receiver's type Infer decides. Payload: the symbol.
+    /// Children: the receiver, then the arguments. Only desugared programs contain it.
+    Method,
+    /// A pipe stage whose bare name may be a method of the piped value. Payload: offset in
+    /// [`Body::extra`] of the symbol, then the function the name resolved to, or
+    /// [`NO_CANDIDATE`]. Children: the piped value, then the arguments. Infer calls the method of
+    /// the value's type with that name when there is one, and otherwise the candidate. Only
+    /// desugared programs contain it.
+    PipeName,
     /// Marks the start of a `let`. No children, no effect at run time.
     LetIntro,
     /// `let`. Payload: offset in [`Body::extra`] of its bound locals. Children: the marker,
@@ -72,6 +85,9 @@ pub struct MatchDrop {
     pub matched: u32,
     pub local: u32,
 }
+
+/// The candidate of a [`Kind::PipeName`] that names no function: the name is only a method.
+pub const NO_CANDIDATE: u32 = u32::MAX;
 
 /// The scope of a [`ScopeDrop`] that is the body's: its parameters, dropped when the body ends.
 pub const FUNCTION_SCOPE: u32 = u32::MAX;
@@ -290,6 +306,9 @@ pub struct Program {
     /// The prelude's lang items. Set by the reader; every role is present in a program that is
     /// read without errors.
     pub lang: LangItems,
+    /// The names of the selectors ([`Kind::Member`], [`Kind::Method`], [`Kind::PipeName`]), by
+    /// [`SymbolId`]. Empty for a program the reader made.
+    pub symbols: Vec<String>,
 }
 
 impl Program {
@@ -301,7 +320,7 @@ impl Program {
     pub fn is_owned(&self, ty: crate::TypeId) -> bool {
         match self.types.get(ty) {
             Ty::Data(def) => self.owned.get(def.index()).copied().unwrap_or(false),
-            Ty::Int | Ty::Ref(..) => false,
+            Ty::Int | Ty::Ref(..) | Ty::Unknown => false,
         }
     }
 }

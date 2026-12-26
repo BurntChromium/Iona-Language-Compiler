@@ -88,6 +88,8 @@ pub struct Resolution {
     pub members: HashMap<(DefId, Sym), DefId>,
     /// The definition each lang role marks, indexed by `Lang as usize`.
     pub lang: [Option<DefId>; Lang::COUNT],
+    /// The built-in type `Int`, which is declared in no module.
+    pub int: Option<DefId>,
     /// The modules in dependency order. Empty if the import graph has a cycle.
     pub order: Vec<ModId>,
     /// The entry module, if the file could be read.
@@ -463,6 +465,7 @@ pub fn resolve_entry(
         order: program.order,
         entry: program.entry,
         diagnostics: diags,
+        int,
     }
 }
 

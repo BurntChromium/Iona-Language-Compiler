@@ -301,6 +301,16 @@ codes! {
         "fields.\n\n",
         "For example, `lang \"bool\"` on a type with three constructors is rejected.\n",
     );
+    NotSupportedYet => "not-supported-yet", Error, concat!(
+        "The program uses a language feature that the compiler does not implement yet. The message ",
+        "names the roadmap item that adds it, and the rest of the program is still checked.\n\n",
+        "For example, a lambda `fn x -> x` is rejected until closures arrive, in roadmap item 10f.\n",
+    );
+    MissingField => "missing-field", Error, concat!(
+        "A record literal or a record pattern does not name every field of its constructor. Each ",
+        "field appears once, so the value or the pattern has all of them.\n\n",
+        "For example, `Point { x = 1 }` is rejected when `Point` also has a field `y`.\n",
+    );
 }
 
 impl fmt::Display for Code {

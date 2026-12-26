@@ -34,6 +34,10 @@ id! {
     TypeId
 }
 id! {
+    /// An interned name used as a selector: a field or method name, indexed in [`Program::symbols`].
+    SymbolId
+}
+id! {
     /// A node of one body's core, indexed by its position in the postorder arrays.
     NodeId
 }

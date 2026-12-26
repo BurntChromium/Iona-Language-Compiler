@@ -7,7 +7,7 @@
 
 #![forbid(unsafe_code)]
 
-mod capability;
+pub mod capability;
 mod ids;
 mod intrinsic;
 mod lang;
@@ -16,11 +16,12 @@ mod reader;
 mod sexp;
 mod types;
 
-pub use ids::{DefId, LocalId, NodeId, TypeId};
+pub use ids::{DefId, LocalId, NodeId, SymbolId, TypeId};
 pub use intrinsic::{Primitive, Row, Scalar, TABLE as INTRINSICS};
 pub use lang::{Lang, LangItems};
 pub use program::{
-    Body, Def, DefKind, Disjoint, FUNCTION_SCOPE, Kind, MatchDrop, Named, NodeRoots, Program,
+    Body, Def, DefKind, Disjoint, FUNCTION_SCOPE, Kind, MatchDrop, NO_CANDIDATE, Named, NodeRoots,
+    Program,
     RefRoots, ScopeDrop, UseMode,
 };
 pub use reader::{Read, read};

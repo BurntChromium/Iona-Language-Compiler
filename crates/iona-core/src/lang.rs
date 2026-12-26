@@ -52,7 +52,8 @@ impl LangItems {
             .find(|&lang| self.get(lang) == Some(def))
     }
 
-    pub(crate) fn set(&mut self, lang: Lang, def: DefId) {
+    /// Marks `def` as the data type of a role. A caller that builds a program itself sets each role once.
+    pub fn set(&mut self, lang: Lang, def: DefId) {
         self.defs[lang as usize] = Some(def);
     }
 }
