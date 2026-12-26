@@ -317,19 +317,22 @@ One item is worked on at a time, in this order.
 - [x] **9. Build: ownership checker.** The `Own` pass over the typed core, one case
   per Lean rule, with differential tests against the model. The tests cover what the model
   has; records, scope end and recursion are checked only by the compiler's own tests.
-- [ ] **10. Build: SIR, verifier, MIR and bytecode,** for the first-order core, built from
+- [x] **10. Build: SIR, verifier, MIR and bytecode,** for the first-order core, built from
   the back end up so that each piece runs and is tested from its textual form.
-  - [ ] **10a.** `Own` records the drops and reference roots that lowering reads.
+  - [x] **10a.** `Own` records the drops and reference roots that lowering reads.
   - [x] **10b.** The bytecode format, its textual assembly, the loader and the VM.
   - [x] **10c.** MIR, its textual form and verifier, and the bytecode emitter.
   - [x] **10d.** SIR, its textual form and verifier, and building MIR from it.
-  - [ ] **10e.** Lowering the typed core to SIR. The test programs run on the VM with its
+  - [x] **10e.** Lowering the typed core to SIR. The test programs run on the VM with its
     leak check, and item 8's interpreter is deleted: one way to run programs.
 - [ ] **10f. Build: closures and speculation,** in the core, `Own` and the back end. They come
   after item 10 so that they are built once. A closure is either reusable, capturing only
   references and copyable values, or one-shot, which may own what it captures. Its function
   type records the call kind, with room for further kinds, and a reusable closure is accepted
   where a one-shot one is expected. One-shot owning captures need a proof first.
+- [ ] **10g. Build: pattern compilation.** Nested patterns, catch-all arms and constructor or
+  literal patterns in `let` compile to single-level matches, without duplicating arm bodies.
+  Today the reader and `Own` accept them and lowering reports them as not supported.
 - [ ] **11. Build: automatic parallelism.** Scheduling of commuting subterms, including parts of a split buffer.
 - [ ] **12. Build: type and effect inference,** then generics by monomorphization.
 - [ ] **13. Build: sessions and tasks,** from the literature. Channels carry values by

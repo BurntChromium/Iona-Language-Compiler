@@ -23,6 +23,12 @@ Lean model and the implementation reference, and merges accepted work to `main`.
    which answers an IsoRev failure: facts recomputed, data not passed along, and whether the
    result is clean, modular and easy to maintain.
 
+## Waiting for the user
+
+- **Recursive types are owned.** A recursive data type such as a list cannot be copied
+  implicitly. Allowing an automatic deep copy later would only accept more programs; it would
+  make ownership less visible and hide an allocation.
+
 ## Changes to the implementation reference
 
 - Branches and joins: a local one arm moved and another left owned is released once after the join, not dropped in each arm; the interpreter empties it when the match ends.
