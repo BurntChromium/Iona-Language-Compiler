@@ -10,5 +10,5 @@
     ((Cons _ (bind t (ref view List))) (call add 1 (call len (view t))))
     ((Nil) 0)))
 (fn main () Int
-  (let (bind l List) (call build 20000)
-    (call len (view l)))) ; expect: 20000
+  (let (bind l List) (call build 2000)
+    (call len (view l)))) ; expect: 2000

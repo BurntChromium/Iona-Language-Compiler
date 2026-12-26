@@ -6,3 +6,11 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2024"
 publish = false
+
+# Tests run optimized, with debug assertions on; the development build stays unoptimized
+# (docs/iona-implementation.md, "Running fast").
+[profile.test]
+opt-level = 1
+
+[profile.test.package."*"]
+opt-level = 3
