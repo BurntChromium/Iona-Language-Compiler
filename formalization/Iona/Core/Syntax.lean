@@ -12,11 +12,19 @@ inductive Mode where
   | edit
   deriving DecidableEq, Repr
 
+/-- A context entry. A reference carries its origins `ps`: at run time it denotes one of them, so
+`ps` is the set of paths the reference may be rooted at. -/
 inductive Entry where
   | owned (τ : Ty)
-  | ref (m : Mode) (p : Path) (τ : Ty)
+  | ref (m : Mode) (ps : List Path) (τ : Ty)
   | gone
   deriving DecidableEq, Repr
+
+/-- Injectivity of a singleton-origin reference entry. -/
+theorem Entry.ref1_inj {m m' : Mode} {p q : Path} {τ τ' : Ty}
+    (h : Entry.ref m [p] τ = Entry.ref m' [q] τ') : m = m' ∧ p = q ∧ τ = τ' := by
+  cases h
+  exact ⟨rfl, rfl, rfl⟩
 
 abbrev Ctx := Var → Option Entry
 

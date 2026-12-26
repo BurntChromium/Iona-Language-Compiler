@@ -19,7 +19,7 @@ def exFrame : Frame := ⟨fun z => if z = 20 then some .int else none, isAbsEx, 
 are edit references into roots 10 and 11. -/
 def exFrCtx : Ctx :=
   setC (setC (setC (setC (setC (fun _ => none) 10 (some .gone)) 11 (some .gone)) 20 (some .gone))
-    1 (some (.ref .edit ⟨10, []⟩ .int))) 2 (some (.ref .edit ⟨11, []⟩ .int))
+    1 (some (.ref .edit [⟨10, []⟩] .int))) 2 (some (.ref .edit [⟨11, []⟩] .int))
 
 /-- The caller store: slot 20 holds the int 0. -/
 def exσ0 : Store := fun z => if z = 20 then some (.int 0) else none
@@ -33,9 +33,9 @@ def exBody : Cmd := .seq (.lit 4 3) (.seq (.assign 1 4) (.read 5 2))
 /-- The body is well typed on the callee context, with the two parameters aliasing one slot. -/
 theorem exBody_typed : ∃ Γ', HasCmd (Row.allow (killA isAbsEx disNone)) exFrCtx exBody Γ' :=
   ⟨_, .seq (.lit (by decide))
-    (.seq (.assign (r := 1) (y := 4) (p := ⟨10, []⟩) (τ := .int) (by decide) (by decide)
+    (.seq (.assign (r := 1) (y := 4) (P := [⟨10, []⟩]) (τ := .int) (by decide) (by decide)
         (by decide))
-      (.read (m := .edit) (p := ⟨11, []⟩) (τ := .int) (by decide) (by decide) .int))⟩
+      (.read (m := .edit) (P := [⟨11, []⟩]) (τ := .int) (by decide) (by decide) .int))⟩
 
 /-- Running the body writes slot 20 through parameter 1, and parameter 2 reads it back. -/
 theorem exBody_result : (eval exσ0 exR0 exBody).map (fun p => p.1 5) = some (some (.int 3)) := by
@@ -51,8 +51,8 @@ theorem exFrCtx_not_owned (x : Var) (τ : Ty) : exFrCtx x ≠ some (.owned τ) :
   repeat' split
   all_goals simp
 
-theorem exFrCtx_ref (x : Var) (m : Mode) (q : Path) (τ : Ty)
-    (h : exFrCtx x = some (.ref m q τ)) : x = 1 ∨ x = 2 := by
+theorem exFrCtx_ref (x : Var) (m : Mode) (ps : List Path) (τ : Ty)
+    (h : exFrCtx x = some (.ref m ps τ)) : x = 1 ∨ x = 2 := by
   unfold exFrCtx setC at h
   repeat' split at h
   all_goals simp_all
@@ -107,18 +107,18 @@ theorem exInv0 : Inv exFrame exFrCtx exσ0 exR0 := by
     · subst h20
       exact absurd hT0 (by decide)
     · simp [exσ0, h20]
-  · intro x m q τ hx
-    rcases exFrCtx_ref x m q τ hx with rfl | rfl
+  · intro x m ps τ hx
+    rcases exFrCtx_ref x m ps τ hx with rfl | rfl
     · have e := hx
       simp [exFrCtx, setC] at e
       obtain ⟨rfl, rfl, rfl⟩ := e
-      exact ⟨by simp [exσ0], by decide, by decide, ⟨.int 0, by decide⟩,
-        Or.inr ⟨by decide, by decide⟩⟩
+      exact ⟨by simp [exσ0], ⟨10, []⟩, List.mem_singleton_self _, by decide, by decide,
+        ⟨.int 0, by decide⟩, Or.inr ⟨by decide, by decide⟩⟩
     · have e := hx
       simp [exFrCtx, setC] at e
       obtain ⟨rfl, rfl, rfl⟩ := e
-      exact ⟨by simp [exσ0], by decide, by decide, ⟨.int 0, by decide⟩,
-        Or.inr ⟨by decide, by decide⟩⟩
+      exact ⟨by simp [exσ0], ⟨11, []⟩, List.mem_singleton_self _, by decide, by decide,
+        ⟨.int 0, by decide⟩, Or.inr ⟨by decide, by decide⟩⟩
 
 /-- The frame theorem applied to the body under the explicit initial state. -/
 theorem frame_alias_int : ∃ Γ' σ' R', eval exσ0 exR0 exBody = some (σ', R') ∧
@@ -162,8 +162,8 @@ theorem exWriteOutside_rejected : ¬ ∃ Γ', HasCmd noWrite10 exFrCtx
 theorem exWriteOutside_control : ∃ Γ', HasCmd noWrite10 exFrCtx
     (.seq (.lit 4 3) (.seq (.assign 2 4) (.read 5 2))) Γ' :=
   ⟨_, .seq (.lit (by decide))
-    (.seq (.assign (r := 2) (y := 4) (p := ⟨11, []⟩) (τ := .int) (by decide) (by decide)
+    (.seq (.assign (r := 2) (y := 4) (P := [⟨11, []⟩]) (τ := .int) (by decide) (by decide)
         (by decide))
-      (.read (m := .edit) (p := ⟨11, []⟩) (τ := .int) (by decide) (by decide) .int))⟩
+      (.read (m := .edit) (P := [⟨11, []⟩]) (τ := .int) (by decide) (by decide) .int))⟩
 
 end Iona

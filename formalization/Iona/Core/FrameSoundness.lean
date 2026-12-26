@@ -152,24 +152,25 @@ theorem frame_sound {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd E Γ 
     have I' := inv_borrow (m := m) hI hr hp hat hpl
     rw [hι] at I'
     exact ⟨σ, setR R r (some (m, p)), rfl, I', fixed_conj hI (fixed_refl F σ)⟩
-  | @read E Γ x r m p τ hx hr hc hrd =>
+  | @read E Γ x r m P τ hx hr hc hrd =>
     intro F hK hD σ R hI
-    obtain ⟨-, hRr, hpt, hu, -⟩ := hI.2.2.2.2 r m p τ hr
+    obtain ⟨-, o, ho, hRr, hpt, hu, -⟩ := hI.2.2.2.2 r m P τ hr
     obtain ⟨u, hu⟩ := hu
     have hty : HasTy u τ := resolve_wellTyped hI.1 hu hpt
     exact ⟨setSlot σ x (some u), R, by simp [eval, hRr, hu], inv_bind hI hx hty,
       fixed_conj hI (fixed_setSlot x _ (T0_none_of_none hI hx) (fixed_refl F σ))⟩
-  | @assign E Γ r y p τ hr hy hcr hcw =>
+  | @assign E Γ r y P τ hr hy hcr hcw =>
     intro F hK hD σ R hI
     obtain ⟨v, hv, hty⟩ := inv_owned hI hy
     have I1 := inv_consume hI hy
-    obtain ⟨-, hRr, hpt, hu, hpo⟩ := I1.2.2.2.2 r .edit p τ hcr
+    obtain ⟨-, o, ho, hRr, hpt, hu, hpo⟩ := I1.2.2.2.2 r .edit P τ hcr
     obtain ⟨u, hu'⟩ := hu
     obtain ⟨σ2, hw⟩ := write_exists v hu'
     have hyT := T0_none_of_owned hI hy
-    exact ⟨σ2, R, by simp [eval, hRr, hv, hw], inv_write hK I1 hpt hty hpo hw,
+    have hmem : (o, τ) ∈ P.map (fun p => (p, τ)) := List.mem_map.mpr ⟨o, ho, rfl⟩
+    exact ⟨σ2, R, by simp [eval, hRr, hv, hw], inv_write_all hK I1 hmem hpt hty hpo hw,
       fun q hq hall => by
-        rw [write_incomparable hw (hall p hcw)]
+        rw [write_incomparable hw (hall o (hcw o ho))]
         exact resolve_fixed (fixed_setSlot y none hyT (fixed_refl F σ)) q hq,
       fun q t hq hpq hres hall => by
         obtain ⟨u, hu⟩ := hres
@@ -177,50 +178,52 @@ theorem frame_sound {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd E Γ 
           rw [resolve_fixed (fixed_setSlot y none hyT (fixed_refl F σ)) q hq]
           exact hu
         have hτ : pathTy (fTy F (consumeVar Γ y)) q = some t := (pathTy_T0 I1 hq).trans hpq
-        exact write_survives I1.1 hpt hty hw hu' hτ (hall p hcw)⟩
+        exact write_survives I1.1 hpt hty hw hu' hτ (hall o (hcw o ho))⟩
   | @drop E Γ x τ hx =>
     intro F hK hD σ R hI
     exact ⟨setSlot σ x none, R, rfl, inv_consume hI hx,
       fixed_conj hI (fixed_setSlot x none (T0_none_of_owned hI hx) (fixed_refl F σ))⟩
-  | @matchRef E Γ Γ₁ Γ₂ Γ' r y c₁ c₂ m p a b hr hy h1 h2 hb1 hb2 _hΓ' hrd ih1 ih2 =>
+  | @matchRef E Γ Γ₁ Γ₂ Γ' r y c₁ c₂ m P a b hr hy h1 h2 hb1 hb2 _hΓ' hrd ih1 ih2 =>
     intro F hK hD σ R hI
-    obtain ⟨-, hRr, hpt, hu, hpo⟩ := hI.2.2.2.2 r m p (.sum a b) hr
+    obtain ⟨-, o, ho, hRr, hpt, hu, hpo⟩ := hI.2.2.2.2 r m P (.sum a b) hr
     obtain ⟨u, hu⟩ := hu
     have hty : HasTy u (.sum a b) := resolve_wellTyped hI.1 hu hpt
     rcases hasTy_sum_cases hty with ⟨w, rfl, hw⟩ | ⟨w, rfl, hw⟩
     · have hev : eval σ R (.matchRef r y c₁ c₂)
-          = eval σ (setR R y (some (m, (F.ι p).ext .inl))) c₁ := by
+          = eval σ (setR R y (some (m, (F.ι o).ext .inl))) c₁ := by
         simp [eval, hRr, hu]
-      have hpt' : pathTy (fTy F Γ) (F.ι (p.ext .inl)) = some a := by
+      have hpt' : pathTy (fTy F Γ) (F.ι (o.ext .inl)) = some a := by
         rw [ι_ext]
         exact pathTy_ext_inl hpt
-      have hres : ∃ u', resolve σ (F.ι (p.ext .inl)) = some u' := by
+      have hres : ∃ u', resolve σ (F.ι (o.ext .inl)) = some u' := by
         rw [ι_ext]
         exact ⟨w, resolve_ext_inl hu hw⟩
-      have hb := inv_bindRef (m := m) (q := p.ext .inl) hI hy (rootOK_ext _ hpo) hpt' hres
+      have hb := inv_bindRef (m := m) (ps := P.map fun p => p.ext .inl) (q := o.ext .inl) hI hy
+        (List.mem_map_of_mem ho) (rootOK_ext _ hpo) hpt' hres
       rw [ι_ext] at hb
       obtain ⟨σ1, R1, e1, I1, S1, Z1⟩ := ih1 F hK hD σ _ hb
       refine ⟨σ1, R1, ?_, inv_below I1 hb1, S1, Z1⟩
       rw [hev]
       exact e1
     · have hev : eval σ R (.matchRef r y c₁ c₂)
-          = eval σ (setR R y (some (m, (F.ι p).ext .inr))) c₂ := by
+          = eval σ (setR R y (some (m, (F.ι o).ext .inr))) c₂ := by
         simp [eval, hRr, hu]
-      have hpt' : pathTy (fTy F Γ) (F.ι (p.ext .inr)) = some b := by
+      have hpt' : pathTy (fTy F Γ) (F.ι (o.ext .inr)) = some b := by
         rw [ι_ext]
         exact pathTy_ext_inr hpt
-      have hres : ∃ u', resolve σ (F.ι (p.ext .inr)) = some u' := by
+      have hres : ∃ u', resolve σ (F.ι (o.ext .inr)) = some u' := by
         rw [ι_ext]
         exact ⟨w, resolve_ext_inr hu hw⟩
-      have hb := inv_bindRef (m := m) (q := p.ext .inr) hI hy (rootOK_ext _ hpo) hpt' hres
+      have hb := inv_bindRef (m := m) (ps := P.map fun p => p.ext .inr) (q := o.ext .inr) hI hy
+        (List.mem_map_of_mem ho) (rootOK_ext _ hpo) hpt' hres
       rw [ι_ext] at hb
       obtain ⟨σ2, R2, e2, I2, S2, Z2⟩ := ih2 F hK hD σ _ hb
       refine ⟨σ2, R2, ?_, inv_below I2 hb2, S2, Z2⟩
       rw [hev]
       exact e2
-  | @reborrow E Γ r s m p a b τ step hr hs hat =>
+  | @reborrow E Γ r s m P a b τ step hr hs hat =>
     intro F hK hD σ R hI
-    obtain ⟨-, hRs, hpt, hu, hpo⟩ := hI.2.2.2.2 s m p (.prod a b) hs
+    obtain ⟨-, o, ho, hRs, hpt, hu, hpo⟩ := hI.2.2.2.2 s m P (.prod a b) hs
     obtain ⟨u, hu⟩ := hu
     have hty : HasTy u (.prod a b) := resolve_wellTyped hI.1 hu hpt
     have hfs : ∀ x ∈ [step], x = .fst ∨ x = .snd := by
@@ -233,24 +236,24 @@ theorem frame_sound {E : Row} {Γ : Ctx} {c : Cmd} {Γ' : Ctx} (h : HasCmd E Γ 
       | inl => simp [Ty.at] at hat
       | inr => simp [Ty.at] at hat
     obtain ⟨w, hw⟩ := get_fst_snd [step] u (.prod a b) τ hty hfs hat
-    have hres : ∃ w', resolve σ (F.ι (p.ext step)) = some w' := by
+    have hres : ∃ w', resolve σ (F.ι (o.ext step)) = some w' := by
       rw [ι_ext]
       exact ⟨w, by rw [resolve_ext, hu]; simp [hw]⟩
-    have hpt' : pathTy (fTy F Γ) (F.ι (p.ext step)) = some τ := by
+    have hpt' : pathTy (fTy F Γ) (F.ι (o.ext step)) = some τ := by
       rw [ι_ext, pathTy_ext, hpt]
       exact hat
-    have hI' := inv_bindRef (m := m) (q := p.ext step) hI hr (rootOK_ext _ hpo) hpt' hres
+    have hI' := inv_bindRef (m := m) (ps := P.map fun p => p.ext step) (q := o.ext step) hI hr
+      (List.mem_map_of_mem ho) (rootOK_ext _ hpo) hpt' hres
     rw [ι_ext] at hI'
-    exact ⟨σ, setR R r (some (m, (F.ι p).ext step)), by simp [eval, hRs], hI',
+    exact ⟨σ, setR R r (some (m, (F.ι o).ext step)), by simp [eval, hRs], hI',
       fixed_conj hI (fixed_refl F σ)⟩
-
-  | @refcopy E Γ r s m p τ hr hs =>
+  | @refcopy E Γ r s m P τ hr hs =>
     intro F hK hD σ R hI
-    obtain ⟨-, hRs, hpt, hres, hro⟩ := hI.2.2.2.2 s m p τ hs
-    have hI' := inv_bindRef (m := m) (q := p) hI hr hro hpt hres
-    exact ⟨σ, setR R r (some (m, F.ι p)), by simp [eval, hRs], hI',
+    obtain ⟨-, o, ho, hRs, hpt, hres, hro⟩ := hI.2.2.2.2 s m P τ hs
+    have hI' := inv_bindRef (m := m) (ps := P) (q := o) hI hr ho hro hpt hres
+    exact ⟨σ, setR R r (some (m, F.ι o)), by simp [eval, hRs], hI',
       fixed_conj hI (fixed_refl F σ)⟩
-  | @call E Γ a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ decl body m₁ m₂ p₁ p₂ t₁ t₂ t Δ' Γ'
+  | @call E Γ a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ decl body m₁ m₂ P₁ P₂ t₁ t₂ t Δ' Γ'
       hxa hr1 hr2 hnd hnone hW hR hdis _hbody hret ihb =>
     exact call_sound hxa hr1 hr2 hnd hnone hW hR hdis ihb hret
 

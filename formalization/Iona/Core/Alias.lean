@@ -17,10 +17,10 @@ disjoint. An entry `ref _ q t` dies when the written path `w` strictly prefixes 
 type of the written type `tw`. -/
 def killA (isAbs : Var → Bool) (dis : Var → Var → Bool) : Kill := fun w tw Γ z =>
   match Γ z with
-  | some (.ref _ q t) =>
-    if strictB w q ||
+  | some (.ref _ ps t) =>
+    if ps.any (fun q => strictB w q ||
         (isAbs w.root && isAbs q.root && decide (w.root ≠ q.root) &&
-          !dis w.root q.root && Ty.inPayloadB t tw)
+          !dis w.root q.root && Ty.inPayloadB t tw))
     then some .gone else Γ z
   | _ => Γ z
 
@@ -35,7 +35,7 @@ theorem killA_no_abs (dis : Var → Var → Bool) (w : Path) (tw : Ty) (Γ : Ctx
     cases e with
     | owned τ => rfl
     | gone => rfl
-    | ref m q t => simp
+    | ref m ps t => simp
 
 /-- The callee kill keeps every entry or ends it: a kill only turns a reference into `gone`. -/
 theorem killA_or (isAbs : Var → Bool) (dis : Var → Var → Bool) (w : Path) (tw : Ty) (Γ : Ctx)

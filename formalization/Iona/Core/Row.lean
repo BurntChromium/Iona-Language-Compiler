@@ -65,4 +65,42 @@ def killAll (K : Kill) (ws : List (Path × Ty)) (Γ : Ctx) : Ctx :=
 def argPath (ρ₁ : Var) (p₁ p₂ : Path) (w : Path) : Path :=
   ⟨(if w.root = ρ₁ then p₁ else p₂).root, (if w.root = ρ₁ then p₁ else p₂).steps ++ w.steps⟩
 
+/-- The caller paths a callee path `w` may denote: `w` rebased onto each origin of its parameter. -/
+def argPaths (ρ₁ : Var) (P₁ P₂ : List Path) (w : Path) : List Path :=
+  (if w.root = ρ₁ then P₁ else P₂).map (fun p => ⟨p.root, p.steps ++ w.steps⟩)
+
+/-- The caller path of the actual origins is one of the caller paths of the set. -/
+theorem argPath_mem_argPaths {ρ₁ : Var} {P₁ P₂ : List Path} {p₁ p₂ : Path} (w : Path)
+    (h₁ : p₁ ∈ P₁) (h₂ : p₂ ∈ P₂) : argPath ρ₁ p₁ p₂ w ∈ argPaths ρ₁ P₁ P₂ w := by
+  by_cases hw : w.root = ρ₁
+  · rw [argPath, argPaths, if_pos hw, if_pos hw]
+    exact List.mem_map_of_mem h₁
+  · rw [argPath, argPaths, if_neg hw, if_neg hw]
+    exact List.mem_map_of_mem h₂
+
+/-- The kill list of a call: each declared write, under every caller origin of its root. -/
+def callKills (ρ₁ : Var) (P₁ P₂ : List Path) (W : List (Path × Ty)) : List (Path × Ty) :=
+  W.flatMap (fun w => (argPaths ρ₁ P₁ P₂ w.1).map (fun q => (q, w.2)))
+
+/-- For single origins, the call's kill list is the declared writes rebased on the two paths. -/
+theorem callKills_singleton (ρ₁ : Var) (p₁ p₂ : Path) (W : List (Path × Ty)) :
+    callKills ρ₁ [p₁] [p₂] W = W.map (fun w => (argPath ρ₁ p₁ p₂ w.1, w.2)) := by
+  unfold callKills
+  induction W with
+  | nil => rfl
+  | cons w W ih =>
+    rw [List.flatMap_cons, List.map_cons, ← ih]
+    by_cases hw : w.1.root = ρ₁ <;> simp [argPaths, argPath, hw]
+
+/-- The origins of a returned reference: the caller paths of each callee origin. -/
+def retOrigins (ρ₁ : Var) (P₁ P₂ : List Path) (qs : List Path) : List Path :=
+  qs.flatMap (argPaths ρ₁ P₁ P₂)
+
+/-- A callee origin rebased on the actual caller origins is one of the returned origins. -/
+theorem argPath_mem_retOrigins {ρ₁ : Var} {P₁ P₂ qs : List Path} {p₁ p₂ q : Path}
+    (h₁ : p₁ ∈ P₁) (h₂ : p₂ ∈ P₂) (hq : q ∈ qs) :
+    argPath ρ₁ p₁ p₂ q ∈ retOrigins ρ₁ P₁ P₂ qs :=
+  List.mem_flatMap.mpr ⟨q, hq, argPath_mem_argPaths q h₁ h₂⟩
+
 end Iona
+

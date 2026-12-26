@@ -24,12 +24,14 @@ theorem inv_below {F : Frame} {Γ Γ' : Ctx} {σ : Store} {R : RefEnv}
   · intro x hx
     exact hnone x (below_none hb hx)
   · intro x hx
-    rcases hb x with h1 | ⟨h1, -⟩
+    rcases hb x with h1 | ⟨h1, -⟩ | ⟨m₁, psJ, psA, τA, h1, h2, -⟩
     · rw [h1]
       exact hT0 x hx
     · exact h1
+    · -- the arm's entry is gone here, so it cannot be a reference
+      exact absurd (Option.some.inj ((hT0 x hx).symm.trans h2)) (by intro h; cases h)
   · intro x hx hT
-    rcases hb x with h1 | ⟨-, hn⟩
+    rcases hb x with h1 | ⟨-, hn⟩ | ⟨m₁, psJ, psA, τA, h1, h2, -⟩
     · rw [h1] at hx
       exact hgone x hx hT
     · cases hz : Γ x with
@@ -37,16 +39,26 @@ theorem inv_below {F : Frame} {Γ Γ' : Ctx} {σ : Store} {R : RefEnv}
       | some e =>
         cases e with
         | owned τ => exact absurd hz (hn τ)
-        | ref m q τ => exact (href x m q τ hz).1
+        | ref m ps τ => exact (href x m ps τ hz).1
         | gone => exact hgone x hz hT
-  · intro x m q τ hx
-    rcases hb x with h1 | ⟨h1, -⟩
     · rw [h1] at hx
-      obtain ⟨h1', h2', h3, h4, h5⟩ := href x m q τ hx
-      refine ⟨h1', h2', ?_, h4, rootOK_below hb h5⟩
+      cases hx
+  · intro x m ps τ hx
+    rcases hb x with h1 | ⟨h1, -⟩ | ⟨m₁, psJ, psA, τA, h1, h2, hsub⟩
+    · rw [h1] at hx
+      obtain ⟨h1', p, hp, h2', h3, h4, h5⟩ := href x m ps τ hx
+      refine ⟨h1', p, hp, h2', ?_, h4, rootOK_below hb h5⟩
       rw [hFT]
       exact h3
     · rw [h1] at hx
       cases hx
+    · -- the arm's reference has fewer origins: its actual origin is one of the joined ones
+      rw [h1] at hx
+      obtain ⟨rfl, rfl, rfl⟩ := Entry.ref.inj (Option.some.inj hx)
+      obtain ⟨h1', p, hp, h2', h3, h4, h5⟩ := href x m₁ psA τA h2
+      refine ⟨h1', p, hsub p hp, h2', ?_, h4, rootOK_below hb h5⟩
+      rw [hFT]
+      exact h3
+
 
 end Iona

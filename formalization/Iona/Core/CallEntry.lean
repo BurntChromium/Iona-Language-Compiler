@@ -13,8 +13,8 @@ namespace Iona
 
 /-- The context a two-reference, one-owned-argument callee body starts in. -/
 def calleeCtx (Γc : Ctx) (a₁ a₂ xp ρ₁ ρ₂ : Var) (m₁ m₂ : Mode) (t₁ t₂ t : Ty) : Ctx := fun z =>
-  if z = a₁ then some (.ref m₁ ⟨ρ₁, []⟩ t₁)
-  else if z = a₂ then some (.ref m₂ ⟨ρ₂, []⟩ t₂)
+  if z = a₁ then some (.ref m₁ [⟨ρ₁, []⟩] t₁)
+  else if z = a₂ then some (.ref m₂ [⟨ρ₂, []⟩] t₂)
   else if z = xp then some (.owned t)
   else if z = ρ₁ ∨ z = ρ₂ then some .gone
   else match Γc z with
@@ -34,8 +34,9 @@ theorem ι_theta_root (F : Frame) (q : Path) (h : F.isAbs q.root = true) :
 
 /-- (a) Entering a callee establishes the invariant of its frame. -/
 theorem callee_entry {F : Frame} {Γc : Ctx} {σ : Store} {R : RefEnv} (hI : Inv F Γc σ R)
-    {r₁ r₂ a₁ a₂ xp ρ₁ ρ₂ : Var} {m₁ m₂ : Mode} {p₁ p₂ : Path} {t₁ t₂ t : Ty} {v : Val}
-    (h₁ : Γc r₁ = some (.ref m₁ p₁ t₁)) (h₂ : Γc r₂ = some (.ref m₂ p₂ t₂))
+    {a₁ a₂ xp ρ₁ ρ₂ : Var} {m₁ m₂ : Mode} {p₁ p₂ : Path} {t₁ t₂ t : Ty} {v : Val}
+    (hpt₁ : pathTy (fTy F Γc) (F.ι p₁) = some t₁) (hres₁ : ∃ u, resolve σ (F.ι p₁) = some u)
+    (hpt₂ : pathTy (fTy F Γc) (F.ι p₂) = some t₂) (hres₂ : ∃ u, resolve σ (F.ι p₂) = some u)
     (hfresh : Γc a₁ = none ∧ Γc a₂ = none ∧ Γc xp = none ∧ Γc ρ₁ = none ∧ Γc ρ₂ = none)
     (hdistinct : [a₁, a₂, xp, ρ₁, ρ₂].Nodup)
     (hv : HasTy v t) :
@@ -43,8 +44,6 @@ theorem callee_entry {F : Frame} {Γc : Ctx} {σ : Store} {R : RefEnv} (hI : Inv
       (setSlot σ xp (some v))
       (setR (setR R a₁ (some (m₁, F.ι p₁))) a₂ (some (m₂, F.ι p₂))) := by
   obtain ⟨hwt, hnone, hT0, hgone, href⟩ := hI
-  obtain ⟨-, -, hpt₁, hres₁, -⟩ := href r₁ m₁ p₁ t₁ h₁
-  obtain ⟨-, -, hpt₂, hres₂, -⟩ := href r₂ m₂ p₂ t₂ h₂
   obtain ⟨hfa1, hfa2, hfxp, hfr1, hfr2⟩ := hfresh
   simp only [List.nodup_cons, List.mem_cons, not_or, List.not_mem_nil,
     List.nodup_nil, or_false, not_false_eq_true, and_true] at hdistinct
@@ -80,9 +79,9 @@ theorem callee_entry {F : Frame} {Γc : Ctx} {σ : Store} {R : RefEnv} (hI : Inv
     rw [ι_theta_root (calleeFrame F Γc ρ₁ ρ₂ p₁ p₂) ⟨ρ₂, []⟩ hT2']
     simp [calleeFrame, (Ne.symm dr12)]
   -- the callee context at the names it binds
-  have hA1 : calleeCtx Γc a₁ a₂ xp ρ₁ ρ₂ m₁ m₂ t₁ t₂ t a₁ = some (.ref m₁ ⟨ρ₁, []⟩ t₁) := by
+  have hA1 : calleeCtx Γc a₁ a₂ xp ρ₁ ρ₂ m₁ m₂ t₁ t₂ t a₁ = some (.ref m₁ [⟨ρ₁, []⟩] t₁) := by
     simp [calleeCtx]
-  have hA2 : calleeCtx Γc a₁ a₂ xp ρ₁ ρ₂ m₁ m₂ t₁ t₂ t a₂ = some (.ref m₂ ⟨ρ₂, []⟩ t₂) := by
+  have hA2 : calleeCtx Γc a₁ a₂ xp ρ₁ ρ₂ m₁ m₂ t₁ t₂ t a₂ = some (.ref m₂ [⟨ρ₂, []⟩] t₂) := by
     simp [calleeCtx, (Ne.symm d12)]
   have hXP : calleeCtx Γc a₁ a₂ xp ρ₁ ρ₂ m₁ m₂ t₁ t₂ t xp = some (.owned t) := by
     simp [calleeCtx, (Ne.symm dxa1), (Ne.symm dxa2)]
@@ -173,17 +172,16 @@ theorem callee_entry {F : Frame} {Γc : Ctx} {σ : Store} {R : RefEnv} (hI : Inv
           have hs : storeTyOf Γc x = some τ := by simp [storeTyOf, hc]
           rw [fTy_of_some hs] at hT
           cases hT
-        | ref m q τ => exact (href x m q τ hc).1
+        | ref m ps τ => exact (href x m ps τ hc).1
         | gone =>
           have hs : storeTyOf Γc x = none := by simp [storeTyOf, hc]
           rw [fTy_of_none hs] at hT
           exact hgone x hc hT
-  · intro x m q τ hx
+  · intro x m ps τ hx
     by_cases h1 : x = a₁
     · rw [h1, hA1] at hx
-      simp only [Option.some.injEq, Entry.ref.injEq] at hx
-      obtain ⟨hm, hq, hτ⟩ := hx
-      subst hq hτ hm
+      obtain ⟨hm, hps, hτ⟩ := Entry.ref.inj (Option.some.inj hx)
+      subst hps hτ hm
       rw [h1]
       have hT1 : fTy F Γc (F.ι p₁).root ≠ none := by
         unfold pathTy at hpt₁
@@ -195,7 +193,7 @@ theorem callee_entry {F : Frame} {Γc : Ctx} {σ : Store} {R : RefEnv} (hI : Inv
         apply hT1
         rw [e]
         exact hfTnone xp hfxp
-      refine ⟨?_, ?_, ?_, ?_, ?_⟩
+      refine ⟨?_, ⟨ρ₁, []⟩, List.mem_singleton_self _, ?_, ?_, ?_, ?_⟩
       · rw [setSlot_ne _ _ _ _ dxa1]
         exact (hnone a₁ hfa1).1
       · rw [hι1]
@@ -209,9 +207,8 @@ theorem callee_entry {F : Frame} {Γc : Ctx} {σ : Store} {R : RefEnv} (hI : Inv
         exact Or.inr ⟨by simp [calleeFrame], by rw [hι1]; exact hT1⟩
     · by_cases h2 : x = a₂
       · rw [h2, hA2] at hx
-        simp only [Option.some.injEq, Entry.ref.injEq] at hx
-        obtain ⟨hm, hq, hτ⟩ := hx
-        subst hq hτ hm
+        obtain ⟨hm, hps, hτ⟩ := Entry.ref.inj (Option.some.inj hx)
+        subst hps hτ hm
         rw [h2]
         have hT2 : fTy F Γc (F.ι p₂).root ≠ none := by
           unfold pathTy at hpt₂
@@ -223,7 +220,7 @@ theorem callee_entry {F : Frame} {Γc : Ctx} {σ : Store} {R : RefEnv} (hI : Inv
           apply hT2
           rw [e]
           exact hfTnone xp hfxp
-        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        refine ⟨?_, ⟨ρ₂, []⟩, List.mem_singleton_self _, ?_, ?_, ?_, ?_⟩
         · rw [setSlot_ne _ _ _ _ dxa2]
           exact (hnone a₂ hfa2).1
         · rw [hι2]

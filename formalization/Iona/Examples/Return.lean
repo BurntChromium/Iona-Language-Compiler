@@ -5,10 +5,10 @@ Returned references (P1b). A call may return a reference: the callee's result is
 caller's `dst` as a reference whose path is the caller's argument path, rebased by `argPath`. The
 returned reference must point into a parameter, and the callee may own nothing at its end.
 
-Limitation (documented): a match joins its arms (`Below`). A reference that the arms disagree on
-becomes `gone` in the join, so a call cannot return a reference that depends on the arm taken. The
-examples here return only plain references (fields, whole parameters) or references that every arm
-agrees on.
+A match joins its arms (`Below`). A reference that the arms make to different origins is kept by
+the join with all of them, so a callee may return a reference that depends on the arm taken: the
+caller's reference is to either argument. The examples here return plain references (fields,
+whole parameters) and references to either of two parameters.
 
 Each rejection has a control that differs only in the offending part.
 -/
@@ -18,8 +18,8 @@ namespace Iona
 /-- Caller context: record reference 1 (to owned record 2), reference 3 (to owned int 5), owned
 argument 4. -/
 def retCtx : Ctx :=
-  setC (setC (setC (setC (setC (fun _ => none) 1 (some (.ref .edit ⟨2, []⟩ (.prod .int .int))))
-    2 (some (.owned (.prod .int .int)))) 3 (some (.ref .edit ⟨5, []⟩ .int)))
+  setC (setC (setC (setC (setC (fun _ => none) 1 (some (.ref .edit [⟨2, []⟩] (.prod .int .int))))
+    2 (some (.owned (.prod .int .int)))) 3 (some (.ref .edit [⟨5, []⟩] .int)))
     4 (some (.owned .int))) 5 (some (.owned .int))
 
 /-- Caller store: the record 2 holds (5, 6). -/
@@ -48,19 +48,19 @@ def getRow : Row := callRow (consumeVar retCtx 4) 30 31 (disRel 30 31 false) [] 
 
 theorem getBody_typed : ∃ Δ, HasCmd getRow getCtx getBody Δ :=
   ⟨_, .seq (.drop (x := 9) (τ := .int) (by decide))
-    (.reborrow (r := 6) (s := 7) (m := .edit) (p := ⟨30, []⟩) (a := .int) (b := .int)
+    (.reborrow (r := 6) (s := 7) (m := .edit) (P := [⟨30, []⟩]) (a := .int) (b := .int)
       (τ := .int) .fst (by decide) (by decide) (by decide))⟩
 
 /-- The getter's output: the reference 6 to the first field of 30, and no owned entry. -/
 theorem getBody_out {Δ : Ctx} (h : HasCmd getRow getCtx getBody Δ) :
-    Δ 6 = some (.ref .edit ⟨30, [.fst]⟩ .int) ∧ ∀ x τ, Δ x ≠ some (.owned τ) := by
+    Δ 6 = some (.ref .edit [⟨30, [.fst]⟩] .int) ∧ ∀ x τ, Δ x ≠ some (.owned τ) := by
   cases h with
   | seq h1 h2 =>
     cases h1 with
     | @drop E Γ x τ hx =>
       cases h2 with
       | @reborrow E' Γ' r s m p a b τ' step hr hs hat =>
-        have e7 : consumeVar getCtx 9 7 = some (.ref .edit ⟨30, []⟩ (.prod .int .int)) := by
+        have e7 : consumeVar getCtx 9 7 = some (.ref .edit [⟨30, []⟩] (.prod .int .int)) := by
           decide
         obtain ⟨rfl, rfl, hab⟩ := Entry.ref.inj (Option.some.inj (e7.symm.trans hs))
         obtain ⟨rfl, rfl⟩ := Ty.prod.inj hab
@@ -83,11 +83,12 @@ theorem getTerm_typed : ∃ Γ', HasCmd closed retCtx getTerm Γ' := by
   obtain ⟨h6, hno⟩ := getBody_out hB
   exact ⟨_, .seq (.call (E := closed) (Γ := retCtx) (a₁ := 7) (a₂ := 13) (r₁ := 1) (r₂ := 3)
     (xp := 9) (xa := 4) (out := 6) (dst := 8) (ρ₁ := 30) (ρ₂ := 31) (decl := declGet)
-    (body := getBody) (m₁ := .edit) (m₂ := .edit) (p₁ := ⟨2, []⟩) (p₂ := ⟨5, []⟩)
+    (body := getBody) (m₁ := .edit) (m₂ := .edit) (P₁ := [⟨2, []⟩]) (P₂ := [⟨5, []⟩])
     (t₁ := .prod .int .int) (t₂ := .int) (t := .int)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (fun h => absurd h (by decide)) hB (RetBind.ref h6 (Or.inl rfl) hno (by decide)))
-    (.read (x := 10) (r := 8) (m := .edit) (p := ⟨2, [.fst]⟩) (τ := .int) (by decide) (by decide)
+    (fun h => absurd h (by decide)) hB (RetBind.ref h6
+      (by intro q hq; rw [List.mem_singleton] at hq; subst hq; exact Or.inl rfl) hno (by decide)))
+    (.read (x := 10) (r := 8) (m := .edit) (P := [⟨2, [.fst]⟩]) (τ := .int) (by decide) (by decide)
       .int)⟩
 
 /-- Getter check: the caller reads the first field of record 2, which is 5. -/
@@ -114,18 +115,18 @@ def ctrlCall : Cmd := .call 7 13 1 3 9 4 6 8 30 31 declGet ctrlBody
 
 theorem ctrl_body_typed : ∃ Δ, HasCmd getRow getCtx ctrlBody Δ :=
   ⟨_, .seq (.drop (x := 9) (τ := .int) (by decide))
-    (.refcopy (r := 6) (s := 7) (m := .edit) (p := ⟨30, []⟩) (τ := .prod .int .int)
+    (.refcopy (r := 6) (s := 7) (m := .edit) (P := [⟨30, []⟩]) (τ := .prod .int .int)
       (by decide) (by decide))⟩
 
 theorem ctrl_body_out {Δ : Ctx} (h : HasCmd getRow getCtx ctrlBody Δ) :
-    Δ 6 = some (.ref .edit ⟨30, []⟩ (.prod .int .int)) ∧ ∀ x τ, Δ x ≠ some (.owned τ) := by
+    Δ 6 = some (.ref .edit [⟨30, []⟩] (.prod .int .int)) ∧ ∀ x τ, Δ x ≠ some (.owned τ) := by
   cases h with
   | seq h1 h2 =>
     cases h1 with
     | @drop E Γ x τ hx =>
       cases h2 with
       | @refcopy E' Γ' r s m p τ' hr hs =>
-        have e7 : consumeVar getCtx 9 7 = some (.ref .edit ⟨30, []⟩ (.prod .int .int)) := by
+        have e7 : consumeVar getCtx 9 7 = some (.ref .edit [⟨30, []⟩] (.prod .int .int)) := by
           decide
         obtain ⟨rfl, rfl, rfl⟩ := Entry.ref.inj (Option.some.inj (e7.symm.trans hs))
         exact ⟨setC_self _ _ _, fun x τ'' => noown_getter (by intro τ h; cases h) x τ''⟩
@@ -137,10 +138,11 @@ theorem ctrl_return_accepted : ∃ Γ', HasCmd closed retCtx ctrlCall Γ' := by
   obtain ⟨h6, hno⟩ := ctrl_body_out hB
   exact ⟨_, .call (E := closed) (Γ := retCtx) (a₁ := 7) (a₂ := 13) (r₁ := 1) (r₂ := 3)
     (xp := 9) (xa := 4) (out := 6) (dst := 8) (ρ₁ := 30) (ρ₂ := 31) (decl := declGet)
-    (body := ctrlBody) (m₁ := .edit) (m₂ := .edit) (p₁ := ⟨2, []⟩) (p₂ := ⟨5, []⟩)
+    (body := ctrlBody) (m₁ := .edit) (m₂ := .edit) (P₁ := [⟨2, []⟩]) (P₂ := [⟨5, []⟩])
     (t₁ := .prod .int .int) (t₂ := .int) (t := .int)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (fun h => absurd h (by decide)) hB (RetBind.ref h6 (Or.inl rfl) hno (by decide))⟩
+    (fun h => absurd h (by decide)) hB (RetBind.ref h6
+      (by intro q hq; rw [List.mem_singleton] at hq; subst hq; exact Or.inl rfl) hno (by decide))⟩
 
 /-- Rejected: the callee returns a reference to its own owned local 10, not to a parameter. -/
 def localBody : Cmd := .seq (.drop 9) (.seq (.lit 10 5) (.borrow 6 .edit ⟨10, []⟩))
@@ -188,7 +190,7 @@ theorem owned_param_return_rejected : ¬ ∃ Γ', HasCmd closed retCtx ownedCall
 /-- Chained: the getter's reference 8 is passed as the reference argument of a second call, which
 returns it again; the caller reads through the result, which is 5. -/
 def retΓ1 : Ctx := setC (killAll closed.kill [] (consumeVar retCtx 4)) 8
-  (some (.ref .edit ⟨2, [.fst]⟩ .int))
+  (some (.ref .edit [⟨2, [.fst]⟩] .int))
 def retΓ2 : Ctx := setC retΓ1 11 (some (.owned .int))
 def idCtx : Ctx := calleeCtx (consumeVar retΓ2 11) 20 21 22 30 31 .edit .edit .int .int .int
 def idRow : Row := callRow (consumeVar retΓ2 11) 30 31 (disRel 30 31 false) [] []
@@ -199,17 +201,17 @@ def chainTerm : Cmd := .seq getCall (.seq (.lit 11 0) (.seq idCall (.read 13 12)
 
 theorem id_body_typed : ∃ Δ, HasCmd idRow idCtx idBody Δ :=
   ⟨_, .seq (.drop (x := 22) (τ := .int) (by decide))
-    (.refcopy (r := 23) (s := 20) (m := .edit) (p := ⟨30, []⟩) (τ := .int) (by decide) (by decide))⟩
+    (.refcopy (r := 23) (s := 20) (m := .edit) (P := [⟨30, []⟩]) (τ := .int) (by decide) (by decide))⟩
 
 theorem id_out {Δ : Ctx} (h : HasCmd idRow idCtx idBody Δ) :
-    Δ 23 = some (.ref .edit ⟨30, []⟩ .int) ∧ ∀ x τ, Δ x ≠ some (.owned τ) := by
+    Δ 23 = some (.ref .edit [⟨30, []⟩] .int) ∧ ∀ x τ, Δ x ≠ some (.owned τ) := by
   cases h with
   | seq h1 h2 =>
     cases h1 with
     | @drop E Γ x τ hx =>
       cases h2 with
       | @refcopy E' Γ' r s m p τ' hr hs =>
-        have e20 : consumeVar idCtx 22 20 = some (.ref .edit ⟨30, []⟩ .int) := by decide
+        have e20 : consumeVar idCtx 22 20 = some (.ref .edit [⟨30, []⟩] .int) := by decide
         obtain ⟨rfl, rfl, rfl⟩ := Entry.ref.inj (Option.some.inj (e20.symm.trans hs))
         refine ⟨setC_self _ _ _, fun x τ'' hx' => ?_⟩
         by_cases hx23 : x = 23
@@ -228,18 +230,20 @@ theorem chain_typed : ∃ Γ', HasCmd closed retCtx chainTerm Γ' := by
   obtain ⟨h23, hno2⟩ := id_out hB2
   exact ⟨_, .seq (.call (E := closed) (Γ := retCtx) (a₁ := 7) (a₂ := 13) (r₁ := 1) (r₂ := 3)
     (xp := 9) (xa := 4) (out := 6) (dst := 8) (ρ₁ := 30) (ρ₂ := 31) (decl := declGet)
-    (body := getBody) (m₁ := .edit) (m₂ := .edit) (p₁ := ⟨2, []⟩) (p₂ := ⟨5, []⟩)
+    (body := getBody) (m₁ := .edit) (m₂ := .edit) (P₁ := [⟨2, []⟩]) (P₂ := [⟨5, []⟩])
     (t₁ := .prod .int .int) (t₂ := .int) (t := .int)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-    (fun h => absurd h (by decide)) hB (RetBind.ref h6 (Or.inl rfl) hno (by decide)))
+    (fun h => absurd h (by decide)) hB (RetBind.ref h6
+      (by intro q hq; rw [List.mem_singleton] at hq; subst hq; exact Or.inl rfl) hno (by decide)))
     (.seq (.lit (x := 11) (n := 0) (by decide))
       (.seq (.call (E := closed) (Γ := retΓ2) (a₁ := 20) (a₂ := 21) (r₁ := 8) (r₂ := 3)
         (xp := 22) (xa := 11) (out := 23) (dst := 12) (ρ₁ := 30) (ρ₂ := 31) (decl := declId)
-        (body := idBody) (m₁ := .edit) (m₂ := .edit) (p₁ := ⟨2, [.fst]⟩) (p₂ := ⟨5, []⟩)
+        (body := idBody) (m₁ := .edit) (m₂ := .edit) (P₁ := [⟨2, [.fst]⟩]) (P₂ := [⟨5, []⟩])
         (t₁ := .int) (t₂ := .int) (t := .int)
         (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-        (fun h => absurd h (by decide)) hB2 (RetBind.ref h23 (Or.inl rfl) hno2 (by decide)))
-        (.read (x := 13) (r := 12) (m := .edit) (p := ⟨2, [.fst]⟩) (τ := .int) (by decide)
+        (fun h => absurd h (by decide)) hB2 (RetBind.ref h23
+      (by intro q hq; rw [List.mem_singleton] at hq; subst hq; exact Or.inl rfl) hno2 (by decide)))
+        (.read (x := 13) (r := 12) (m := .edit) (P := [⟨2, [.fst]⟩]) (τ := .int) (by decide)
           (by decide) .int)))⟩
 
 theorem chain_value : (eval retσ retR chainTerm).map (fun p => p.1 13) = some (some (.int 5)) := by
@@ -248,8 +252,8 @@ theorem chain_value : (eval retσ retR chainTerm).map (fun p => p.1 13) = some (
 /-- The matched sum: a `matchRef` on parameter 7 whose two arms both return a reference to the
 sum parameter 7. -/
 def sumCtx : Ctx :=
-  setC (setC (setC (setC (fun _ => none) 1 (some (.ref .edit ⟨2, []⟩ (.sum .int .int))))
-    2 (some (.owned (.sum .int .int)))) 3 (some (.ref .edit ⟨2, []⟩ (.sum .int .int))))
+  setC (setC (setC (setC (fun _ => none) 1 (some (.ref .edit [⟨2, []⟩] (.sum .int .int))))
+    2 (some (.owned (.sum .int .int)))) 3 (some (.ref .edit [⟨2, []⟩] (.sum .int .int))))
     4 (some (.owned .int))
 def declSumRd : Decl := ⟨[], [⟨30, []⟩], false⟩
 def sumGetCtx : Ctx := calleeCtx (consumeVar sumCtx 4) 7 13 10 30 31 .edit .edit (.sum .int .int)
@@ -257,10 +261,10 @@ def sumGetCtx : Ctx := calleeCtx (consumeVar sumCtx 4) 7 13 10 30 31 .edit .edit
 def sumRow : Row := callRow (consumeVar sumCtx 4) 30 31 (disRel 30 31 false) [] [⟨30, []⟩]
 def sumMid : Ctx := consumeVar sumGetCtx 10
 
-/-- Rejected: the arms return references into different parameters (7 in one, 13 in the other).
-The join of the two arms is `gone` at the result slot 6, since the arms hold different references
-there, so the callee does not return a reference and the call is rejected. This is a documented
-limitation: `return a or b` is not expressible, because the joined entry is `gone`. -/
+/-- Accepted: the arms return references into different parameters (7 in one, 13 in the other).
+The join keeps both origins of the result slot 6, so the callee returns a reference to either
+parameter, and the caller's result is a reference to the argument it was made from. Before the
+join kept origin sets this was rejected, since the join ended slot 6. -/
 def matchBad : Cmd := .seq (.drop 10) (.matchRef 7 11 (.refcopy 6 7) (.refcopy 6 13))
 
 /-- Control: both arms return parameter 7, so the join keeps the reference at 6. -/
@@ -269,56 +273,88 @@ def matchGood : Cmd := .seq (.drop 10) (.matchRef 7 11 (.refcopy 6 7) (.refcopy 
 def sumCallBad : Cmd := .call 7 13 1 3 10 4 6 8 30 31 declSumRd matchBad
 def sumCallGood : Cmd := .call 7 13 1 3 10 4 6 8 30 31 declSumRd matchGood
 
-theorem match_bad_rejected : ¬ ∃ Γ', HasCmd closed sumCtx sumCallBad Γ' := by
-  rintro ⟨Γ', h⟩
-  cases h with
-  | call hxa hr1 hr2 _ _ _ _ _ hbody hret =>
-    have e0 : sumCtx 4 = some (.owned .int) := by decide
-    obtain rfl := Entry.owned.inj (Option.some.inj (hxa.symm.trans e0))
-    have f1 : consumeVar sumCtx 4 1 = some (.ref .edit ⟨2, []⟩ (.sum .int .int)) := by decide
-    obtain ⟨rfl, rfl, rfl⟩ := Entry.ref.inj (Option.some.inj (f1.symm.trans hr1))
-    have f2 : consumeVar sumCtx 4 3 = some (.ref .edit ⟨2, []⟩ (.sum .int .int)) := by decide
-    obtain ⟨rfl, rfl, rfl⟩ := Entry.ref.inj (Option.some.inj (f2.symm.trans hr2))
-    cases hbody with
-    | seq h1 h2 =>
-      cases h1 with
-      | @drop E0 Γ0 x0 τ0 hx0 =>
-      cases h2 with
-      | @matchRef Ea Γa0 Γ₁ Γ₂ D r y c₁ c₂ m p a b hr hy h1' h2' hb1 hb2 hyg hrd =>
-        cases h1' with
-        | @refcopy Eb Γb r₁ s₁ m₁ p₁ τ₁ hr1' hs1 =>
-          cases h2' with
-          | @refcopy Ec Γc r₂ s₂ m₂ p₂ τ₂ hr2' hs2 =>
-            rw [setC_ne _ _ (show (7 : Var) ≠ 11 by decide)] at hs1
-            rw [setC_ne _ _ (show (13 : Var) ≠ 11 by decide)] at hs2
-            have e7 : sumMid 7 = some (.ref .edit ⟨30, []⟩ (.sum .int .int)) := by decide
-            have e13 : sumMid 13 = some (.ref .edit ⟨31, []⟩ (.sum .int .int)) := by decide
-            obtain ⟨rfl, rfl, rfl⟩ := Entry.ref.inj (Option.some.inj (e7.symm.trans hs1))
-            obtain ⟨rfl, rfl, rfl⟩ := Entry.ref.inj (Option.some.inj (e13.symm.trans hs2))
-            have hg := below_clash (x := 6) hb1 hb2 (setC_self _ _ _) (setC_self _ _ _)
-              (by decide)
-            cases hret with
-            | @owned tr hout _ _ =>
-              rw [hg] at hout
-              cases hout
-            | @ref mm q t hout _ _ _ =>
-              rw [hg] at hout
-              cases hout
+/-- The first arm's output: slot 6 is the reference to parameter 30. -/
+def badArm1 : Ctx :=
+  setC (setC sumMid 11 (some (.ref .edit [((⟨30, []⟩ : Path).ext .inl)] .int))) 6
+    (some (.ref .edit [⟨30, []⟩] (.sum .int .int)))
+
+/-- The second arm's output: slot 6 is the reference to parameter 31. -/
+def badArm2 : Ctx :=
+  setC (setC sumMid 11 (some (.ref .edit [((⟨30, []⟩ : Path).ext .inr)] .int))) 6
+    (some (.ref .edit [⟨31, []⟩] (.sum .int .int)))
+
+/-- The joined result: slot 6 is a reference to either parameter, and slot 11 is ended. -/
+def badΔ : Ctx :=
+  setC (setC sumMid 6 (some (.ref .edit [⟨30, []⟩, ⟨31, []⟩] (.sum .int .int)))) 11 (some .gone)
+
+theorem bad_join : ∀ x, x ≠ 11 → BelowE (badΔ x) (badArm1 x) ∧ BelowE (badΔ x) (badArm2 x) := by
+  intro x hx
+  by_cases h6 : x = 6
+  · subst h6
+    exact ⟨Or.inr (Or.inr ⟨.edit, [⟨30, []⟩, ⟨31, []⟩], [⟨30, []⟩], .sum .int .int,
+        by decide, by decide, by decide⟩),
+      Or.inr (Or.inr ⟨.edit, [⟨30, []⟩, ⟨31, []⟩], [⟨31, []⟩], .sum .int .int,
+        by decide, by decide, by decide⟩)⟩
+  · have e1 : badΔ x = badArm1 x := by simp [badΔ, badArm1, setC, h6, hx]
+    have e2 : badΔ x = badArm2 x := by simp [badΔ, badArm2, setC, h6, hx]
+    exact ⟨by rw [e1]; exact Or.inl rfl, by rw [e2]; exact Or.inl rfl⟩
+
+theorem bad_body : HasCmd sumRow sumGetCtx matchBad badΔ :=
+  .seq (.drop (x := 10) (τ := .int) (by decide))
+    (matchRef_intro (E := sumRow)
+      (fun w tw Δ z => killA_or (fun z => decide (z = 30 ∨ z = 31)) (disRel 30 31 false) w tw Δ z)
+      (Γ₁ := badArm1) (Γ₂ := badArm2) (r := 7) (y := 11) (m := .edit) (P := [⟨30, []⟩])
+      (a := .int) (b := .int) (by decide) (by decide)
+      (.refcopy (r := 6) (s := 7) (m := .edit) (P := [⟨30, []⟩]) (τ := .sum .int .int)
+        (by decide) (by decide))
+      (.refcopy (r := 6) (s := 13) (m := .edit) (P := [⟨31, []⟩]) (τ := .sum .int .int)
+        (by decide) (by decide))
+      bad_join (by decide) (by decide))
+
+theorem bad_noown : ∀ x τ, badΔ x ≠ some (.owned τ) := by
+  intro x τ hx'
+  unfold badΔ at hx'
+  by_cases hx11 : x = 11
+  · subst hx11
+    rw [setC_self] at hx'
+    cases hx'
+  · rw [setC_ne _ _ hx11] at hx'
+    by_cases hx6 : x = 6
+    · subst hx6
+      rw [setC_self] at hx'
+      cases hx'
+    · rw [setC_ne _ _ hx6] at hx'
+      have h10 := consumeVar_owned hx'
+      exact h10.1 (calleeCtx_owned (consumeVar sumCtx 4) 7 13 10 30 31 .edit .edit
+        (.sum .int .int) (.sum .int .int) .int x τ h10.2)
+
+/-- Accepted: the callee returns a reference to either argument, and the caller's result is a
+reference to the argument's origin in each case. Before the join kept origin sets this was
+rejected. -/
+theorem match_bad_accepted : ∃ Γ', HasCmd closed sumCtx sumCallBad Γ' := by
+  have h6 : badΔ 6 = some (.ref .edit [⟨30, []⟩, ⟨31, []⟩] (.sum .int .int)) := by decide
+  exact ⟨_, .call (E := closed) (Γ := sumCtx) (a₁ := 7) (a₂ := 13) (r₁ := 1) (r₂ := 3)
+    (xp := 10) (xa := 4) (out := 6) (dst := 8) (ρ₁ := 30) (ρ₂ := 31) (decl := declSumRd)
+    (body := matchBad) (m₁ := .edit) (m₂ := .edit) (P₁ := [⟨2, []⟩]) (P₂ := [⟨2, []⟩])
+    (t₁ := .sum .int .int) (t₂ := .sum .int .int) (t := .int)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (fun h => absurd h (by decide)) bad_body
+    (RetBind.ref h6 (by decide) bad_noown (by decide))⟩
 
 /-- The good control's output: the arms' common context with `11` ended. -/
 def goodΔ : Ctx :=
-  setC (setC (setC sumMid 11 (some (.ref .edit ((⟨30, []⟩ : Path).ext .inl) .int)))
-    6 (some (.ref .edit ⟨30, []⟩ (.sum .int .int)))) 11 (some .gone)
+  setC (setC (setC sumMid 11 (some (.ref .edit [((⟨30, []⟩ : Path).ext .inl)] .int)))
+    6 (some (.ref .edit [⟨30, []⟩] (.sum .int .int)))) 11 (some .gone)
 
 theorem good_body : HasCmd sumRow sumGetCtx matchGood goodΔ :=
   .seq (.drop (x := 10) (τ := .int) (by decide))
     (matchRef_eq (E := sumRow)
       (fun w tw Δ z => killA_or (fun z => decide (z = 30 ∨ z = 31)) (disRel 30 31 false) w tw Δ z)
       (r := 7) (y := 11)
-      (m := .edit) (p := ⟨30, []⟩) (a := .int) (b := .int) (by decide) (by decide)
-      (.refcopy (r := 6) (s := 7) (m := .edit) (p := ⟨30, []⟩) (τ := .sum .int .int)
+      (m := .edit) (P := [⟨30, []⟩]) (a := .int) (b := .int) (by decide) (by decide)
+      (.refcopy (r := 6) (s := 7) (m := .edit) (P := [⟨30, []⟩]) (τ := .sum .int .int)
         (by decide) (by decide))
-      (.refcopy (r := 6) (s := 7) (m := .edit) (p := ⟨30, []⟩) (τ := .sum .int .int)
+      (.refcopy (r := 6) (s := 7) (m := .edit) (P := [⟨30, []⟩]) (τ := .sum .int .int)
         (by decide) (by decide))
       (by funext z; by_cases hz : z = 11 <;> simp [setC, sumMid, hz]) (by decide))
 
@@ -340,13 +376,14 @@ theorem good_noown : ∀ x τ, goodΔ x ≠ some (.owned τ) := by
         (.sum .int .int) (.sum .int .int) .int x τ h10.2)
 
 theorem match_good_accepted : ∃ Γ', HasCmd closed sumCtx sumCallGood Γ' := by
-  have h6 : goodΔ 6 = some (.ref .edit ⟨30, []⟩ (.sum .int .int)) := by decide
+  have h6 : goodΔ 6 = some (.ref .edit [⟨30, []⟩] (.sum .int .int)) := by decide
   exact ⟨_, .call (E := closed) (Γ := sumCtx) (a₁ := 7) (a₂ := 13) (r₁ := 1) (r₂ := 3)
     (xp := 10) (xa := 4) (out := 6) (dst := 8) (ρ₁ := 30) (ρ₂ := 31) (decl := declSumRd)
-    (body := matchGood) (m₁ := .edit) (m₂ := .edit) (p₁ := ⟨2, []⟩) (p₂ := ⟨2, []⟩)
+    (body := matchGood) (m₁ := .edit) (m₂ := .edit) (P₁ := [⟨2, []⟩]) (P₂ := [⟨2, []⟩])
     (t₁ := .sum .int .int) (t₂ := .sum .int .int) (t := .int)
     (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
     (fun h => absurd h (by decide)) good_body
-    (RetBind.ref h6 (Or.inl rfl) good_noown (by decide))⟩
+    (RetBind.ref h6
+      (by intro q hq; rw [List.mem_singleton] at hq; subst hq; exact Or.inl rfl) good_noown (by decide))⟩
 
 end Iona

@@ -137,4 +137,96 @@ theorem fTy_of_gone {F : Frame} {Γ : Ctx} {x : Var} (h : Γ x = some .gone) :
     fTy F Γ x = F.T0 x :=
   fTy_of_none (by simp [storeTyOf, h])
 
+/-- A kill keeps an owned entry owned: a kill only turns a reference into `gone`. -/
+theorem killAll_owned {F : Frame} {K : Kill} (hK : KillSound F K) (x : Var) (τ : Ty) :
+    ∀ (ws : List (Path × Ty)) (Γ : Ctx), Γ x = some (.owned τ) →
+      killAll K ws Γ x = some (.owned τ)
+  | [], _, h => h
+  | e :: ws, Γ, h => by
+    have h1 : K e.1 e.2 Γ x = some (.owned τ) := by
+      rcases hK.keep e.1 e.2 Γ x with h1 | ⟨h1, m, ps, t, hΓ⟩
+      · exact h1.trans h
+      · rw [h] at hΓ
+        cases hΓ
+    exact killAll_owned hK x τ ws _ h1
+
+/-- Writing a value at the actual origin `p` of an assignment, under the kills of every origin the
+reference may have. `(p, τ)` is among the kills; the other kills are checked only for the
+references they would reach, and a reference the whole list leaves alone is checked at its origin
+`q` against the actual write alone, since only that write is performed. -/
+theorem inv_write_all {F : Frame} {K : Kill} (hK : KillSound F K) {Γ : Ctx} {σ σ' : Store}
+    {R : RefEnv} {ws : List (Path × Ty)} {p : Path} {v : Val} {τ : Ty}
+    (h : Inv F Γ σ R) (hmem : (p, τ) ∈ ws) (hpt : pathTy (fTy F Γ) (F.ι p) = some τ)
+    (hv : HasTy v τ) (hroot : RootOK F Γ p) (hw : write σ (F.ι p) v = some σ') :
+    Inv F (killAll K ws Γ) σ' R := by
+  have hI := h
+  have hrs := root_slot h hroot
+  have hrs' : (∃ τ₀, killAll K ws Γ (F.ι p).root = some (.owned τ₀) ∧ F.T0 (F.ι p).root = none) ∨
+      (killAll K ws Γ (F.ι p).root = some .gone ∧ F.T0 (F.ι p).root ≠ none) := by
+    rcases hrs with ⟨τ₀, ho, hT⟩ | ⟨hg, hT⟩
+    · exact Or.inl ⟨τ₀, killAll_owned hK _ τ₀ ws Γ ho, hT⟩
+    · exact Or.inr ⟨killAll_gone hK _ ws Γ hg, hT⟩
+  have hzr : ∀ z, (killAll K ws Γ z = none ∨ (∃ m ps t, killAll K ws Γ z = some (.ref m ps t)) ∨
+      (killAll K ws Γ z = some .gone ∧ F.T0 z = none)) → z ≠ (F.ι p).root := by
+    intro z hz e
+    subst e
+    rcases hrs' with ⟨τ₀, ho, -⟩ | ⟨hg, hT⟩
+    · rcases hz with h1 | ⟨m, ps, t, h1⟩ | ⟨h1, -⟩
+      · rw [ho] at h1
+        cases h1
+      · rw [ho] at h1
+        cases h1
+      · rw [ho] at h1
+        cases h1
+    · rcases hz with h1 | ⟨m, ps, t, h1⟩ | ⟨-, h2⟩
+      · rw [hg] at h1
+        cases h1
+      · rw [hg] at h1
+        cases h1
+      · exact hT h2
+  obtain ⟨hwt, hnone, hT0, hgone, href⟩ := h
+  have hFT : fTy F (killAll K ws Γ) = fTy F Γ := killAll_fTy hK ws Γ
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · rw [hFT]
+    exact write_preserves_wellTyped hwt hpt hv hw
+  · intro z hz0
+    have hΓ : Γ z = none := killAll_none hK z ws Γ hz0
+    refine ⟨?_, (hnone z hΓ).2⟩
+    rw [write_slot hw z (hzr z (Or.inl hz0))]
+    exact (hnone z hΓ).1
+  · intro z hz
+    exact killAll_gone hK z ws Γ (hT0 z hz)
+  · intro z hz0 hT
+    have hσ : σ z = none := by
+      cases hΓ : Γ z with
+      | none => exact (hnone z hΓ).1
+      | some e =>
+        cases e with
+        | owned τ' =>
+          rw [killAll_owned hK z τ' ws Γ hΓ] at hz0
+          cases hz0
+        | gone => exact hgone z hΓ hT
+        | ref m ps t => exact (href z m ps t hΓ).1
+    rw [write_slot hw z (hzr z (Or.inr (Or.inr ⟨hz0, hT⟩)))]
+    exact hσ
+  · intro z m ps t hz0
+    have hΓ : Γ z = some (.ref m ps t) := by
+      rcases killAll_or hK z ws Γ with h1 | h1
+      · exact h1.symm.trans hz0
+      · rw [h1] at hz0
+        cases hz0
+    obtain ⟨hs, q, hq, hR, hpt', hres, hroot'⟩ := href z m ps t hΓ
+    obtain ⟨u, hu⟩ := hres
+    -- only the actual write is performed, so only its survival is needed
+    have hnot := (killAll_surv hK ws (fun e => e = (p, τ))
+      (nongone_free hI)
+      (fun e _ hA => by rw [hA]; exact ⟨hpt, hroot⟩) hq hpt' hroot' hz0).2
+    obtain ⟨u', hu', -⟩ := write_survives hwt hpt hv hw hu hpt'
+      (hnot (p, τ) hmem rfl)
+    refine ⟨?_, q, hq, hR, ?_, ⟨u', hu'⟩, killAll_rootOK hK _ Γ hroot'⟩
+    · rw [write_slot hw z (hzr z (Or.inr (Or.inl ⟨m, ps, t, hz0⟩)))]
+      exact hs
+    · rw [hFT]
+      exact hpt'
+
 end Iona

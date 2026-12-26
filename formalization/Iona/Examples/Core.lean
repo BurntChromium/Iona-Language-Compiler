@@ -25,8 +25,8 @@ theorem aliased_edits_typecheck : ∃ Γ', HasCmd closed exCtx0
   ⟨_, .seq (.borrow (τ₀ := .int) (τ := .int) (by decide) (by decide) (by decide) (by decide))
     (.seq (.borrow (τ₀ := .int) (τ := .int) (by decide) (by decide) (by decide) (by decide))
       (.seq (.lit (by decide))
-        (.seq (.assign (p := ⟨0, []⟩) (τ := .int) (by decide) (by decide) (by decide))
-          (.read (m := .edit) (p := ⟨0, []⟩) (τ := .int) (by decide) (by decide) .int))))⟩
+        (.seq (.assign (P := [⟨0, []⟩]) (τ := .int) (by decide) (by decide) (by decide))
+          (.read (m := .edit) (P := [⟨0, []⟩]) (τ := .int) (by decide) (by decide) .int))))⟩
 
 /-- A view of a field, then an assign that overwrites the whole pair: the view dies, so the
 later read is ill typed. -/
@@ -44,10 +44,10 @@ theorem write_kills_extension : ¬ ∃ Γ', HasCmd closed exCtx1
       cases h4 with
       | seq h5 h6 =>
         cases h5 with
-        | assign hr5 hy5 hc5 =>
+        | assign hr5 hy5 hc5 _ =>
           cases h6 with
-          | read hx hr hc =>
+          | read hx hr hc _ =>
             obtain ⟨rfl, -⟩ := hr5
-            simp_all [exCtx1, killWT, killW, consumeVar, killC, setC, compB, pref, strictB, stepsPre]
+            simp_all [exCtx1, killWT, killAll, killW, consumeVar, killC, setC, compB, pref, strictB, stepsPre]
 
 end Iona

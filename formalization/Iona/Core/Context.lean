@@ -73,13 +73,13 @@ def setC (Γ : Ctx) (x : Var) (e : Option Entry) : Ctx := fun z => if z = x then
 /-- Static invalidation for a write at `p`: references strictly inside `p` die. -/
 def killW (p : Path) (Γ : Ctx) : Ctx := fun z =>
   match Γ z with
-  | some (.ref _ q _) => if strictB p q then some .gone else Γ z
+  | some (.ref _ ps _) => if ps.any (strictB p) then some .gone else Γ z
   | _ => Γ z
 
 /-- Static invalidation for a consume at `p`: references comparable with `p` die. -/
 def killC (p : Path) (Γ : Ctx) : Ctx := fun z =>
   match Γ z with
-  | some (.ref _ q _) => if compB p q then some .gone else Γ z
+  | some (.ref _ ps _) => if ps.any (compB p) then some .gone else Γ z
   | _ => Γ z
 
 /-- A write-kill function: given the written path, the type written there and a context, the
@@ -110,7 +110,7 @@ theorem setC_ne (Γ : Ctx) {x z : Var} (e : Option Entry) (h : z ≠ x) :
   simp [setC, h]
 
 theorem killC_nonref (p : Path) (Γ : Ctx) (z : Var)
-    (h : ∀ m q τ, Γ z ≠ some (.ref m q τ)) : killC p Γ z = Γ z := by
+    (h : ∀ m ps τ, Γ z ≠ some (.ref m ps τ)) : killC p Γ z = Γ z := by
   unfold killC
   cases hz : Γ z with
   | none => rfl
@@ -118,10 +118,10 @@ theorem killC_nonref (p : Path) (Γ : Ctx) (z : Var)
     cases e with
     | owned τ => rfl
     | gone => rfl
-    | ref m q τ => exact absurd hz (h m q τ)
+    | ref m ps τ => exact absurd hz (h m ps τ)
 
 theorem killW_nonref (p : Path) (Γ : Ctx) (z : Var)
-    (h : ∀ m q τ, Γ z ≠ some (.ref m q τ)) : killW p Γ z = Γ z := by
+    (h : ∀ m ps τ, Γ z ≠ some (.ref m ps τ)) : killW p Γ z = Γ z := by
   unfold killW
   cases hz : Γ z with
   | none => rfl
@@ -129,7 +129,7 @@ theorem killW_nonref (p : Path) (Γ : Ctx) (z : Var)
     cases e with
     | owned τ => rfl
     | gone => rfl
-    | ref m q τ => exact absurd hz (h m q τ)
+    | ref m ps τ => exact absurd hz (h m ps τ)
 
 theorem storeTyOf_killC (p : Path) (Γ : Ctx) : storeTyOf (killC p Γ) = storeTyOf Γ := by
   funext z
@@ -140,7 +140,7 @@ theorem storeTyOf_killC (p : Path) (Γ : Ctx) : storeTyOf (killC p Γ) = storeTy
     cases e with
     | owned τ => rfl
     | gone => rfl
-    | ref m q τ => by_cases hc : compB p q = true <;> simp [hc]
+    | ref m ps τ => by_cases hc : ps.any (compB p) = true <;> simp [hc]
 
 theorem storeTyOf_killW (p : Path) (Γ : Ctx) : storeTyOf (killW p Γ) = storeTyOf Γ := by
   funext z
@@ -151,7 +151,7 @@ theorem storeTyOf_killW (p : Path) (Γ : Ctx) : storeTyOf (killW p Γ) = storeTy
     cases e with
     | owned τ => rfl
     | gone => rfl
-    | ref m q τ => by_cases hc : strictB p q = true <;> simp [hc]
+    | ref m ps τ => by_cases hc : ps.any (strictB p) = true <;> simp [hc]
 
 theorem killC_or (p : Path) (Γ : Ctx) (z : Var) :
     killC p Γ z = Γ z ∨ killC p Γ z = some .gone := by
@@ -162,7 +162,7 @@ theorem killC_or (p : Path) (Γ : Ctx) (z : Var) :
     cases e with
     | owned τ => left; rfl
     | gone => left; rfl
-    | ref m q τ => by_cases hc : compB p q = true <;> simp [hc]
+    | ref m ps τ => by_cases hc : ps.any (compB p) = true <;> simp [hc]
 
 theorem consumeVar_ne_eq (Γ : Ctx) (y z : Var) (h : z ≠ y) :
     consumeVar Γ y z = killC ⟨y, []⟩ Γ z := by
@@ -179,13 +179,14 @@ theorem consumeVar_self (Γ : Ctx) (y : Var) : consumeVar Γ y y = some .gone :=
   simp [setC_self]
 
 theorem consumeVar_of_nonref (Γ : Ctx) (y x : Var) (h : x ≠ y)
-    (hx : ∀ m q τ, Γ x ≠ some (.ref m q τ)) : consumeVar Γ y x = Γ x := by
+    (hx : ∀ m ps τ, Γ x ≠ some (.ref m ps τ)) : consumeVar Γ y x = Γ x := by
   rw [consumeVar_ne_eq _ _ _ h]
   exact killC_nonref _ _ _ hx
 
-theorem consumeVar_ref (Γ : Ctx) (y z : Var) (m : Mode) (q : Path) (τ : Ty) (h : z ≠ y)
-    (hz : Γ z = some (.ref m q τ)) :
-    consumeVar Γ y z = if compB ⟨y, []⟩ q = true then some .gone else some (.ref m q τ) := by
+theorem consumeVar_ref (Γ : Ctx) (y z : Var) (m : Mode) (ps : List Path) (τ : Ty) (h : z ≠ y)
+    (hz : Γ z = some (.ref m ps τ)) :
+    consumeVar Γ y z = if ps.any (compB ⟨y, []⟩) = true then some .gone
+      else some (.ref m ps τ) := by
   rw [consumeVar_ne_eq _ _ _ h]
   unfold killC
   simp [hz]
@@ -224,10 +225,10 @@ theorem killW_or (p : Path) (Γ : Ctx) (z : Var) :
     cases e with
     | owned τ => left; rfl
     | gone => left; rfl
-    | ref m q τ => by_cases hc : strictB p q = true <;> simp [hc]
+    | ref m ps τ => by_cases hc : ps.any (strictB p) = true <;> simp [hc]
 
-theorem storeTy_setC_ref (Γ : Ctx) (r : Var) (m : Mode) (p : Path) (τ : Ty) (hr : Γ r = none) :
-    storeTyOf (setC Γ r (some (.ref m p τ))) = storeTyOf Γ := by
+theorem storeTy_setC_ref (Γ : Ctx) (r : Var) (m : Mode) (ps : List Path) (τ : Ty) (hr : Γ r = none) :
+    storeTyOf (setC Γ r (some (.ref m ps τ))) = storeTyOf Γ := by
   funext z
   by_cases hz : z = r
   · rw [hz]; simp [storeTyOf, setC, hr]
@@ -279,7 +280,7 @@ theorem ne_of_owned_none {Γ : Ctx} {x y : Var} {τ : Ty} (hx : Γ x = some (.ow
   cases hx
 
 theorem nonref_of_none {Γ : Ctx} {x : Var} (hx : Γ x = none) :
-    ∀ m q τ, Γ x ≠ some (.ref m q τ) := fun m q τ e => by
+    ∀ m ps τ, Γ x ≠ some (.ref m ps τ) := fun m ps τ e => by
   rw [hx] at e
   cases e
 

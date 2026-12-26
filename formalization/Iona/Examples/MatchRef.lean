@@ -33,19 +33,19 @@ theorem matchRef_typecheck : ∃ Γ', HasCmd closed exCtxSum
         (.seq (.lit 3 6) (.seq (.assign 2 3) (.read 4 2))))) Γ' :=
   ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
       (by decide) (by decide) (by decide) (by decide))
-    (matchRef_eq closed_keeps (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
+    (matchRef_eq closed_keeps (m := .edit) (P := [⟨0, []⟩]) (a := .int) (b := .int) (by decide) (by decide)
       (.seq (.lit (by decide))
-        (.seq (.assign (p := ⟨0, [.inl]⟩) (τ := .int) (by decide) (by decide) (by decide))
-          (.read (m := .edit) (p := ⟨0, [.inl]⟩) (τ := .int) (by decide) (by decide) .int)))
+        (.seq (.assign (P := [⟨0, [.inl]⟩]) (τ := .int) (by decide) (by decide) (by decide))
+          (.read (m := .edit) (P := [⟨0, [.inl]⟩]) (τ := .int) (by decide) (by decide) .int)))
       (.seq (.lit (by decide))
-        (.seq (.assign (p := ⟨0, [.inr]⟩) (τ := .int) (by decide) (by decide) (by decide))
-          (.read (m := .edit) (p := ⟨0, [.inr]⟩) (τ := .int) (by decide) (by decide) .int)))
+        (.seq (.assign (P := [⟨0, [.inr]⟩]) (τ := .int) (by decide) (by decide) (by decide))
+          (.read (m := .edit) (P := [⟨0, [.inr]⟩]) (τ := .int) (by decide) (by decide) .int)))
       (by
         funext z
         rcases z with _ | _ | _ | _ | _ | _ | z
         all_goals first
           | decide
-          | simp [exCtxSum, setC, killWT, killW, consumeVar, killC]))⟩
+          | simp [exCtxSum, setC, killWT, killAll, killW, consumeVar, killC]))⟩
 
 /-- Control for `matchRef_scrutinee_write_kills_payload`: both arms write the whole sum
 through the scrutinee, and nothing reads the payload. Typechecks. -/
@@ -54,15 +54,15 @@ theorem matchRef_scrutinee_write_control : ∃ Γ', HasCmd closed exCtxSum2
       (.matchRef 1 2 (.assign 1 5) (.assign 1 5))) Γ' :=
   ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
       (by decide) (by decide) (by decide) (by decide))
-    (matchRef_eq closed_keeps (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
-      (.assign (p := ⟨0, []⟩) (τ := .sum .int .int) (by decide) (by decide) (by decide))
-      (.assign (p := ⟨0, []⟩) (τ := .sum .int .int) (by decide) (by decide) (by decide))
+    (matchRef_eq closed_keeps (m := .edit) (P := [⟨0, []⟩]) (a := .int) (b := .int) (by decide) (by decide)
+      (.assign (P := [⟨0, []⟩]) (τ := .sum .int .int) (by decide) (by decide) (by decide))
+      (.assign (P := [⟨0, []⟩]) (τ := .sum .int .int) (by decide) (by decide) (by decide))
       (by
         funext z
         rcases z with _ | _ | _ | _ | _ | _ | z
         all_goals first
           | decide
-          | simp [exCtxSum2, setC, killWT, killW, consumeVar, killC]))⟩
+          | simp [exCtxSum2, setC, killWT, killAll, killW, consumeVar, killC]))⟩
 
 /-- Negative for `matchRef_scrutinee_write_control`: the same program with a read through
 the payload reference after the write, in both arms. Untypeable: the write to the whole sum
@@ -82,12 +82,12 @@ theorem matchRef_scrutinee_write_kills_payload : ¬ ∃ Γ', HasCmd closed exCtx
       cases h1 with
       | seq h3 h4 =>
         cases h3 with
-        | assign hr3 _ _ =>
+        | assign hr3 _ _ _ =>
           simp [setC, Entry.ref.injEq] at hr3
           obtain ⟨rfl, rfl⟩ := hr3
           cases h4 with
-          | read _ hr _ =>
-            simp [killWT, killW, consumeVar, killC, setC, Path.ext, compB, pref, strictB,
+          | read _ hr _ _ =>
+            simp [killWT, killAll, killW, consumeVar, killC, setC, Path.ext, compB, pref, strictB,
               stepsPre] at hr
 
 /-- Control for `matchRef_pair_overwrite_kills_payload`: both arms overwrite the whole pair,
@@ -100,17 +100,17 @@ theorem matchRef_pair_overwrite_control : ∃ Γ', HasCmd closed exCtxPair
       (by decide) (by decide) (by decide) (by decide))
     (.seq (.borrow (τ₀ := .prod (.sum .int .int) .int) (τ := .prod (.sum .int .int) .int)
         (by decide) (by decide) (by decide) (by decide))
-      (matchRef_eq closed_keeps (m := .edit) (p := ⟨0, [.fst]⟩) (a := .int) (b := .int) (by decide) (by decide)
-        (.assign (p := ⟨0, []⟩) (τ := .prod (.sum .int .int) .int) (by decide) (by decide)
+      (matchRef_eq closed_keeps (m := .edit) (P := [⟨0, [.fst]⟩]) (a := .int) (b := .int) (by decide) (by decide)
+        (.assign (P := [⟨0, []⟩]) (τ := .prod (.sum .int .int) .int) (by decide) (by decide)
           (by decide))
-        (.assign (p := ⟨0, []⟩) (τ := .prod (.sum .int .int) .int) (by decide) (by decide)
+        (.assign (P := [⟨0, []⟩]) (τ := .prod (.sum .int .int) .int) (by decide) (by decide)
           (by decide))
         (by
           funext z
           rcases z with _ | _ | _ | _ | _ | _ | z
           all_goals first
             | decide
-            | simp [exCtxPair, setC, killWT, killW, consumeVar, killC])))⟩
+            | simp [exCtxPair, setC, killWT, killAll, killW, consumeVar, killC])))⟩
 
 /-- Negative for `matchRef_pair_overwrite_control`: the same program with a read through
 the payload reference after the overwrite, in both arms. Untypeable: the write at the pair,
@@ -134,12 +134,12 @@ theorem matchRef_pair_overwrite_kills_payload : ¬ ∃ Γ', HasCmd closed exCtxP
         cases h1 with
         | seq h5 h6 =>
           cases h5 with
-          | assign hr5 _ _ =>
+          | assign hr5 _ _ _ =>
             simp [setC, Entry.ref.injEq] at hr5
             obtain ⟨rfl, rfl⟩ := hr5
             cases h6 with
-            | read _ hr _ =>
-              simp [killWT, killW, consumeVar, killC, setC, Path.ext, compB, pref, strictB,
+            | read _ hr _ _ =>
+              simp [killWT, killAll, killW, consumeVar, killC, setC, Path.ext, compB, pref, strictB,
                 stepsPre] at hr
 
 /-- Control for `matchRef_drop_root_kills_payload`: both arms drop the root owner, with
@@ -149,7 +149,7 @@ theorem matchRef_drop_root_control : ∃ Γ', HasCmd closed exCtxSum
       (.matchRef 1 2 (.drop 0) (.drop 0))) Γ' :=
   ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
       (by decide) (by decide) (by decide) (by decide))
-    (matchRef_eq closed_keeps (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
+    (matchRef_eq closed_keeps (m := .edit) (P := [⟨0, []⟩]) (a := .int) (b := .int) (by decide) (by decide)
       (.drop (τ := .sum .int .int) (by decide)) (.drop (τ := .sum .int .int) (by decide))
       (by
         funext z
@@ -178,7 +178,7 @@ theorem matchRef_drop_root_kills_payload : ¬ ∃ Γ', HasCmd closed exCtxSum
         cases h3 with
         | drop _ =>
           cases h4 with
-          | read _ hr _ =>
+          | read _ hr _ _ =>
             simp [consumeVar, killC, setC, Path.ext, compB, pref, stepsPre] at hr
 
 /-- Control for `matchRef_move_root_kills_payload`: both arms move the root owner into
@@ -188,7 +188,7 @@ theorem matchRef_move_root_control : ∃ Γ', HasCmd closed exCtxSum
       (.matchRef 1 2 (.move 3 0) (.move 3 0))) Γ' :=
   ⟨_, .seq (.borrow (τ₀ := .sum .int .int) (τ := .sum .int .int)
       (by decide) (by decide) (by decide) (by decide))
-    (matchRef_eq closed_keeps (m := .edit) (p := ⟨0, []⟩) (a := .int) (b := .int) (by decide) (by decide)
+    (matchRef_eq closed_keeps (m := .edit) (P := [⟨0, []⟩]) (a := .int) (b := .int) (by decide) (by decide)
       (.move (τ := .sum .int .int) (by decide) (by decide))
         (.move (τ := .sum .int .int) (by decide) (by decide))
       (by
@@ -218,7 +218,7 @@ theorem matchRef_move_root_kills_payload : ¬ ∃ Γ', HasCmd closed exCtxSum
         cases h3 with
         | move _ _ =>
           cases h4 with
-          | read _ hr _ =>
+          | read _ hr _ _ =>
             simp [consumeVar, killC, setC, Path.ext, compB, pref, stepsPre] at hr
 
 end Iona

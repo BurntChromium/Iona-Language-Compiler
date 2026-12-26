@@ -78,11 +78,13 @@ def RootOK (F : Frame) (Γ : Ctx) (q : Path) : Prop :=
 keeps its concrete image out of any variant extension of the written image. -/
 structure KillSound (F : Frame) (K : Kill) : Prop where
   keep : ∀ (w : Path) (tw : Ty) (Γ : Ctx) (z : Var),
-    K w tw Γ z = Γ z ∨ (K w tw Γ z = some .gone ∧ ∃ m q t, Γ z = some (.ref m q t))
-  survive : ∀ (Γ : Ctx) (z : Var) (m : Mode) (q : Path) (t : Ty) (w : Path) (tw : Ty),
+    K w tw Γ z = Γ z ∨ (K w tw Γ z = some .gone ∧ ∃ m ps t, Γ z = some (.ref m ps t))
+  /-- A kill that leaves a reference alone leaves each of its origins `q` alone: no origin's
+  concrete image is a variant extension of the written image. -/
+  survive : ∀ (Γ : Ctx) (z : Var) (m : Mode) (ps : List Path) (t : Ty) (w : Path) (tw : Ty),
     (∀ x, Γ x ≠ some .gone → F.T0 x = none ∧ F.isAbs x = false) →
-    Γ z = some (.ref m q t) → K w tw Γ z = Γ z →
-    pathTy (fTy F Γ) (F.ι w) = some tw → pathTy (fTy F Γ) (F.ι q) = some t →
+    Γ z = some (.ref m ps t) → K w tw Γ z = Γ z →
+    ∀ q ∈ ps, pathTy (fTy F Γ) (F.ι w) = some tw → pathTy (fTy F Γ) (F.ι q) = some t →
     RootOK F Γ q → RootOK F Γ w →
     ¬ ((F.ι q).root = (F.ι w).root ∧ ∃ s, (F.ι q).steps = (F.ι w).steps ++ s ∧
       (Step.inl ∈ s ∨ Step.inr ∈ s))

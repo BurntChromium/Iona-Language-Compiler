@@ -34,36 +34,51 @@ def FrameSound (E : Row) (Γ : Ctx) (c : Cmd) (Γ' : Ctx) : Prop :=
 
 /-- Frame soundness for a call, from the callee body's frame soundness `ihb` and the result step. -/
 theorem call_sound {E : Row} {Γ : Ctx} {a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ : Var} {decl : Decl}
-    {body : Cmd} {m₁ m₂ : Mode} {p₁ p₂ : Path} {t₁ t₂ t : Ty} {Δ' Γ' : Ctx}
+    {body : Cmd} {m₁ m₂ : Mode} {P₁ P₂ : List Path} {t₁ t₂ t : Ty} {Δ' Γ' : Ctx}
     (hxa : Γ xa = some (.owned t))
-    (hr1 : consumeVar Γ xa r₁ = some (.ref m₁ p₁ t₁))
-    (hr2 : consumeVar Γ xa r₂ = some (.ref m₂ p₂ t₂))
+    (hr1 : consumeVar Γ xa r₁ = some (.ref m₁ P₁ t₁))
+    (hr2 : consumeVar Γ xa r₂ = some (.ref m₂ P₂ t₂))
     (hnd : [a₁, a₂, xp, ρ₁, ρ₂, out].Nodup)
     (hnone : ∀ x ∈ [a₁, a₂, xp, ρ₁, ρ₂, out], consumeVar Γ xa x = none)
     (hW : ∀ w ∈ decl.W, (w.1.root = ρ₁ ∨ w.1.root = ρ₂) ∧
       Ty.at (if w.1.root = ρ₁ then t₁ else t₂) w.1.steps = some w.2 ∧
-      E.canWrite (argPath ρ₁ p₁ p₂ w.1) = true)
-    (hR : ∀ w ∈ decl.Rd, (w.root = ρ₁ ∨ w.root = ρ₂) ∧ E.canRead (argPath ρ₁ p₁ p₂ w) = true)
-    (hdis : decl.disj = true →
-      ¬ Path.Comparable p₁ p₂ ∧
-      (p₁.root = p₂.root ∨ (∃ τ, consumeVar Γ xa p₁.root = some (.owned τ)) ∨
-        (∃ τ, consumeVar Γ xa p₂.root = some (.owned τ)) ∨ E.dis p₁.root p₂.root = true))
+      ∀ q ∈ argPaths ρ₁ P₁ P₂ w.1, E.canWrite q = true)
+    (hR : ∀ w ∈ decl.Rd, (w.root = ρ₁ ∨ w.root = ρ₂) ∧ ∀ q ∈ argPaths ρ₁ P₁ P₂ w, E.canRead q = true)
+    (hdis : decl.disj = true → ∀ p ∈ P₁, ∀ p' ∈ P₂,
+      ¬ Path.Comparable p p' ∧
+      (p.root = p'.root ∨ (∃ τ, consumeVar Γ xa p.root = some (.owned τ)) ∨
+        (∃ τ, consumeVar Γ xa p'.root = some (.owned τ)) ∨ E.dis p.root p'.root = true))
     (ihb : FrameSound (callRow (consumeVar Γ xa) ρ₁ ρ₂ (disRel ρ₁ ρ₂ decl.disj) decl.W decl.Rd)
       (calleeCtx (consumeVar Γ xa) a₁ a₂ xp ρ₁ ρ₂ m₁ m₂ t₁ t₂ t) body Δ')
-    (hret : RetBind (killAll E.kill (decl.W.map fun w => (argPath ρ₁ p₁ p₂ w.1, w.2))
-      (consumeVar Γ xa)) Δ' out dst ρ₁ ρ₂ p₁ p₂ Γ') :
+    (hret : RetBind (killAll E.kill (callKills ρ₁ P₁ P₂ decl.W) (consumeVar Γ xa))
+      Δ' out dst ρ₁ ρ₂ P₁ P₂ Γ') :
     FrameSound E Γ (.call a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ decl body) Γ' := by
   unfold FrameSound at ihb ⊢
   intro F hK hD σ R hI
   obtain ⟨W, Rd, disj⟩ := decl
   obtain ⟨v, hv, hty⟩ := inv_owned hI hxa
   have I1 := inv_consume hI hxa
-  obtain ⟨-, hRr1, hpt1, -, hrok1⟩ := I1.2.2.2.2 r₁ m₁ p₁ t₁ hr1
-  obtain ⟨-, hRr2, hpt2, -, hrok2⟩ := I1.2.2.2.2 r₂ m₂ p₂ t₂ hr2
+  -- the actual origins of the two references: one origin of each set
+  obtain ⟨-, p₁, hp1, hRr1, hpt1, hres1, hrok1⟩ := I1.2.2.2.2 r₁ m₁ P₁ t₁ hr1
+  obtain ⟨-, p₂, hp2, hRr2, hpt2, hres2, hrok2⟩ := I1.2.2.2.2 r₂ m₂ P₂ t₂ hr2
   have hnd' : [a₁, a₂, xp, ρ₁, ρ₂].Nodup := hnd.sublist (by simp)
-  have hE := callee_entry I1 hr1 hr2
+  have hE := callee_entry (m₁ := m₁) (m₂ := m₂) I1 hpt1 hres1 hpt2 hres2
     ⟨hnone a₁ (by simp), hnone a₂ (by simp), hnone xp (by simp),
       hnone ρ₁ (by simp), hnone ρ₂ (by simp)⟩ hnd' hty
+  -- the declared writes, reads and disjointness, at the actual origins
+  have hWa : ∀ w ∈ W, (w.1.root = ρ₁ ∨ w.1.root = ρ₂) ∧
+      Ty.at (if w.1.root = ρ₁ then t₁ else t₂) w.1.steps = some w.2 ∧
+      E.canWrite (argPath ρ₁ p₁ p₂ w.1) = true :=
+    fun w hw => ⟨(hW w hw).1, (hW w hw).2.1, (hW w hw).2.2 _ (argPath_mem_argPaths w.1 hp1 hp2)⟩
+  have hRa : ∀ w ∈ Rd, (w.root = ρ₁ ∨ w.root = ρ₂) ∧ E.canRead (argPath ρ₁ p₁ p₂ w) = true :=
+    fun w hw => ⟨(hR w hw).1, (hR w hw).2 _ (argPath_mem_argPaths w hp1 hp2)⟩
+  have hdisA : disj = true → ¬ Path.Comparable p₁ p₂ ∧
+      (p₁.root = p₂.root ∨ (∃ τ, consumeVar Γ xa p₁.root = some (.owned τ)) ∨
+        (∃ τ, consumeVar Γ xa p₂.root = some (.owned τ)) ∨ E.dis p₁.root p₂.root = true) :=
+    fun h => hdis h p₁ hp1 p₂ hp2
+  have hW := hWa
+  have hR := hRa
+  have hdis := hdisA
   have hout_c : consumeVar Γ xa out = none := hnone out (by simp)
   have hxp_c : consumeVar Γ xa xp = none := hnone xp (by simp)
   have hdst := hret.dst_none
@@ -147,7 +162,7 @@ theorem call_sound {E : Row} {Γ : Ctx} {a₁ a₂ r₁ r₂ xp xa out dst ρ₁
     apply hq
     rw [← e]
     exact fTy_none_of I1 hcw
-  have hcaller_return := caller_return hK I1 Ib hout_c hown hrok1 hrok2 hW'
+  have hcaller_return := caller_return hK I1 Ib hout_c hown hp1 hp2 hrok1 hrok2 hW'
     (by
       intro q t hq hpt hres hall
       have hqxp : q.root ≠ xp := fun e => by
@@ -257,10 +272,11 @@ theorem call_sound {E : Row} {Γ : Ctx} {a₁ a₂ r₁ r₂ xp xa out dst ρ₁
       refine ⟨u', ?_, hty'⟩
       rw [resolve_setSlot_ne _ _ _ _ hqd, resolve_setSlot_ne _ _ _ _ hqout]
       exact hu'
-  | @ref m q t hq hroot hno hdst' =>
-    obtain ⟨hσo, hRo, hptc, hresc, -⟩ := Ib.2.2.2.2 out m q t hq
+  | @ref m qs t hqs hroot hno hdst' =>
+    obtain ⟨hσo, q, hq, hRo, hptc, hresc, -⟩ := Ib.2.2.2.2 out m qs t hqs
+    have hroot' := hroot q hq
     have hι : (calleeFrame F (consumeVar Γ xa) ρ₁ ρ₂ p₁ p₂).ι q =
-        F.ι (argPath ρ₁ p₁ p₂ q) := iota_callee_arg q hroot
+        F.ι (argPath ρ₁ p₁ p₂ q) := iota_callee_arg q hroot'
     rw [hι] at hRo hptc hresc
     have hfr : fTy F (consumeVar Γ xa) (F.ι (argPath ρ₁ p₁ p₂ q)).root ≠ none :=
       fTy_rootOK I1 (rootOK_argPath hrok1 hrok2 q)
@@ -272,7 +288,8 @@ theorem call_sound {E : Row} {Γ : Ctx} {a₁ a₂ r₁ r₂ xp xa out dst ρ₁
     have hres_out : ∃ u, resolve (setSlot σb out none) (F.ι (argPath ρ₁ p₁ p₂ q)) = some u := by
       rw [resolve_setSlot_ne _ _ _ _ hne]
       exact hresc
-    have hI' := inv_bindRef (m := m) (q := argPath ρ₁ p₁ p₂ q) hcaller_return hdst'
+    have hI' := inv_bindRef (m := m) (ps := retOrigins ρ₁ P₁ P₂ qs)
+      (q := argPath ρ₁ p₁ p₂ q) hcaller_return hdst' (argPath_mem_retOrigins hp1 hp2 hq)
       (killAll_rootOK hK _ _ (rootOK_argPath hrok1 hrok2 q))
       (by rw [killAll_fTy hK]; exact hpt_c) hres_out
     rw [setSlot_none_of hσo] at hI'

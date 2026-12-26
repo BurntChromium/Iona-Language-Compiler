@@ -134,19 +134,20 @@ theorem killA_sound {F : Frame} {dis : Var → Var → Bool}
       cases e with
       | owned τ => exact Or.inl (by simp [killA, hΓ])
       | gone => exact Or.inl (by simp [killA, hΓ])
-      | ref m q t =>
-        by_cases hc : (strictB w q || (F.isAbs w.root && F.isAbs q.root &&
+      | ref m ps t =>
+        by_cases hc : ps.any (fun q => strictB w q || (F.isAbs w.root && F.isAbs q.root &&
             decide (w.root ≠ q.root) && !dis w.root q.root && Ty.inPayloadB t tw)) = true
         · have hK : killA F.isAbs dis w tw Γ z = some .gone := by
             simp only [killA, hΓ]
             rw [if_pos hc]
-          exact Or.inr ⟨hK, m, q, t, rfl⟩
+          exact Or.inr ⟨hK, m, ps, t, rfl⟩
         · exact Or.inl (by simp only [killA, hΓ]; rw [if_neg hc])
   survive := by
-    intro Γ z m q t w tw hpre hΓ hKz hpw hpq hRq hRw
-    have hk : (strictB w q || (F.isAbs w.root && F.isAbs q.root &&
+    intro Γ z m ps t w tw hpre hΓ hKz q hq hpw hpq hRq hRw
+    -- a kill that leaves `z` alone kills no origin
+    have hany : ps.any (fun q => strictB w q || (F.isAbs w.root && F.isAbs q.root &&
         decide (w.root ≠ q.root) && !dis w.root q.root && Ty.inPayloadB t tw)) = false := by
-      cases hc : (strictB w q || (F.isAbs w.root && F.isAbs q.root &&
+      cases hc : ps.any (fun q => strictB w q || (F.isAbs w.root && F.isAbs q.root &&
           decide (w.root ≠ q.root) && !dis w.root q.root && Ty.inPayloadB t tw)) with
       | false => rfl
       | true =>
@@ -155,6 +156,9 @@ theorem killA_sound {F : Frame} {dis : Var → Var → Bool}
           rw [if_pos hc]
         rw [h2, hΓ] at hKz
         cases hKz
+    have hk : (strictB w q || (F.isAbs w.root && F.isAbs q.root &&
+        decide (w.root ≠ q.root) && !dis w.root q.root && Ty.inPayloadB t tw)) = false :=
+      Bool.eq_false_iff.mpr (List.any_eq_false.mp hany q hq)
     have hmix1 : F.isAbs w.root = true → F.isAbs q.root = false →
         (inst F.isAbs F.θ w).root ≠ q.root := by
       intro hwa hqa e

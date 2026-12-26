@@ -16,16 +16,16 @@ theorem ι_closed (q : Path) : Frame.closed.ι q = q :=
 theorem killWT_sound : KillSound Frame.closed killWT where
   keep := by
     intro w tw Γ z
-    by_cases hr : ∃ m q t, Γ z = some (.ref m q t)
-    · obtain ⟨m, q, t, hΓ⟩ := hr
-      have hK : killWT w tw Γ z = if strictB w q = true then some .gone else Γ z := by
+    by_cases hr : ∃ m ps t, Γ z = some (.ref m ps t)
+    · obtain ⟨m, ps, t, hΓ⟩ := hr
+      have hK : killWT w tw Γ z = if ps.any (strictB w) = true then some .gone else Γ z := by
         simp [killWT, killW, hΓ]
-      by_cases hs : strictB w q = true
-      · exact Or.inr ⟨by simp [hK, hs], m, q, t, hΓ⟩
+      by_cases hs : ps.any (strictB w) = true
+      · exact Or.inr ⟨by simp [hK, hs], m, ps, t, hΓ⟩
       · exact Or.inl (by simp [hK, hs])
-    · exact Or.inl (killW_nonref w Γ z (fun m q t h => hr ⟨m, q, t, h⟩))
+    · exact Or.inl (killW_nonref w Γ z (fun m ps t h => hr ⟨m, ps, t, h⟩))
   survive := by
-    intro Γ z m q t w tw _ hΓ hKz _ _ _ _ hpay
+    intro Γ z m ps t w tw _ hΓ hKz q hq _ _ _ _ hpay
     obtain ⟨hroot, s, hs, hp⟩ := hpay
     simp only [ι_closed] at hroot hs
     have hs0 : s ≠ [] := by
@@ -40,6 +40,7 @@ theorem killWT_sound : KillSound Frame.closed killWT where
     have hstr : strictB w q = true := by
       unfold strictB pref
       simp [hroot, hpre, hlen]
-    simp [killWT, killW, hΓ, hstr] at hKz
+    have hany : ps.any (strictB w) = true := List.any_eq_true.mpr ⟨q, hq, hstr⟩
+    simp [killWT, killW, hΓ, hany] at hKz
 
 end Iona

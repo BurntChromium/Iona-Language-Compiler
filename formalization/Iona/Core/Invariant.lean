@@ -17,9 +17,9 @@ def Inv (F : Frame) (Γ : Ctx) (σ : Store) (R : RefEnv) : Prop :=
   (∀ x, Γ x = none → σ x = none ∧ R x = none) ∧
   (∀ x, (F.T0 x ≠ none ∨ F.isAbs x = true) → Γ x = some .gone) ∧
   (∀ x, Γ x = some .gone → F.T0 x = none → σ x = none) ∧
-  (∀ x m q τ, Γ x = some (.ref m q τ) →
-    σ x = none ∧ R x = some (m, F.ι q) ∧ pathTy (fTy F Γ) (F.ι q) = some τ ∧
-    (∃ u, resolve σ (F.ι q) = some u) ∧ RootOK F Γ q)
+  (∀ x m ps τ, Γ x = some (.ref m ps τ) →
+    σ x = none ∧ ∃ p ∈ ps, R x = some (m, F.ι p) ∧ pathTy (fTy F Γ) (F.ι p) = some τ ∧
+    (∃ u, resolve σ (F.ι p) = some u) ∧ RootOK F Γ p)
 
 theorem inv_owned {F : Frame} {Γ : Ctx} {σ : Store} {R : RefEnv} {x : Var} {τ : Ty}
     (h : Inv F Γ σ R) (hx : Γ x = some (.owned τ)) : ∃ v, σ x = some v ∧ HasTy v τ := by
@@ -151,33 +151,35 @@ theorem inv_consume {F : Frame} {Γ : Ctx} {σ : Store} {R : RefEnv} {y : Var} {
       · have hnr : ∀ m q τ', Γ z ≠ some (.ref m q τ') := fun m q τ' e => hr ⟨m, q, τ', e⟩
         rw [consumeVar_of_nonref Γ y z hz hnr] at hz0
         exact hgone z hz0 hTz
-  · intro z m q τq hz0
+  · intro z m ps τq hz0
     have hzy : z ≠ y := by
       intro e
       rw [e, consumeVar_self] at hz0
       cases hz0
-    have hΓz : Γ z = some (.ref m q τq) := by
+    have hΓz : Γ z = some (.ref m ps τq) := by
       rcases consumeVar_ne_or Γ y z hzy with h1 | h1
       · exact h1.symm.trans hz0
       · rw [h1] at hz0
         cases hz0
-    have hnc : ¬ compB ⟨y, []⟩ q = true := by
-      intro hc
-      rw [consumeVar_ref Γ y z m q τq hzy hΓz, if_pos hc] at hz0
+    -- the reference survives, so no origin is comparable with the consumed owner
+    have hnc : ∀ q ∈ ps, ¬ compB ⟨y, []⟩ q = true := by
+      intro q hq hc
+      rw [consumeVar_ref Γ y z m ps τq hzy hΓz,
+        if_pos (List.any_eq_true.mpr ⟨q, hq, hc⟩)] at hz0
       cases hz0
-    have hcomp : ¬ Path.Comparable ⟨y, []⟩ q := fun hc => hnc ((compB_iff _ _).mpr hc)
-    obtain ⟨h1, h2, h3, h4, h5⟩ := href z m q τq hΓz
-    have hne : q.root ≠ y := fun e => hcomp (Or.inl ⟨e.symm, q.steps, by simp⟩)
-    have hne' : (F.ι q).root ≠ y := iroot_ne h5 hyT0 (fun _ _ => hne)
-    refine ⟨by rw [setSlot_ne _ _ _ _ hzy]; exact h1, h2, ?_, ?_, ?_⟩
-    · exact (pathTy_congr (fTy_pt (storeTyOf_consumeVar_ne Γ y (F.ι q).root hne'))).trans h3
+    obtain ⟨h1, p, hp, h2, h3, h4, h5⟩ := href z m ps τq hΓz
+    have hcomp : ¬ Path.Comparable ⟨y, []⟩ p := fun hc => hnc p hp ((compB_iff _ _).mpr hc)
+    have hne : p.root ≠ y := fun e => hcomp (Or.inl ⟨e.symm, p.steps, by simp⟩)
+    have hne' : (F.ι p).root ≠ y := iroot_ne h5 hyT0 (fun _ _ => hne)
+    refine ⟨by rw [setSlot_ne _ _ _ _ hzy]; exact h1, p, hp, h2, ?_, ?_, ?_⟩
+    · exact (pathTy_congr (fTy_pt (storeTyOf_consumeVar_ne Γ y (F.ι p).root hne'))).trans h3
     · obtain ⟨u, hu⟩ := h4
       exact ⟨u, by rw [resolve_setSlot_ne _ _ _ _ hne']; exact hu⟩
     · rcases h5 with ⟨ha, τ₀, hτ⟩ | ⟨ha, hT⟩
       · left
         refine ⟨ha, τ₀, ?_⟩
-        rw [consumeVar_of_nonref Γ y q.root hne
-          (by intro m' q' τ' e; rw [hτ] at e; cases e)]
+        rw [consumeVar_of_nonref Γ y p.root hne
+          (by intro m' ps' τ' e; rw [hτ] at e; cases e)]
         exact hτ
       · exact Or.inr ⟨ha, hT⟩
 
@@ -222,31 +224,32 @@ theorem inv_bind {F : Frame} {Γ : Ctx} {σ : Store} {R : RefEnv} {x : Var} {τ 
     · rw [setC_ne _ _ hz] at hz0
       rw [setSlot_ne _ _ _ _ hz]
       exact hgone z hz0 hTz
-  · intro z m q τq hz0
+  · intro z m ps τq hz0
     by_cases hz : z = x
     · exfalso
       rw [hz, setC_self] at hz0
       cases hz0
     · rw [setC_ne _ _ hz] at hz0
-      obtain ⟨h1, h2, h3, h4, h5⟩ := href z m q τq hz0
-      have hne : (F.ι q).root ≠ x := iroot_ne h5 hx0.1 (fun τ₀ hτ e => by
+      obtain ⟨h1, p, hp, h2, h3, h4, h5⟩ := href z m ps τq hz0
+      have hne : (F.ι p).root ≠ x := iroot_ne h5 hx0.1 (fun τ₀ hτ e => by
         rw [e, hx] at hτ
         cases hτ)
-      refine ⟨by rw [setSlot_ne _ _ _ _ hz]; exact h1, h2, ?_, ?_, ?_⟩
+      refine ⟨by rw [setSlot_ne _ _ _ _ hz]; exact h1, p, hp, h2, ?_, ?_, ?_⟩
       · exact (pathTy_congr (fTy_pt (storeTyOf_setC_ne Γ x _ hne))).trans h3
       · obtain ⟨u, hu⟩ := h4
         exact ⟨u, by rw [resolve_setSlot_ne _ _ _ _ hne]; exact hu⟩
       · exact rootOK_setC (fun τ₀ e => by rw [hx] at e; cases e) h5
 
-/-- Binding a reference to a valid path under a fresh name: the payload-reference
-analogue of `inv_borrow`, with the path's resolution, static type and root condition given. -/
+/-- Binding a reference under a fresh name: its origins are `ps`, and the origin it denotes at run
+time is `q ∈ ps`, valid with the given static type and resolution. -/
 theorem inv_bindRef {F : Frame} {Γ : Ctx} {σ : Store} {R : RefEnv} {y : Var} {m : Mode}
-    {q : Path} {τ : Ty} (h : Inv F Γ σ R) (hy : Γ y = none) (hR : RootOK F Γ q)
-    (hpt : pathTy (fTy F Γ) (F.ι q) = some τ) (hres : ∃ u, resolve σ (F.ι q) = some u) :
-    Inv F (setC Γ y (some (.ref m q τ))) σ (setR R y (some (m, F.ι q))) := by
+    {ps : List Path} {q : Path} {τ : Ty} (h : Inv F Γ σ R) (hy : Γ y = none) (hq : q ∈ ps)
+    (hR : RootOK F Γ q) (hpt : pathTy (fTy F Γ) (F.ι q) = some τ)
+    (hres : ∃ u, resolve σ (F.ι q) = some u) :
+    Inv F (setC Γ y (some (.ref m ps τ))) σ (setR R y (some (m, F.ι q))) := by
   have hy0 := nongone_free h y (by rw [hy]; simp)
-  have hFT : fTy F (setC Γ y (some (.ref m q τ))) = fTy F Γ :=
-    fTy_congr (storeTy_setC_ref Γ y m q τ hy)
+  have hFT : fTy F (setC Γ y (some (.ref m ps τ))) = fTy F Γ :=
+    fTy_congr (storeTy_setC_ref Γ y m ps τ hy)
   obtain ⟨hwt, hnone, hT0, hgone, href⟩ := h
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · rw [hFT]
@@ -276,18 +279,18 @@ theorem inv_bindRef {F : Frame} {Γ : Ctx} {σ : Store} {R : RefEnv} {y : Var} {
       cases hz0
     rw [setC_ne _ _ hz] at hz0
     exact hgone z hz0 hTz
-  · intro z m' q' τq hz0
+  · intro z m' ps' τq hz0
     by_cases hz : z = y
     · rw [hz, setC_self] at hz0
       simp only [Option.some.injEq, Entry.ref.injEq] at hz0
       obtain ⟨rfl, rfl, rfl⟩ := hz0
-      refine ⟨by rw [hz]; exact (hnone y hy).1, by rw [hz, setR_self], ?_, hres,
+      refine ⟨by rw [hz]; exact (hnone y hy).1, q, hq, by rw [hz, setR_self], ?_, hres,
         rootOK_setC (fun τ₀ e => by rw [hy] at e; cases e) hR⟩
       · rw [hFT]
         exact hpt
     · rw [setC_ne _ _ hz] at hz0
-      obtain ⟨h1, h2, h3, h4, h5⟩ := href z m' q' τq hz0
-      refine ⟨h1, ?_, ?_, h4, rootOK_setC (fun τ₀ e => by rw [hy] at e; cases e) h5⟩
+      obtain ⟨h1, p, hp, h2, h3, h4, h5⟩ := href z m' ps' τq hz0
+      refine ⟨h1, p, hp, ?_, ?_, h4, rootOK_setC (fun τ₀ e => by rw [hy] at e; cases e) h5⟩
       · rw [setR_ne _ _ _ _ hz]
         exact h2
       · rw [hFT]
@@ -296,7 +299,7 @@ theorem inv_bindRef {F : Frame} {Γ : Ctx} {σ : Store} {R : RefEnv} {y : Var} {
 theorem inv_borrow {F : Frame} {Γ : Ctx} {σ : Store} {R : RefEnv} {r : Var} {m : Mode} {p : Path}
     {τ₀ τ : Ty} (h : Inv F Γ σ R) (hr : Γ r = none) (hp : Γ p.root = some (.owned τ₀))
     (hat : Ty.at τ₀ p.steps = some τ) (hpl : plainS p.steps = true) :
-    Inv F (setC Γ r (some (.ref m p τ))) σ (setR R r (some (m, F.ι p))) := by
+    Inv F (setC Γ r (some (.ref m [p] τ))) σ (setR R r (some (m, F.ι p))) := by
   have hab : F.isAbs p.root = false := (nongone_free h p.root (by rw [hp]; simp)).2
   have hT : storeTyOf Γ p.root = some τ₀ := by simp [storeTyOf, hp]
   obtain ⟨v, hv, hvty⟩ := inv_owned h hp
@@ -309,7 +312,7 @@ theorem inv_borrow {F : Frame} {Γ : Ctx} {σ : Store} {R : RefEnv} {r : Var} {m
     unfold pathTy
     rw [fTy_of_some hT]
     exact hat
-  exact inv_bindRef h hr (Or.inl ⟨hab, τ₀, hp⟩) hpt hres
+  exact inv_bindRef h hr (List.mem_singleton_self p) (Or.inl ⟨hab, τ₀, hp⟩) hpt hres
 
 /-- A write-kill that is sound for a frame keeps the store typing of every context. -/
 theorem fTy_kill {F : Frame} {K : Kill} (hK : KillSound F K) (w : Path) (tw : Ty) (Γ : Ctx) :
@@ -344,19 +347,19 @@ theorem inv_write {F : Frame} {K : Kill} (hK : KillSound F K) {Γ : Ctx} {σ σ'
     (hroot : RootOK F Γ p) (hw : write σ (F.ι p) v = some σ') :
     Inv F (K p τ Γ) σ' R := by
   have hrs := root_slot h hroot
-  have hzr : ∀ z, (Γ z = none ∨ (∃ m q t, Γ z = some (.ref m q t)) ∨
+  have hzr : ∀ z, (Γ z = none ∨ (∃ m ps t, Γ z = some (.ref m ps t)) ∨
       (Γ z = some .gone ∧ F.T0 z = none)) → z ≠ (F.ι p).root := by
     intro z hz e
     subst e
     rcases hrs with ⟨τ₀, ho, -⟩ | ⟨hg, hT⟩
-    · rcases hz with h1 | ⟨m, q, t, h1⟩ | ⟨h1, -⟩
+    · rcases hz with h1 | ⟨m, ps, t, h1⟩ | ⟨h1, -⟩
       · rw [ho] at h1
         cases h1
       · rw [ho] at h1
         cases h1
       · rw [ho] at h1
         cases h1
-    · rcases hz with h1 | ⟨m, q, t, h1⟩ | ⟨-, h2⟩
+    · rcases hz with h1 | ⟨m, ps, t, h1⟩ | ⟨-, h2⟩
       · rw [hg] at h1
         cases h1
       · rw [hg] at h1
@@ -381,22 +384,22 @@ theorem inv_write {F : Frame} {K : Kill} (hK : KillSound F K) {Γ : Ctx} {σ σ'
       exact hT0 z hz
     · exact h1
   · intro z hz0 hT
-    rcases hK.keep p τ Γ z with h1 | ⟨h1, m, q, t, hΓ⟩
+    rcases hK.keep p τ Γ z with h1 | ⟨h1, m, ps, t, hΓ⟩
     · have hΓ : Γ z = some .gone := h1.symm.trans hz0
       rw [write_slot hw z (hzr z (Or.inr (Or.inr ⟨hΓ, hT⟩)))]
       exact hgone z hΓ hT
-    · rw [write_slot hw z (hzr z (Or.inr (Or.inl ⟨m, q, t, hΓ⟩)))]
-      exact (href z m q t hΓ).1
-  · intro z m q t hz0
+    · rw [write_slot hw z (hzr z (Or.inr (Or.inl ⟨m, ps, t, hΓ⟩)))]
+      exact (href z m ps t hΓ).1
+  · intro z m ps t hz0
     rcases hK.keep p τ Γ z with h1 | ⟨h1, -⟩
-    · have hΓ : Γ z = some (.ref m q t) := h1.symm.trans hz0
-      obtain ⟨hs, hR, hpt', hres, hroot'⟩ := href z m q t hΓ
+    · have hΓ : Γ z = some (.ref m ps t) := h1.symm.trans hz0
+      obtain ⟨hs, q, hq, hR, hpt', hres, hroot'⟩ := href z m ps t hΓ
       obtain ⟨u, hu⟩ := hres
-      have hnot := hK.survive Γ z m q t p τ (nongone_free ⟨hwt, hnone, hT0, hgone, href⟩)
-        hΓ h1 hpt hpt' hroot' hroot
+      have hnot := hK.survive Γ z m ps t p τ (nongone_free ⟨hwt, hnone, hT0, hgone, href⟩)
+        hΓ h1 q hq hpt hpt' hroot' hroot
       obtain ⟨u', hu', -⟩ := write_survives hwt hpt hv hw hu hpt' hnot
-      refine ⟨?_, hR, ?_, ⟨u', hu'⟩, rootOK_kill hK p τ hroot'⟩
-      · rw [write_slot hw z (hzr z (Or.inr (Or.inl ⟨m, q, t, hΓ⟩)))]
+      refine ⟨?_, q, hq, hR, ?_, ⟨u', hu'⟩, rootOK_kill hK p τ hroot'⟩
+      · rw [write_slot hw z (hzr z (Or.inr (Or.inl ⟨m, ps, t, hΓ⟩)))]
         exact hs
       · rw [hFT]
         exact hpt'
