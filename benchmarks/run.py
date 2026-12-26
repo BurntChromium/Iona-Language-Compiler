@@ -2,6 +2,7 @@
 """Runtime benchmarks: each Iona program against its Python twin.
 
 Usage: python3 benchmarks/run.py [--runs N] [--only NAME ...]
+       python3 benchmarks/run.py --record --comment TEXT [--runs N] [--only NAME ...]
 
 For every benchmarks/programs/NAME.iona with a NAME.py beside it, the script:
 
@@ -15,22 +16,41 @@ For every benchmarks/programs/NAME.iona with a NAME.py beside it, the script:
 
 It builds `iona` in release first, writes the table to standard output, and writes the table and
 a description of the machine to benchmarks/RESULTS.md. It uses the standard library only.
+
+With --record, it also runs the compiler stage benchmarks (benches/surface.rs in iona-bench), and
+appends the run to the performance history, benchmarks/history.sqlite, with the commit, the
+machine, the build settings and the comment. Nothing is recorded without --record. See
+benchmarks/README.md.
 """
 
 import argparse
+import getpass
 import glob
+import hashlib
+import json
 import os
 import platform
+import re
 import shutil
+import socket
 import statistics
 import subprocess
 import sys
 import time
+import tomllib
+from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import history  # noqa: E402  (the schema and its connection, shared with the history queries)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROGRAMS = os.path.join(ROOT, "benchmarks", "programs")
 IONA = os.path.join(ROOT, "target", "release", "iona")
 RESULTS = os.path.join(ROOT, "benchmarks", "RESULTS.md")
+
+# The optimizer passes the compiler runs. The compiler has none yet; a pass that lands must be
+# added here, so that the history says which optimizations a run measured.
+IONA_OPTIMIZATIONS = "none"
 
 # Runs the program under tracemalloc and reports its peak traced size on standard error.
 TRACE_HARNESS = (
@@ -95,9 +115,8 @@ def median(values):
     return statistics.median(values)
 
 
-def machine():
-    lines = []
-    lines.append(f"- OS: {platform.system()} {platform.release()} ({platform.machine()})")
+def machine_facts():
+    """The machine's facts that identify it, without its host name or user name."""
     model = "unknown"
     try:
         with open("/proc/cpuinfo", encoding="utf-8") as f:
@@ -107,27 +126,224 @@ def machine():
                     break
     except OSError:
         pass
-    lines.append(f"- CPU: {model}, {os.cpu_count()} logical cores")
+    memory_gib = 0.0
     try:
         with open("/proc/meminfo", encoding="utf-8") as f:
             for line in f:
                 if line.startswith("MemTotal"):
-                    kib = int(line.split()[1])
-                    lines.append(f"- Memory: {kib / 1024 / 1024:.1f} GiB")
+                    memory_gib = round(int(line.split()[1]) / 1024 / 1024, 1)
                     break
     except OSError:
         pass
-    lines.append(f"- Python: {platform.python_version()} ({platform.python_implementation()})")
-    rustc = subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout.strip()
-    lines.append(f"- Rust: {rustc}")
-    return "\n".join(lines)
+    cores = os.cpu_count() or 0
+    machine_id = "m-" + hashlib.sha256(f"{model}|{cores}|{memory_gib}".encode()).hexdigest()[:12]
+    return {
+        "machine_id": machine_id,
+        "cpu_model": model,
+        "cores": cores,
+        "memory_gib": memory_gib,
+        "os": f"{platform.system()} {platform.release()} ({platform.machine()})",
+        "python": platform.python_version(),
+        "rustc": subprocess.run(["rustc", "--version"], capture_output=True, text=True)
+        .stdout.strip(),
+    }
+
+
+def machine():
+    facts = machine_facts()
+    return "\n".join(
+        [
+            f"- OS: {facts['os']}",
+            f"- CPU: {facts['cpu_model']}, {facts['cores']} logical cores",
+            f"- Memory: {facts['memory_gib']:.1f} GiB",
+            f"- Python: {facts['python']} ({platform.python_implementation()})",
+            f"- Rust: {facts['rustc']}",
+        ]
+    )
+
+
+def build_settings():
+    """The release profile as Cargo builds it: the root manifest's [profile.release] over Cargo's
+    defaults, then the CARGO_PROFILE_RELEASE_* environment overrides. The flags are RUSTFLAGS, or
+    else build.rustflags of the repository's .cargo/config.toml."""
+    with open(os.path.join(ROOT, "Cargo.toml"), "rb") as f:
+        profile = dict(tomllib.load(f).get("profile", {}).get("release", {}))
+    # Cargo's defaults for the release profile.
+    settings = {"opt-level": 3, "lto": False, "codegen-units": 16}
+    for key in settings:
+        if key in profile:
+            settings[key] = profile[key]
+        env = os.environ.get("CARGO_PROFILE_RELEASE_" + key.upper().replace("-", "_"))
+        if env is not None:
+            settings[key] = env
+    flags = os.environ.get("RUSTFLAGS")
+    if flags is None:
+        flags = ""
+        config = os.path.join(ROOT, ".cargo", "config.toml")
+        if os.path.exists(config):
+            with open(config, "rb") as f:
+                configured = tomllib.load(f).get("build", {}).get("rustflags", [])
+            flags = " ".join(configured) if isinstance(configured, list) else str(configured)
+    return {
+        "build_profile": "release",
+        "opt_level": str(settings["opt-level"]),
+        "lto": str(settings["lto"]).lower(),
+        "codegen_units": int(settings["codegen-units"]),
+        "rustflags": flags,
+    }
+
+
+def git_state():
+    """The commit checked out, and whether the tree has uncommitted changes."""
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True
+    ).stdout.strip()
+    status = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True
+    ).stdout.strip()
+    return commit, bool(status)
+
+
+def stage_timings():
+    """Runs the compiler stage benchmarks and reads Criterion's estimates. Returns one row per
+    benchmark: the group, the stage, the source size in functions and bytes, and the mean in
+    nanoseconds."""
+    target = os.environ.get("CARGO_TARGET_DIR") or os.path.join(ROOT, "target")
+    criterion = os.path.join(target, "criterion")
+    groups = ("stage", "run")
+    for group in groups:
+        # Criterion keeps old estimates; only this run's may be read.
+        shutil.rmtree(os.path.join(criterion, group), ignore_errors=True)
+    bench = subprocess.run(
+        ["cargo", "bench", "-p", "iona-bench", "--bench", "surface"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if bench.returncode != 0:
+        sys.stderr.write(bench.stderr)
+        raise SystemExit("the stage benchmarks failed")
+    rows = []
+    for group in groups:
+        pattern = os.path.join(criterion, group, "*", "*", "new", "estimates.json")
+        for estimates in sorted(glob.glob(pattern)):
+            new = os.path.dirname(estimates)
+            stage, size = os.path.relpath(os.path.dirname(new), criterion).split(os.sep)[1:]
+            with open(estimates, encoding="utf-8") as f:
+                mean_ns = json.load(f)["mean"]["point_estimate"]
+            with open(os.path.join(new, "benchmark.json"), encoding="utf-8") as f:
+                source_bytes = json.load(f)["throughput"]["Bytes"]
+            rows.append(
+                {
+                    "benchmark": group,
+                    "stage": stage,
+                    "functions": int(size),
+                    "source_bytes": int(source_bytes),
+                    "mean_ns": mean_ns,
+                }
+            )
+    if not rows:
+        raise SystemExit(f"no stage estimates under {criterion}")
+    return rows
+
+
+def check_private(texts):
+    """Refuses a record that would name a user, a host or a home directory."""
+    private = {os.path.expanduser("~"), getpass.getuser(), socket.gethostname()}
+    for text in texts:
+        for name in private:
+            if len(name) >= 3 and name in text:
+                raise SystemExit(
+                    f"not recording: a field would contain `{name}`, a user, host or home name"
+                )
+
+
+def record(path, comment, runtime_rows, stage_rows):
+    """Appends one run: its row in `runs`, then its measurements. One transaction."""
+    commit, dirty = git_state()
+    facts = machine_facts()
+    settings = build_settings()
+    run_row = {
+        "utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "commit_sha": commit,
+        "dirty": int(dirty),
+        "iona_optimizations": IONA_OPTIMIZATIONS,
+        "comment": comment,
+        **facts,
+        **settings,
+    }
+    check_private(
+        [str(v) for v in run_row.values()]
+        + [str(v) for row in runtime_rows for v in row.values()]
+        + [str(v) for row in stage_rows for v in row.values()]
+    )
+    conn = history.connect(path)
+    try:
+        conn.execute("BEGIN")
+        try:
+            columns = ", ".join(run_row)
+            marks = ", ".join("?" for _ in run_row)
+            cursor = conn.execute(
+                f"INSERT INTO runs ({columns}) VALUES ({marks})", tuple(run_row.values())
+            )
+            run_id = cursor.lastrowid
+            conn.executemany(
+                "INSERT INTO runtime (run_id, program, implementation, result, time_s,"
+                " peak_rss_bytes, allocations, peak_live_objects, peak_live_bytes,"
+                " peak_traced_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        run_id,
+                        r["program"],
+                        r["implementation"],
+                        r["result"],
+                        r["time_s"],
+                        r["peak_rss_bytes"],
+                        r.get("allocations"),
+                        r.get("peak_live_objects"),
+                        r.get("peak_live_bytes"),
+                        r.get("peak_traced_bytes"),
+                    )
+                    for r in runtime_rows
+                ],
+            )
+            conn.executemany(
+                "INSERT INTO stage_timings (run_id, benchmark, stage, functions, source_bytes,"
+                " mean_ns) VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        run_id,
+                        r["benchmark"],
+                        r["stage"],
+                        r["functions"],
+                        r["source_bytes"],
+                        r["mean_ns"],
+                    )
+                    for r in stage_rows
+                ],
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.close()
+    return run_id
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--runs", type=int, default=5, help="timed runs per program (median)")
     parser.add_argument("--only", nargs="*", default=None, help="program names to run")
+    parser.add_argument(
+        "--record",
+        action="store_true",
+        help="append this run, with the compiler stage timings, to benchmarks/history.sqlite",
+    )
+    parser.add_argument("--comment", default=None, help="a note on the run, kept with it")
     args = parser.parse_args()
+    if args.record and not (args.comment or "").strip():
+        parser.error("--record needs --comment TEXT")
 
     build = subprocess.run(
         ["cargo", "build", "--release", "-p", "iona"], cwd=ROOT, capture_output=True, text=True
@@ -195,6 +411,40 @@ def main():
             }
         )
         print(f"{name}: done", file=sys.stderr)
+
+    runtime_rows = []
+    for r in rows:
+        runtime_rows.append(
+            {
+                "program": r["name"],
+                "implementation": "iona",
+                "result": r["value"],
+                "time_s": r["iona_time"],
+                "peak_rss_bytes": int(r["iona_rss"]),
+                "allocations": r["allocations"],
+                "peak_live_objects": r["peak_objects"],
+                "peak_live_bytes": r["peak_bytes"],
+                "peak_traced_bytes": None,
+            }
+        )
+        runtime_rows.append(
+            {
+                "program": r["name"],
+                "implementation": "python",
+                "result": r["value"],
+                "time_s": r["py_time"],
+                "peak_rss_bytes": int(r["py_rss"]),
+                "allocations": None,
+                "peak_live_objects": None,
+                "peak_live_bytes": None,
+                "peak_traced_bytes": r["py_traced"],
+            }
+        )
+
+    if args.record:
+        stage_rows = stage_timings()
+        run_id = record(history.DB_PATH, args.comment.strip(), runtime_rows, stage_rows)
+        print(f"recorded run {run_id} in {os.path.relpath(history.DB_PATH, ROOT)}", file=sys.stderr)
 
     header = (
         "| program | result | Iona time | Python time | Iona/Python | Iona peak RSS | Python peak RSS "
