@@ -12,7 +12,7 @@ use std::rc::Rc;
 use iona_base::Span;
 
 use crate::ids::{DefId, TypeId};
-use crate::types::Types;
+use crate::types::{Ty, Types};
 
 /// What a node is. The kinds are the core's table, restricted to the forms the reader makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,14 +83,23 @@ pub struct ScopeDrop {
     pub local: u32,
 }
 
-/// The roots of a reference-valued node: a value node, or a pattern binder of reference type. A
-/// root is a local the reference borrows from; a reference parameter is its own root. At most
-/// eight, sorted, without repeats. A node whose origins cannot be listed in eight roots has no
-/// entry, and lowering cannot produce it yet.
+/// The roots of a reference: the locals it borrows from, or, when Own summarized its origins
+/// past the cap, every place of the body. A reference with unknown roots is dead after any
+/// consumption of an owned local or a reference parameter, which is how Own kills it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefRoots {
+    /// Sorted, without repeats, at most as many as the origin cap. A reference parameter is its
+    /// own root.
+    Locals(Vec<u32>),
+    Unknown,
+}
+
+/// The roots of a reference-valued node: a value node, or a pattern binder of reference type.
+/// Sorted by node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeRoots {
     pub node: u32,
-    pub locals: Vec<u32>,
+    pub roots: RefRoots,
 }
 
 /// One function's core, as parallel arrays indexed by node.
@@ -229,11 +238,22 @@ pub struct Program {
     pub defs: Vec<Def>,
     /// The `main` function, when there is one.
     pub main: Option<DefId>,
+    /// Each definition's capability, by index: whether it is an owned data type. Set once by
+    /// [`crate::capability::compute`] after reading; false for every other definition.
+    pub owned: Vec<bool>,
 }
 
 impl Program {
     pub fn def(&self, id: DefId) -> &Def {
         &self.defs[id.index()]
+    }
+
+    /// Whether a type is owned: a data type that is owned. Every other type is plain.
+    pub fn is_owned(&self, ty: crate::TypeId) -> bool {
+        match self.types.get(ty) {
+            Ty::Data(def) => self.owned.get(def.index()).copied().unwrap_or(false),
+            Ty::Int | Ty::Ref(..) => false,
+        }
     }
 
     /// Renders a type for a message.

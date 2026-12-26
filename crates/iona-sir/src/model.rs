@@ -118,10 +118,8 @@ pub enum MatchMode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Data {
     pub name: Sym,
-    /// Whether the declaration says the type is owned (it has no copy).
-    pub declared_owned: bool,
-    /// The capability: owned when declared so, or when a field is owned. Computed once, by
-    /// [`Module::compute_capabilities`]. A type that is not owned is plain.
+    /// The capability: whether the type is owned (it has no copy). Decided by the core, once, and
+    /// given to the module; the verifier checks it is consistent with the fields.
     pub owned: bool,
     pub ctors: Range,
 }
@@ -189,6 +187,9 @@ pub enum Roots {
     /// A binder of a reference match takes the roots of the local it matches through: the local
     /// itself when it is owned, or its own roots when it is a reference.
     Inherit(LocalId),
+    /// Unknown roots, from an origin Own summarized past its cap. The reference is dead after
+    /// any consumption of an owned local or a reference parameter. It is written `of *`.
+    Unknown,
 }
 
 /// A local: its name, its type, its kind, the region that declares it and its roots.
@@ -449,36 +450,5 @@ impl Module {
     /// Whether a data type has no field in any constructor, so that its values are tags.
     pub fn is_tag_type(&self, data: DataId) -> bool {
         self.ctors_of(data).iter().all(|c| c.fields.len == 0)
-    }
-
-    /// Decides every data type's capability: a type is owned when it is declared owned or has an
-    /// owned field. The walk is a worklist over the reverse field edges, so it is linear in the
-    /// number of fields.
-    pub fn compute_capabilities(&mut self) {
-        let mut rev: Vec<Vec<DataId>> = vec![Vec::new(); self.datas.len()];
-        for (d, data) in self.datas.iter().enumerate() {
-            for ctor in &self.ctors[data.ctors.ix()] {
-                for field in &self.fields[ctor.fields.ix()] {
-                    if let Ty::Data(e) = self.types[field.ty.ix()] {
-                        rev[e.ix()].push(DataId(d as u32));
-                    }
-                }
-            }
-        }
-        let mut work: Vec<DataId> = Vec::new();
-        for (d, data) in self.datas.iter_mut().enumerate() {
-            data.owned = data.declared_owned;
-            if data.owned {
-                work.push(DataId(d as u32));
-            }
-        }
-        while let Some(e) = work.pop() {
-            for &d in &rev[e.ix()] {
-                if !self.datas[d.ix()].owned {
-                    self.datas[d.ix()].owned = true;
-                    work.push(d);
-                }
-            }
-        }
     }
 }

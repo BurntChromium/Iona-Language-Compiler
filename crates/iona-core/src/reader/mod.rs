@@ -57,6 +57,7 @@ pub fn read(map: &mut SourceMap, files: &[FileId]) -> Read {
     let parsed_all = trees.iter().all(Option::is_some);
     let trees: Vec<Tree<'_>> = trees.into_iter().flatten().collect();
     items::read_all(&trees, parsed_all, &mut out);
+    crate::capability::compute(&mut out.program);
     out
 }
 

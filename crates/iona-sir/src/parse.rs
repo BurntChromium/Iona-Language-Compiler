@@ -281,7 +281,6 @@ impl<'a> Parser<'a> {
         let id = DataId(self.m.datas.len() as u32);
         self.m.datas.push(Data {
             name: sym,
-            declared_owned: false,
             owned: false,
             ctors: Range::default(),
         });
@@ -417,7 +416,7 @@ impl<'a> Parser<'a> {
             }
         }
         let data = &mut self.m.datas[id.ix()];
-        data.declared_owned = declared_owned;
+        data.owned = declared_owned;
         data.ctors = Range {
             start: first,
             len: self.m.ctors.len() as u32 - first,
@@ -728,25 +727,30 @@ impl<'a> Parser<'a> {
                     message: "only a reference local has roots".to_owned(),
                 });
             }
-            let mut list = Vec::new();
-            loop {
-                let root = self.name()?;
-                let Some(&rid) = st.names.get(root) else {
-                    return self.err(format!("`{root}` is not declared"));
-                };
-                list.push(rid);
-                if self.is_sym(",") {
-                    self.pos += 1;
-                } else {
-                    break;
+            if self.is_sym("*") {
+                self.pos += 1;
+                roots = Roots::Unknown;
+            } else {
+                let mut list = Vec::new();
+                loop {
+                    let root = self.name()?;
+                    let Some(&rid) = st.names.get(root) else {
+                        return self.err(format!("`{root}` is not declared"));
+                    };
+                    list.push(rid);
+                    if self.is_sym(",") {
+                        self.pos += 1;
+                    } else {
+                        break;
+                    }
                 }
+                let start = st.func.lists.len() as u32;
+                st.func.lists.extend(list);
+                roots = Roots::List(Range {
+                    start,
+                    len: st.func.lists.len() as u32 - start,
+                });
             }
-            let start = st.func.lists.len() as u32;
-            st.func.lists.extend(list);
-            roots = Roots::List(Range {
-                start,
-                len: st.func.lists.len() as u32 - start,
-            });
         }
         self.expect_sym(";")?;
         let region = match st.frames.last() {
@@ -1124,7 +1128,6 @@ impl<'a> Parser<'a> {
                 });
             }
         }
-        self.m.compute_capabilities();
         Ok(())
     }
 

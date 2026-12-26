@@ -128,28 +128,9 @@ impl<'a> Env<'a> {
         out
     }
 
-    /// Whether a value of `ty` can be copied: every part of it must be plain. Integers and
-    /// references are plain, and a data type is plain when all its fields are. Every type the
-    /// language has today is plain, so this holds for all of them; a later owned leaf makes the
-    /// copy check fail at the copy that needs it.
+    /// Whether a value of `ty` can be copied. The capability is decided once by the core, so this
+    /// is a lookup: an owned data type has no copy, and every other type is plain.
     pub fn copyable(&self, ty: TypeId) -> bool {
-        let mut seen = HashSet::new();
-        let mut work = vec![ty];
-        while let Some(t) = work.pop() {
-            if !seen.insert(t) {
-                continue;
-            }
-            match self.ty(t) {
-                Ty::Int | Ty::Ref(..) => {}
-                Ty::Data(data) => {
-                    for &ctor in self.ctors(data) {
-                        for field in self.ctor_fields(ctor) {
-                            work.extend(field.ty);
-                        }
-                    }
-                }
-            }
-        }
-        true
+        !self.program.is_owned(ty)
     }
 }

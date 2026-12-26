@@ -1,4 +1,5 @@
-; A copy of a 100,000-element list is a chain that is cloned and then dropped without recursion.
+; A list is recursive, so it is owned and has no copy: copying a 100,000-element list is the
+; not-copyable error at the copy. (Before recursive types were owned, this program copied the list.)
 (data List (Nil) (Cons (head Int) (tail List)))
 (fn build ((n Int)) List
   (match (call eq (copy n) 0)
@@ -10,5 +11,4 @@
     ((Nil) 0)))
 (fn main () Int
   (let (bind l List) (call build 100000)
-    (call add (call sum (copy l)) (call sum (move l)))))
-; expect: 10000100000
+    (call add (call sum (copy l)) (call sum (move l)))))  ; expect-error: not-copyable

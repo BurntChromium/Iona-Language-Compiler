@@ -631,6 +631,8 @@ impl<'c, 'a> Lower<'c, 'a> {
                 sir::Roots::None => {}
                 sir::Roots::List(r) => stack.extend_from_slice(&self.f.lists[r.ix()]),
                 sir::Roots::Inherit(b) => stack.push(b),
+                // Unknown roots may be a frame local, so the reference is taken to borrow one.
+                sir::Roots::Unknown => return true,
             }
         }
         false

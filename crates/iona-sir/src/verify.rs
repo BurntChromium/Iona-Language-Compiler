@@ -44,6 +44,9 @@ pub enum Code {
     Match,
     /// The result is not full at the end of the function, or is a reference.
     Return,
+    /// A data type has an owned field but is not owned: the capability is decided by the core,
+    /// and the module must agree with it.
+    Capability,
 }
 
 impl Code {
@@ -60,6 +63,7 @@ impl Code {
             Code::DeadReference => "dead-reference",
             Code::Match => "match",
             Code::Return => "return",
+            Code::Capability => "capability",
         }
     }
 }
@@ -128,6 +132,28 @@ enum Frame {
 
 /// Verifies every function of a module. Returns the first error.
 pub fn verify(m: &Module) -> Result<(), VerifyError> {
+    // A data type is owned when one of its fields is: the core decides it, and this checks it.
+    for (d, data) in m.datas.iter().enumerate() {
+        if data.owned {
+            continue;
+        }
+        for ctor in &m.ctors[data.ctors.ix()] {
+            for field in &m.fields[ctor.fields.ix()] {
+                if let Ty::Data(e) = m.ty(field.ty)
+                    && m.datas[e.ix()].owned
+                {
+                    return Err(VerifyError {
+                        code: Code::Capability,
+                        function: m.name(data.name).to_owned(),
+                        message: format!(
+                            "data type {d} has an owned field of type {}, so it must be owned",
+                            m.name(m.datas[e.ix()].name)
+                        ),
+                    });
+                }
+            }
+        }
+    }
     for func in &m.fns {
         Checker::new(m, func).run()?;
     }
@@ -331,9 +357,22 @@ impl<'a> Checker<'a> {
                 Roots::None => {}
                 Roots::List(r) => stack.extend_from_slice(&self.f.lists[r.ix()]),
                 Roots::Inherit(b) => stack.push(b),
+                Roots::Unknown => out.extend(self.all_roots()),
             }
         }
         out
+    }
+
+    /// Every local a reference with unknown roots may borrow from: the owned locals and the
+    /// reference parameters, which are the roots `flat_roots` stops at.
+    fn all_roots(&self) -> Vec<LocalId> {
+        (0..self.f.locals.len())
+            .map(|i| LocalId(i as u32))
+            .filter(|&x| {
+                let local = &self.f.locals[x.ix()];
+                !self.is_ref(local.ty) || local.kind == LocalKind::Param
+            })
+            .collect()
     }
 
     /// Checks that every root of a reference local is also a root of the reference it is
@@ -650,15 +689,18 @@ impl<'a> Checker<'a> {
     }
 
     /// The parameters a call's reference result may refer to, as the callee's own locals. `None`
-    /// for an intrinsic, whose result may refer to every reference argument.
+    /// for an intrinsic, or a callee with unknown roots, whose result may refer to every reference
+    /// argument.
     fn result_roots(&self, global: GlobalId) -> Option<Vec<LocalId>> {
         match self.m.globals[global.ix()].def {
             GlobalDef::Fn(fid) => {
                 let callee = &self.m.fns[fid.ix()];
-                Some(match callee.locals[0].roots {
-                    Roots::List(r) => callee.lists[r.ix()].to_vec(),
-                    _ => Vec::new(),
-                })
+                match callee.locals[0].roots {
+                    Roots::List(r) => Some(callee.lists[r.ix()].to_vec()),
+                    // Unknown roots may refer to any argument, as an intrinsic's result may.
+                    Roots::Unknown => None,
+                    _ => Some(Vec::new()),
+                }
             }
             GlobalDef::Intrinsic(_) => None,
             GlobalDef::Undefined => unreachable!("the parser defines every global"),

@@ -15,7 +15,7 @@ pub fn print(m: &Module) -> String {
     for data in &m.datas {
         out.push_str("data ");
         out.push_str(m.name(data.name));
-        if data.declared_owned {
+        if data.owned {
             out.push_str(" owned");
         }
         out.push_str(" =");
@@ -111,6 +111,9 @@ fn print_fn(m: &Module, func: &Function, out: &mut String) {
                     out.push_str(m.name(local.name));
                     out.push_str(": ");
                     print_ty(m, local.ty, out);
+                    if local.roots == Roots::Unknown {
+                        out.push_str(" of *");
+                    }
                     if let Roots::List(range) = local.roots {
                         out.push_str(" of ");
                         for (i, &r) in func.lists[range.ix()].iter().enumerate() {

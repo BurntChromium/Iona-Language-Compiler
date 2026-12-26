@@ -12,12 +12,12 @@ use std::rc::Rc;
 use iona_base::{Diagnostic, Span};
 use iona_core::{
     Body, DefId, DefKind, Disjoint, FUNCTION_SCOPE, Kind, MatchDrop, Named, NodeRoots, RefMode,
-    ScopeDrop, Ty, TypeId, UseMode,
+    RefRoots, ScopeDrop, Ty, TypeId, UseMode,
 };
 
 use super::diag;
 use super::env::Env;
-use super::store::{ANY, Cause, CauseKind, Entry, Event, ORIGIN_CAP, Origin, Step, Store};
+use super::store::{ANY, Cause, CauseKind, Entry, Event, Origin, Step, Store};
 
 /// What the check leaves for the layers after it: Own's residue of one body.
 #[derive(Debug, Default)]
@@ -276,27 +276,25 @@ impl<'a, 'e> Walker<'a, 'e> {
             _ => false,
         };
         self.node_step(i);
-        if leaves_value && self.report {
-            let roots = match self.vals.last() {
-                Some(Val::Ref { origins, .. }) => self.roots_of(origins),
-                _ => None,
-            };
-            if let Some(locals) = roots {
-                self.node_roots.push(NodeRoots {
-                    node: i as u32,
-                    locals,
-                });
-            }
+        if leaves_value
+            && self.report
+            && let Some(Val::Ref { origins, .. }) = self.vals.last()
+        {
+            let roots = self.roots_of(origins);
+            self.node_roots.push(NodeRoots {
+                node: i as u32,
+                roots,
+            });
         }
     }
 
-    /// The root locals of a reference's origins, sorted and without repeats, or `None` when the
-    /// origins include the unbounded origin, which no list of eight roots stands for.
-    fn roots_of(&self, origins: &[Origin]) -> Option<Vec<u32>> {
+    /// The roots of a reference's origins: the root locals, sorted and without repeats, or
+    /// unknown when the origins include the summary that every kill reaches.
+    fn roots_of(&self, origins: &[Origin]) -> RefRoots {
         let mut locals = Vec::with_capacity(origins.len());
         for origin in origins {
             if origin.node == ANY {
-                return None;
+                return RefRoots::Unknown;
             }
             let root = self.store.root_of(origin.node);
             // An abstract root is a parameter's place: parameters are the first locals.
@@ -309,7 +307,7 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
         locals.sort_unstable();
         locals.dedup();
-        Some(locals)
+        RefRoots::Locals(locals)
     }
 
     fn node_step(&mut self, i: usize) {
@@ -849,12 +847,11 @@ impl<'a, 'e> Walker<'a, 'e> {
                     let local = self.body.payload[n];
                     let ty = self.body.ty[n];
                     self.local_ty[local as usize] = Some(ty);
-                    if let (true, Val::Ref { origins, .. }) = (self.report, &v)
-                        && let Some(locals) = self.roots_of(origins)
-                    {
+                    if let (true, Val::Ref { origins, .. }) = (self.report, &v) {
+                        let roots = self.roots_of(origins);
                         self.node_roots.push(NodeRoots {
                             node: n as u32,
-                            locals,
+                            roots,
                         });
                     }
                     let entry = match v {
@@ -994,7 +991,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             if gone && owned {
                 released.push(id);
             }
-            if let Some(merged) = merge_entries(entries) {
+            if let Some(merged) = merge_entries(entries, &self.store) {
                 self.store.set_local(id, merged);
             }
             start = end;
@@ -1261,7 +1258,7 @@ fn roles(body: &Body) -> Vec<Role> {
 
 /// The entry two arms leave a local in. Agreeing entries stay; a dead one wins over a live
 /// one; references of one mode keep the union of their origins.
-fn merge_entries(entries: Vec<Option<Entry>>) -> Option<Entry> {
+fn merge_entries(entries: Vec<Option<Entry>>, store: &Store) -> Option<Entry> {
     let present: Vec<Entry> = entries.into_iter().flatten().collect();
     let first = present.first()?.clone();
     if present.iter().all(|e| *e == first) {
@@ -1289,7 +1286,7 @@ fn merge_entries(entries: Vec<Option<Entry>>) -> Option<Entry> {
         .collect();
     if refs.len() == present.len() && refs.iter().all(|r| r.0 == refs[0].0) {
         let union: Vec<Origin> = refs.iter().flat_map(|r| r.1.iter().copied()).collect();
-        let origins: Rc<[Origin]> = Rc::from(union);
+        let origins: Rc<[Origin]> = Rc::from(store.cap(union));
         return Some(Entry::Ref {
             mode: refs[0].0,
             origins,
@@ -1336,6 +1333,3 @@ fn merge_vals(values: Vec<Val>, store: &mut Store) -> Val {
         local: None,
     }
 }
-
-#[allow(dead_code)]
-const _ORIGIN_CAP_IS_USED: usize = ORIGIN_CAP;
