@@ -28,6 +28,13 @@ Every change is held to these.
 - Minimize dependencies where feasible.
 - Debug builds stay fast enough to keep development velocity high.
 
+## Audits
+
+After every two or three roadmap items, audit the compiler against these criteria and the
+[architecture rules](docs/iona-architecture.md#rules): logic or facts duplicated across layers,
+names used where ids belong, super-linear algorithms, tests that pin internals, and slow tests.
+Record the findings, and fix them or add them to the roadmap.
+
 ## Version control
 
 - Commit periodically, even if tests aren't passing yet, to avoid losing work.
