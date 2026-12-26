@@ -1,0 +1,121 @@
+//! Diagnostic codes. Each code names the rule that was broken, never the phase that found it.
+
+use std::fmt;
+
+/// Whether a diagnostic is an error, which fails the compilation, or a warning, which does not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+impl Severity {
+    /// The word that starts a rendered diagnostic.
+    pub fn word(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        }
+    }
+}
+
+/// Declares every code once. The enum, `Code::ALL`, the names, the severities and the
+/// explanations are all generated from this table, so they cannot drift apart.
+macro_rules! codes {
+    ($( $variant:ident => $name:literal, $severity:ident, $explanation:expr; )+) => {
+        /// A diagnostic code.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Code {
+            $( $variant, )+
+        }
+
+        impl Code {
+            /// Every code, in declaration order.
+            pub const ALL: &'static [Code] = &[ $( Code::$variant, )+ ];
+
+            /// The kebab-case name, as shown in brackets and accepted by `iona explain`.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $( Code::$variant => $name, )+
+                }
+            }
+
+            /// Whether the code is an error or a warning.
+            pub fn severity(self) -> Severity {
+                match self {
+                    $( Code::$variant => Severity::$severity, )+
+                }
+            }
+
+            /// A short account of the rule, with a small example.
+            pub fn explanation(self) -> &'static str {
+                match self {
+                    $( Code::$variant => $explanation, )+
+                }
+            }
+
+            /// The code with the given name, if there is one.
+            pub fn from_name(name: &str) -> Option<Code> {
+                Code::ALL.iter().copied().find(|code| code.name() == name)
+            }
+        }
+    };
+}
+
+codes! {
+    SyntaxError => "syntax-error", Error, concat!(
+        "The source is not in a form the parser accepts. The parser reports the place where it ",
+        "could not go on, which is usually a piece of punctuation that is missing or extra just ",
+        "before that place.\n\n",
+        "For example, a bracket that is opened and never closed leaves the parser at the end of ",
+        "the file, still expecting more text.\n",
+    );
+    UnknownName => "unknown-name", Error, concat!(
+        "A name is used where no definition of that name can be seen. The name must be spelled ",
+        "as its definition is spelled, and the definition must be visible at the place of use.\n\n",
+        "For example, a use of `lenght` when the only definition is `length` reports `lenght` as ",
+        "unknown. The fix is to correct the spelling.\n",
+    );
+}
+
+impl fmt::Display for Code {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_unique_kebab_case_and_round_trip() {
+        for &code in Code::ALL {
+            let name = code.name();
+            assert!(!name.is_empty());
+            assert!(
+                name.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+                "{name} is not kebab case"
+            );
+            assert_eq!(Code::from_name(name), Some(code));
+            assert!(!code.explanation().is_empty());
+        }
+        let mut names: Vec<&str> = Code::ALL.iter().map(|c| c.name()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), Code::ALL.len());
+    }
+
+    #[test]
+    fn unknown_names_are_not_codes() {
+        assert_eq!(Code::from_name("no-such-code"), None);
+        assert_eq!(Code::from_name(""), None);
+    }
+
+    #[test]
+    fn severity_words() {
+        assert_eq!(Severity::Error.word(), "error");
+        assert_eq!(Severity::Warning.word(), "warning");
+    }
+}

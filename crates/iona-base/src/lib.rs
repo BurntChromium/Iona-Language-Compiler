@@ -1,0 +1,20 @@
+//! Diagnostics for the Iona compiler: source positions, the diagnostic model, and its text
+//! and JSON renderings.
+//!
+//! The crate has no dependencies and no `unsafe` code.
+
+#![deny(unsafe_code)]
+
+mod code;
+mod diagnostic;
+mod json;
+mod render;
+mod source;
+
+pub use code::{Code, Severity};
+pub use diagnostic::{
+    Applicability, Bug, Diagnostic, Edit, Fix, Label, Phase, exit_status, sort_diagnostics,
+};
+pub use json::{bug_to_json, to_json};
+pub use render::{Options, color_enabled, render, render_bug};
+pub use source::{FileId, LineCol, SourceError, SourceMap, Span};
