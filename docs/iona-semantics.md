@@ -22,6 +22,31 @@ Iona and the ownership, effects and sessions of IsoRev. It does not keep IsoRev'
 reversibility, whose cost did not pay off; speculation is a snapshot on entry and a
 restore on failure instead.
 
+## Totality
+
+Iona is total in the sense that a well-typed program never panics: every operation is defined
+for every input it can receive, as in Par.
+
+- **Partial operations return values.** Indexing, parsing, conversions that can fail and
+  checked arithmetic return `Option` or `Result`.
+- **Arithmetic.** `Int` is a 64-bit two's-complement integer, and the default operators wrap.
+  Division and remainder are total: `x / 0 = 0`, `x % 0 = x`, and the minimum integer divided
+  by `-1` wraps to itself, which keeps `x = (x / y) * y + x % y`. A shift takes its count
+  modulo 64. A second set of operators returns `Result` on overflow or a zero divisor; later,
+  programs will choose which set the operators denote. Floats follow IEEE 754; converting a
+  float to `Int` saturates, and NaN converts to 0.
+- **Matches are exhaustive.**
+- **Stops.** What a program cannot meaningfully handle (running out of memory or stack, a host
+  failure that the operation's own error type does not model, an interrupt) ends the
+  invocation with a *stop*: a code from a closed set, reported to whoever started the
+  invocation. Programs cannot catch a stop and it is not a value. Stops must stay rare: an
+  operation whose failure a program could reasonably handle returns a `Result`, and an
+  allocating operation may have a library form that returns one.
+- A compiler or VM bug is a *fault*, never language behavior.
+
+Open: whether totality also includes termination, as Par's does (recursion well founded,
+corecursion productive). Iteration is recursion, and nothing checks termination today.
+
 ## Values and capabilities
 
 Every owner is consumed exactly once. References are not owners: they may be copied

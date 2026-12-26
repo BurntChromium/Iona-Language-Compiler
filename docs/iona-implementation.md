@@ -32,7 +32,7 @@ is revised in place as decisions change; it is not a log.
 | 15 | A fast test suite | [Queue](#queue) | Open |
 | 16 | Session types, async sessions | [SIR](#sir) (no dedicated operations), [Queue](#queue) | Open |
 | 17 | Effects beyond host capabilities | [Queue](#queue) | Open |
-| 18 | The standard library in Iona source | [Intrinsics](#intrinsics) | Proposed in part |
+| 18 | The standard library in Iona source | [Intrinsics](#intrinsics-and-the-standard-library) | Proposed |
 
 ## Principles
 
@@ -64,11 +64,18 @@ in an IR only if some consumer needs to see it as a unit**, which means one of:
 - it has no expansion in the layer below.
 
 Everything else is a call: arithmetic on library types, buffer operations, session
-operations and host operations are calls to [intrinsics](#intrinsics), which have ordinary
+operations and host operations are calls to [intrinsics](#intrinsics-and-the-standard-library), which have ordinary
 signatures with types, effects and path effects. The verifier and the optimizer treat them as
 calls to functions whose bodies they cannot see, so adding an intrinsic changes a table, not
 an IR. IsoRev's machine IR grew seventeen slot operations, six checked-slot checks, scope
 operations and six suspension terminators; under this rule they are intrinsics or nothing.
+
+### No panics
+
+**Decided.** The language is total ([specification](iona-semantics.md#totality)): every
+operation the compiler emits is defined on every input, so no IR and no bytecode has a
+"fail here" operation for a domain condition. The only abnormal ends are *stops*, which arise
+inside runtime services, and *faults*, which are bugs ([Stops](#stops)).
 
 ### Flat, typed indices
 
@@ -352,6 +359,10 @@ input.
 - Values are SSA, with three types: `i64`, `f64` and `ptr`. Narrow integers exist only in
   memory: a narrow load extends to `i64` and a narrow store truncates. Booleans and tags are
   `i64`.
+- **Every operator is total.** Integer operators wrap; `div` and `rem` follow the
+  specification's total definitions; shifts take their count modulo 64; `f2i` saturates.
+  The overflow operators (`ovf add`, `ovf sub`, `ovf mul`) return the wrapped result and a
+  flag, from which the library builds the `Result` forms.
 - **Layout** is decided once per type when MIR is built and recorded in the layout table. A
   small non-recursive value (up to a fixed width, initially four words) is *flattened* into
   several SSA values and passed as several arguments. Anything else lives in memory: a
@@ -380,6 +391,7 @@ inst     = [ VALUE { "," VALUE } "=" ] op ";" ;
 op       = "const" mty LITERAL
          | "func" GLOBAL                          (* a function's code, as i64 *)
          | binop VALUE "," VALUE
+         | "ovf" ( "add" | "sub" | "mul" ) VALUE "," VALUE   (* two results: value, overflow flag *)
          | unop VALUE
          | "ptr.add" VALUE "," VALUE              (* ptr + i64 bytes *)
          | "slot" SLOT                            (* the address of a stack slot *)
@@ -399,7 +411,7 @@ binop    = "add" | "sub" | "mul" | "div" | "rem"
          | "and" | "or" | "xor" | "shl" | "shr" | "sar"
          | "eq" | "ne" | "lt" | "le" | "ltu" | "leu"
          | "fadd" | "fsub" | "fmul" | "fdiv" | "feq" | "flt" | "fle" ;
-unop     = "neg" | "not" | "fneg" | "i2f" | "f2i" ;
+unop     = "neg" | "not" | "fneg" | "i2f" | "f2i" | "fbits" | "bitsf" ;   (* fbits, bitsf: reinterpret f64 as i64 and back *)
 eclass   = "pure" | "reads" "(" ALIAS { "," ALIAS } ")"
          | "writes" "(" ALIAS { "," ALIAS } ")" | "host" ;
 
@@ -408,7 +420,7 @@ term     = "jump" target
          | "switch" VALUE "[" { INTEGER ":" target } "]" "default" target
          | "return" [ VALUE { "," VALUE } ]
          | "tail" callee "(" [ VALUE { "," VALUE } ] ")"
-         | "trap" CODE ;
+         | "unreachable" ;
 target   = BLOCK "(" [ VALUE { "," VALUE } ] ")" ;
 ```
 
@@ -417,19 +429,23 @@ target   = BLOCK "(" [ VALUE { "," VALUE } ] ")" ;
 - **Scalars, `ptr.add`, `load`, `store`, `slot`, control flow:** the irreducible machine.
   Operator families share one instruction with an operator field, so adding an operator is an
   enum case, not an instruction form.
+- **`ovf`:** checking overflow is one native instruction, and a back end must see the
+  operation whole to use it.
 - **`alloc`, `free`:** the runtime's allocator. `alloc` takes a layout so the VM can size
   and check the object.
 - **`retain`, `release`:** reference-count elision and reuse (architecture, *Optimization*)
   reason about them as pairs; expanded into loads and branches they would be invisible.
 - **`call`, `tail`, `intrinsic`:** user code, guaranteed tail calls (iteration is recursion,
   so a tail call must not grow the stack), and runtime services.
-- **`trap`:** a failure with no recovery: arithmetic overflow, a broken invariant.
+- **`unreachable`:** code the compiler proved dead, such as an arm on an empty type. Reaching
+  it is a fault. There is no `stop` instruction: stops arise only inside runtime services
+  (allocation, a call that exceeds the stack, an intrinsic), never from emitted code.
 
 Not instructions: suspension (a task switch happens inside an intrinsic, since the VM's frames
 are data; see [Interpreter](#interpreter)), speculation (lowered to saves and restores),
 closures (an `alloc` and stores; a call through one is `call VALUE`), checked buffer access
-(intrinsics returning a result), and tags (a load). Twenty instruction forms in all, two of
-which carry an operator from a family of about thirty.
+(intrinsics returning a result), and tags (a load). Twenty-one instruction forms in all,
+three of which carry an operator from a family of about thirty.
 
 ### Building MIR from SIR
 
@@ -445,6 +461,33 @@ One pass over each SIR instance:
 
 The verifier checks SSA dominance, types and block-argument counts in time near-linear in
 the function size.
+
+### Data representation
+
+The VM has no string, array or vector type. It has words, and heap objects reached through
+`ptr`. Strings and arrays are library types built from two primitive buffer types
+([Intrinsics](#intrinsics-and-the-standard-library)):
+
+| Type | Defined in | Machine representation |
+| --- | --- | --- |
+| `Buf[T]` | primitive | one `ptr` to a heap object: a small header, then the elements inline at `T`'s layout (`Byte` packed one per byte, a flattened record as its words) |
+| `Frozen[T]` | primitive | one `ptr` to a counted object of the same shape |
+| `Vec[T]` | library: `{ buf : Buf[T], len : Int }` | `(ptr, i64)`, flattened |
+| `Bytes` | library: `{ data : Frozen[Byte], start : Int, len : Int }` | `(ptr, i64, i64)`; a slice is O(1) |
+| `String` | library: `Bytes` that is valid UTF-8 | `(ptr, i64, i64)` |
+| `List[T]` | library: a recursive enum | `ptr` to one heap cell per `Cons` |
+| `Option[T]` | library: an enum | a tag word plus `T`'s words, when that fits the flattening width |
+
+Should these be pointers? The heap part must be one: its size is not known statically and it
+outlives frames. But the *value* a program passes is not a pointer to a header holding the
+length. Flattening the length and offset beside the pointer saves an indirection on every
+access and lets the optimizer keep them in registers. And because `String` is library code, a
+different representation (for example, short strings stored inline in an enum) is a library
+change that touches neither the compiler nor the VM.
+
+Bounds are checked twice in the interpreter: by the library, which returns `Option` and is
+the check the semantics sees, and by the VM's pointer check, which is the safety net. Native
+code keeps only the first.
 
 ## Bytecode
 
@@ -482,10 +525,11 @@ sJ    | op:8 | sJ:24           |
 | | `LOADK A Bx` | ABx | constant pool entry |
 | | `LOADI A sBx` | ABx | small integer |
 | | `FUNC A Bx` | ABx | a function's code index |
-| Integer | `ADD SUB MUL DIV REM AND OR XOR SHL SHR SAR` | ABC | `R[A] = R[B] op R[C]`; `ADD`, `SUB`, `MUL` trap on overflow, `DIV`, `REM` on zero (Open: see the [queue](#queue)) |
+| Integer | `ADD SUB MUL DIV REM AND OR XOR SHL SHR SAR` | ABC | `R[A] = R[B] op R[C]`, total as in MIR: wrapping, `DIV` and `REM` defined at zero |
+| | `ADDO SUBO MULO` | ABC | `R[A]` = wrapped result, `R[A+1]` = overflow flag |
 | | `ADDI A B sC` | ABC | add a small immediate |
 | | `NEG NOT` | ABC | |
-| Float | `FADD FSUB FMUL FDIV FNEG I2F F2I` | ABC | |
+| Float | `FADD FSUB FMUL FDIV FNEG I2F F2I` | ABC | `F2I` saturates; bits are reinterpreted by `MOV`, since registers are untyped |
 | Compare | `EQ NE LT LE LTU LEU FEQ FLT FLE` | ABC | result 0 or 1 |
 | Memory | `LD8U LD8S LD16U LD16S LD32U LD32S LD64` | ABC | `R[A] = mem[R[B] + C × width]` |
 | | `ST8 ST16 ST32 ST64` | ABC | `mem[R[A] + C × width] = R[B]` |
@@ -501,11 +545,11 @@ sJ    | op:8 | sJ:24           |
 | | `CALLR A B` | ABC | call the code in `R[B]` |
 | | `TAIL A Bx`, `TAILR A B` | | the same, reusing the frame |
 | | `RET A B` | ABC | return `B` values from `R[A]` |
-| | `TRAP Bx` | ABx | fail with code `Bx` |
+| | `UNREACHABLE` | ABx | a fault: the compiler proved this dead |
 | Runtime | `INTR A Bx` | ABx | call intrinsic import `Bx`, same convention as `CALL` |
 | | `EXT Bx` | ABx | extends the next instruction's last operand (offsets past 255, constants past 65535) |
 
-About sixty opcodes, against Lua 5.4's eighty-three and the JVM's two hundred. A
+About sixty-five opcodes, against Lua 5.4's eighty-three and the JVM's two hundred. A
 superinstruction (a fused compare and branch, a load with a register offset) is added only
 with a measurement recorded in the instruction catalog, the same rule as optimizer passes.
 
@@ -527,7 +571,7 @@ load time. Sections, each optional except the header:
 | Intrinsic imports | intrinsics by name and signature hash |
 | Effects | the ROI atoms the unit's host intrinsics may request, and the entry row of each entry point |
 | Entry points | `main`, tests, REPL cells |
-| Type descriptors | constructor and field names per layout, for printing values in the REPL and in traps |
+| Type descriptors | constructor and field names per layout, for printing values in the REPL and in stop reports |
 | Debug | per function, a table from code offsets to source spans |
 
 Linking by name and signature hash means a unit runs against any build of its dependencies
@@ -607,8 +651,29 @@ by a debugger or moved to a worker thread.
   request's index against the granted bound (ROI containment, as in IsoRev) before acting.
 - The loop checks an interrupt flag at calls and backward jumps, so Ctrl-C stops a runaway
   REPL cell.
-- A trap ends the task with its code, the stack of source spans from the debug section, and
-  the values the type descriptors can print.
+- A stop or fault ends the invocation with its code and the stack of source spans from the
+  debug section ([Stops](#stops)).
+
+## Stops
+
+**Proposed.** The run-time failure model that follows from totality, after IsoRev's
+resource-failure boundary.
+
+| Class | Examples | Handling |
+| --- | --- | --- |
+| Domain failure: depends on the program's data | an index out of range, a parse error, a checked overflow | a `Result` or `Option` in the program; never a stop |
+| Stop: depends on the machine or its configuration | heap exhausted, stack depth exhausted, a buffer larger than the configured profile allows, a host provider failing in a way its operation's error type does not model, an interrupt | the invocation ends with a code from a closed enumeration in `iona-bc`; the program cannot catch it |
+| Fault: a compiler or VM bug | a malformed unit, a broken VM invariant, reaching `unreachable` | reported as a bug, separately from stops |
+
+- Limits are run parameters (heap size, stack depth, buffer capacity), not properties of the
+  language, and the stop report names the limit and its configured value.
+- An allocating operation a program could reasonably react to has a library form that
+  returns `Result` (IsoRev's `try_` forms); the ordinary form stops at the limit.
+- **After a stop.** The stopped task tree ends. Peers of its sessions observe cancellation,
+  as exceptional asynchronous sessions require. The VM reclaims the tree's memory by marking
+  from the surviving roots (other tasks, the REPL's slots) through the layouts' pointer maps,
+  and freeing the rest. That is the only tracing the VM ever does, and only after a stop. Host
+  effects already performed are not undone.
 
 ## REPL
 
@@ -655,30 +720,88 @@ The REPL starts with a grant manifest, extended by `:grant` (for example
 Results are printed by the VM from the unit's type descriptors, so a type needs no display
 implementation to be shown.
 
-## Intrinsics
+## Intrinsics and the standard library
 
-**Proposed in part** (question 18). An intrinsic is a `DefId` declared in Iona source with a
-signature and no body:
+**Proposed** (question 18). The compiler knows the language, not the library. Whatever can
+be written in Iona is written in Iona, and the compiler and VM provide only what cannot be.
+Following IsoRev's rule, the compiler never recognizes a library module or type by its name
+or path.
 
-```
-intrinsic buf_get[T] : (b : view Buf[T], i : Int) -> view T ! { reads(b[*]) }
-```
+### What the compiler provides
 
-The signature carries its types, effects and path effects, so every layer treats an
-intrinsic call as a call to an opaque function, and the standard library builds `Vec`,
-`String`, `Bytes`, maps and so on in ordinary Iona above it. The set is small and closed per
-release:
+Four things, each a closed list. Adding to any of them needs an entry here with its reason.
 
-| Family | Contents |
+**1. Primitive types.** Six, each the origin of a capability:
+
+| Type | Capability | Why it cannot be library code |
+| --- | --- | --- |
+| `Int` | plain | the machine's word, and its arithmetic |
+| `Byte` | plain | a packed buffer needs a type the compiler knows fits in 8 bits |
+| `Float` | plain | IEEE arithmetic |
+| `Buf[T]` | owned | contiguous memory of a size chosen at run time |
+| `Frozen[T]` | counted | the only source of reference counting: an immutable buffer of plain elements |
+| `Chan[S]` | strict | a session endpoint, served by the scheduler |
+
+Every other type, `Bool` included, is declared in source. Its capability is the meet over its
+fields, so a library type is counted or strict only because it holds a `Frozen` or a `Chan`.
+
+**2. Intrinsic functions.** A `DefId` declared in Iona source with a signature and no body.
+The signature carries types, effects and path effects, so every layer treats a call to one as
+a call to a function whose body it cannot see. Each is total:
+
+| Family | Intrinsics | Lowered to |
+| --- | --- | --- |
+| `Int` (20) | `add sub mul div rem neg and or xor not shl shr sar eq lt le ltu add_ov sub_ov mul_ov` | one MIR operator each |
+| `Float` (10) | `fadd fsub fmul fdiv fneg feq flt fle float_bits float_of_bits` | one MIR operator each |
+| Conversions (4) | `int_of_byte byte_of_int` (truncating) `float_of_int int_of_float` (saturating) | one MIR operator each, or none |
+| Buffers (about 12) | allocate; capacity; read, write, take and put an element; split; resize; copy and compare a range; freeze into `Frozen`; read a frozen element | VM calls, or loads and stores |
+| Tasks and sessions (6) | `spawn send receive select offer close` | VM calls |
+| Host (1 mechanism) | below | VM calls to providers |
+
+Most of the count is arithmetic that maps to one MIR operator each, which is the machine, not
+library magic. The irreducible runtime surface is the buffers, the six session operations and
+the host mechanism: about twenty entry points.
+
+**Host operations are a mechanism, not a list.** A `resource` declaration in source declares
+its operations, their signatures and their index domains (ROI, as in IsoRev). The compiler
+treats every operation of every resource the same way: a call becomes a host call naming the
+operation by its resource and operation identity, the unit's effects section lists it, and the
+VM binds it to a provider by that identity at load time. No resource is known to the
+compiler by name.
+
+**3. Lang items.** Library definitions the compiler must refer to, marked as such in their
+declarations (the marker, not the module path, is what the compiler finds):
+
+| Item | Needed for |
 | --- | --- |
-| Arithmetic | the operations the MIR operator families do not cover (wrapping arithmetic, bit counts) |
-| Slot buffers | allocate, length and capacity, get, put, take, split, resize, range copy, range compare, freeze to `Bytes` |
-| Tasks and sessions | spawn, send, receive, select, offer, close |
-| Host | one intrinsic per ROI operation, bound to a provider |
+| `Unit`, `Bool` with `False` and `True` | the empty value; branching and comparison results |
+| `Option`, `Result` | `?` and the results of partial intrinsics |
+| `String` and its constructor from constant bytes | string literals: a literal is a constant `Frozen[Byte]` passed to that constructor |
+| The operator traits | operators, once traits exist ([queue](#queue), question 7) |
 
-Lowering emits the MIR instructions directly for arithmetic intrinsics; the rest stay
-`intrinsic` calls to the VM. Which buffer intrinsics exist is to be settled from IsoRev's
-slot API and the buffer proofs (`Iona/Buffer`).
+**4. Code generated from declarations.** Layouts, copy and drop functions, construction and
+matching, closure environments. These follow from each type's declaration by one generic rule,
+never from which type it is.
+
+### What the library writes in Iona
+
+`Option`, `Result`, `Bool`, `List`, `Vec`, `Bytes`, `String` (UTF-8 validation included),
+maps and sets, iteration, formatting and parsing (`Int` to text included), the checked
+arithmetic forms (from the `_ov` intrinsics), the `try_` allocation forms, console and file
+APIs over resource declarations, and the resource declarations themselves.
+
+### Does this meet the goal
+
+Yes in structure: no data structure, string operation or host API is compiler magic, and the
+compiler's knowledge of the library is the short lang-item list. Two things still need work:
+
+- **The buffer intrinsics are not settled.** Their exact list depends on how element
+  occupancy is tracked ([queue](#queue)), and the buffer model in `Iona/Buffer` covers only
+  splitting.
+- **Element references.** A total element read returns `Option[view T]`, but references are
+  second class and may not sit inside data. Either the rule admits a returned sum of
+  references that the caller must match at once (as a by-reference match does), or element
+  access takes a different form ([queue](#queue)).
 
 ## Handoffs
 
@@ -760,6 +883,16 @@ section when it is settled.
 - **16. Sessions.** SIR and MIR need no session operations. Open: the surface types, the
   asynchronous and exceptional variant, and how intrinsics expose them.
 - **17. Effects for concurrency and distribution.** Open.
-- **Arithmetic.** Whether `Int` overflow traps or wraps; the bytecode above assumes it traps.
+- **Termination.** Whether totality includes termination
+  ([specification](iona-semantics.md#totality)). If it does, Own's SCC pass is the place to
+  check that recursion decreases, and the check becomes part of a function's contract.
+- **Buffer occupancy.** Whether a `Buf[T]` of non-plain elements tracks which slots are full
+  at run time (an occupancy bitmap or fill mark, so `take` returns `Option`, as in IsoRev), or
+  whether only library types such as `Vec` keep that invariant and `Buf` itself holds plain
+  elements. This fixes the buffer intrinsics.
+- **Element references.** How a total element access yields a reference, given that
+  references cannot be stored in data ([Intrinsics](#does-this-meet-the-goal)).
+- **Choosing arithmetic.** How a program selects the checked operators instead of the
+  wrapping default.
 - **Speculation.** Undoing a `Consumes` path whose value was destroyed needs a snapshot,
   not only the old values `replace` returns.
