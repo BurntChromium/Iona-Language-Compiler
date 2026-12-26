@@ -7,10 +7,11 @@
 //! `slot` and a store, through a scratch register.
 //!
 //! **Parallel moves.** Block arguments, call arguments, call results and returns are all
-//! parallel moves. A move is emitted once no pending move still reads its destination. When
-//! every pending move is in a cycle, one source is saved in `S1` and its readers are redirected
-//! there, which breaks the cycle. Only one temporary is needed: the saved value's readers finish
-//! before another cycle can be broken, since they are a chain and not a cycle.
+//! parallel moves, emitted in time linear in their number. A move is emitted once no pending
+//! move still reads its destination, and each move is queued once. When only cycles remain, one
+//! source is saved in `S1` and its one reader is redirected there, which breaks the cycle. Only
+//! one temporary is needed: the saved value's reader finishes the cycle before another cycle can
+//! be broken.
 //!
 //! **Calls.** The callee's frame starts at the call's window. Arguments are moved into the
 //! window and results read back from it. A call through a function value first copies the value
@@ -184,6 +185,33 @@ fn store_opcode(width: Width) -> BcOp {
     }
 }
 
+/// The distinct locations of one parallel move, numbered in the order they are first seen.
+#[derive(Default)]
+struct Locations {
+    ids: HashMap<Loc, usize>,
+    locs: Vec<Loc>,
+}
+
+impl Locations {
+    /// The index of a location, numbering it if it is new.
+    fn id(&mut self, loc: Loc) -> usize {
+        let next = self.locs.len();
+        let id = *self.ids.entry(loc).or_insert(next);
+        if id == next {
+            self.locs.push(loc);
+        }
+        id
+    }
+
+    fn loc(&self, id: usize) -> Loc {
+        self.locs[id]
+    }
+
+    fn len(&self) -> usize {
+        self.locs.len()
+    }
+}
+
 impl<'a> Selector<'a> {
     fn loc(&self, v: ValueId) -> Loc {
         self.plan.loc[v.ix()]
@@ -300,44 +328,85 @@ impl<'a> Selector<'a> {
     }
 
     /// Performs a parallel move: every destination receives its source's value as it was before
-    /// the move. See the module documentation for the cycle breaking.
+    /// the move. The work is linear in the number of moves: each move is emitted once, and a
+    /// cycle is broken in constant time. See the module documentation.
     fn parallel(&mut self, moves: &[(Loc, Loc)]) {
-        let mut pending: Vec<(Loc, Loc)> = moves.iter().copied().filter(|(s, d)| s != d).collect();
+        let mut table = Locations::default();
+        let temp = Loc::Reg(self.scratch(1));
+        let temp_id = table.id(temp);
+        // A move is (source, destination) by location index. A move to itself does nothing.
+        let mut pending: Vec<(usize, usize)> = Vec::with_capacity(moves.len());
+        for &(s, d) in moves {
+            if s != d {
+                pending.push((table.id(s), table.id(d)));
+            }
+        }
         if pending.is_empty() {
             return;
         }
-        let key = |l: Loc| match l {
-            Loc::Reg(r) => u32::from(r),
-            Loc::Mem(s) => 256 + s,
-        };
-        let mut reads: HashMap<u32, u32> = HashMap::new();
-        for (s, _) in &pending {
-            *reads.entry(key(*s)).or_insert(0) += 1;
+        let count = table.len();
+        // `readers[l]` holds the pending moves that read location `l`. A move is in its source's
+        // list exactly while it is pending, and `at[m]` is its position there, so that removing it
+        // is constant time. `writer[l]` is the move that writes `l`: each location is written once.
+        let mut readers: Vec<Vec<usize>> = vec![Vec::new(); count];
+        let mut at = vec![0usize; pending.len()];
+        let mut writer: Vec<Option<usize>> = vec![None; count];
+        for (m, &(s, d)) in pending.iter().enumerate() {
+            at[m] = readers[s].len();
+            readers[s].push(m);
+            debug_assert!(
+                writer[d].is_none(),
+                "a parallel move writes each location once"
+            );
+            writer[d] = Some(m);
         }
-        let temp = Loc::Reg(self.scratch(1));
-        while !pending.is_empty() {
-            let ready = pending
-                .iter()
-                .position(|(_, d)| reads.get(&key(*d)).copied().unwrap_or(0) == 0);
-            match ready {
-                Some(i) => {
-                    let (s, d) = pending.swap_remove(i);
-                    self.move_one(s, d);
-                    if let Some(count) = reads.get_mut(&key(s)) {
-                        *count -= 1;
-                    }
+        // A move is ready when no pending move reads its destination. Each move enters the
+        // worklist once: initially, or when the last reader of its destination is emitted.
+        let mut ready: Vec<usize> = (0..pending.len())
+            .filter(|&m| readers[pending[m].1].is_empty())
+            .collect();
+        let mut done = vec![false; pending.len()];
+        let mut left = pending.len();
+        // The scan for a cycle's move only moves forward, past the moves already emitted.
+        let mut scan = 0;
+        while left > 0 {
+            if let Some(m) = ready.pop() {
+                let (s, d) = pending[m];
+                self.move_one(table.loc(s), table.loc(d));
+                done[m] = true;
+                left -= 1;
+                // `m` no longer reads `s`. When nothing reads `s`, the move that writes it is ready.
+                let position = at[m];
+                readers[s].swap_remove(position);
+                if let Some(&moved) = readers[s].get(position) {
+                    at[moved] = position;
                 }
-                None => {
-                    let (s, _) = pending[0];
-                    self.move_one(s, temp);
-                    let count = reads.remove(&key(s)).unwrap_or(0);
-                    for (src, _) in pending.iter_mut() {
-                        if *src == s {
-                            *src = temp;
-                        }
-                    }
-                    *reads.entry(key(temp)).or_insert(0) += count;
+                if let Some(w) = writer[s].filter(|_| readers[s].is_empty()) {
+                    ready.push(w);
                 }
+                continue;
+            }
+            // Only cycles remain. Each pending move's destination is read by a pending move, so
+            // each source is read by exactly one pending move, and the pending moves form disjoint
+            // cycles. Save one move's source in the temporary, and let that move read the
+            // temporary instead: the cycle then unwinds through the worklist. The temporary is no
+            // move's destination, and `move_one` writes only S2 and S3, so the saved value survives
+            // until its reader runs.
+            while done[scan] {
+                scan += 1;
+            }
+            let m = scan;
+            let (s, _) = pending[m];
+            debug_assert_eq!(readers[s].as_slice(), &[m], "one reader per cycle source");
+            debug_assert!(readers[temp_id].is_empty(), "the temporary is not yet read");
+            self.move_one(table.loc(s), temp);
+            readers[s].clear();
+            pending[m].0 = temp_id;
+            at[m] = 0;
+            readers[temp_id].push(m);
+            if let Some(w) = writer[s] {
+                debug_assert!(!done[w], "the writer of a cycle source is still pending");
+                ready.push(w);
             }
         }
     }

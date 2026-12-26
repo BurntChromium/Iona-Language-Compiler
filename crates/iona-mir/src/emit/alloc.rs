@@ -30,7 +30,7 @@ use crate::cfg::Cfg;
 use crate::model::{Callee, Function, Op, Term};
 
 /// Where a value lives for its whole life: a register of the frame, or a stack slot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Loc {
     Reg(u8),
     /// A slot of the unit's function, by its index in the slot list.

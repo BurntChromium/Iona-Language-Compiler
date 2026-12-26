@@ -124,3 +124,31 @@ pub fn nested_loops(n: usize) -> String {
     src.push_str("}\n");
     src
 }
+
+/// A loop of one block with `n` values in its parameters, whose back edge rotates them by one.
+/// That is one parallel move of `n` words forming a single cycle. The values are more than the
+/// registers, so the cycle runs through stack slots as well.
+pub fn wide_move(n: usize) -> String {
+    let mut src = String::from(
+        "module wide_move\nentry main main\nfn main(%k: i64) -> (i64) {\n  ^entry():\n    %zero = const i64 0;\n    %one = const i64 1;\n",
+    );
+    for i in 0..n {
+        src.push_str(&format!("    %v{i} = const i64 {};\n", i + 1));
+    }
+    let initial: Vec<String> = (0..n).map(|i| format!("%v{i}")).collect();
+    src.push_str(&format!("    jump ^loop(%k, {})\n", initial.join(", ")));
+    let params: Vec<String> = (0..n).map(|i| format!("%p{i}: i64")).collect();
+    src.push_str(&format!(
+        "  ^loop(%c: i64, {}):\n    %done = eq %c, %zero;\n    %j = sub %c, %one;\n",
+        params.join(", ")
+    ));
+    let rotated: Vec<String> = (1..n)
+        .chain(std::iter::once(0))
+        .map(|i| format!("%p{i}"))
+        .collect();
+    src.push_str(&format!(
+        "    branch %done, ^out(%p0), ^loop(%j, {})\n  ^out(%r: i64):\n    return %r\n}}\n",
+        rotated.join(", ")
+    ));
+    src
+}
