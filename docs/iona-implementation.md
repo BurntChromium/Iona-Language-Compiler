@@ -171,6 +171,7 @@ resolved parse tree in one forward pass. Columns:
 | --- | --- | --- | --- |
 | `kind` | Desugar | `u8` | the node kind, below |
 | `payload` | Desugar | `u32` | per kind: `LocalId`, `DefId`, field index, literal index, child count, or an offset into `extra` |
+| `size` | Desugar | `u32` | the number of nodes in the node's subtree, the node included; its children end just before it |
 | `origin` | Desugar | `NodeId` of the parse tree | for diagnostics; the desugaring that made the node is implied by its kind |
 | `ty` | Infer | `TypeId` | the node's type, zonked |
 | `inst` | Infer | type-argument list in `extra` | for `Global` and `Method`: the instantiation |
@@ -178,6 +179,9 @@ resolved parse tree in one forward pass. Columns:
 | `mode` | Own | `u8` | for a path occurrence: move, copy, view or edit |
 | `drops` | Own | CSR | per node, the places dropped there ([Handoffs](#handoffs)) |
 | `roots` | Own | CSR, per reference local | the root locals of its origins |
+
+Children are not stored. A node's subtree is the `size` nodes that end at its index, so its
+children are found from the end of that range and need no pointers.
 
 ### The evaluation-order invariant
 
@@ -224,6 +228,43 @@ There is no borrow node: every occurrence's use mode is inferred, and Own record
 `mode` column. There is no operator node: Desugar writes `a + b` as a `Method` call of the
 operator trait family that the package's [arithmetic mode](#arithmetic-modes) selects.
 Session, buffer and host operations are calls to intrinsics.
+
+### Textual form
+
+**Decided** for the typed core's tests. It is an S-expression form, deliberately not the
+surface syntax, which is not yet designed. `;` starts a line comment.
+
+```
+file     = item*
+item     = (data Name (Ctor field*)*)            field = (name type)
+         | (intrinsic name (param*) type)         param = (name type)
+         | (fn name (param*) type expr)
+type     = Int | Name | (ref view type) | (ref edit type)
+expr     = integer
+         | (move path) | (copy path) | (view path) | (edit path)
+         | (call name expr*)
+         | (new Ctor expr*)
+         | (let pat expr expr)                    pattern, value, body
+         | (assign path expr)                     result is Unit
+         | (seq expr expr)                        first must be Unit
+         | (match expr (pat expr)*)
+path     = name | path.field                      written as one atom, e.g. p.left.x
+pat      = _ | integer | (bind name type) | (Ctor pat*)
+```
+
+- **Owned root.** `move` and `copy` give the place's type; `view` and `edit` give a reference to it.
+- **Reference root, bare.** `move x` gives the reference itself. `view x` and `edit x` give a
+  reference to the same target. `copy x` gives a copy of the target.
+- **Reference root, with fields.** `copy`, `view` and `edit` go through the reference. `move`
+  through a reference is rejected.
+- **Assignment** through a reference writes the target.
+- **Match on a reference** is a match by reference: each binder below it has type
+  `ref m` of its field's type. On an owned value, binders are owned.
+
+The reader derives each node's type from binder annotations and signatures, by synthesis
+alone. That is a temporary stand-in for `Infer`, and is deleted when `Infer` exists. The reader
+does not check ownership, exhaustiveness, or whether a view is written through. Until the parser
+exists, a node's `origin` is its source span.
 
 ## Front-end passes
 
@@ -1801,6 +1842,7 @@ compiler itself builds incrementally and each layer can be tested from its textu
 | `iona-check` | Infer (unification, rows, the trait solver), Own, Terminate, containment | `iona-core` |
 | `iona-sir` | SIR, its textual form and verifier, Lower, Monomorphize | `iona-check` |
 | `iona-mir` | MIR, its textual form and verifier, Build MIR, the optimizer, Emit | `iona-sir`, `iona-bc` |
+| `iona-eval` | the temporary reference interpreter, deleted once the VM runs the tests ([Interpreter](#interpreter)) | `iona-core` |
 | `iona-bc`, `iona-vm`, `iona-run` | the unit format, the VM and the standalone runner ([Crates](#crates)) | |
 | `iona-driver` | the task graph, the cache store, manifests and grants, audit, build scripts, the REPL | all of the above |
 | `iona` | the command-line tool | `iona-driver` |
