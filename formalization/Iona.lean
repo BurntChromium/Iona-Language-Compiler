@@ -49,3 +49,4 @@ import Iona.Store.WriteResolve
 import Iona.Core.Locality
 import Iona.Core.Commute
 import Iona.Examples.Commute
+import Iona.Core.FootprintCore
