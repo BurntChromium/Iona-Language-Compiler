@@ -170,7 +170,7 @@ pub enum DefKind {
         ret: Option<TypeId>,
         ret_span: Span,
         disjoint: Rc<[Disjoint]>,
-        body: Option<Body>,
+        body: Option<Box<Body>>,
     },
 }
 

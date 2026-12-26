@@ -417,10 +417,8 @@ fn read_disjoint(ctx: &mut Ctx<'_, '_>, params: &[Named], clauses: &[u32]) -> Ve
 fn disjoint_param(ctx: &mut Ctx<'_, '_>, params: &[Named], node: u32) -> Option<u32> {
     let name = ctx.tree.atom(node)?;
     let index = params.iter().position(|p| p.name == name)?;
-    let is_ref = match params[index].ty {
-        Some(ty) => matches!(ctx.program.types.get(ty), Ty::Ref(..)),
-        None => return None,
-    };
+    let ty = params[index].ty?;
+    let is_ref = matches!(ctx.program.types.get(ty), Ty::Ref(..));
     if is_ref {
         return Some(index as u32);
     }
@@ -452,7 +450,7 @@ fn body<'a>(ctx: &mut Ctx<'_, 'a>, names: &Names<'a>, item: &Item) -> Result<(),
     }
     let kids = ctx.tree.children(item.node);
     let body_node = kids[kids.len() - 1];
-    let body: Option<Body> = expr::check_fn(ctx, names, item.def, body_node)?;
+    let body: Option<Box<Body>> = expr::check_fn(ctx, names, item.def, body_node)?.map(Box::new);
     if let DefKind::Fn { body: slot, .. } = &mut ctx.program.defs[item.def.index()].kind {
         *slot = body;
     }

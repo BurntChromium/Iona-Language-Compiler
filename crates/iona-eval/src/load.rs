@@ -135,7 +135,7 @@ impl<'p> Loaded<'p> {
             let id = DefId::new(index);
             match &def.kind {
                 DefKind::Fn { body, .. } => {
-                    bodies.push(body.as_ref().map(Info::new));
+                    bodies.push(body.as_deref().map(Info::new));
                     ops.push(None);
                 }
                 DefKind::Intrinsic { .. } => {
