@@ -13,6 +13,10 @@ import Iona.Core.Typing
 import Iona.Core.Eval
 import Iona.Core.Row
 import Iona.Core.Alias
+import Iona.Core.ClosureWrap
+import Iona.Core.ClosureContract
+import Iona.Core.ClosureOpen
+import Iona.Examples.Closure
 
 import Iona.Core.Frame
 import Iona.Core.Callee

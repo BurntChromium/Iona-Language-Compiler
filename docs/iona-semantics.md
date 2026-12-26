@@ -222,8 +222,11 @@ One item is worked on at a time, in this order.
   match ill typed.
 - [x] **2. Proof: a reference with several origins.** `if c then a.x else b.y` as a
   reference: it carries a set of paths and dies when any of them would kill it.
-- [ ] **3. Proof: closures that capture references.** A non-escaping function value,
-  passed to a function such as `map` and called there, any number of times.
+- [x] **3. Proof: closures that capture references.** A function such as `map`, checked
+  once against a contract (the captured references a closure may write, and at what
+  types), is safe with every closure that meets it. A closure is its code and captured
+  references, and invoking it is a call. It cannot be stored, and the model captures at
+  most two references.
 - [ ] **4. Proof: reads.** A body reads only what its row declares, and its result
   depends on nothing else. Commutation needs both.
 - [ ] **5. Proof: commutation (P4).** Terms commute when neither writes or consumes a
