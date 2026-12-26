@@ -14,6 +14,9 @@ mod sexp;
 mod types;
 
 pub use ids::{DefId, LocalId, NodeId, TypeId};
-pub use program::{Body, Def, DefKind, Disjoint, Kind, MatchDrop, Named, Program, UseMode};
+pub use program::{
+    Body, Def, DefKind, Disjoint, FUNCTION_SCOPE, Kind, MatchDrop, Named, NodeRoots, Program,
+    ScopeDrop, UseMode,
+};
 pub use reader::{Read, read};
 pub use types::{RefMode, Ty, Types};

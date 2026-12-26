@@ -9,27 +9,31 @@ mod walk;
 use std::collections::VecDeque;
 
 use iona_base::Diagnostic;
-use iona_core::{DefKind, Kind, MatchDrop, Program, Ty};
+use iona_core::{DefKind, Kind, Program, Ty};
 
 use env::Env;
-use walk::{Contract, check_body};
+use walk::{Contract, Residue, check_body};
 
-/// Checks every function of a program. The program must have been read without errors.
+/// Checks every function of a program, and leaves each body's residue in the program. The
+/// program must have been read without errors.
 pub fn check(program: &mut Program) -> Vec<Diagnostic> {
     let (diags, residue) = analyze(program);
-    for (index, drops) in residue {
+    for (index, residue) in residue {
         if let DefKind::Fn {
             body: Some(body), ..
         } = &mut program.defs[index].kind
         {
-            body.drops = drops;
+            body.drops = residue.drops;
+            body.scope_drops = residue.scope_drops;
+            body.node_roots = residue.node_roots;
+            body.returns = residue.returns;
         }
     }
     diags
 }
 
-/// The diagnostics of the program, and for each function with a body, its drops.
-fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Vec<MatchDrop>)>) {
+/// The diagnostics of the program, and for each function with a body, its residue.
+fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
     let env = Env::new(program);
     let mut diags = Vec::new();
     for def in &program.defs {
@@ -106,7 +110,7 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Vec<MatchDrop>)>)
         for &m in &members {
             let checked = check_function(&env, program, m, &contracts, true);
             diags.extend(checked.diags);
-            residue.push((m, checked.drops));
+            residue.push((m, checked.residue));
         }
         for &m in &members {
             in_component[m] = false;
@@ -119,7 +123,7 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Vec<MatchDrop>)>)
 struct Checked {
     contract: Contract,
     diags: Vec<Diagnostic>,
-    drops: Vec<MatchDrop>,
+    residue: Residue,
 }
 
 fn check_function(
@@ -139,14 +143,14 @@ fn check_function(
         return Checked {
             contract: Contract::default(),
             diags: Vec::new(),
-            drops: Vec::new(),
+            residue: Residue::default(),
         };
     };
-    let (contract, diags, drops) = check_body(env, params, disjoint, body, contracts, report);
+    let (contract, diags, residue) = check_body(env, params, disjoint, body, contracts, report);
     Checked {
         contract,
         diags,
-        drops,
+        residue,
     }
 }
 

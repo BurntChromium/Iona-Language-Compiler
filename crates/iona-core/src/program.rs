@@ -71,6 +71,28 @@ pub struct MatchDrop {
     pub local: u32,
 }
 
+/// The scope of a [`ScopeDrop`] that is the body's: its parameters, dropped when the body ends.
+pub const FUNCTION_SCOPE: u32 = u32::MAX;
+
+/// A local that a scope ends still holding a value, and so is dropped there. Own's residue: the
+/// owned and reference locals still held when the scope ends, and no others. The scope is the
+/// `Let` or `Arm` node that bound the local, or [`FUNCTION_SCOPE`] for a parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScopeDrop {
+    pub scope: u32,
+    pub local: u32,
+}
+
+/// The roots of a reference-valued node: a value node, or a pattern binder of reference type. A
+/// root is a local the reference borrows from; a reference parameter is its own root. At most
+/// eight, sorted, without repeats. A node whose origins cannot be listed in eight roots has no
+/// entry, and lowering cannot produce it yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeRoots {
+    pub node: u32,
+    pub locals: Vec<u32>,
+}
+
 /// One function's core, as parallel arrays indexed by node.
 #[derive(Debug, Default)]
 pub struct Body {
@@ -93,6 +115,14 @@ pub struct Body {
     pub local_names: Vec<String>,
     /// Own's residue: the locals each match releases, sorted by match.
     pub drops: Vec<MatchDrop>,
+    /// Own's residue: the locals each scope drops, sorted by scope, then by local in decreasing
+    /// order, so that a scope drops its most recent binder first.
+    pub scope_drops: Vec<ScopeDrop>,
+    /// Own's residue: the roots of each reference-valued node, sorted by node.
+    pub node_roots: Vec<NodeRoots>,
+    /// Own's residue: the parameters the result may refer to, sorted. Empty when the result is
+    /// not a reference.
+    pub returns: Vec<u32>,
 }
 
 impl Body {

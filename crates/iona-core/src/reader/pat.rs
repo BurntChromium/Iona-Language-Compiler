@@ -49,7 +49,14 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                 // takes and drops it at the end of its scope.
                 let local = self.bind_anonymous("_", expected, origin);
                 self.undo.push((String::new(), local));
-                self.emit(Kind::PVar, local.raw(), origin, expected, None, self.body.len());
+                self.emit(
+                    Kind::PVar,
+                    local.raw(),
+                    origin,
+                    expected,
+                    None,
+                    self.body.len(),
+                );
                 return Ok(());
             }
             if text.parse::<i64>().is_ok() {

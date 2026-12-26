@@ -11,12 +11,22 @@ use std::rc::Rc;
 
 use iona_base::{Diagnostic, Span};
 use iona_core::{
-    Body, DefId, DefKind, Disjoint, Kind, MatchDrop, Named, RefMode, Ty, TypeId, UseMode,
+    Body, DefId, DefKind, Disjoint, FUNCTION_SCOPE, Kind, MatchDrop, Named, NodeRoots, RefMode,
+    ScopeDrop, Ty, TypeId, UseMode,
 };
 
 use super::diag;
 use super::env::Env;
-use super::store::{Cause, CauseKind, Entry, Event, ORIGIN_CAP, Origin, Step, Store};
+use super::store::{ANY, Cause, CauseKind, Entry, Event, ORIGIN_CAP, Origin, Step, Store};
+
+/// What the check leaves for the layers after it: Own's residue of one body.
+#[derive(Debug, Default)]
+pub struct Residue {
+    pub drops: Vec<MatchDrop>,
+    pub scope_drops: Vec<ScopeDrop>,
+    pub node_roots: Vec<NodeRoots>,
+    pub returns: Vec<u32>,
+}
 
 /// What a function does to its reference parameters, as seen from a call. Writes are recorded
 /// with the path into the parameter and the type written; reads are recorded for the contract
@@ -107,15 +117,19 @@ pub struct Walker<'a, 'e> {
     contracts: &'e [Contract],
     contract: Contract,
     diags: Vec<Diagnostic>,
-    /// The drops at the ends of arms, which the interpreter executes.
+    /// The releases after matches, which the residue lists.
     drops: Vec<MatchDrop>,
+    /// The locals each scope drops at its end, and the roots of each reference-valued node. Both
+    /// are kept only when the diagnostics are reported, since only that pass leaves residue.
+    scope_drops: Vec<ScopeDrop>,
+    node_roots: Vec<NodeRoots>,
     report: bool,
     frames: Vec<MatchFrame>,
     vals: Vec<Val>,
 }
 
-/// Checks one function body under the contracts of the functions it calls. Diagnostics are
-/// produced only when `report` is set; the contract is produced either way.
+/// Checks one function body under the contracts of the functions it calls. Diagnostics and
+/// residue are produced only when `report` is set; the contract is produced either way.
 pub fn check_body(
     env: &Env<'_>,
     params: &[Named],
@@ -123,12 +137,30 @@ pub fn check_body(
     body: &Body,
     contracts: &[Contract],
     report: bool,
-) -> (Contract, Vec<Diagnostic>, Vec<MatchDrop>) {
+) -> (Contract, Vec<Diagnostic>, Residue) {
     let mut walker = Walker::new(env, params, disjoint, body, contracts, report);
     walker.run();
     let mut drops = walker.drops;
     drops.sort_unstable_by_key(|d| (d.matched, d.local));
-    (walker.contract, walker.diags, drops)
+    let mut scope_drops = walker.scope_drops;
+    scope_drops.sort_unstable_by_key(|d| (d.scope, std::cmp::Reverse(d.local)));
+    let mut node_roots = walker.node_roots;
+    node_roots.sort_unstable_by_key(|r| r.node);
+    let returns: Vec<u32> = walker
+        .contract
+        .returns
+        .iter()
+        .map(|r| r.0)
+        .collect::<std::collections::BTreeSet<u32>>()
+        .into_iter()
+        .collect();
+    let residue = Residue {
+        drops,
+        scope_drops,
+        node_roots,
+        returns,
+    };
+    (walker.contract, walker.diags, residue)
 }
 
 impl<'a, 'e> Walker<'a, 'e> {
@@ -161,6 +193,8 @@ impl<'a, 'e> Walker<'a, 'e> {
             diags: Vec::new(),
             drops: Vec::new(),
             report,
+            scope_drops: Vec::new(),
+            node_roots: Vec::new(),
             frames: Vec::new(),
             vals: Vec::new(),
         };
@@ -219,9 +253,66 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
         let result = self.pop();
         self.check_return(result);
+        // The parameters the body still holds are dropped when it ends, after its result is taken.
+        for p in 0..self.body.param_count {
+            if matches!(
+                self.store.locals[p as usize],
+                Some(Entry::Owned | Entry::Ref { .. })
+            ) {
+                self.scope_drops.push(ScopeDrop {
+                    scope: FUNCTION_SCOPE,
+                    local: p,
+                });
+            }
+        }
     }
 
     fn node(&mut self, i: usize) {
+        let body = self.body;
+        // A node that leaves a value on the stack has its roots recorded, when it is a reference.
+        let leaves_value = match body.kind[i] {
+            Kind::Local | Kind::Field => body.mode[i].is_some(),
+            Kind::Call | Kind::Let | Kind::Seq | Kind::Match => true,
+            _ => false,
+        };
+        self.node_step(i);
+        if leaves_value && self.report {
+            let roots = match self.vals.last() {
+                Some(Val::Ref { origins, .. }) => self.roots_of(origins),
+                _ => None,
+            };
+            if let Some(locals) = roots {
+                self.node_roots.push(NodeRoots {
+                    node: i as u32,
+                    locals,
+                });
+            }
+        }
+    }
+
+    /// The root locals of a reference's origins, sorted and without repeats, or `None` when the
+    /// origins include the unbounded origin, which no list of eight roots stands for.
+    fn roots_of(&self, origins: &[Origin]) -> Option<Vec<u32>> {
+        let mut locals = Vec::with_capacity(origins.len());
+        for origin in origins {
+            if origin.node == ANY {
+                return None;
+            }
+            let root = self.store.root_of(origin.node);
+            // An abstract root is a parameter's place: parameters are the first locals.
+            let local = if root >= self.body.local_count {
+                root - self.body.local_count
+            } else {
+                root
+            };
+            locals.push(local);
+        }
+        locals.sort_unstable();
+        locals.dedup();
+        Some(locals)
+    }
+
+    fn node_step(&mut self, i: usize) {
         let body = self.body;
         match body.kind[i] {
             Kind::Lit => self.vals.push(Val::Value),
@@ -236,12 +327,8 @@ impl<'a, 'e> Walker<'a, 'e> {
                 self.pop_n(n);
                 self.vals.push(Val::Value);
             }
-            Kind::LetIntro
-            | Kind::ArmIntro
-            | Kind::PVar
-            | Kind::PLit
-            | Kind::PCtor => {}
-            Kind::Let => self.scope_end(i - 1, body.payload[i]),
+            Kind::LetIntro | Kind::ArmIntro | Kind::PVar | Kind::PLit | Kind::PCtor => {}
+            Kind::Let => self.scope_end(i),
             Kind::Assign => self.assign(i),
             Kind::Seq => {
                 let second = self.pop();
@@ -762,6 +849,14 @@ impl<'a, 'e> Walker<'a, 'e> {
                     let local = self.body.payload[n];
                     let ty = self.body.ty[n];
                     self.local_ty[local as usize] = Some(ty);
+                    if let (true, Val::Ref { origins, .. }) = (self.report, &v)
+                        && let Some(locals) = self.roots_of(origins)
+                    {
+                        self.node_roots.push(NodeRoots {
+                            node: n as u32,
+                            locals,
+                        });
+                    }
                     let entry = match v {
                         Val::Value => Entry::Owned,
                         Val::Ref {
@@ -844,7 +939,7 @@ impl<'a, 'e> Walker<'a, 'e> {
         let body_top = i - 1;
         let mut result = self.pop();
         self.check_escape(&mut result, body_top, body_top_bound(self.body, i));
-        self.end_locals(body_top_bound(self.body, i), body_top);
+        self.end_locals(i, body_top_bound(self.body, i), body_top);
         let Some(frame) = self.frames.last_mut() else {
             return;
         };
@@ -966,22 +1061,36 @@ impl<'a, 'e> Walker<'a, 'e> {
     }
 
     /// The end of a `let`: its value is the body's result, which stays on the stack.
-    fn scope_end(&mut self, body_top: usize, offset: u32) {
+    fn scope_end(&mut self, i: usize) {
+        let body_top = i - 1;
+        let offset = self.body.payload[i];
         let mut result = self.pop();
         self.check_escape(&mut result, body_top, offset_bound(self.body, offset));
-        self.end_locals(offset_bound(self.body, offset), body_top);
+        self.end_locals(i, offset_bound(self.body, offset), body_top);
         self.vals.push(result);
     }
 
     /// Ends the locals a scope bound. Owned ones are dropped, which kills the references into
-    /// them; references simply end.
+    /// them; references simply end. Each local still holding a value is recorded as dropped at
+    /// this scope, which is the residue lowering reads.
     // Escape checking makes this kill unobservable: no reference outlives its local's scope.
     // It is kept because the Lean rule has it.
-    fn end_locals(&mut self, bound: Vec<u32>, body_top: usize) {
+    fn end_locals(&mut self, scope: usize, bound: Vec<u32>, body_top: usize) {
         for id in bound {
             let Some(ty) = self.local_ty[id as usize] else {
                 continue;
             };
+            if self.report
+                && matches!(
+                    self.store.locals[id as usize],
+                    Some(Entry::Owned | Entry::Ref { .. })
+                )
+            {
+                self.scope_drops.push(ScopeDrop {
+                    scope: scope as u32,
+                    local: id,
+                });
+            }
             if self.env.deref(ty).is_some() {
                 continue;
             }
