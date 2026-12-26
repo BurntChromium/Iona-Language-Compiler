@@ -404,8 +404,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             let ctor = sir::CtorId(self.sir().datas[d.ix()].ctors.start);
             let field = self.sir().fields_of(ctor)[step as usize];
             let obj = self.value_of(loc, Ty::Ptr);
-            let index = step as usize + usize::from(self.cx.faults.field_shift);
-            loc = Loc::Addr(obj, field_offset(index));
+            loc = Loc::Addr(obj, field_offset(step as usize));
             ty = field.ty;
         }
         Ok(loc)
@@ -487,17 +486,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         match rv {
             Rvalue::Use(op) => self.operand(op),
             Rvalue::Borrow(_, p) => {
-                let ty = self.place_ty(p);
                 let loc = self.place_loc(p)?;
-                if self.cx.faults.borrow_copies {
-                    // The fault: the reference is to a copy of the object, not to the object.
-                    let v = self.value_of(loc, repr(self.sir(), ty));
-                    let v = self.copy_value(ty, v)?;
-                    let slot = self.e.slot(8);
-                    let a = self.slot_addr(slot);
-                    self.store(a, 0, v);
-                    return Ok(a);
-                }
                 match loc {
                     Loc::Addr(base, 0) => Ok(base),
                     Loc::Addr(base, offset) => {
@@ -598,9 +587,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 if is_heap(self.sir(), ty) {
                     let v = self.value_of(loc, Ty::Ptr);
                     self.consume(p, loc, ty)?;
-                    if !self.cx.faults.lost_drop {
-                        self.drop_value(ty, v)?;
-                    }
+                    self.drop_value(ty, v)?;
                 } else {
                     self.consume(p, loc, ty)?;
                 }
@@ -714,9 +701,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let fa = self.slot_addr(flag);
         let zero = self.const_i64(0);
         self.store(fa, 0, zero);
-        if !self.cx.faults.lost_release {
-            self.drop_value(ty, v)?;
-        }
+        self.drop_value(ty, v)?;
         self.e.jump(self.block, cont, &[]);
         self.block = cont;
         Ok(())

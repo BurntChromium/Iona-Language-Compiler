@@ -24,21 +24,6 @@ use std::collections::HashMap;
 use crate::model::{Entry, FuncId, Function, Layout, LayoutId, Module as Mir, Sym, Ty};
 use iona_sir as sir;
 
-/// Faults that the tests inject, to check that the tests catch them. The default has none, and
-/// the compiler always uses the default.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Faults {
-    /// A drop of a heap value emits no call to its drop function.
-    pub lost_drop: bool,
-    /// A release emits no call to the drop function of the value it releases.
-    pub lost_release: bool,
-    /// A field is addressed one word past its place.
-    pub field_shift: bool,
-    /// A borrow yields the address of a copy of its place, so writes through it do not reach the
-    /// place.
-    pub borrow_copies: bool,
-}
-
 /// An error in building: the SIR uses something the builder does not lower.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildError {
@@ -97,7 +82,6 @@ pub struct GlueOf {
 /// What every function's lowering reads: the SIR module, the symbols, the layouts and the glue.
 pub struct Ctx<'a> {
     pub sir: &'a sir::Module,
-    pub faults: Faults,
     pub symbols: Vec<String>,
     symbol_ids: HashMap<String, Sym>,
     pub layouts: Vec<Layout>,
@@ -119,16 +103,10 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// Builds a verified SIR module into MIR, with no injected faults.
+/// Builds a verified SIR module into MIR.
 pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
-    build_with(src, Faults::default())
-}
-
-/// Builds MIR, with the given faults. Only the mutation tests pass faults.
-pub fn build_with(src: &sir::Module, faults: Faults) -> Result<Mir, BuildError> {
     let mut cx = Ctx {
         sir: src,
-        faults,
         symbols: vec![String::new()],
         symbol_ids: HashMap::new(),
         layouts: Vec::new(),

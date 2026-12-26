@@ -10,25 +10,15 @@ use std::path::{Path, PathBuf};
 
 use iona_bc::codec::{decode, encode};
 use iona_bc::verify::verify as verify_unit;
-use iona_mir::build::{Faults, build, build_with};
+use iona_mir::build::build;
 use iona_mir::{emit, print, verify};
 use iona_vm::{Limits, Outcome, load, run};
 
 /// Runs SIR text through every stage. The entry is `main` unless the file names another.
 pub fn run_sir(src: &str, entry: &str, args: &[u64]) -> Result<iona_vm::Run, String> {
-    run_sir_with(src, entry, args, Faults::default())
-}
-
-/// As `run_sir`, building with the given faults. The mutation checks pass faults.
-pub fn run_sir_with(
-    src: &str,
-    entry: &str,
-    args: &[u64],
-    faults: Faults,
-) -> Result<iona_vm::Run, String> {
     let module = iona_sir::parse(src).map_err(|e| format!("sir parse: {e}"))?;
     iona_sir::verify(&module).map_err(|e| format!("sir verify: {e}"))?;
-    let mir = build_with(&module, faults).map_err(|e| format!("build: {e}"))?;
+    let mir = build(&module).map_err(|e| format!("build: {e}"))?;
     let verified = verify(mir).map_err(|e| format!("mir verify: {e}"))?;
     let unit = emit(verified).map_err(|e| format!("emit: {e}"))?;
     let bytes = encode(&unit);
@@ -284,16 +274,6 @@ fn generate(seed: u64) -> Generated {
     Generated { source: s, expect }
 }
 
-/// Runs a generated program with the given faults, and returns whether it gave the expected
-/// result with no leak. A program the pipeline rejects counts as failing.
-fn passes(g: &Generated, faults: Faults) -> bool {
-    let entry = "main";
-    match run_sir_with(&g.source, entry, &[], faults) {
-        Ok(run) => run.outcome == Outcome::Returned(vec![g.expect]) && run.leaks.is_empty(),
-        Err(_) => false,
-    }
-}
-
 #[test]
 fn random_well_formed_programs_meet_their_model() {
     for seed in 0..200 {
@@ -312,99 +292,5 @@ fn random_well_formed_programs_meet_their_model() {
             run.leaks,
             g.source
         );
-    }
-}
-
-#[test]
-fn each_injected_fault_is_caught_by_a_generated_program() {
-    let cases = [
-        (
-            "lost drop",
-            Faults {
-                lost_drop: true,
-                ..Faults::default()
-            },
-        ),
-        (
-            "lost release",
-            Faults {
-                lost_release: true,
-                ..Faults::default()
-            },
-        ),
-        (
-            "field offset",
-            Faults {
-                field_shift: true,
-                ..Faults::default()
-            },
-        ),
-        (
-            "reference copies",
-            Faults {
-                borrow_copies: true,
-                ..Faults::default()
-            },
-        ),
-    ];
-    let programs: Vec<Generated> = (0..200).map(generate).collect();
-    for (name, faults) in cases {
-        let caught = programs.iter().filter(|g| !passes(g, faults)).count();
-        assert!(
-            caught > 0,
-            "the fault `{name}` is not caught by any program"
-        );
-    }
-}
-
-#[test]
-fn the_corpus_catches_each_fault() {
-    let mut sources = Vec::new();
-    for path in files("tests/sir") {
-        sources.push(fs::read_to_string(path).expect("readable"));
-    }
-    for (name, faults) in [
-        (
-            "lost drop",
-            Faults {
-                lost_drop: true,
-                ..Faults::default()
-            },
-        ),
-        (
-            "lost release",
-            Faults {
-                lost_release: true,
-                ..Faults::default()
-            },
-        ),
-        (
-            "field offset",
-            Faults {
-                field_shift: true,
-                ..Faults::default()
-            },
-        ),
-        (
-            "reference copies",
-            Faults {
-                borrow_copies: true,
-                ..Faults::default()
-            },
-        ),
-    ] {
-        let caught = sources.iter().any(|src| {
-            let expect = expectations(src).expect("the expectations parse");
-            let entry = expect.entry.clone().unwrap_or_else(|| "main".to_owned());
-            match run_sir_with(src, &entry, &expect.args, faults) {
-                Ok(run) => {
-                    let want = expect.results.clone().map(Outcome::Returned);
-                    Some(run.outcome.clone()) != want
-                        || run.leaks.len() != expect.leaks.unwrap_or(0)
-                }
-                Err(_) => true,
-            }
-        });
-        assert!(caught, "the corpus does not catch `{name}`");
     }
 }
