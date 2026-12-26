@@ -17,6 +17,7 @@ mod pointer;
 pub mod program;
 pub mod report;
 
-pub use machine::{RunError, run};
+pub use heap::{Heap, Object};
+pub use machine::{RunError, run, run_consuming};
 pub use program::{LoadError, Program, load};
 pub use report::{Access, Fault, Leak, Limits, Outcome, Run, Stop, TraceFrame};

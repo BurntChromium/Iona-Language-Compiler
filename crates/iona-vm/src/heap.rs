@@ -154,6 +154,14 @@ impl Heap {
         }
     }
 
+    /// The slab slot of the live object a pointer names, or `None` for a pointer that is not live.
+    pub fn resolve(&self, pointer: u64) -> Option<usize> {
+        match self.lookup(pointer::index(pointer), pointer::generation(pointer)) {
+            Lookup::Live(slot) => Some(slot),
+            Lookup::Dead | Lookup::Unknown => None,
+        }
+    }
+
     /// The object in a slab slot.
     pub fn object(&self, slot: usize) -> &Object {
         &self.slab[slot]

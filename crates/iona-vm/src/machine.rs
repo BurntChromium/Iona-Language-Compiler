@@ -97,6 +97,20 @@ struct Machine<'p> {
 /// A program that stops or faults still returns a [`Run`]: the outcome, the trace of frames, and
 /// the objects live at the end. The only errors here are ones that stop the run before it starts.
 pub fn run(program: &Program, entry: &str, args: &[u64], limits: &Limits) -> Result<Run, RunError> {
+    run_consuming(program, entry, args, limits, |_, _| ()).map(|(run, _)| run)
+}
+
+/// Runs like [`run`], and when the run returns, passes the heap and the returned words to
+/// `consume` before the leak check. The caller takes the returned values: whatever objects
+/// `consume` frees are not leaks, and the returned value of `consume` comes back with the run.
+/// `consume` is not called unless the run returned.
+pub fn run_consuming<T>(
+    program: &Program,
+    entry: &str,
+    args: &[u64],
+    limits: &Limits,
+    consume: impl FnOnce(&mut Heap, &[u64]) -> T,
+) -> Result<(Run, Option<T>), RunError> {
     let function = program
         .entry(entry)
         .ok_or_else(|| RunError::NoEntry(entry.to_owned()))?;
@@ -125,17 +139,22 @@ pub fn run(program: &Program, entry: &str, args: &[u64], limits: &Limits) -> Res
         Err(Halt::Stop(stop)) => Outcome::Stopped(stop),
         Err(Halt::Fault(fault)) => Outcome::Faulted(fault),
     };
+    let consumed = match &outcome {
+        Outcome::Returned(values) => Some(consume(&mut machine.heap, values)),
+        _ => None,
+    };
     let (trace, elided) = match outcome {
         Outcome::Returned(_) => (Vec::new(), 0),
         _ => machine.trace(),
     };
     let leaks = machine.heap.live(&program.verified.unit.layouts);
-    Ok(Run {
+    let run = Run {
         outcome,
         trace,
         elided,
         leaks,
-    })
+    };
+    Ok((run, consumed))
 }
 
 fn stop(code: StopCode, resource: &'static str, limit: u64) -> Halt {

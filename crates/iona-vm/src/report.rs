@@ -24,9 +24,9 @@ impl Default for Limits {
     fn default() -> Limits {
         Limits {
             heap_bytes: 64 << 20,
-            frames: 100_000,
-            registers: 1 << 20,
-            slot_bytes: 1 << 20,
+            frames: 1_000_000,
+            registers: 1 << 24,
+            slot_bytes: 1 << 24,
             budget: 1 << 40,
             objects: (1 << 28) - 2,
         }
