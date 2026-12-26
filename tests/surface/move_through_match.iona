@@ -1,0 +1,13 @@
+// expect-error: use-after-move
+type List { | Nil | Cons Int List }
+
+fn first (l : List) -> Int = match l {
+  | Nil -> 0
+  | Cons h t -> h
+}
+
+fn main () -> Int = {
+  let l = Cons 5 (Cons 6 Nil)
+  let a = first l
+  a + first l
+}

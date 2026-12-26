@@ -1,0 +1,13 @@
+// expect: 4
+type P { x : Int, y : Int }
+
+fn bump (p : edit P) -> Int = {
+  p.x := p.x + 1
+  p.x
+}
+
+fn main () -> Int = {
+  let q = P { x = 1, y = 2 }
+  let r = bump q
+  r + q.x
+}

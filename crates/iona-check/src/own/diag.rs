@@ -6,14 +6,24 @@ use iona_base::{Code, Diagnostic, Span};
 use super::store::{Cause, CauseKind};
 
 /// A path used after the local it starts from was moved.
-pub fn use_after_move(used: &str, moved_local: &str, use_span: Span, moved: Cause) -> Diagnostic {
+pub fn use_after_move(
+    used: &str,
+    moved_local: &str,
+    use_span: Span,
+    moved: Cause,
+    reason: Option<String>,
+) -> Diagnostic {
+    let label = match reason {
+        Some(reason) => format!("moved here: {reason}"),
+        None => "moved here".to_string(),
+    };
     Diagnostic::new(
         Code::UseAfterMove,
         format!("`{used}` is used after `{moved_local}` was moved"),
     )
     .with_primary(use_span, "used here, after the move")
-    .with_secondary(moved.span, "moved here")
-    .with_help("copy the value with `(copy ...)` before the move if it is needed later")
+    .with_secondary(moved.span, label)
+    .with_help("a value that is not copyable can be used once; take the parameter as `view T` to read it without moving it")
 }
 
 /// A reference used after a change to the place it points into.
@@ -64,7 +74,7 @@ pub fn partial_move(path: &str, span: Span) -> Diagnostic {
         format!("only a whole value can be moved, and `{path}` is part of a larger value"),
     )
     .with_primary(span, format!("moves `{path}`"))
-    .with_help("move the whole value, or copy the part with `(copy ...)`")
+    .with_help("move the whole value; a part that is copyable is read without moving it")
 }
 
 /// A part of the value a reference points to, moved out through the reference.
@@ -77,7 +87,7 @@ pub fn move_out_of_reference(path: &str, span: Span, borrow: Span) -> Diagnostic
     )
     .with_primary(span, "moved out here")
     .with_secondary(borrow, "borrowed here")
-    .with_help("copy the part with `(copy ...)`, or view it with `(view ...)`")
+    .with_help("take the parameter as `view T` to read the part, or take the value itself")
 }
 
 /// A change through a reference that only views its value.
@@ -88,7 +98,7 @@ pub fn edit_through_view(path: &str, view: &str, span: Span, borrow: Span) -> Di
     )
     .with_primary(span, "changed here")
     .with_secondary(borrow, "viewed here")
-    .with_help("borrow the value with `(edit ...)` to change it")
+    .with_help("take the parameter as `edit T` to change it")
 }
 
 /// A reference to a value that ends before the reference does.
@@ -129,14 +139,4 @@ pub fn not_disjoint(callee: &str, first: Span, second: Span) -> Diagnostic {
 pub fn not_copyable(name: &str, span: Span) -> Diagnostic {
     Diagnostic::new(Code::NotCopyable, format!("`{name}` cannot be copied"))
         .with_primary(span, "copied here")
-}
-
-/// A construct the compiler does not lower yet, at the span that uses it.
-pub fn not_supported(span: Span, what: &str, item: &str) -> Diagnostic {
-    Diagnostic::new(
-        Code::NotSupportedYet,
-        format!("{what} is not supported yet (roadmap item {item})"),
-    )
-    .with_primary(span, "not supported yet")
-    .with_help(format!("it arrives with roadmap item {item}"))
 }

@@ -1,0 +1,15 @@
+// expect: 13
+type Box { | Box Int Int }
+
+fn bump (b : edit Box) -> Int = match b {
+  | Box x y -> {
+    x := x + 10
+    x + y
+  }
+}
+
+fn main () -> Int = {
+  let b = Box 1 2
+  let r = bump b
+  r
+}

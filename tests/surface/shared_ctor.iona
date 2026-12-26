@@ -1,5 +1,10 @@
-// expect-error: ambiguous-constructor (a shared constructor name; a known gap, see the report)
-type A { | Other }
+// expect: 3
+type A { | Other | Keep }
 type B { | Other }
 
-fn main () -> Int = match Other { | Other -> 1 }
+fn pick (a : A) -> Int = match a {
+  | Other -> 1
+  | Keep -> 2
+}
+
+fn main () -> Int = pick Other + pick Keep

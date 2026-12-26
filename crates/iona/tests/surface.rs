@@ -5,6 +5,8 @@
 //!
 //! - `// expect: <value>`: `main` returns this printed value, with no diagnostics.
 //! - `// expect-error: <code>`: the program gets an error with this code and no run happens.
+//!
+//! A program with a `.core` file beside it has a textual twin, which must give the same value.
 
 use std::path::Path;
 
@@ -29,6 +31,31 @@ fn expectation(text: &str) -> Option<Expect> {
         }
     }
     None
+}
+
+/// A surface program with a textual twin beside it, `name.core`, must give the same value in its
+/// textual form. Returns the failure, if there is one.
+fn textual_twin_disagrees(path: &Path, value: &str) -> Option<String> {
+    let twin = path.with_extension("core");
+    if !twin.exists() {
+        return None;
+    }
+    let mut map = SourceMap::new();
+    let read = match load_program(&mut map, &twin) {
+        Ok(read) => read,
+        Err(message) => return Some(format!("{}: {message}", twin.display())),
+    };
+    if !read.diagnostics.is_empty() || !read.bugs.is_empty() {
+        return Some(format!("{}: textual twin has diagnostics", twin.display()));
+    }
+    match run_main(&read.program, &map, &Limits::default()) {
+        Ok(Ran::Value { text, .. }) if text == value => None,
+        Ok(Ran::Value { text, .. }) => Some(format!(
+            "{}: textual twin gives {text}, the surface program {value}",
+            twin.display()
+        )),
+        _ => Some(format!("{}: textual twin did not run", twin.display())),
+    }
 }
 
 #[test]
@@ -77,7 +104,11 @@ fn surface_programs_meet_their_expectations() {
                     continue;
                 }
                 match run_main(&outcome.program, &map, &Limits::default()) {
-                    Ok(Ran::Value { text, .. }) if text == value => {}
+                    Ok(Ran::Value { text, .. }) if text == value => {
+                        if let Some(message) = textual_twin_disagrees(path, &value) {
+                            failures.push(message);
+                        }
+                    }
                     Ok(Ran::Value { text, .. }) => {
                         failures.push(format!("{}: expected {value}, got {text}", path.display()));
                     }

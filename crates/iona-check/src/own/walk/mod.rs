@@ -11,8 +11,8 @@ use std::rc::Rc;
 
 use iona_base::{Diagnostic, Span};
 use iona_core::{
-    Body, DefId, DefKind, Disjoint, FUNCTION_SCOPE, Kind, MatchDrop, Named, NodeRoots, RefMode,
-    RefRoots, ScopeDrop, Ty, TypeId, UseMode,
+    Body, DefId, DefKind, Disjoint, FUNCTION_SCOPE, Kind, MatchDrop, MoveWhy, Named, NodeRoots,
+    RefMode, RefRoots, ScopeDrop, Ty, TypeId, UseMode,
 };
 
 use super::diag;
@@ -135,6 +135,16 @@ pub struct Walker<'a, 'e> {
     report: bool,
     frames: Vec<MatchFrame>,
     vals: Vec<Val>,
+    /// The moves of the body, in the order they happen, with what moved and why: the reason a
+    /// use-after-move diagnostic gives.
+    move_reasons: Vec<MoveReason>,
+}
+
+/// A move: when it happened, why the body moves the value there, and the type moved.
+pub(super) struct MoveReason {
+    time: u32,
+    why: MoveWhy,
+    ty: TypeId,
 }
 
 /// Checks one function body under the contracts of the functions it calls. Diagnostics and
@@ -210,6 +220,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             assigns_full: Vec::new(),
             frames: Vec::new(),
             vals: Vec::new(),
+            move_reasons: Vec::new(),
         };
         walker.enter_params();
         walker
@@ -437,4 +448,45 @@ fn roles(body: &Body) -> Vec<Role> {
         }
     }
     roles
+}
+
+impl<'a, 'e> Walker<'a, 'e> {
+    /// The reason the body moves the value at `node`, if the body gives one.
+    pub(super) fn move_why(&self, node: usize) -> Option<MoveWhy> {
+        let at = self
+            .body
+            .move_why
+            .binary_search_by_key(&(node as u32), |&(n, _)| n)
+            .ok()?;
+        Some(self.body.move_why[at].1)
+    }
+
+    /// Records a move of a value of type `ty` at `time`, for the diagnostic of a later use.
+    pub(super) fn note_move(&mut self, time: u32, why: Option<MoveWhy>, ty: TypeId) {
+        if let Some(why) = why {
+            self.move_reasons.push(MoveReason { time, why, ty });
+        }
+    }
+
+    /// The label text of a move: why it happened, and why the value cannot be copied instead.
+    pub(super) fn move_reason_text(&self, time: u32) -> Option<String> {
+        let at = self
+            .move_reasons
+            .binary_search_by_key(&time, |reason| reason.time)
+            .ok()?;
+        let reason = &self.move_reasons[at];
+        let program = self.env.program;
+        let name = |def: DefId| program.defs[def.index()].name.as_str();
+        let how = match reason.why {
+            MoveWhy::Argument { callee } => format!("passed by value to `{}`", name(callee)),
+            MoveWhy::Field { ctor } => format!("stored in a field of `{}`", name(ctor)),
+            MoveWhy::LetValue => "bound by `let`".to_string(),
+            MoveWhy::Result => "returned from the function".to_string(),
+            MoveWhy::Assigned => "assigned to a place".to_string(),
+            MoveWhy::Discarded => "discarded".to_string(),
+            MoveWhy::Scrutinee => "matched by value".to_string(),
+        };
+        let ty = program.types.show(reason.ty, &program.defs);
+        Some(format!("{how}, and `{ty}` is not copyable"))
+    }
 }

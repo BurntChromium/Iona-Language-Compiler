@@ -1,0 +1,11 @@
+// expect: 7
+type Box { | Box Int Int }
+
+fn first (b : Box) -> Int = match b {
+  | Box x y -> x + y
+}
+
+fn main () -> Int = {
+  let b = Box 3 4
+  first b
+}

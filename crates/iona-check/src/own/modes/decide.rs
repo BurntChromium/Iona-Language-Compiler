@@ -78,13 +78,48 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
                 }
                 if tree.nodes[node as usize].kind == Kind::Field {
                     settle_root_type(tree, &mut facts, node, root);
+                } else {
+                    // A written name has the type of the place it names, as a textual write has.
+                    tree.nodes[node as usize].ty = place_type(tree, cx, node);
                 }
             }
             (Kind::Match, _) => match_decide(tree, cx, &mut facts, node),
             _ => {}
         }
     }
+    settle_types(tree, &post);
     true
+}
+
+/// Settles the types of the nodes that take their type from a child, bottom-up. The types inference
+/// gave them may name a reference that a use no longer is: a copy of a binder that holds a reference
+/// reads the value it names. A let binder takes the type of its value, and a let, an arm, a
+/// sequence or a match takes the type of its result.
+fn settle_types(tree: &mut Tree, post: &[u32]) {
+    for &node in post {
+        let at = node as usize;
+        let kids = tree.nodes[at].kids.clone();
+        match tree.nodes[at].kind {
+            Kind::Let => {
+                let (value, binder, body) = (kids[1], kids[2], kids[3]);
+                let ty = tree.nodes[value as usize].ty;
+                if tree.nodes[binder as usize].kind == Kind::PVar {
+                    tree.nodes[binder as usize].ty = ty;
+                    let local = tree.nodes[binder as usize].payload as usize;
+                    tree.local_ty[local] = Some(ty);
+                }
+                tree.nodes[at].ty = tree.nodes[body as usize].ty;
+            }
+            Kind::Arm => tree.nodes[at].ty = tree.nodes[kids[2] as usize].ty,
+            Kind::Seq => tree.nodes[at].ty = tree.nodes[kids[1] as usize].ty,
+            Kind::Match => {
+                if let Some(&arm) = kids.get(1) {
+                    tree.nodes[at].ty = tree.nodes[arm as usize].ty;
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The mode of a path used as a value: a copy of a copyable place, and a move otherwise.

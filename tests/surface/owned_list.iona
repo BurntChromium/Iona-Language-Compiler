@@ -1,0 +1,9 @@
+// expect: 6
+type List { | Nil | Cons Int List }
+
+fn total (l : List) -> Int = match l {
+  | Nil -> 0
+  | Cons h t -> h + total(t)
+}
+
+fn main () -> Int = total(Cons 1 (Cons 2 (Cons 3 Nil)))

@@ -1,0 +1,7 @@
+// expect-error: ambiguous-constructor
+type A { | Other }
+type B { | Other }
+
+fn main () -> Int = match Other {
+  | Other -> 1
+}

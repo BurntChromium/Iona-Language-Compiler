@@ -197,6 +197,12 @@ impl<'a> Parser<'a> {
             self.leaf(N::Name, name);
             self.expect(K::Colon, "`:` after the parameter name")?;
             self.type_()?;
+            if self.at(K::Comma) {
+                return self.fail(
+                    "expected `)`",
+                    Some("parameters are written `(a : A) (b : B)`, one group each"),
+                );
+            }
             self.expect(K::RParen, "`)`")?;
             self.finish(N::Param, name, param);
         }

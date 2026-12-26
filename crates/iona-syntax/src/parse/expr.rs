@@ -488,6 +488,12 @@ impl<'a> Parser<'a> {
             let kw = self.expect(K::If, "`if`")?;
             self.leaf(N::Kw, kw);
             self.scrutinee()?;
+            if !self.at(K::LBrace) {
+                return self.fail(
+                    "expected `{`",
+                    Some("`if` takes blocks: write `if c { ... } else { ... }`"),
+                );
+            }
             self.block()?;
             pending.push((s, kw));
             if self.eat(K::Else).is_none() {

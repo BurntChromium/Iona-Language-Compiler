@@ -1,0 +1,10 @@
+// expect: 9
+type Inner { | I Int }
+type Outer { | O Inner Int | E }
+
+fn get (o : view Outer) -> Int = match o {
+  | O (I n) k -> n + k
+  | E -> 0
+}
+
+fn main () -> Int = get (O (I 4) 5)
