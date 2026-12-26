@@ -1,0 +1,25 @@
+# A caller passes a pointer to its slot down to a callee, which calls another function with its own
+# slot before it reads through the pointer. The callee's frames are above the caller's, and the
+# pointer still names a live frame.
+# expect: 42
+entry main main
+fn helper() -> 1 regs 2
+  local scratch 8 8
+  loadi r0, 1
+  slot r1, scratch
+  st64 r1[0], r0
+  ret r0, 1
+end
+fn deeper(p) -> 1 regs 4
+  call r1, helper
+  ld64 r2, r0[0]
+  ret r2, 1
+end
+fn main() -> 1 regs 4
+  local cell 8 8
+  slot r0, cell
+  loadi r1, 42
+  st64 r0[0], r1
+  call r0, deeper
+  ret r0, 1
+end

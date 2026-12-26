@@ -4,7 +4,8 @@
 //! slot of the heap's handle table, or one of the reserved indices. The generation is the
 //! table entry's generation when the pointer was made, so a pointer to a freed object no longer
 //! matches its entry, and is detected as stale until the generation wraps (256 frees of that
-//! index). The offset is a byte offset within the object, or within the stack-slot area.
+//! index). A stack-slot pointer's generation is its frame's serial instead, which the VM checks
+//! the same way. The offset is a byte offset within the object, or within the stack-slot area.
 //!
 //! **Choice (not in the design).** The design gives a 32-bit handle and a 32-bit offset, with
 //! handles that are never reused. That grows the handle table with every allocation ever made.

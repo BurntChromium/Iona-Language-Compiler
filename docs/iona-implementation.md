@@ -1589,8 +1589,13 @@ by a debugger or moved to a worker thread.
   above the caller. The drop function releases the object's parts and returns. It must not
   `free` the object: the VM frees the storage when the drop function returns, and a drop that
   left a new reference to the object is a fault.
+- ~~Stack slots live in a per-task stack object; a reference to a local is a pointer into it,
+  checked against the current top.~~
 - Stack slots live in a per-task stack object; a reference to a local is a pointer into it,
-  checked against the current top.
+  whose generation is its frame's serial. The serial changes each time a frame is entered and
+  each time a tail call reuses the frame's slot area, so an access through a pointer into a
+  returned frame, or into an area since reused, faults as stale. A stale slot pointer is
+  detected until 256 further frames have been entered, when the serial wraps.
 - **Proposed.** Each task allocates in a heap of its own, so parallel branches never contend on
   one allocator, and a pointer names its heap. A fork lends disjoint parts to its branches as
   Rust mutable borrows inside a scoped thread, the way a split buffer lends its two sides, and a

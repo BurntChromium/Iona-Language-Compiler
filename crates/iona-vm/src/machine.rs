@@ -31,6 +31,9 @@ struct Frame {
     base: usize,
     /// The first byte of the frame's slot area.
     slot_base: usize,
+    /// The frame's serial. A slot pointer made in this frame carries it, and it changes when the
+    /// slot area is reused by a tail call, so a pointer into an area that was reused is stale.
+    serial: u8,
     /// The object a drop function is dropping: freed when the frame returns.
     release: Option<u64>,
 }
@@ -89,6 +92,9 @@ struct Machine<'p> {
     regs: Vec<u64>,
     slots: Vec<u8>,
     frames: Vec<Frame>,
+    /// The serial the next frame or tail call takes. It wraps, so a stale slot pointer is
+    /// detected until 256 further serials have been handed out.
+    serial: u8,
     budget: u64,
 }
 
@@ -128,6 +134,7 @@ pub fn run_consuming<T>(
         regs: Vec::new(),
         slots: Vec::new(),
         frames: Vec::new(),
+        serial: 0,
         budget: limits.budget,
     };
     let result = machine.enter(function, 0, None).and_then(|()| {
@@ -240,6 +247,12 @@ impl<'p> Machine<'p> {
         Ok(())
     }
 
+    /// Takes the next frame serial.
+    fn next_serial(&mut self) -> u8 {
+        self.serial = self.serial.wrapping_add(1);
+        self.serial
+    }
+
     /// Spends one unit of the budget. Calls and backward jumps spend it, so a runaway loop ends.
     fn tick(&mut self) -> Result<(), Halt> {
         if self.budget == 0 {
@@ -274,11 +287,13 @@ impl<'p> Machine<'p> {
         }
         let slot_base = self.slots.len();
         self.reserve_slots(code.slot_bytes as usize)?;
+        let serial = self.next_serial();
         self.frames.push(Frame {
             function: callee,
             pc: code.first,
             base,
             slot_base,
+            serial,
             release,
         });
         Ok(())
@@ -312,9 +327,11 @@ impl<'p> Machine<'p> {
         }
         self.slots.truncate(frame.slot_base);
         self.reserve_slots(code.slot_bytes as usize)?;
+        let serial = self.next_serial();
         let top = self.top()?;
         top.function = callee;
         top.pc = code.first;
+        top.serial = serial;
         Ok(())
     }
 
@@ -355,6 +372,23 @@ impl<'p> Machine<'p> {
         }
     }
 
+    /// The index in `frames` of the frame whose slot area holds byte `at` of the slot stack. That
+    /// is the last frame whose area starts at or before `at`, which is right even when earlier
+    /// frames have empty areas. The top frame is checked first, so a pointer into the running
+    /// frame costs one compare. `None` when `at` is at or above the top of the slot stack.
+    fn slot_frame(&self, at: usize) -> Option<usize> {
+        if at >= self.slots.len() {
+            return None;
+        }
+        let top = self.frames.len().checked_sub(1)?;
+        if self.frames[top].slot_base <= at {
+            return Some(top);
+        }
+        self.frames
+            .partition_point(|frame| frame.slot_base <= at)
+            .checked_sub(1)
+    }
+
     /// Checks a pointer of `width` bytes at element `index` (scaled by `width`) and says where
     /// the bytes are. Every load and store goes through here.
     fn locate(&self, pointer: u64, index: u64, width: usize) -> Result<Place, Halt> {
@@ -368,6 +402,23 @@ impl<'p> Machine<'p> {
             SLOT_INDEX => {
                 if at + width > self.slots.len() as u64 {
                     return Err(Access::AboveTop.into());
+                }
+                let owner = self.slot_frame(at as usize).ok_or(Access::AboveTop)?;
+                let frame = self.frames[owner];
+                if pointer::generation(pointer) != frame.serial {
+                    return Err(Access::UseAfterFree.into());
+                }
+                let end = self
+                    .frames
+                    .get(owner + 1)
+                    .map_or(self.slots.len(), |next| next.slot_base);
+                if at + width > end as u64 {
+                    return Err(Access::OutOfBounds {
+                        offset: at,
+                        width,
+                        size: (end - frame.slot_base) as u64,
+                    }
+                    .into());
                 }
                 Ok(Place::Slots { at: at as usize })
             }
@@ -499,7 +550,7 @@ impl<'p> Machine<'p> {
                     .get(insn.x as usize)
                     .ok_or_else(|| internal("a slot index is out of range"))?;
                 let at = frame.slot_base as u64 + u64::from(offset);
-                let at = pointer::with_offset(pointer::make(SLOT_INDEX, 0, 0), at)
+                let at = pointer::with_offset(pointer::make(SLOT_INDEX, frame.serial, 0), at)
                     .ok_or(Access::OffsetRange)?;
                 self.set(base, insn.a, at);
             }

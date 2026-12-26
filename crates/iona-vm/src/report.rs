@@ -42,7 +42,9 @@ pub enum Access {
     NotHeap,
     /// The index was never given to an object.
     UnknownHandle,
-    /// The pointer's object has been freed, or its index has been reused since.
+    /// The pointer's object has been freed, or its index has been reused since. For a stack-slot
+    /// pointer: its frame has been replaced, by a return and a later call or a tail call that
+    /// reused the slot area, so the frame's serial is not the pointer's.
     UseAfterFree,
     /// The access lies outside the object or the slot area.
     OutOfBounds { offset: u64, width: u64, size: u64 },

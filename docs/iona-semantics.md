@@ -407,11 +407,9 @@ may alias, and a *view* closure's call is shown to kill nothing (item 4: reads d
     other field of the type, so a deep tree reaches the stack limit. Fix: the glue keeps an
     explicit worklist of pending subtrees in a heap object, so its frames are constant for
     every shape ([generated glue](iona-implementation.md#heap-layout-and-generated-glue)).
-  - *A stale slot pointer can go unnoticed.* The VM checks a slot pointer only against the
-    current top of the slot stack, so a pointer into a returned frame is caught only until the
-    slot area is reused. The MIR verifier already rejects every way to make one, so only a
-    compiler bug can. Fix: a slot pointer carries its frame's generation, as a heap pointer
-    does ([Heap](iona-implementation.md#heap)), and a returned frame bumps it.
+  - ~~*A stale slot pointer can go unnoticed.*~~ Done. A slot pointer carries its frame's
+    serial, as a heap pointer carries its generation, and the serial changes on each frame
+    entry and tail call ([Heap](iona-implementation.md#heap)).
   - *Results are rendered from the SIR module's types.* Fix: the driver renders from the unit's
     type descriptors, as the [REPL](iona-implementation.md#grants-and-printing) does, so
     running a unit needs no SIR.

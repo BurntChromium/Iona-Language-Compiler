@@ -1,0 +1,20 @@
+# A function passes a pointer to its own slot to a tail call. The tail call reuses the slot area
+# for the callee, so the callee's read through the pointer is stale.
+# expect-fault: invalid-access:use-after-free
+entry main main
+fn reader(p) -> 1 regs 3
+  local cell 8 8
+  ld64 r1, r0[0]
+  ret r1, 1
+end
+fn sender() -> 1 regs 3
+  local cell 8 8
+  loadi r1, 5
+  slot r0, cell
+  st64 r0[0], r1
+  tail r0, reader
+end
+fn main() -> 1 regs 3
+  call r0, sender
+  ret r0, 1
+end
