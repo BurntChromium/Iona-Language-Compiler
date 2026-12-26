@@ -179,9 +179,13 @@ name = "iona"
 version = "0.1.0"
 dependencies = [
  "iona-base",
+ "iona-bc",
  "iona-check",
  "iona-core",
  "iona-eval",
+ "iona-mir",
+ "iona-sir",
+ "iona-vm",
 ]
 
 [[package]]
@@ -243,6 +247,10 @@ dependencies = [
 [[package]]
 name = "iona-sir"
 version = "0.1.0"
+dependencies = [
+ "iona-base",
+ "iona-core",
+]
 
 [[package]]
 name = "iona-vm"

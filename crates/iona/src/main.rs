@@ -3,12 +3,13 @@
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
+use iona::pipeline::{self, Failure, Ran};
 use iona_base::{
-    Code, Options, Severity, SourceMap, color_enabled, exit_status, render, render_bug,
+    Code, Diagnostic, Options, Severity, SourceMap, color_enabled, exit_status, render, render_bug,
     sort_diagnostics,
 };
 use iona_core::read;
-use iona_eval::{Outcome, run};
+use iona_vm::Limits;
 
 const USAGE: &str = "usage: iona explain <code>\n       iona run <file>";
 
@@ -70,8 +71,16 @@ fn run_file(path: &str) -> ExitCode {
         ),
     };
     let mut read = read(&mut map, &[file]);
-    let unimplemented = iona_eval::check_intrinsics(&read.program);
-    read.diagnostics.extend(unimplemented);
+    for (name, span) in pipeline::unimplemented_intrinsics(&read.program) {
+        read.diagnostics.push(
+            Diagnostic::new(
+                Code::UnknownName,
+                format!("no implementation of the intrinsic `{name}`"),
+            )
+            .with_primary(span, "this intrinsic is declared but not implemented")
+            .with_note("intrinsics are implemented by the runtime, and the pipeline lowers only the ones it names"),
+        );
+    }
     // Ownership runs only on a program that read without errors or compiler bugs.
     let read_clean = read.bugs.is_empty()
         && !read
@@ -100,17 +109,29 @@ fn run_file(path: &str) -> ExitCode {
         return ExitCode::from(status);
     }
 
-    match run(&read.program, iona_eval::Options::default()) {
-        Outcome::Value(text) => {
+    match pipeline::run_main(&read.program, &map, &Limits::default()) {
+        Ok(Ran::Value { text, .. }) => {
             println!("{text}");
             ExitCode::SUCCESS
         }
-        Outcome::Stop(stop) => {
-            eprintln!("iona: the run stopped: {}", stop.name());
+        Ok(Ran::Stop { name, .. }) => {
+            eprintln!("iona: the run stopped: {name}");
             ExitCode::from(2)
         }
-        Outcome::Bug(bug) => {
-            eprint!("{}", render_bug(&bug, &map, &options));
+        Err(Failure::Unsupported { what, span }) => {
+            let at = map
+                .text(span.file)
+                .get(span.start as usize..span.end as usize)
+                .unwrap_or("");
+            eprintln!("iona: not supported yet: {what} (at `{at}`)");
+            ExitCode::from(101)
+        }
+        Err(Failure::Fault(fault)) => {
+            eprintln!("iona: compiler bug: the run faulted: {fault}");
+            ExitCode::from(101)
+        }
+        Err(Failure::Bug(message)) => {
+            eprintln!("iona: compiler bug: {message}");
             ExitCode::from(101)
         }
     }
