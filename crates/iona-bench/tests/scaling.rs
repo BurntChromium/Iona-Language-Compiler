@@ -12,7 +12,10 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use iona_bench::{CASES, Case, Phase, read_text, render_all, run_program, sort_for_render};
+use iona_bench::{
+    CASES, Case, Phase, check_ownership, has_error, read_text, render_all, run_program,
+    sort_for_render,
+};
 use iona_eval::Outcome;
 
 /// The largest ratio of time at `8N` to time at `N` that passes.
@@ -46,6 +49,14 @@ fn measure(case: &Case, n: usize, phase: Phase) -> Duration {
                 assert!(
                     matches!(outcome, Outcome::Value(_)),
                     "{}: the program must run to a value at size {n}",
+                    case.name
+                );
+            }
+            Phase::Own => {
+                let diagnostics = black_box(check_ownership(black_box(&read.program)));
+                assert!(
+                    !has_error(&diagnostics),
+                    "{}: the program must pass the ownership check at size {n}",
                     case.name
                 );
             }

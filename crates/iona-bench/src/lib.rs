@@ -7,6 +7,7 @@
 
 pub mod programs;
 
+use iona_base::Severity;
 use iona_base::{Diagnostic, Options as RenderOptions, SourceMap, render, sort_diagnostics};
 use iona_core::{Program, Read, read};
 use iona_eval::{Options as RunOptions, Outcome, run};
@@ -20,6 +21,8 @@ pub enum Phase {
     Render,
     /// Running `main` of the read program.
     Run,
+    /// The ownership check of a read program that has no errors.
+    Own,
 }
 
 impl Phase {
@@ -29,6 +32,7 @@ impl Phase {
             Phase::Read => "read",
             Phase::Render => "render",
             Phase::Run => "run",
+            Phase::Own => "own",
         }
     }
 }
@@ -40,9 +44,9 @@ pub struct Case {
     pub generate: fn(usize) -> String,
     /// A size at which the smallest run takes several milliseconds in release.
     pub base: usize,
-    /// The phases that apply. `Render` needs a program with errors, and `Run` a program
-    /// without them. A case whose program does not grow with `n` has no `Read` phase, because
-    /// its read would not scale and the check would say nothing.
+    /// The phases that apply. `Render` needs a program with errors, and `Run` and `Own` a
+    /// program without them. A case whose program does not grow with `n` has no `Read` phase,
+    /// because its read would not scale and the check would say nothing.
     pub phases: &'static [Phase],
 }
 
@@ -52,13 +56,13 @@ pub const CASES: &[Case] = &[
         name: "many-small-functions",
         generate: programs::many_small_functions,
         base: 12_000,
-        phases: &[Phase::Read, Phase::Run],
+        phases: &[Phase::Read, Phase::Own, Phase::Run],
     },
     Case {
         name: "deep-nesting",
         generate: programs::deep_nesting,
         base: 60_000,
-        phases: &[Phase::Read, Phase::Run],
+        phases: &[Phase::Read, Phase::Own, Phase::Run],
     },
     Case {
         name: "wide-declarations",
@@ -76,7 +80,31 @@ pub const CASES: &[Case] = &[
         name: "owned-list",
         generate: programs::owned_list,
         base: 5_000,
-        phases: &[Phase::Run],
+        phases: &[Phase::Own, Phase::Run],
+    },
+    Case {
+        name: "live-references",
+        generate: programs::live_references,
+        base: 4_000,
+        phases: &[Phase::Read, Phase::Own, Phase::Run],
+    },
+    Case {
+        name: "nested-matches",
+        generate: programs::nested_matches,
+        base: 2_000,
+        phases: &[Phase::Read, Phase::Own, Phase::Run],
+    },
+    Case {
+        name: "call-chain",
+        generate: programs::call_chain,
+        base: 2_000,
+        phases: &[Phase::Read, Phase::Own],
+    },
+    Case {
+        name: "recursive-component",
+        generate: programs::recursive_component,
+        base: 1_000,
+        phases: &[Phase::Read, Phase::Own],
     },
 ];
 
@@ -102,6 +130,16 @@ pub fn render_all(map: &SourceMap, diagnostics: &[Diagnostic]) -> usize {
 /// Sorts a read's diagnostics as the driver does, before they are rendered.
 pub fn sort_for_render(map: &SourceMap, read: &mut Read) {
     sort_diagnostics(&mut read.diagnostics, map);
+}
+
+/// The ownership phase: checks a read program, returning every diagnostic the check produces.
+pub fn check_ownership(program: &Program) -> Vec<Diagnostic> {
+    iona_check::check(program)
+}
+
+/// Whether a list of diagnostics has an error in it.
+pub fn has_error(diagnostics: &[Diagnostic]) -> bool {
+    diagnostics.iter().any(|d| d.severity() == Severity::Error)
 }
 
 /// The run phase: runs `main` of a program with the default options.

@@ -91,3 +91,106 @@ pub fn owned_list(n: usize) -> String {
 "
     )
 }
+
+/// `n` references, each viewing a field of one owned record, all live across `n` writes to the
+/// record's other field. Each liveness check walks the place's ancestors, so the cost must not
+/// grow with the number of writes.
+pub fn live_references(n: usize) -> String {
+    let refs = n.max(2) / 2;
+    let writes = n.max(2) / 2;
+    let mut out = String::from(
+        "(data Point (P (x Int) (y Int)))\n(fn main () Int\n  (let (bind p Point) (new P 1 2)\n",
+    );
+    for i in 0..refs {
+        writeln!(out, "(let (bind r{i} (ref view Int)) (view p.x)").unwrap();
+    }
+    for i in 0..writes {
+        writeln!(out, "(seq (assign p.y {i})").unwrap();
+    }
+    out.push_str("(copy r0)");
+    for _ in 0..writes {
+        out.push(')');
+    }
+    for _ in 0..refs + 2 {
+        out.push(')');
+    }
+    out.push('\n');
+    out
+}
+
+/// `n` matches, each nested in the first arm of the last, all by reference on one owned sum.
+/// Each match joins its arms, so the cost must be linear in the nesting.
+pub fn nested_matches(n: usize) -> String {
+    let depth = n.max(1);
+    let mut out = String::from(
+        "(data Opt (None) (Some (v Int)))\n(fn main () Int\n  (let (bind o Opt) (new Some 1)\n",
+    );
+    for i in 0..depth {
+        writeln!(out, "(match (view o) ((Some (bind v{i} (ref view Int)))").unwrap();
+    }
+    out.push_str("(copy v0)");
+    for _ in 0..depth {
+        out.push_str(") ((None) 0))");
+    }
+    out.push_str("))\n");
+    out
+}
+
+/// `n` functions, each passing a reference to the next and returning it: a chain of contracts,
+/// each one built from the next.
+pub fn call_chain(n: usize) -> String {
+    let n = n.max(1);
+    let mut out = String::from("(data Point (P (x Int) (y Int)))\n");
+    for i in 0..n - 1 {
+        writeln!(
+            out,
+            "(fn g{i} ((p (ref view Point))) (ref view Int) (call g{} (view p)))",
+            i + 1
+        )
+        .unwrap();
+    }
+    writeln!(
+        out,
+        "(fn g{} ((p (ref view Point))) (ref view Int) (view p.x))",
+        n - 1
+    )
+    .unwrap();
+    out.push_str(
+        "(fn main () Int
+  (let (bind p Point) (new P 1 2)
+    (let (bind r (ref view Int)) (call g0 (view p))
+      (copy r))))
+",
+    );
+    out
+}
+
+/// `n` mutually recursive functions, each returning a reference to a payload or the result of
+/// the next. They form one strongly connected component, whose contracts are iterated to a
+/// fixed point.
+pub fn recursive_component(n: usize) -> String {
+    let n = n.max(2);
+    let mut out =
+        String::from("(data Point (P (x Int) (y Int)))\n(data Opt (None) (Some (v Int)))\n");
+    for i in 0..n {
+        write!(
+            out,
+            "(fn h{i} ((p (ref view Point)) (q (ref view Opt))) (ref view Int)
+  (match (view q)
+    ((Some (bind v (ref view Int))) (view v))
+    ((None) (call h{} (view p) (view q)))))
+",
+            (i + 1) % n
+        )
+        .unwrap();
+    }
+    out.push_str(
+        "(fn main () Int
+  (let (bind p Point) (new P 1 2)
+    (let (bind o Opt) (new None)
+      (let (bind r (ref view Int)) (call h0 (view p) (view o))
+        (copy r)))))
+",
+    );
+    out
+}
