@@ -22,7 +22,7 @@ fn main() -> ExitCode {
 fn explain(name: &str) -> ExitCode {
     match Code::from_name(name) {
         Some(code) => {
-            println!("{}", code.explanation());
+            print!("{}", code.explanation());
             ExitCode::SUCCESS
         }
         None => {

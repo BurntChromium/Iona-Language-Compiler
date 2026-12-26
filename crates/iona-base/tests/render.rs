@@ -508,3 +508,14 @@ fn fix_on_a_line_of_the_maximum_width_is_shown() {
     );
     assert_eq!(render(&diagnostic, &map, &plain()), expected);
 }
+
+#[test]
+fn bidi_formatting_characters_are_replaced() {
+    let mut map = SourceMap::new();
+    let file = map.add("b.iona", "a\u{202e}b\u{2069}c\n").unwrap();
+    let diagnostic =
+        Diagnostic::new(Code::UnknownName, "x\u{2066}y").with_primary(span(file, 0, 1), "z");
+    let text = render(&diagnostic, &map, &plain());
+    assert!(text.contains("x\u{fffd}y"), "{text}");
+    assert!(text.contains("a\u{fffd}b\u{fffd}c"), "{text}");
+}

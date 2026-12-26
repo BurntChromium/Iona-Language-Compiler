@@ -407,7 +407,7 @@ fn push_display(out: &mut String, c: char) -> usize {
             out.push_str(&" ".repeat(TAB_WIDTH));
             TAB_WIDTH
         }
-        c if c.is_control() => {
+        c if c.is_control() || is_bidi_control(c) => {
             out.push(REPLACEMENT);
             1
         }
@@ -416,6 +416,11 @@ fn push_display(out: &mut String, c: char) -> usize {
             1
         }
     }
+}
+
+/// Bidirectional formatting characters, which can reorder the text a reader sees.
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 /// Text as it is displayed, with tabs expanded and control characters replaced.

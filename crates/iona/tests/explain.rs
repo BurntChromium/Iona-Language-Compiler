@@ -18,6 +18,7 @@ fn explains_a_known_code() {
         text.starts_with("A name is used where no definition"),
         "{text}"
     );
+    assert!(text.ends_with(".\n") && !text.ends_with("\n\n"), "{text:?}");
 }
 
 #[test]
