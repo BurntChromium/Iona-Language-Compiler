@@ -662,7 +662,10 @@ impl<'l, 'p> Machine<'l, 'p> {
         let key = match &scrut {
             Scrut::Owned(value) => self.key_of(def, node, value)?,
             Scrut::Ref(place) => {
-                let target = self.resolve(def, node, place)?;
+                let mut target = self.resolve(def, node, place)?;
+                while let Value::Ref(next) = target {
+                    target = self.resolve(def, node, next)?;
+                }
                 self.key_of(def, node, target)?
             }
         };
@@ -722,7 +725,7 @@ impl<'l, 'p> Machine<'l, 'p> {
                 def,
                 node,
                 "reference-of-reference",
-                "a match was given a reference to a reference",
+                "a match key was a reference",
             )),
             Value::Hole => Err(self.bug(
                 def,
@@ -733,16 +736,22 @@ impl<'l, 'p> Machine<'l, 'p> {
         }
     }
 
-    /// Whether a pattern matches a value, without binding anything. A pattern under a
-    /// reference is tested against the value it names.
-    fn test(&self, def: DefId, pattern: u32, value: &Value) -> Result<bool, Halt> {
+    /// Whether a pattern matches a value, without binding anything. A constructor or literal
+    /// pattern that meets a reference tests the value the reference names.
+    fn test<'v>(&'v self, def: DefId, pattern: u32, value: &'v Value) -> Result<bool, Halt> {
         let info = self.info(def)?;
         let body = info.body;
-        let mut work: Vec<(u32, &Value)> = vec![(pattern, value)];
+        let mut work: Vec<(u32, &'v Value)> = vec![(pattern, value)];
         while let Some((pat, value)) = work.pop() {
             let p = pat as usize;
+            if matches!(body.kind[p], Kind::PVar | Kind::PWild) {
+                continue;
+            }
+            let mut value = value;
+            while let Value::Ref(place) = value {
+                value = self.resolve(def, pat, place)?;
+            }
             match body.kind[p] {
-                Kind::PVar | Kind::PWild => {}
                 Kind::PLit => {
                     let want = body.literals[body.payload[p] as usize];
                     match value {
@@ -793,63 +802,59 @@ impl<'l, 'p> Machine<'l, 'p> {
         Ok(true)
     }
 
-    /// Binds a pattern that is known to match. An owned scrutinee gives its parts up to the
-    /// binders; a reference scrutinee gives each binder a reference to its part.
+    /// Binds a pattern that is known to match. An owned value gives its parts up to the binders.
+    /// Once a constructor pattern meets a reference, the rest of that pattern is matched by
+    /// reference: each binder gets a reference to its part, through the place the reference
+    /// names.
     fn bind(&mut self, def: DefId, pattern: u32, scrut: Scrut) -> Result<(), Halt> {
         let info = self.info(def)?;
         let body = info.body;
         let mut bound: Vec<(u32, Value)> = Vec::new();
+        // Owned parts still to bind, and places still to bind by reference.
+        let mut owned: Vec<(u32, Value)> = Vec::new();
+        let mut by_ref: Vec<(u32, Place)> = Vec::new();
         match scrut {
-            Scrut::Owned(value) => {
-                let mut work: Vec<(u32, Value)> = vec![(pattern, value)];
-                while let Some((pat, value)) = work.pop() {
-                    let p = pat as usize;
-                    match body.kind[p] {
-                        Kind::PVar => bound.push((body.payload[p], value)),
-                        Kind::PCtor => {
-                            let Value::Ctor(mut ctor) = value else {
-                                return Err(self.bug(
-                                    def,
-                                    pat,
-                                    "bind-shape",
-                                    "a constructor pattern matched a non-constructor",
-                                ));
-                            };
-                            let fields = std::mem::take(&mut ctor.fields);
-                            for (sub, field) in info.kids(pat).iter().zip(fields).rev() {
-                                work.push((*sub, field));
-                            }
+            Scrut::Owned(value) => owned.push((pattern, value)),
+            Scrut::Ref(place) => by_ref.push((pattern, place)),
+        }
+        loop {
+            if let Some((pat, value)) = owned.pop() {
+                let p = pat as usize;
+                match (body.kind[p], value) {
+                    (Kind::PVar, value) => bound.push((body.payload[p], value)),
+                    (Kind::PCtor, Value::Ctor(mut ctor)) => {
+                        let fields = std::mem::take(&mut ctor.fields);
+                        for (sub, field) in info.kids(pat).iter().zip(fields).rev() {
+                            owned.push((*sub, field));
                         }
-                        _ => {}
                     }
+                    (Kind::PCtor, Value::Ref(place)) => by_ref.push((pat, place)),
+                    _ => {}
                 }
-            }
-            Scrut::Ref(root) => {
-                // Each binder's reference extends the scrutinee's path with the steps that
-                // reach its part.
-                let mut work: Vec<(u32, Vec<Step>)> = vec![(pattern, Vec::new())];
-                while let Some((pat, steps)) = work.pop() {
-                    let p = pat as usize;
-                    match body.kind[p] {
-                        Kind::PVar => {
-                            let mut place = root.clone();
-                            place.steps.extend(steps);
-                            bound.push((body.payload[p], Value::Ref(place)));
+            } else if let Some((pat, place)) = by_ref.pop() {
+                let p = pat as usize;
+                match body.kind[p] {
+                    Kind::PVar => bound.push((body.payload[p], Value::Ref(place))),
+                    Kind::PCtor => {
+                        // The value at the place may itself be a reference: follow it.
+                        let mut target = place;
+                        while let Value::Ref(next) = self.resolve(def, pat, &target)? {
+                            target = next.clone();
                         }
-                        Kind::PCtor => {
-                            let ctor = DefId::new(body.payload[p] as usize);
-                            for (index, sub) in info.kids(pat).iter().enumerate().rev() {
-                                let mut next = steps.clone();
-                                next.push(Step::Payload {
-                                    ctor,
-                                    index: index as u32,
-                                });
-                                work.push((*sub, next));
-                            }
+                        let ctor = DefId::new(body.payload[p] as usize);
+                        for (index, sub) in info.kids(pat).iter().enumerate().rev() {
+                            let mut next = target.clone();
+                            next.steps.push(Step::Payload {
+                                ctor,
+                                index: index as u32,
+                            });
+                            by_ref.push((*sub, next));
                         }
-                        _ => {}
                     }
+                    _ => {}
                 }
+            } else {
+                break;
             }
         }
         let frame = self.frames.len() - 1;

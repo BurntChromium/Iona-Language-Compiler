@@ -15,6 +15,8 @@ pub enum Step {
     Payload { ctor: DefId, index: u32 },
 }
 
+// TODO: profile. A reference extended by a field copies its whole path. Recursion that passes a
+// reference deeper at each level therefore costs time proportional to its depth at every step.
 /// A place: a frame's local and a path into it. The frame is named by its index and by its
 /// serial number, so a reference to a frame that has returned, and whose index was reused,
 /// does not resolve.
