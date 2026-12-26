@@ -21,8 +21,7 @@ pub use intrinsic::{Primitive, Row, Scalar, TABLE as INTRINSICS};
 pub use lang::{Lang, LangItems};
 pub use program::{
     Body, Def, DefKind, Disjoint, FUNCTION_SCOPE, Kind, MatchDrop, NO_CANDIDATE, Named, NodeRoots,
-    Program,
-    RefRoots, ScopeDrop, UseMode,
+    Program, RefRoots, ScopeDrop, UseMode,
 };
 pub use reader::{Read, read};
 pub use types::{RefMode, Ty, Types};

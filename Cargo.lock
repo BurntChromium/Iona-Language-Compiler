@@ -211,6 +211,7 @@ dependencies = [
  "iona-bc",
  "iona-check",
  "iona-core",
+ "iona-desugar",
  "iona-mir",
  "iona-resolve",
  "iona-sir",

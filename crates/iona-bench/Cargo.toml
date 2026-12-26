@@ -8,6 +8,7 @@ publish.workspace = true
 iona = { path = "../iona" }
 iona-base = { path = "../iona-base" }
 iona-check = { path = "../iona-check" }
+iona-desugar = { path = "../iona-desugar" }
 iona-core = { path = "../iona-core" }
 iona-bc = { path = "../iona-bc" }
 iona-vm = { path = "../iona-vm" }

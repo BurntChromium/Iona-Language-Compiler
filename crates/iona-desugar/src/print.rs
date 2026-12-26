@@ -46,7 +46,12 @@ fn label(program: &Program, body: &Body, node: usize) -> String {
         format!("{name}#{i}")
     };
     let symbol = |s: u32| program.symbols.get(s as usize).map_or("?", String::as_str);
-    let def = |d: u32| program.defs.get(d as usize).map_or("?", |def| def.name.as_str());
+    let def = |d: u32| {
+        program
+            .defs
+            .get(d as usize)
+            .map_or("?", |def| def.name.as_str())
+    };
     match body.kind[node] {
         Kind::Lit => format!("lit {}", body.literals[payload as usize]),
         Kind::Local => format!("local {}", local(payload)),

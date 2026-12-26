@@ -153,7 +153,10 @@ fn alias_body(ds: &mut Ds<'_>, decl: usize) -> Option<usize> {
         None
     } else {
         let body = kids.iter().copied().find(|&k| {
-            !matches!(ds.kind(k), NodeKind::Kw | NodeKind::Name | NodeKind::Generics)
+            !matches!(
+                ds.kind(k),
+                NodeKind::Kw | NodeKind::Name | NodeKind::Generics
+            )
         });
         match body {
             Some(k) if ds.kind(k) != NodeKind::Row => Some(k),

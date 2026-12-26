@@ -187,6 +187,20 @@ impl<'r> Ds<'r> {
         );
     }
 
+    /// Reports a construct whose meaning the specification leaves open. Desugaring does not
+    /// choose a meaning for it: the report names the open question.
+    pub fn open_question(&mut self, span: Span, what: &str) {
+        self.diags.push(
+            Diagnostic::new(
+                Code::NotSupportedYet,
+                format!(
+                    "{what} has no defined meaning yet (an open question in the specification)"
+                ),
+            )
+            .with_primary(span, "the specification does not say what this means"),
+        );
+    }
+
     /// The core id of a resolver definition, if it has one.
     pub fn core_of(&self, def: RDefId) -> Option<DefId> {
         self.core.get(def.0 as usize).copied().flatten()
@@ -202,11 +216,7 @@ impl<'r> Ds<'r> {
     /// Finds the lang roles of the standard library, and records the built-in types and
     /// constructors. Returns false, with a bug, when a role is missing.
     fn setup_consts(&mut self) -> bool {
-        let found = |lang| {
-            self.res
-                .lang(lang)
-                .and_then(|def| self.core_of(def))
-        };
+        let found = |lang| self.res.lang(lang).and_then(|def| self.core_of(def));
         let (Some(boolean), Some(unit)) = (
             found(iona_resolve::Lang::Bool),
             found(iona_resolve::Lang::Unit),
@@ -225,7 +235,8 @@ impl<'r> Ds<'r> {
         };
         let bool_ctors = ctors(boolean);
         let unit_ctors = ctors(unit);
-        let (&[false_ctor, true_ctor], &[unit_ctor]) = (bool_ctors.as_slice(), unit_ctors.as_slice())
+        let (&[false_ctor, true_ctor], &[unit_ctor]) =
+            (bool_ctors.as_slice(), unit_ctors.as_slice())
         else {
             self.bug(
                 "a lang role has the wrong shape",

@@ -8,11 +8,11 @@
 
 use iona_base::{Code, Diagnostic, Span};
 use iona_core::{Body, DefId, DefKind, Kind, NO_CANDIDATE, Primitive, SymbolId, TypeId};
-use iona_resolve::{DefKind as RKind, DefId as RDefId, LocalId as RLocal, Res};
+use iona_resolve::{DefId as RDefId, DefKind as RKind, LocalId as RLocal, Res};
 use iona_syntax::{NodeKind, TokenKind};
 
-use crate::types::translate;
 use crate::Ds;
+use crate::types::translate;
 
 /// A unit of work. Tasks run last-in, first-out, so each expansion pushes its tasks in reverse.
 pub(crate) enum Task {
@@ -22,7 +22,11 @@ pub(crate) enum Task {
     /// annotation of a binder.
     Pat(usize, Option<TypeId>),
     /// Emit a node with no operands.
-    Leaf { kind: Kind, payload: u32, span: Span },
+    Leaf {
+        kind: Kind,
+        payload: u32,
+        span: Span,
+    },
     /// Emit a node over its last `children` subtrees.
     Node {
         kind: Kind,
@@ -686,7 +690,10 @@ fn binary(ds: &mut Ds<'_>, node: usize) {
     let kids = ds.kids(node);
     let span = ds.span(node);
     let (&[left, right], op) = (kids.as_slice(), ds.token_kind(node)) else {
-        ds.bug("a binary operator without two operands", "the parser builds two");
+        ds.bug(
+            "a binary operator without two operands",
+            "the parser builds two",
+        );
         ds.placeholder(span);
         return;
     };
@@ -709,7 +716,11 @@ fn binary(ds: &mut Ds<'_>, node: usize) {
             );
             ds.push_seq(seq);
         }
-        TokenKind::EqEq | TokenKind::NotEq | TokenKind::Lt | TokenKind::Le | TokenKind::Gt
+        TokenKind::EqEq
+        | TokenKind::NotEq
+        | TokenKind::Lt
+        | TokenKind::Le
+        | TokenKind::Gt
         | TokenKind::Ge => {
             // `a > b` is `not (a <= b)`, and so on: the operands keep their order.
             let (prim, negate) = match op {
@@ -743,7 +754,10 @@ fn binary(ds: &mut Ds<'_>, node: usize) {
                 ds.push_seq(call);
             }
         }
-        TokenKind::Plus | TokenKind::Minus | TokenKind::Star | TokenKind::Slash
+        TokenKind::Plus
+        | TokenKind::Minus
+        | TokenKind::Star
+        | TokenKind::Slash
         | TokenKind::Percent => {
             let prim = match op {
                 TokenKind::Plus => Primitive::Add,
@@ -765,7 +779,10 @@ fn binary(ds: &mut Ds<'_>, node: usize) {
             ]);
         }
         _ => {
-            ds.bug("a binary operator of an unknown kind", "the parser builds no such operator");
+            ds.bug(
+                "a binary operator of an unknown kind",
+                "the parser builds no such operator",
+            );
             ds.placeholder(span);
         }
     }
@@ -983,8 +1000,11 @@ fn record(ds: &mut Ds<'_>, node: usize) {
             Some(i) if slots[i].is_some() => {
                 let at = ds.span(name);
                 ds.diags.push(
-                    Diagnostic::new(Code::DuplicateName, format!("field `{text}` is given twice"))
-                        .with_primary(at, "given again here"),
+                    Diagnostic::new(
+                        Code::DuplicateName,
+                        format!("field `{text}` is given twice"),
+                    )
+                    .with_primary(at, "given again here"),
                 );
                 written_slot.push(None);
             }
@@ -1000,11 +1020,15 @@ fn record(ds: &mut Ds<'_>, node: usize) {
             _ => String::new(),
         };
         ds.diags.push(
-            Diagnostic::new(Code::MissingField, format!("the field `{name}` is not given"))
-                .with_primary(span, "this record literal leaves a field out"),
+            Diagnostic::new(
+                Code::MissingField,
+                format!("the field `{name}` is not given"),
+            )
+            .with_primary(span, "this record literal leaves a field out"),
         );
     }
-    let in_order = inits.len() == count && written_slot.iter().enumerate().all(|(w, s)| *s == Some(w));
+    let in_order =
+        inits.len() == count && written_slot.iter().enumerate().all(|(w, s)| *s == Some(w));
     if in_order {
         let mut seq: Vec<Task> = values.iter().map(|&v| Task::Expr(v)).collect();
         seq.push(Task::Node {
@@ -1088,11 +1112,7 @@ fn block(ds: &mut Ds<'_>, node: usize) {
             seq.extend(let_head(ds, item));
             if last {
                 // A block whose value would be a `let` has no value the specification gives.
-                ds.unsupported(
-                    span,
-                    "a block that ends with `let`, which has no value yet",
-                    "an open question in the specification",
-                );
+                ds.open_question(span, "a block that ends with `let`");
                 seq.push(Task::Leaf {
                     kind: Kind::Construct,
                     payload: ds.k().unit_ctor.raw(),
@@ -1148,7 +1168,11 @@ fn let_head(ds: &mut Ds<'_>, item: usize) -> Vec<Task> {
             ann = ty_node.and_then(|t| translate(ds, t));
         } else {
             let at = ds.span(annotation);
-            ds.unsupported(at, "a type annotation on a pattern that is not a name", "14");
+            ds.unsupported(
+                at,
+                "a type annotation on a pattern that is not a name",
+                "14",
+            );
         }
     }
     vec![
@@ -1285,7 +1309,12 @@ fn if_expr(ds: &mut Ds<'_>, node: usize) {
             span,
         }],
     };
-    let seq = ds.bool_match(span, vec![Task::Expr(cond)], vec![Task::Expr(then)], on_false);
+    let seq = ds.bool_match(
+        span,
+        vec![Task::Expr(cond)],
+        vec![Task::Expr(then)],
+        on_false,
+    );
     ds.push_seq(seq);
 }
 
@@ -1304,7 +1333,10 @@ fn pat(ds: &mut Ds<'_>, node: usize, ann: Option<TypeId>) {
                 push_pvar(ds, core, span, ann);
             }
             _ => {
-                ds.bug("a binder without a local", "resolution declares every binder");
+                ds.bug(
+                    "a binder without a local",
+                    "resolution declares every binder",
+                );
                 let local = ds.new_local("_");
                 push_pvar(ds, local, span, None);
             }
@@ -1341,7 +1373,10 @@ fn pat(ds: &mut Ds<'_>, node: usize, ann: Option<TypeId>) {
             push_pvar(ds, local, span, None);
         }
         _ => {
-            ds.bug("a pattern of an unknown kind reached desugaring", "the parser builds no such pattern");
+            ds.bug(
+                "a pattern of an unknown kind reached desugaring",
+                "the parser builds no such pattern",
+            );
             let local = ds.new_local("_");
             push_pvar(ds, local, span, None);
         }
@@ -1433,8 +1468,11 @@ fn pat_record(ds: &mut Ds<'_>, node: usize) {
                 .with_primary(at, "not a field of this constructor"),
             ),
             Some(i) if slots[i].is_some() => ds.diags.push(
-                Diagnostic::new(Code::DuplicateName, format!("field `{text}` is matched twice"))
-                    .with_primary(at, "matched again here"),
+                Diagnostic::new(
+                    Code::DuplicateName,
+                    format!("field `{text}` is matched twice"),
+                )
+                .with_primary(at, "matched again here"),
             ),
             Some(i) => slots[i] = Some(pattern),
         }
@@ -1459,8 +1497,11 @@ fn pat_record(ds: &mut Ds<'_>, node: usize) {
             _ => String::new(),
         };
         ds.diags.push(
-            Diagnostic::new(Code::MissingField, format!("the field `{name}` is not matched"))
-                .with_primary(span, "this record pattern leaves a field out"),
+            Diagnostic::new(
+                Code::MissingField,
+                format!("the field `{name}` is not matched"),
+            )
+            .with_primary(span, "this record pattern leaves a field out"),
         );
     }
     seq.push(Task::Node {

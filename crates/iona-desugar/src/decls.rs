@@ -70,13 +70,19 @@ fn reports_generics(ds: &Ds<'_>) -> bool {
 }
 
 fn declare_alias(ds: &mut Ds<'_>, decl: usize) {
-    let Some(def) = name_def(ds, decl) else { return };
+    let Some(def) = name_def(ds, decl) else {
+        return;
+    };
     ds.aliases.insert(def, (ds.module, decl));
 }
 
 fn declare_type(ds: &mut Ds<'_>, decl: usize) {
-    let Some(rdef) = name_def(ds, decl) else { return };
-    let Some(name) = ds.child(decl, NodeKind::Name) else { return };
+    let Some(rdef) = name_def(ds, decl) else {
+        return;
+    };
+    let Some(name) = ds.child(decl, NodeKind::Name) else {
+        return;
+    };
     let text = ds.text(name);
     let span = ds.span(name);
     if ds.has_child(decl, NodeKind::Generics) {
@@ -98,14 +104,12 @@ fn declare_type(ds: &mut Ds<'_>, decl: usize) {
         ctors.push(implicit_ctor(ds, rdef, data, decl, text, span, 0));
     } else {
         for (index, node) in ctor_nodes.into_iter().enumerate() {
-            let Some(name_node) = ds.child(node, NodeKind::Name) else { continue };
+            let Some(name_node) = ds.child(node, NodeKind::Name) else {
+                continue;
+            };
             let ctor_text = ds.text(name_node);
             let ctor_span = ds.span(name_node);
-            let def = ds.new_def(
-                ctor_text,
-                ctor_span,
-                ctor_kind(data, index as u32),
-            );
+            let def = ds.new_def(ctor_text, ctor_span, ctor_kind(data, index as u32));
             if let Res::Def(resolved) = ds.res_of(name_node) {
                 ds.core[resolved.0 as usize] = Some(def);
             }
@@ -128,6 +132,11 @@ fn declare_type(ds: &mut Ds<'_>, decl: usize) {
             continue;
         }
         if let Some(function) = ds.child(member, NodeKind::Fn) {
+            // A function in a type body is a method, so a bare pipe stage of its name may be one.
+            if let Some(def) = name_def(ds, function) {
+                let sym = ds.res.def(def).name;
+                ds.method_names.insert(sym);
+            }
             declare_fn(ds, function);
         }
     }
@@ -168,8 +177,12 @@ fn ctor_kind(data: iona_core::DefId, index: u32) -> DefKind {
 /// Declares a function, or an intrinsic in the standard library. A body-less function outside
 /// the standard library was reported by resolution.
 fn declare_fn(ds: &mut Ds<'_>, decl: usize) {
-    let Some(rdef) = name_def(ds, decl) else { return };
-    let Some(name) = ds.child(decl, NodeKind::Name) else { return };
+    let Some(rdef) = name_def(ds, decl) else {
+        return;
+    };
+    let Some(name) = ds.child(decl, NodeKind::Name) else {
+        return;
+    };
     let text = ds.text(name);
     let span = ds.span(name);
     if ds.has_child(decl, NodeKind::Generics) {
@@ -193,11 +206,8 @@ fn declare_fn(ds: &mut Ds<'_>, decl: usize) {
         }
         let Some(prim) = Primitive::from_name(text) else {
             ds.diags.push(
-                Diagnostic::new(
-                    Code::UnknownName,
-                    format!("no intrinsic named `{text}`"),
-                )
-                .with_primary(span, "this intrinsic is not in the runtime's set"),
+                Diagnostic::new(Code::UnknownName, format!("no intrinsic named `{text}`"))
+                    .with_primary(span, "this intrinsic is not in the runtime's set"),
             );
             return;
         };
@@ -282,7 +292,9 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<String, 
                 if ds.kind(f) != NodeKind::Field {
                     continue;
                 }
-                let Some(name) = ds.child(f, NodeKind::Name) else { continue };
+                let Some(name) = ds.child(f, NodeKind::Name) else {
+                    continue;
+                };
                 let text = ds.text(name).to_string();
                 let span = ds.span(f);
                 let ty_node = type_child(ds, f);
@@ -342,7 +354,9 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
             if ds.kind(param) != NodeKind::Param {
                 continue;
             }
-            let Some(name) = ds.child(param, NodeKind::Name) else { continue };
+            let Some(name) = ds.child(param, NodeKind::Name) else {
+                continue;
+            };
             let text = ds.text(name).to_string();
             let ty_node = type_child(ds, param);
             let span = ty_node.map(|t| ds.span(t)).unwrap_or_else(|| ds.span(name));
@@ -445,7 +459,10 @@ fn param_index(ds: &Ds<'_>, param_locals: &[iona_resolve::LocalId], name: usize)
     let Res::Local(local) = ds.res_of(name) else {
         return None;
     };
-    param_locals.iter().position(|&l| l == local).map(|i| i as u32)
+    param_locals
+        .iter()
+        .position(|&l| l == local)
+        .map(|i| i as u32)
 }
 
 /// Pass 3: desugars the body of every function that has one.
@@ -467,4 +484,3 @@ pub(crate) fn bodies(ds: &mut Ds<'_>) {
     }
     ds.fns = fns;
 }
-

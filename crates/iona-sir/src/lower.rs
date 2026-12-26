@@ -358,7 +358,10 @@ impl<'a> Lowering<'a> {
                 }
                 CoreTy::Int => break self.int_ty,
                 CoreTy::Unknown => {
-                    return Err(bug("a type was not inferred before lowering", String::new()));
+                    return Err(bug(
+                        "a type was not inferred before lowering",
+                        String::new(),
+                    ));
                 }
                 CoreTy::Data(def) => {
                     let data = self.data_of[def.index()]
@@ -896,7 +899,10 @@ impl<'a> Lowering<'a> {
                     }
                     CoreTy::Int => (None, MatchMode::Move, None),
                     CoreTy::Unknown => {
-                        return Err(bug("a type was not inferred before lowering", String::new()));
+                        return Err(bug(
+                            "a type was not inferred before lowering",
+                            String::new(),
+                        ));
                     }
                     _ => return Err(bug("a reference to a reference is matched", String::new())),
                 }
@@ -914,7 +920,10 @@ impl<'a> Lowering<'a> {
             }
             CoreTy::Int => (None, MatchMode::Move, None),
             CoreTy::Unknown => {
-                return Err(bug("a type was not inferred before lowering", String::new()));
+                return Err(bug(
+                    "a type was not inferred before lowering",
+                    String::new(),
+                ));
             }
         };
         // The reader decided the route once; a chain is every match that is not one switch.
