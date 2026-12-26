@@ -30,10 +30,11 @@ Each rule answers a failure of the IsoRev compiler.
    facts it depends on (its product split, its ownership action). A verifier checks
    them and never searches for them. IsoRev searched for route partitions and
    recomputed residuals per call, which made checking superlinear.
-6. **User diagnostics come from the front end.** Only resolution, the checker and
-   the ownership judgment report user errors. A failure in SIR or later is a
-   compiler bug, reported as one. Tests assert what a program does and which
-   diagnostic code and span it gets, never which phase reported it.
+6. **User diagnostics come from the front end and the driver.** The front end, from
+   lexing to effect containment, reports the user's errors and warnings. The driver
+   reports those about files, the manifest, grants and the command line. A failure in
+   SIR or later is a compiler bug, reported as one. Tests assert what a program does and
+   which diagnostic code and span it gets, never which phase reported it.
 7. **Identity, not names.** Names become ids at resolution, and every later lookup
    is by id. Symbols and types are interned. IsoRev found inherent methods by suffix
    scans.
@@ -50,7 +51,7 @@ Each rule answers a failure of the IsoRev compiler.
 | Parse | tokens | parse tree | syntax, with no desugaring | syntax |
 | Resolve | parse tree, dependency interfaces | resolved tree | names to ids, module graph, imports | names, imports |
 | Desugar | resolved tree | core | type-independent sugar (`?`, pipelines, `if`, `let` patterns); origins | none |
-| Infer | core | typed core | types, generic instantiation, trait evidence, effect rows, match exhaustiveness | types, dispatch |
+| Infer | core | typed core | types, generic instantiation, trait evidence, effect rows, match exhaustiveness | types, dispatch, exhaustiveness |
 | Own | typed core | owned core | use modes, references and paths, invalidation, drops, path effects, parameter contracts, size relations of recursive calls | ownership |
 | Terminate | call matrices of an SCC | (check) | recursion terminates and corecursion is productive | termination |
 | Effects | owned core, declarations | (check) | inferred rows contained in declared rows | effects |
@@ -205,9 +206,9 @@ place or rebuild them, never walking pointer graphs.
   per-package model has; there is no query system
   ([parallel](iona-implementation.md#parallel-compilation) and
   [incremental](iona-implementation.md#incremental-compilation) compilation).
-- **Diagnostics carry a typed origin:** user (with code, span, notes and hints) or
-  invariant (the phase and the violated check). The CLI never classifies a
-  diagnostic by its text.
+- **Diagnostics carry a typed origin:** a user diagnostic (a code, labelled spans, notes,
+  helps and fixes) or a bug (the phase, the check and the detail). The CLI never classifies
+  a diagnostic by its text ([diagnostics](iona-implementation.md#diagnostics)).
 
 ## Computing the ownership judgment efficiently
 

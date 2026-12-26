@@ -441,25 +441,30 @@ All of it is local to the walk and forgotten when the walk ends.
 ### Kills are timestamps
 
 Killing references never visits them. Each trie node carries three kill times, and an event
-sets times instead of finding the references it kills:
+sets times instead of finding the references it kills. Each kill time is a pair: the time and
+the node of the event that set it, so a diagnostic can name the cause
+([Diagnostics](#provenance-the-passes-keep)). The latest kill time in a subtree
+([The origin cap](#the-origin-cap)) is stored the same way.
 
-- `Write(π)` at time *t* sets `below(π) := t`: strict extensions of π die.
-- `Consume(π)` at time *t* sets `subtree(π) := t`, and `here(α) := t` for each strict prefix α
-  of π: extensions of π, π itself and the references at its prefixes die.
-- A registration at node *n*, created at time *c*, is dead when `subtree(n) > c` or
-  `here(n) > c`, or when some strict ancestor *a* of *n* has `below(a) > c` or
-  `subtree(a) > c`.
+- `Write(π)` at time *t*, from node *n*, sets `below(π) := (t, n)`: strict extensions of π
+  die.
+- `Consume(π)` at time *t*, from node *n*, sets `subtree(π) := (t, n)`, and
+  `here(α) := (t, n)` for each strict prefix α of π: extensions of π, π itself and the
+  references at its prefixes die.
+- A registration at node *n*, created at time *c*, is dead when the time of `subtree(n)` or
+  of `here(n)` exceeds *c*, or when some strict ancestor *a* of *n* has a time in `below(a)`
+  or `subtree(a)` that exceeds *c*.
 - A reference is live when all its registrations are. Own checks this at each use of a
   reference, which costs the path depth times the number of origins.
 - **The alias kill**, in a body checked against abstract parameter roots: a write of type τ
   through root ρ sets, for every other root ρ′ not declared disjoint from ρ and every type σ
-  inside a sum payload of τ, the bucket time of (ρ′, σ). The types inside the sum payloads
-  of τ are memoized per type. A reference under ρ′ whose type is σ dies when that bucket's
-  time passes its creation.
+  inside a sum payload of τ, the bucket of (ρ′, σ) to (t, n). The types inside the sum
+  payloads of τ are memoized per type. A reference under ρ′ whose type is σ dies when that
+  bucket's time passes its creation.
 
 So a write costs O(1), plus the alias kill's O(parameters × payload types) in such a body; a
 consume costs the depth of its path; a use costs depth × origins. Nothing costs in proportion
-to the number of live references. Rolling an event back restores the times it overwrote.
+to the number of live references. Rolling an event back restores the pairs it overwrote.
 
 ### Branches and joins
 
@@ -472,10 +477,13 @@ to the number of live references. Rolling an event back restores the times it ov
     value consumed in some arm gets a drop recorded in each arm that did not consume it; a
     strict one is an error; references of one mode and type join to the union of their
     origins, and any other disagreement is gone;
-  - each kill time some diff raised, to `max(current, tₘ)`. A reference created before the
-    match is then dead if any arm killed it. A reference created inside an arm has a time
-    greater than *t*ₘ, survives only through the joined value, and is judged only by the
-    kills of its own arm, which it already outlived.
+  - each kill time some diff raised, re-applied as `(max(current, tₘ), n)`, where `n` is the
+    cause that arm recorded. If several arms raised the same kill time, `n` is the cause
+    from the first such arm in source order, so the result is deterministic. Re-applying
+    only the time would lose which event killed the reference. A reference created before the match is then dead if any arm killed it.
+    A reference created inside an arm has a time greater than *t*ₘ, survives only through
+    the joined value, and is judged only by the kills of its own arm, which it already
+    outlived.
 - The cost of a join is the size of the diffs. A kill re-applied at a join enters the
   enclosing arm's diff, so the walk's total cost is linear times the nesting depth of
   matches.
@@ -1598,7 +1606,7 @@ is a sealed value only its phase can construct.
 | Resolve | scope stack | `res` column; module graph |
 | Desugar | | core arrays and `origin` |
 | Infer | union-find of metavariables, pending goals, the group's goal cache | `ty`, `inst` and `evidence` columns; each function's generalized signature, bounds and effect row; one provenance step per atom of the row, for [audit](#audit) |
-| Own | Γ and its undo log, the origin trie and its kill times, origin sets | `mode` column; `roots` (per reference local, the locals it borrows from); `drops` (per node, the places dropped there, including scope ends and the arm that did not consume a value); the function's contract (reads, writes, consumes with types, `disjoint` pairs, returned origins, closure contracts, size contracts); call matrices for calls within the SCC |
+| Own | Γ and its undo log, the origin trie and its kill times, origin sets | `mode` column; `roots` (per reference local, the locals it borrows from); `drops` (per node, the places dropped there, including scope ends and the arm that did not consume a value); the function's contract (reads, writes, consumes with types, `disjoint` pairs, returned origins, closure contracts, size contracts); call matrices for calls within the SCC, each with its call node |
 | Terminate | call matrices, the size-change closure | nothing: a check |
 | Lower | core arrays (kept only for diagnostics while the module is open) | SIR functions; requested instances |
 | Interface | | the module's [check and code interfaces](#the-interface-in-two-halves), and the audit provenance beside them |
@@ -1620,21 +1628,164 @@ Two choices make the residues small:
 
 ## Diagnostics
 
-**Proposed.** A diagnostic has a typed origin (architecture, *Passing data*):
+**Proposed.** Every diagnostic is one value of one shape, whichever phase produced it. A
+compiler defect is kept apart from the user's mistakes: a user is never shown a compiler bug
+as their error, and a bug is never hidden as a warning.
 
-- **User diagnostics** have a code, a severity, a primary span, a message, labelled secondary
-  spans and notes. Codes form one closed enumeration in `iona-base`. Each code has a stable
-  kebab-case name that says which rule was broken (`use-after-kill`, `non-exhaustive-match`,
-  `termination-too-complex`, `grant-missing`), never which phase found it, so moving a check
-  between phases changes no test.
-- **Invariant failures** are compiler bugs: a verifier rejecting what an earlier phase
-  produced, or a broken internal invariant. They carry the phase and the check, are never
-  shown as user errors, and any test that meets one fails.
-- **One mistake, one diagnostic.** A type error yields the error type; a parse error yields an
-  `Error` node. A function with errors is not lowered, and its callers are checked against its
-  signature, so checking continues past it without cascades.
-- Diagnostics are sorted by file, span and code before printing ([Determinism](#determinism)).
-  The CLI and the REPL render them as text; `--message-format json` renders them for tools.
+### Two kinds
+
+- **A user diagnostic** is caused by the user's input. It is an error or a warning.
+- **A bug** is a compiler defect: a verifier rejecting what an earlier phase produced, a
+  broken internal invariant, or a panic in a task, which the driver catches and turns into a
+  bug. A bug is never a warning and is never shown as a user error. It is rendered as
+  `internal compiler error` with its phase, its check, its detail and its nearest source
+  span if it has one, and a request to report it at
+  <https://github.com/BurntChromium/linear-iona/issues>. Any test that meets one fails.
+- **Stops** are neither. They are run-time outcomes ([Stops](#stops)). The exception is a
+  compile-time evaluation budget, which is already reported as a user error.
+- **Exit status:** 0 for success (warnings allowed), 1 for user errors, 101 for a bug.
+
+### The model
+
+```rust
+/// Byte offsets into one file, half open: `start..end`.
+pub struct Span { pub file: FileId, pub start: u32, pub end: u32 }
+
+pub struct Label { pub span: Span, pub text: String }
+
+pub struct Diagnostic {
+    pub code: Code,
+    pub message: String,
+    /// Absent only for errors with no source location, such as a missing file.
+    pub primary: Option<Label>,
+    pub secondary: Vec<Label>,
+    pub notes: Vec<String>,
+    pub helps: Vec<String>,
+    pub fixes: Vec<Fix>,
+}
+
+pub struct Fix { pub title: String, pub applicability: Applicability, pub edits: Vec<Edit> }
+
+pub struct Edit { pub span: Span, pub replacement: String }
+
+pub enum Applicability {
+    Safe,     // applied, the program compiles past the diagnostic and keeps its meaning
+    Unsure,   // applied, the program may not be what the user meant
+    Template, // has placeholders for the user to fill in
+}
+
+pub struct Bug {
+    pub phase: Phase, // a closed enum of the compiler's phases, in `iona-base`
+    pub check: &'static str,
+    pub detail: String,
+    pub span: Option<Span>,
+}
+
+/// One closed enum, in `iona-base`. Each method is an exhaustive match, so a new code
+/// does not compile until it has a name, a severity and an explanation.
+pub enum Code {
+    UseAfterKill,
+    // ...
+}
+
+impl Code {
+    pub fn name(self) -> &'static str { ... }
+    pub fn severity(self) -> Severity { ... }
+    pub fn explanation(self) -> &'static str { ... }
+}
+```
+
+- A code's name says which rule was broken, never which phase found it. Moving a check
+  between phases changes no name.
+- `iona explain <name>` prints the explanation.
+- Severity is a property of the code and is not stored on the diagnostic. Configuring
+  severities (deny warnings, allow a warning) is left for later.
+- A code is added together with the phase that first emits it.
+- A phase returns its output with its diagnostics, or a `Bug`. A bug in one task does not
+  discard the diagnostics of finished tasks: they are printed, then the bug.
+
+### Writing messages
+
+The bar is Rust and Gleam.
+
+- The message is one sentence that says what is wrong, in the user's terms. It uses no
+  compiler vocabulary: no phase names, no Γ, metavariables or SCCs. It names the functions.
+- Every label says what happens at its span. The primary span is where the problem shows.
+  Secondary spans are its causes, such as "moved here" or "declared here".
+- Give a help or a fix whenever one is known. Never present a guess as certain. Fixes are
+  structured edits, not prose.
+- One mistake, one diagnostic. A type error yields the error type; a parse error yields an
+  `Error` node. A function with errors is not lowered, and its callers are checked against
+  its signature, so checking continues past it without cascades.
+
+### Provenance the passes keep
+
+Solve, check, forget drops the solver state. A message still has to point at its causes, so
+each cause is kept in that state while checking. Causes never affect a judgment and are not
+in the Lean model. Each costs O(1) per event:
+
+- **Own.** A gone entry in Γ carries the node that consumed it. A reference carries the node
+  that borrowed it. Each kill time is stored as (time, causing node). A join that re-applies
+  a kill keeps the cause ([Branches and joins](#branches-and-joins)); when several arms
+  raised the same kill time, the cause is the one from the first such arm in source order.
+  A summarized origin is marked, so a rejection it causes carries the note described in
+  [The origin cap](#the-origin-cap).
+- **Infer.** An expected type carries the node that imposed it. A metavariable binding
+  records the node that bound it.
+- **Terminate.** Each call matrix carries its call node.
+- **Effects.** The one provenance step per row atom already listed in
+  [Handoffs](#handoffs).
+
+### Order, caching and other modules
+
+- Diagnostics are sorted by file path, not by `FileId`, whose numbering may depend on thread
+  timing. Then they are sorted by span, code name and message.
+- A diagnostic is self-contained. Its messages are formatted when it is created, so it holds
+  no `TypeId` or `DefId`. It can be cached with a module's warnings, with file paths in
+  place of `FileId`s.
+- A label into another module is stored as the definition's `StableId` plus an offset within
+  that definition. It is resolved when rendered, so an edit elsewhere in the dependency does
+  not make a cached warning stale. The interface carries the locations it needs in a side
+  table, which is left out of the early-cutoff hash, so moving code does not re-check
+  dependents.
+- A prebuilt library may ship without sources. The renderer then prints the path, line and
+  column with the label, and no excerpt.
+- This is built with the cache. The first implementation has only same-compilation spans.
+
+### Rendering
+
+- The text renderer is in `iona-base`. It uses only the standard library and serves the CLI,
+  the REPL and the tests.
+- A diagnostic renders as a header, `error[name]: message`, then `--> path:line:col`, then
+  numbered source excerpts. `^^^` marks the primary label and `---` the secondary labels.
+  Multi-line spans and several files are shown. Gaps between excerpts are elided. Tabs are
+  expanded. Notes come next, then helps and fixes.
+- Colour appears only on a terminal, and not under `NO_COLOR`.
+- Columns count characters. Wide characters may misalign; this is accepted for now.
+- `--message-format json` renders the same data for tools.
+
+An example for `use-after-kill`, with its three labels. The surface syntax is not
+designed, so the source is illustrative:
+
+```
+error[use-after-kill]: `head` is used after the value it refers to was moved
+ --> src/main.iona:6:11
+  |
+4 |     let head = xs.head
+  |                ------- `head` refers to `xs.head` from here
+5 |     consume(xs)
+  |             -- `xs` is moved here
+6 |     print(head)
+  |           ^^^^ `head` is used here
+  = help: use `head` before `xs` is moved
+```
+
+### Testing
+
+- A corpus test states each diagnostic it expects as `expect-error:` or `expect-warning:`,
+  with its code, at the line of its primary span. A diagnostic the test does not state fails
+  it. Tests never assert message text.
+- The renderer alone has exact-output tests, over hand-built diagnostics.
 
 ## Workspace
 
@@ -1792,7 +1943,8 @@ The bytes a build writes depend only on its inputs, never on thread timing:
   values. Interfaces and units serialize types structurally, and definitions by
   [stable id](#stable-identities).
 - No output iterates a hash map in its internal order.
-- Diagnostics are collected per task and sorted by file, span and code before printing.
+- Diagnostics are collected per task and sorted by file path, span, code name and message
+  before printing.
 
 The test suite checks this by compiling its corpus with one worker and with many, and
 comparing the bytes.
@@ -1852,6 +2004,9 @@ what it reads:
 | --- | --- | --- |
 | Check interface | exported names; type declarations with kinds and capabilities; signatures, bounds and effect rows; contracts (path effects, `disjoint` pairs, returned origins, closure and size contracts); traits and implementation headers | dependents' front ends |
 | Code interface | SIR bodies of generic and inlinable functions; layout-relevant facts of exported types | monomorphization and the back end |
+
+A side table of source locations for cross-module labels travels with the interface and is
+left out of both hashes used for early cutoff ([diagnostics](#diagnostics)).
 
 Editing a generic function's body changes only the code interface, so dependents are not
 re-checked, only re-monomorphized where they use it.
@@ -1922,8 +2077,10 @@ pipeline whatever it tested. Each of those has an answer here.
 ### Shape of a test
 
 - **A test is a file with its expectation inside it:** the program, then its expected result
-  (`expect: 42`), its stop, or a diagnostic code at a line (`expect-error: use-after-kill`,
-  anchored at its span). Tests do not snapshot IRs ([acceptance
+  (`expect: 42`), its stop, or each diagnostic it expects as `expect-error:` or
+  `expect-warning:` with a code at the line of its primary span (`expect-error:
+  use-after-kill`). A diagnostic the test does not state
+  fails it. Tests do not snapshot IRs ([acceptance
   criteria](../AGENTS.md#acceptance-criteria)).
 - **Start at any layer, assert at the end.** Every layer has a textual form (core, SIR, MIR,
   bytecode assembly), so a back-end test starts from SIR or MIR text and needs no front end.
