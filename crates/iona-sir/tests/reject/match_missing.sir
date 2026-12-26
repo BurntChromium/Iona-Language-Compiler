@@ -1,0 +1,9 @@
+# expect-error: match
+data Bool = False | True
+fn f(b: Bool) -> Int !{} {
+  match b by move {
+    False => {
+      _0 = 0;
+    }
+  }
+}

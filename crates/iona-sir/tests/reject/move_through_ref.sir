@@ -1,0 +1,4 @@
+# expect-error: mode
+fn f(r: ref[view] Int) -> Int !{} {
+  _0 = move *r;
+}

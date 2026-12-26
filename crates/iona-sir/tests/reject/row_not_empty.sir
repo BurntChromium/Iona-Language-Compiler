@@ -1,0 +1,4 @@
+# expect-error: parse
+fn f() -> Int !{io} {
+  _0 = 0;
+}

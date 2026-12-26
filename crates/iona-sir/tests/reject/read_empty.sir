@@ -1,0 +1,6 @@
+# expect-error: place-state
+fn f() -> Int !{} {
+  let y: Int;
+  _0 = copy y;
+  release y;
+}

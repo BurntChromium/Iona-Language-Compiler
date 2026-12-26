@@ -1,0 +1,12 @@
+# expect-error: root
+fn f() -> Int !{} {
+  block {
+    let q: Int;
+    q = 1;
+    drop q;
+  }
+  block {
+    let r: ref[view] Int of q;
+    _0 = 0;
+  }
+}

@@ -1,0 +1,6 @@
+# expect-error: scope
+fn f() -> Int !{} {
+  let x: Int;
+  x = 1;
+  _0 = 0;
+}

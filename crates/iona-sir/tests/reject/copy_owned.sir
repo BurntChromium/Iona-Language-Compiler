@@ -1,0 +1,9 @@
+# expect-error: copy-owned
+data Box owned = Box(v: Int)
+fn f(b: Box) -> Int !{} {
+  let c: Box;
+  c = copy b;
+  drop c;
+  drop b;
+  _0 = 0;
+}

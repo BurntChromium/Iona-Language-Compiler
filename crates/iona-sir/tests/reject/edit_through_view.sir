@@ -1,0 +1,6 @@
+# expect-error: mode
+fn f(r: ref[view] Int) -> Int !{} {
+  let w: ref[edit] Int of r;
+  w = borrow edit *r;
+  _0 = 0;
+}

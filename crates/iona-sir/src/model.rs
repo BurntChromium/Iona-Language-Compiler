@@ -1,0 +1,458 @@
+//! The data model of SIR: a module of data types, intrinsics and functions, each function a set
+//! of flat arrays.
+//!
+//! Nothing is boxed. A function's regions, statements, arms, operands, locals and path steps are
+//! each an array, and a node refers to a run of another array by a [`Range`]. The statements of a
+//! region are contiguous in the function's statement array, and so are the locals, operands and
+//! arms of one node, so every walk over the function is a scan of an array.
+//!
+//! Names are interned once. Types are interned once, so a type is one `u32` and equal types share
+//! an id. Data types are referred to by id, which makes recursive types ordinary.
+
+use std::collections::HashMap;
+
+/// Defines an id type: a `u32` index into some array.
+macro_rules! index_id {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name(pub u32);
+
+        impl $name {
+            /// The index as a `usize`, for indexing a vector.
+            pub fn ix(self) -> usize {
+                self.0 as usize
+            }
+        }
+    };
+}
+
+index_id!(
+    /// An interned name, by its position in [`Module::names`].
+    Sym
+);
+index_id!(
+    /// A type, by its position in [`Module::types`].
+    TyId
+);
+index_id!(
+    /// A data type, by its position in [`Module::datas`].
+    DataId
+);
+index_id!(
+    /// A constructor, by its position in [`Module::ctors`]. A data type's constructors are a run
+    /// of that array.
+    CtorId
+);
+index_id!(
+    /// A global name: a function or an intrinsic, by its position in [`Module::globals`].
+    GlobalId
+);
+index_id!(
+    /// A function, by its position in [`Module::fns`].
+    FnId
+);
+index_id!(
+    /// A local of one function, by its position in [`Function::locals`]. Local 0 is the result.
+    LocalId
+);
+index_id!(
+    /// A region of one function, by its position in [`Function::regions`]. Region 0 is the body.
+    RegionId
+);
+
+/// A run of entries of an array: `start` and `len`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Range {
+    pub start: u32,
+    pub len: u32,
+}
+
+impl Range {
+    /// The run as an index range over the array it refers to.
+    pub fn ix(self) -> std::ops::Range<usize> {
+        self.start as usize..(self.start + self.len) as usize
+    }
+
+    /// The number of entries.
+    pub fn count(self) -> usize {
+        self.len as usize
+    }
+}
+
+/// Whether a reference may only be read or may also be written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RefMode {
+    View,
+    Edit,
+}
+
+impl RefMode {
+    /// The mode's word in the textual form.
+    pub fn word(self) -> &'static str {
+        match self {
+            RefMode::View => "view",
+            RefMode::Edit => "edit",
+        }
+    }
+}
+
+/// A type. A reference's target is never a reference: references are not stored in data, and a
+/// reference to a reference has no use in the first-order core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Ty {
+    Int,
+    Data(DataId),
+    Ref(RefMode, TyId),
+}
+
+/// How a match takes its scrutinee: by move, which consumes it, or by reference, which binds
+/// references to the fields of each arm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchMode {
+    Move,
+    Ref(RefMode),
+}
+
+/// A data type. Its constructors are a run of [`Module::ctors`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Data {
+    pub name: Sym,
+    /// Whether the declaration says the type is owned (it has no copy).
+    pub declared_owned: bool,
+    /// The capability: owned when declared so, or when a field is owned. Computed once, by
+    /// [`Module::compute_capabilities`]. A type that is not owned is plain.
+    pub owned: bool,
+    pub ctors: Range,
+}
+
+/// A constructor: its name, its data type, its tag (its index among the data type's
+/// constructors), and its fields, a run of [`Module::fields`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ctor {
+    pub name: Sym,
+    pub data: DataId,
+    pub tag: u32,
+    pub fields: Range,
+}
+
+/// A field of a constructor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Field {
+    pub name: Sym,
+    pub ty: TyId,
+}
+
+/// An intrinsic: a name with its parameter and result types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Intrinsic {
+    pub name: Sym,
+    pub params: Vec<TyId>,
+    pub ret: TyId,
+}
+
+/// What a global name refers to. A name used but never defined is an error at the end of parsing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlobalDef {
+    Undefined,
+    Fn(FnId),
+    Intrinsic(u32),
+}
+
+/// A global name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Global {
+    pub name: Sym,
+    pub def: GlobalDef,
+}
+
+/// Where a local comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalKind {
+    /// The result, `_0`. It is declared by the signature and filled on every path.
+    Result,
+    /// A parameter. It is full on entry, and the caller gave up ownership of it.
+    Param,
+    /// A local declared by a `let` in a region.
+    Decl,
+    /// A binder of a match arm.
+    Binder,
+}
+
+/// The roots of a reference local: the locals it borrows from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Roots {
+    /// No roots. Only an owned local, or a reference parameter (which is its own root), has none.
+    None,
+    /// Named roots, a run of [`Function::lists`].
+    List(Range),
+    /// A binder of a reference match takes the roots of the local it matches through: the local
+    /// itself when it is owned, or its own roots when it is a reference.
+    Inherit(LocalId),
+}
+
+/// A local: its name, its type, its kind, the region that declares it and its roots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Local {
+    pub name: Sym,
+    pub ty: TyId,
+    pub kind: LocalKind,
+    pub region: RegionId,
+    pub roots: Roots,
+}
+
+/// A region: the locals it declares (a run of [`Function::lists`]) and its statements (a run of
+/// [`Function::stmts`]). A region ends when its statements end, and then its locals must be empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Region {
+    pub locals: Range,
+    pub stmts: Range,
+}
+
+/// One arm of a match: its constructor, its binders (a run of [`Function::lists`]), and the region
+/// of its body. The binders are also in the body's locals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Arm {
+    pub ctor: CtorId,
+    pub binders: Range,
+    pub body: RegionId,
+}
+
+/// A place: a local, or the target of a reference local (`deref`), followed by field steps. The
+/// steps are a run of [`Function::steps`], each a field index of the record reached so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub deref: bool,
+    pub local: LocalId,
+    pub path: Range,
+}
+
+/// An operand: a place read by move or copy, or an integer constant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operand {
+    Move(Place),
+    Copy(Place),
+    Const(i64),
+}
+
+/// The right-hand side of an assignment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rvalue {
+    Use(Operand),
+    Borrow(RefMode, Place),
+    /// A constructor applied to operands, a run of [`Function::operands`].
+    Construct(CtorId, Range),
+    /// A call of a global with operands, a run of [`Function::operands`].
+    Call(GlobalId, Range),
+}
+
+/// A statement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stmt {
+    /// Fills an empty place.
+    Assign { dst: Place, rv: Rvalue },
+    /// Writes a full place, moving its old value into the empty local `old`.
+    Replace {
+        dst: Place,
+        src: Operand,
+        old: LocalId,
+    },
+    /// Consumes a full place and drops its value.
+    Drop(Place),
+    /// Drops the value of a local if it still holds one. It is the only statement that may act on
+    /// a maybe-full local.
+    Release(LocalId),
+    /// A nested region, which scopes its locals.
+    Block(RegionId),
+    /// A match. Its arms are a run of [`Function::arms`].
+    Match {
+        scrut: Place,
+        mode: MatchMode,
+        arms: Range,
+    },
+}
+
+/// A function: its name, result type, parameters and body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Function {
+    pub name: Sym,
+    pub ret: TyId,
+    /// The parameters, in order. They are locals, declared by the header.
+    pub params: Vec<LocalId>,
+    pub locals: Vec<Local>,
+    pub regions: Vec<Region>,
+    pub stmts: Vec<Stmt>,
+    pub arms: Vec<Arm>,
+    /// Local lists: region locals, binders and named roots.
+    pub lists: Vec<LocalId>,
+    pub operands: Vec<Operand>,
+    /// Field indices of place paths.
+    pub steps: Vec<u32>,
+}
+
+impl Function {
+    /// A function with its result local, `_0`. Its regions are added as they open, the body first.
+    pub fn new(name: Sym, ret: TyId, ret_name: Sym) -> Function {
+        Function {
+            name,
+            ret,
+            params: Vec::new(),
+            locals: vec![Local {
+                name: ret_name,
+                ty: ret,
+                kind: LocalKind::Result,
+                region: RegionId(0),
+                roots: Roots::None,
+            }],
+            regions: Vec::new(),
+            stmts: Vec::new(),
+            arms: Vec::new(),
+            lists: Vec::new(),
+            operands: Vec::new(),
+            steps: Vec::new(),
+        }
+    }
+
+    /// The result local.
+    pub fn result(&self) -> LocalId {
+        LocalId(0)
+    }
+
+    /// The locals of a region, in declaration order.
+    pub fn region_locals(&self, region: RegionId) -> &[LocalId] {
+        &self.lists[self.regions[region.ix()].locals.ix()]
+    }
+
+    /// The statements of a region.
+    pub fn region_stmts(&self, region: RegionId) -> &[Stmt] {
+        &self.stmts[self.regions[region.ix()].stmts.ix()]
+    }
+
+    /// The operands of a run.
+    pub fn operands_of(&self, range: Range) -> &[Operand] {
+        &self.operands[range.ix()]
+    }
+
+    /// The arms of a match.
+    pub fn arms_of(&self, range: Range) -> &[Arm] {
+        &self.arms[range.ix()]
+    }
+
+    /// The binders of an arm.
+    pub fn binders_of(&self, arm: &Arm) -> &[LocalId] {
+        &self.lists[arm.binders.ix()]
+    }
+
+    /// The field steps of a place.
+    pub fn steps_of(&self, place: &Place) -> &[u32] {
+        &self.steps[place.path.ix()]
+    }
+}
+
+/// A SIR module.
+#[derive(Clone, Debug, Default)]
+pub struct Module {
+    pub names: Vec<String>,
+    pub name_ids: HashMap<String, Sym>,
+    pub types: Vec<Ty>,
+    pub type_ids: HashMap<Ty, TyId>,
+    pub datas: Vec<Data>,
+    pub ctors: Vec<Ctor>,
+    pub fields: Vec<Field>,
+    pub globals: Vec<Global>,
+    pub intrinsics: Vec<Intrinsic>,
+    pub fns: Vec<Function>,
+}
+
+impl Module {
+    /// An empty module.
+    pub fn new() -> Module {
+        Module::default()
+    }
+
+    /// The interned name for a string, adding it on first use.
+    pub fn sym(&mut self, text: &str) -> Sym {
+        if let Some(&s) = self.name_ids.get(text) {
+            return s;
+        }
+        let s = Sym(self.names.len() as u32);
+        self.names.push(text.to_owned());
+        self.name_ids.insert(text.to_owned(), s);
+        s
+    }
+
+    /// The text of an interned name.
+    pub fn name(&self, sym: Sym) -> &str {
+        &self.names[sym.ix()]
+    }
+
+    /// The type with the given id.
+    pub fn ty(&self, id: TyId) -> Ty {
+        self.types[id.ix()]
+    }
+
+    /// The id of a type, adding it on first use.
+    pub fn intern(&mut self, ty: Ty) -> TyId {
+        if let Some(&id) = self.type_ids.get(&ty) {
+            return id;
+        }
+        let id = TyId(self.types.len() as u32);
+        self.types.push(ty);
+        self.type_ids.insert(ty, id);
+        id
+    }
+
+    /// The constructors of a data type.
+    pub fn ctors_of(&self, data: DataId) -> &[Ctor] {
+        &self.ctors[self.datas[data.ix()].ctors.ix()]
+    }
+
+    /// The fields of a constructor.
+    pub fn fields_of(&self, ctor: CtorId) -> &[Field] {
+        &self.fields[self.ctors[ctor.ix()].fields.ix()]
+    }
+
+    /// Whether a type is owned: a data type that is owned, and never a scalar or a reference.
+    pub fn is_owned(&self, ty: TyId) -> bool {
+        match self.ty(ty) {
+            Ty::Data(d) => self.datas[d.ix()].owned,
+            _ => false,
+        }
+    }
+
+    /// Whether a data type has no field in any constructor, so that its values are tags.
+    pub fn is_tag_type(&self, data: DataId) -> bool {
+        self.ctors_of(data).iter().all(|c| c.fields.len == 0)
+    }
+
+    /// Decides every data type's capability: a type is owned when it is declared owned or has an
+    /// owned field. The walk is a worklist over the reverse field edges, so it is linear in the
+    /// number of fields.
+    pub fn compute_capabilities(&mut self) {
+        let mut rev: Vec<Vec<DataId>> = vec![Vec::new(); self.datas.len()];
+        for (d, data) in self.datas.iter().enumerate() {
+            for ctor in &self.ctors[data.ctors.ix()] {
+                for field in &self.fields[ctor.fields.ix()] {
+                    if let Ty::Data(e) = self.types[field.ty.ix()] {
+                        rev[e.ix()].push(DataId(d as u32));
+                    }
+                }
+            }
+        }
+        let mut work: Vec<DataId> = Vec::new();
+        for (d, data) in self.datas.iter_mut().enumerate() {
+            data.owned = data.declared_owned;
+            if data.owned {
+                work.push(DataId(d as u32));
+            }
+        }
+        while let Some(e) = work.pop() {
+            for &d in &rev[e.ix()] {
+                if !self.datas[d.ix()].owned {
+                    self.datas[d.ix()].owned = true;
+                    work.push(d);
+                }
+            }
+        }
+    }
+}

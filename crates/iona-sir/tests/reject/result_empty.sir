@@ -1,0 +1,3 @@
+# expect-error: return
+fn f() -> Int !{} {
+}

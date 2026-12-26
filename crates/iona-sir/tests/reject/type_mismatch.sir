@@ -1,0 +1,5 @@
+# expect-error: type
+data B = B
+fn f(p: Int) -> B !{} {
+  _0 = move p;
+}

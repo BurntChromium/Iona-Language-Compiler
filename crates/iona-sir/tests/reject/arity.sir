@@ -1,0 +1,9 @@
+# expect-error: parse
+data P = P(x: Int, y: Int)
+fn f(p: P) -> Int !{} {
+  match p by move {
+    P(a) => {
+      _0 = 0;
+    }
+  }
+}

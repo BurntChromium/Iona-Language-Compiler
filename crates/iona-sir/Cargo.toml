@@ -1,0 +1,9 @@
+[package]
+name = "iona-sir"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The Structured IR depends on nothing: its textual form, its verifier and its data model are
+# checked from text alone, so the crate can be tested without the front end.
+[dependencies]

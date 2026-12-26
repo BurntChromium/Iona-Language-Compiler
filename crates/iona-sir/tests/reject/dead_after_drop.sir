@@ -1,0 +1,9 @@
+# expect-error: dead-reference
+fn f() -> Int !{} {
+  let p: Int;
+  let r: ref[view] Int of p;
+  p = 1;
+  r = borrow view p;
+  drop p;
+  _0 = copy *r;
+}

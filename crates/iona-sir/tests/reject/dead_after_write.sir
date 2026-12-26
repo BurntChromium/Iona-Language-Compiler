@@ -1,0 +1,16 @@
+# expect-error: dead-reference
+fn f() -> Int !{} {
+  let p: Int;
+  let q: Int;
+  let r: ref[view] Int of p;
+  let s: ref[view] Int of p;
+  p = 1;
+  q = 2;
+  s = borrow view p;
+  r = borrow view p;
+  replace p, move q -> q;
+  _0 = copy *s;
+  drop s;
+  drop r;
+  drop p;
+}

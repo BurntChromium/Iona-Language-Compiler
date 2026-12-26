@@ -1,0 +1,9 @@
+# expect-error: scope
+fn f() -> Int !{} {
+  block {
+    let y: Int;
+    y = 1;
+    drop y;
+  }
+  _0 = copy y;
+}

@@ -1,0 +1,981 @@
+//! The SIR verifier: the checks of `docs/iona-implementation.md`, "## SIR", "### Verifier", in
+//! one forward pass per function.
+//!
+//! The pass keeps one state per local. A place is empty, full, maybe-full (full on some paths and
+//! empty on others) or partly full (a record whose fields differ). A maybe-full place may only be
+//! released. Each arm of a match starts from the state at the match, and its changes are kept in
+//! an undo log: an arm's end state is taken from the log and rolled back, and the states the arms
+//! leave are joined per local. So the work is linear in the size of the arms' changes, not in the
+//! number of locals.
+//!
+//! A reference local is valid while every root it borrows from has not been moved, dropped,
+//! released or written since the reference was made. A clock counts those events; a root's
+//! consumption time and a reference's creation time are compared, and the join keeps the latest
+//! consumption and the earliest creation, so a reference killed on any path is dead after it.
+//!
+//! The verifier does not recompute which references die along paths: that is Own's job, and the
+//! roots are its result. It checks what lowering can break.
+
+use crate::model::{
+    Arm, CtorId, Function, GlobalDef, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range,
+    RefMode, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
+};
+
+/// The class of a verification error. Each has a short name for tests and reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Code {
+    /// An operand, a result, a binder or a call has the wrong type or arity.
+    Type,
+    /// A copy of an owned value.
+    CopyOwned,
+    /// A move out of a reference, a write through a view, or a match of the wrong mode.
+    Mode,
+    /// A place is read, moved, dropped or replaced while not full, or assigned while not empty.
+    PlaceState,
+    /// A maybe-full place is used by something other than a release.
+    MaybeFull,
+    /// A region ends with a local still holding a value, or a local is used out of its region.
+    Scope,
+    /// A reference's root is not declared in a region that encloses the reference.
+    Root,
+    /// A reference is used after one of its roots was moved, dropped, released or written.
+    DeadReference,
+    /// A match has a constructor of another type, twice, or not at all.
+    Match,
+    /// The result is not full at the end of the function, or is a reference.
+    Return,
+}
+
+impl Code {
+    /// The class's name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Code::Type => "type",
+            Code::CopyOwned => "copy-owned",
+            Code::Mode => "mode",
+            Code::PlaceState => "place-state",
+            Code::MaybeFull => "maybe-full",
+            Code::Scope => "scope",
+            Code::Root => "root",
+            Code::DeadReference => "dead-reference",
+            Code::Match => "match",
+            Code::Return => "return",
+        }
+    }
+}
+
+/// A verification error: its class, the function it is in and a message. SIR has no source
+/// spans: a failure here is a compiler bug, reported as one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifyError {
+    pub code: Code,
+    pub function: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for VerifyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "[{}] in `{}`: {}",
+            self.code.name(),
+            self.function,
+            self.message
+        )
+    }
+}
+
+impl std::error::Error for VerifyError {}
+
+/// The state of a place: its value is absent, present, present on some paths only, or present in
+/// some fields of a record only. `Partial` holds one state per field, and is never all full or all
+/// empty: [`normalize`] turns those into `Full` and `Empty`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum St {
+    Empty,
+    Full,
+    Maybe,
+    Partial(Vec<St>),
+}
+
+/// The state of a local: its place state, the clock at its last consumption and the clock at its
+/// last creation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LState {
+    st: St,
+    consumed: u32,
+    made: u32,
+}
+
+/// A match in progress: the arms left to run, the undo-log position at the match, and the
+/// changes each finished arm left.
+struct MatchFrame {
+    arms: Range,
+    next: u32,
+    base: usize,
+    /// For each finished arm: the locals it changed, with their states at the arm's end.
+    diffs: Vec<(LocalId, u32, LState)>,
+    /// The arm that is running, for the diff of the arm that ends.
+    arm_index: u32,
+}
+
+enum Frame {
+    Region { id: RegionId, pos: u32 },
+    Match(MatchFrame),
+}
+
+/// Verifies every function of a module. Returns the first error.
+pub fn verify(m: &Module) -> Result<(), VerifyError> {
+    for func in &m.fns {
+        Checker::new(m, func).run()?;
+    }
+    Ok(())
+}
+
+struct Checker<'a> {
+    m: &'a Module,
+    f: &'a Function,
+    states: Vec<LState>,
+    /// Every change to `states`, with the state it replaced.
+    log: Vec<(LocalId, LState)>,
+    clock: u32,
+    /// Whether each region is open: its locals are in scope.
+    open: Vec<bool>,
+    /// A stamp per local, to collect the locals an arm changed once each.
+    stamp: Vec<u32>,
+    stamp_now: u32,
+    frames: Vec<Frame>,
+}
+
+fn err(code: Code, f: &Function, m: &Module, message: impl Into<String>) -> VerifyError {
+    VerifyError {
+        code,
+        function: m.name(f.name).to_owned(),
+        message: message.into(),
+    }
+}
+
+/// Joins two place states. Maybe-full absorbs. Full and empty differ, so they join to maybe-full.
+fn join_st(a: &St, b: &St) -> St {
+    if a == b {
+        return a.clone();
+    }
+    match (a, b) {
+        (St::Maybe, _) | (_, St::Maybe) => St::Maybe,
+        (St::Partial(x), St::Partial(y)) => {
+            normalize(x.iter().zip(y).map(|(p, q)| join_st(p, q)).collect())
+        }
+        (St::Partial(x), whole) | (whole, St::Partial(x)) => {
+            normalize(x.iter().map(|p| join_st(p, whole)).collect())
+        }
+        _ => St::Maybe,
+    }
+}
+
+/// Turns a record's field states into a place state: all full is full, all empty is empty, all
+/// maybe is maybe, and anything else stays partial.
+fn normalize(kids: Vec<St>) -> St {
+    if kids.iter().all(|k| *k == St::Full) {
+        St::Full
+    } else if kids.iter().all(|k| *k == St::Empty) {
+        St::Empty
+    } else if kids.iter().all(|k| *k == St::Maybe) {
+        St::Maybe
+    } else {
+        St::Partial(kids)
+    }
+}
+
+fn join_lstate(a: &LState, b: &LState) -> LState {
+    LState {
+        st: join_st(&a.st, &b.st),
+        consumed: a.consumed.max(b.consumed),
+        made: a.made.min(b.made),
+    }
+}
+
+impl<'a> Checker<'a> {
+    fn new(m: &'a Module, f: &'a Function) -> Checker<'a> {
+        let mut states = vec![
+            LState {
+                st: St::Empty,
+                consumed: 0,
+                made: 0,
+            };
+            f.locals.len()
+        ];
+        for &p in &f.params {
+            states[p.ix()].st = St::Full;
+        }
+        Checker {
+            m,
+            f,
+            states,
+            log: Vec::new(),
+            clock: 0,
+            open: vec![false; f.regions.len()],
+            stamp: vec![0; f.locals.len()],
+            stamp_now: 0,
+            frames: Vec::new(),
+        }
+    }
+
+    fn e(&self, code: Code, message: impl Into<String>) -> VerifyError {
+        err(code, self.f, self.m, message)
+    }
+
+    fn local_name(&self, l: LocalId) -> &str {
+        self.m.name(self.f.locals[l.ix()].name)
+    }
+
+    fn set(&mut self, l: LocalId, state: LState) {
+        let old = std::mem::replace(&mut self.states[l.ix()], state);
+        self.log.push((l, old));
+    }
+
+    /// Restores the states the log recorded after `base`.
+    fn undo_to(&mut self, base: usize) {
+        while self.log.len() > base {
+            let (l, old) = self.log.pop().expect("the log is longer than the base");
+            self.states[l.ix()] = old;
+        }
+    }
+
+    fn ty_of(&self, l: LocalId) -> TyId {
+        self.f.locals[l.ix()].ty
+    }
+
+    fn is_ref(&self, ty: TyId) -> bool {
+        matches!(self.m.ty(ty), Ty::Ref(..))
+    }
+
+    /// The type of a place: the local's type, dereferenced, then stepped through its fields.
+    fn place_ty(&self, place: Place) -> TyId {
+        let mut ty = self.ty_of(place.local);
+        if let (true, Ty::Ref(_, target)) = (place.deref, self.m.ty(ty)) {
+            ty = target;
+        }
+        for &step in self.f.steps_of(&place) {
+            if let Ty::Data(d) = self.m.ty(ty) {
+                let ctor = CtorId(self.m.datas[d.ix()].ctors.start);
+                ty = self.m.fields_of(ctor)[step as usize].ty;
+            }
+        }
+        ty
+    }
+
+    /// The state of a place's path, from its local's state.
+    fn path_state(&self, place: Place) -> St {
+        let mut cur = self.states[place.local.ix()].st.clone();
+        for &step in self.f.steps_of(&place) {
+            cur = match cur {
+                St::Partial(kids) => kids[step as usize].clone(),
+                whole => whole,
+            };
+        }
+        cur
+    }
+
+    /// Replaces the state of a place's path, with records' field states kept.
+    fn set_path(&self, st: &St, ty: TyId, path: &[u32], value: St) -> St {
+        let Some((&step, rest)) = path.split_first() else {
+            return value;
+        };
+        let Ty::Data(d) = self.m.ty(ty) else {
+            return value;
+        };
+        let ctor = CtorId(self.m.datas[d.ix()].ctors.start);
+        let fields = self.m.fields_of(ctor);
+        let mut kids: Vec<St> = match st {
+            St::Partial(v) => v.clone(),
+            whole => vec![whole.clone(); fields.len()],
+        };
+        let child_ty = fields[step as usize].ty;
+        kids[step as usize] = self.set_path(&kids[step as usize], child_ty, rest, value);
+        normalize(kids)
+    }
+
+    /// Sets the state of a place's path, logging the change.
+    fn set_place(&mut self, place: Place, value: St) {
+        let root = self.states[place.local.ix()].clone();
+        let ty = self.ty_of(place.local);
+        let path: Vec<u32> = self.f.steps_of(&place).to_vec();
+        let st = self.set_path(&root.st, ty, &path, value);
+        self.set(
+            place.local,
+            LState {
+                st,
+                consumed: root.consumed,
+                made: root.made,
+            },
+        );
+    }
+
+    /// The roots of a reference local, as owned locals or reference parameters. A reference
+    /// parameter is its own root, and a binder takes the roots of what it matches through.
+    fn flat_roots(&self, l: LocalId) -> Vec<LocalId> {
+        let mut out = Vec::new();
+        let mut stack = vec![l];
+        while let Some(x) = stack.pop() {
+            let local = &self.f.locals[x.ix()];
+            if !self.is_ref(local.ty) || local.kind == LocalKind::Param {
+                out.push(x);
+                continue;
+            }
+            match local.roots {
+                Roots::None => {}
+                Roots::List(r) => stack.extend_from_slice(&self.f.lists[r.ix()]),
+                Roots::Inherit(b) => stack.push(b),
+            }
+        }
+        out
+    }
+
+    /// Checks that a local is in scope.
+    fn in_scope(&self, l: LocalId) -> Result<(), VerifyError> {
+        let region = self.f.locals[l.ix()].region;
+        if self.open[region.ix()] {
+            Ok(())
+        } else {
+            Err(self.e(
+                Code::Scope,
+                format!("`{}` is used out of its region", self.local_name(l)),
+            ))
+        }
+    }
+
+    /// Checks that a reference local is valid: no root was consumed since it was made.
+    fn check_live(&self, r: LocalId) -> Result<(), VerifyError> {
+        let made = self.states[r.ix()].made;
+        for root in self.flat_roots(r) {
+            if self.states[root.ix()].consumed > made {
+                return Err(self.e(
+                    Code::DeadReference,
+                    format!(
+                        "`{}` is used after its root `{}` was moved, dropped, released or written",
+                        self.local_name(r),
+                        self.local_name(root)
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks a place that is used: its local is in scope, and a dereferenced one is live.
+    fn check_place_use(&self, place: Place) -> Result<(), VerifyError> {
+        self.in_scope(place.local)?;
+        if place.deref {
+            self.check_live(place.local)?;
+        }
+        Ok(())
+    }
+
+    /// Checks that a place is full, for a read, a move, a drop or a replacement.
+    fn require_full(&self, place: Place) -> Result<(), VerifyError> {
+        self.check_place_use(place)?;
+        if place.deref {
+            return Ok(());
+        }
+        match self.path_state(place) {
+            St::Full => Ok(()),
+            St::Maybe => Err(self.e(
+                Code::MaybeFull,
+                format!(
+                    "`{}` may be empty here, and only a release may act on it",
+                    self.local_name(place.local)
+                ),
+            )),
+            _ => Err(self.e(
+                Code::PlaceState,
+                format!("`{}` is not full here", self.local_name(place.local)),
+            )),
+        }
+    }
+
+    /// Checks that a place is empty, for an assignment. A field may be assigned only into a
+    /// record that is partly full, so a record is built by moving it apart, not up.
+    fn require_empty(&self, place: Place) -> Result<(), VerifyError> {
+        self.check_place_use(place)?;
+        if place.deref {
+            return Err(self.e(
+                Code::Mode,
+                "a write through a reference is a replace, not an assignment",
+            ));
+        }
+        let path = self.f.steps_of(&place);
+        if !path.is_empty() {
+            let parent = Place {
+                path: Range {
+                    start: place.path.start,
+                    len: place.path.len - 1,
+                },
+                ..place
+            };
+            if !matches!(self.path_state(parent), St::Partial(_)) {
+                return Err(self.e(
+                    Code::PlaceState,
+                    format!(
+                        "a field of `{}` is assigned, but its record is not partly full",
+                        self.local_name(place.local)
+                    ),
+                ));
+            }
+        }
+        match self.path_state(place) {
+            St::Empty => Ok(()),
+            St::Maybe => Err(self.e(
+                Code::MaybeFull,
+                format!("`{}` may hold a value here", self.local_name(place.local)),
+            )),
+            _ => Err(self.e(
+                Code::PlaceState,
+                format!("`{}` is already full", self.local_name(place.local)),
+            )),
+        }
+    }
+
+    /// Consumes a place: its state becomes empty, and every reference into its local dies.
+    fn consume(&mut self, place: Place) {
+        self.clock += 1;
+        self.set_place(place, St::Empty);
+        let root = self.states[place.local.ix()].clone();
+        self.set(
+            place.local,
+            LState {
+                consumed: self.clock,
+                ..root
+            },
+        );
+    }
+
+    /// Checks an operand against the type its construct requires, and applies its effect.
+    fn operand(&mut self, op: Operand, expected: TyId) -> Result<(), VerifyError> {
+        match op {
+            Operand::Const(_) => {
+                if self.m.ty(expected) != Ty::Int {
+                    return Err(self.e(
+                        Code::Type,
+                        "an integer constant where another type is required",
+                    ));
+                }
+                Ok(())
+            }
+            Operand::Move(place) => {
+                if place.deref {
+                    return Err(self.e(Code::Mode, "a move out of a reference"));
+                }
+                self.require_full(place)?;
+                if self.place_ty(place) != expected {
+                    return Err(self.e(Code::Type, "a moved place has the wrong type"));
+                }
+                self.consume(place);
+                Ok(())
+            }
+            Operand::Copy(place) => {
+                self.require_full(place)?;
+                let ty = self.place_ty(place);
+                if ty != expected {
+                    return Err(self.e(Code::Type, "a copied place has the wrong type"));
+                }
+                if self.m.is_owned(ty) {
+                    return Err(self.e(
+                        Code::CopyOwned,
+                        format!(
+                            "`{}` is owned, and an owned value has no copy",
+                            self.local_name(place.local)
+                        ),
+                    ));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Checks an rvalue against the type its destination requires, applying its effects. `dst` is
+    /// the destination local when the destination is a whole local: a borrow needs its roots.
+    fn rvalue(
+        &mut self,
+        rv: Rvalue,
+        expected: TyId,
+        dst: Option<LocalId>,
+    ) -> Result<(), VerifyError> {
+        match rv {
+            Rvalue::Use(op) => self.operand(op, expected),
+            Rvalue::Borrow(mode, place) => {
+                let Some(dst) = dst else {
+                    return Err(self.e(Code::Type, "a reference is stored in a field"));
+                };
+                let Ty::Ref(dst_mode, target) = self.m.ty(expected) else {
+                    return Err(self.e(Code::Type, "a borrow fills a non-reference"));
+                };
+                if dst_mode != mode {
+                    return Err(self.e(Code::Mode, "a borrow's mode differs from its destination"));
+                }
+                if place.deref {
+                    let Ty::Ref(src_mode, _) = self.m.ty(self.ty_of(place.local)) else {
+                        unreachable!("the parser dereferences only references");
+                    };
+                    if mode == RefMode::Edit && src_mode == RefMode::View {
+                        return Err(self.e(Code::Mode, "an edit borrow through a view reference"));
+                    }
+                }
+                self.require_full(place)?;
+                if self.place_ty(place) != target {
+                    return Err(self.e(Code::Type, "a borrowed place has the wrong type"));
+                }
+                let need = self.flat_roots(place.local);
+                let have = self.flat_roots(dst);
+                for root in need {
+                    if !have.contains(&root) {
+                        return Err(self.e(
+                            Code::Root,
+                            format!(
+                                "`{}` borrows from `{}`, which is not among its roots",
+                                self.local_name(dst),
+                                self.local_name(root)
+                            ),
+                        ));
+                    }
+                }
+                Ok(())
+            }
+            Rvalue::Construct(ctor, args) => {
+                let c = self.m.ctors[ctor.ix()];
+                if self.m.ty(expected) != Ty::Data(c.data) {
+                    return Err(self.e(Code::Type, "a constructor fills a value of another type"));
+                }
+                let fields = self.m.fields_of(ctor).to_vec();
+                let ops = self.f.operands_of(args).to_vec();
+                if ops.len() != fields.len() {
+                    return Err(self.e(
+                        Code::Type,
+                        "a constructor is applied to the wrong number of fields",
+                    ));
+                }
+                for (op, field) in ops.into_iter().zip(fields) {
+                    self.operand(op, field.ty)?;
+                }
+                Ok(())
+            }
+            Rvalue::Call(global, args) => {
+                let (params, ret): (Vec<TyId>, TyId) = match self.m.globals[global.ix()].def {
+                    GlobalDef::Fn(fid) => {
+                        let callee = &self.m.fns[fid.ix()];
+                        let params = callee
+                            .params
+                            .iter()
+                            .map(|&p| self.m.fns[fid.ix()].locals[p.ix()].ty)
+                            .collect();
+                        (params, callee.ret)
+                    }
+                    GlobalDef::Intrinsic(i) => {
+                        let decl = &self.m.intrinsics[i as usize];
+                        (decl.params.clone(), decl.ret)
+                    }
+                    GlobalDef::Undefined => unreachable!("the parser defines every global"),
+                };
+                if ret != expected {
+                    return Err(self.e(Code::Type, "a call fills a value of another type"));
+                }
+                let ops = self.f.operands_of(args).to_vec();
+                if ops.len() != params.len() {
+                    return Err(self.e(Code::Type, "a call has the wrong number of arguments"));
+                }
+                for (op, ty) in ops.into_iter().zip(params) {
+                    self.operand(op, ty)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Checks an assignment: the operands first, then that the destination was empty.
+    fn assign(&mut self, dst: Place, rv: Rvalue) -> Result<(), VerifyError> {
+        self.check_place_use(dst)?;
+        let dst_ty = self.place_ty(dst);
+        let whole = (dst.path.len == 0 && !dst.deref).then_some(dst.local);
+        self.rvalue(rv, dst_ty, whole)?;
+        self.require_empty(dst)?;
+        let made = self.clock;
+        if dst.path.len == 0 {
+            let root = self.states[dst.local.ix()].clone();
+            self.set(
+                dst.local,
+                LState {
+                    st: St::Full,
+                    consumed: root.consumed,
+                    made,
+                },
+            );
+        } else {
+            self.set_place(dst, St::Full);
+        }
+        Ok(())
+    }
+
+    /// Opens a region: its declared roots must be in scope, and it is marked open.
+    fn enter_region(&mut self, id: RegionId) -> Result<(), VerifyError> {
+        self.open[id.ix()] = true;
+        for &l in &self.f.lists[self.f.regions[id.ix()].locals.ix()] {
+            let local = &self.f.locals[l.ix()];
+            if let Roots::List(r) = local.roots {
+                for &root in &self.f.lists[r.ix()] {
+                    let region = self.f.locals[root.ix()].region;
+                    if !self.open[region.ix()] {
+                        return Err(self.e(
+                            Code::Root,
+                            format!(
+                                "the root `{}` of `{}` is not declared in an enclosing region",
+                                self.local_name(root),
+                                self.local_name(l)
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        self.frames.push(Frame::Region { id, pos: 0 });
+        Ok(())
+    }
+
+    /// Ends a region: each local it declared must be empty, and it closes.
+    fn leave_region(&mut self, id: RegionId) -> Result<(), VerifyError> {
+        for &l in &self.f.lists[self.f.regions[id.ix()].locals.ix()] {
+            if self.states[l.ix()].st != St::Empty {
+                return Err(self.e(
+                    Code::Scope,
+                    format!(
+                        "`{}` still holds a value at the end of its region",
+                        self.local_name(l)
+                    ),
+                ));
+            }
+        }
+        self.open[id.ix()] = false;
+        Ok(())
+    }
+
+    /// Starts the next arm of a match: its binders are full, and the arm's region is entered.
+    fn start_arm(&mut self, index: u32) -> Result<(), VerifyError> {
+        let Some(Frame::Match(frame)) = self.frames.last_mut() else {
+            unreachable!("an arm starts inside a match");
+        };
+        frame.next = index + 1;
+        frame.arm_index = index;
+        let arm: Arm = self.f.arms[frame.arms.ix().start + index as usize];
+        let clock = self.clock;
+        for &b in self.f.binders_of(&arm) {
+            let made = if self.is_ref(self.ty_of(b)) { clock } else { 0 };
+            self.set(
+                b,
+                LState {
+                    st: St::Full,
+                    consumed: 0,
+                    made,
+                },
+            );
+        }
+        self.enter_region(arm.body)
+    }
+
+    /// Handles a statement of an open region.
+    fn stmt(&mut self, stmt: Stmt) -> Result<(), VerifyError> {
+        match stmt {
+            Stmt::Assign { dst, rv } => self.assign(dst, rv),
+            Stmt::Replace { dst, src, old } => {
+                self.check_place_use(dst)?;
+                if dst.deref && self.states_mode(dst.local) == Some(RefMode::View) {
+                    return Err(self.e(Code::Mode, "a write through a view reference"));
+                }
+                self.require_full(dst)?;
+                let dst_ty = self.place_ty(dst);
+                self.operand(src, dst_ty)?;
+                self.require_full(dst)?;
+                self.check_place_use(Place {
+                    deref: false,
+                    local: old,
+                    path: Range::default(),
+                })?;
+                if self.ty_of(old) != dst_ty {
+                    return Err(self.e(
+                        Code::Type,
+                        "the old value is kept in a local of another type",
+                    ));
+                }
+                if self.states[old.ix()].st != St::Empty {
+                    return Err(self.e(Code::PlaceState, "the old value's local is not empty"));
+                }
+                // Writing kills every reference into the written local's owners, and the
+                // reference written through stays valid: it is made again after the write.
+                self.clock += 1;
+                let clock = self.clock;
+                let roots = if dst.deref {
+                    self.flat_roots(dst.local)
+                } else {
+                    vec![dst.local]
+                };
+                for root in roots {
+                    let s = self.states[root.ix()].clone();
+                    self.set(
+                        root,
+                        LState {
+                            consumed: clock,
+                            ..s
+                        },
+                    );
+                }
+                if dst.deref {
+                    let s = self.states[dst.local.ix()].clone();
+                    self.set(dst.local, LState { made: clock, ..s });
+                }
+                let s = self.states[old.ix()].clone();
+                self.set(
+                    old,
+                    LState {
+                        st: St::Full,
+                        consumed: s.consumed,
+                        made: clock,
+                    },
+                );
+                Ok(())
+            }
+            Stmt::Drop(place) => {
+                if place.deref {
+                    return Err(self.e(Code::Mode, "a drop through a reference"));
+                }
+                self.require_full(place)?;
+                self.consume(place);
+                Ok(())
+            }
+            Stmt::Release(l) => {
+                self.in_scope(l)?;
+                self.clock += 1;
+                let s = self.states[l.ix()].clone();
+                self.set(
+                    l,
+                    LState {
+                        st: St::Empty,
+                        consumed: self.clock,
+                        made: s.made,
+                    },
+                );
+                Ok(())
+            }
+            Stmt::Block(id) => {
+                self.enter_region(id)?;
+                Ok(())
+            }
+            Stmt::Match { scrut, mode, arms } => self.match_stmt(scrut, mode, arms),
+        }
+    }
+
+    /// The mode of a reference local's type.
+    fn states_mode(&self, l: LocalId) -> Option<RefMode> {
+        match self.m.ty(self.ty_of(l)) {
+            Ty::Ref(mode, _) => Some(mode),
+            _ => None,
+        }
+    }
+
+    fn match_stmt(
+        &mut self,
+        scrut: Place,
+        mode: MatchMode,
+        arms: Range,
+    ) -> Result<(), VerifyError> {
+        self.check_place_use(scrut)?;
+        let scrut_ty = self.place_ty(scrut);
+        let Ty::Data(data) = self.m.ty(scrut_ty) else {
+            return Err(self.e(Code::Type, "a match on a value that is not data"));
+        };
+        match mode {
+            MatchMode::Move => {
+                if scrut.deref {
+                    return Err(self.e(Code::Mode, "a move match through a reference"));
+                }
+                self.require_full(scrut)?;
+            }
+            MatchMode::Ref(want) => {
+                if scrut.deref {
+                    if want == RefMode::Edit && self.states_mode(scrut.local) == Some(RefMode::View)
+                    {
+                        return Err(self.e(Code::Mode, "an edit match through a view reference"));
+                    }
+                    self.check_live(scrut.local)?;
+                }
+                self.require_full(scrut)?;
+            }
+        }
+        // The arms cover the constructors of the matched type, each once.
+        let kinds = self.m.ctors_of(data).len();
+        let mut covered = vec![false; kinds];
+        let arm_list = self.f.arms_of(arms).to_vec();
+        for arm in &arm_list {
+            let c = self.m.ctors[arm.ctor.ix()];
+            if c.data != data {
+                return Err(self.e(Code::Match, "an arm has a constructor of another type"));
+            }
+            let slot = c.tag as usize;
+            if covered[slot] {
+                return Err(self.e(Code::Match, "an arm repeats a constructor"));
+            }
+            covered[slot] = true;
+            self.check_binders(scrut, mode, arm)?;
+        }
+        if covered.iter().any(|&c| !c) {
+            return Err(self.e(Code::Match, "the arms do not cover every constructor"));
+        }
+        if let MatchMode::Move = mode {
+            self.consume(scrut);
+        }
+        if arm_list.is_empty() {
+            return Ok(());
+        }
+        let base = self.log.len();
+        self.frames.push(Frame::Match(MatchFrame {
+            arms,
+            next: 0,
+            base,
+            diffs: Vec::new(),
+            arm_index: 0,
+        }));
+        self.start_arm(0)
+    }
+
+    /// Checks the binders of an arm against the fields of its constructor and the match's mode.
+    fn check_binders(&self, scrut: Place, mode: MatchMode, arm: &Arm) -> Result<(), VerifyError> {
+        let fields = self.m.fields_of(arm.ctor);
+        let binders = self.f.binders_of(arm);
+        if binders.len() != fields.len() {
+            return Err(self.e(Code::Type, "an arm binds the wrong number of fields"));
+        }
+        for (&b, field) in binders.iter().zip(fields) {
+            let want = match mode {
+                MatchMode::Move => field.ty,
+                MatchMode::Ref(r) => self
+                    .m
+                    .type_ids
+                    .get(&Ty::Ref(r, field.ty))
+                    .copied()
+                    .unwrap_or(TyId(u32::MAX)),
+            };
+            if self.ty_of(b) != want {
+                return Err(self.e(Code::Type, "a binder has the wrong type"));
+            }
+            if matches!(mode, MatchMode::Ref(_))
+                && self.f.locals[b.ix()].roots != Roots::Inherit(scrut.local)
+            {
+                return Err(self.e(
+                    Code::Root,
+                    "a reference binder does not take its match's roots",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// An arm has finished: its changes are kept, rolled back, and the next arm starts, or the
+    /// arms are joined.
+    fn arm_done(&mut self) -> Result<(), VerifyError> {
+        let Some(Frame::Match(frame)) = self.frames.last_mut() else {
+            unreachable!("an arm ends inside a match");
+        };
+        let base = frame.base;
+        let arm_index = frame.arm_index;
+        let arm_count = self.f.arms_of(frame.arms).len() as u32;
+        let next = frame.next;
+        // The locals this arm changed, each once, with their states at its end.
+        self.stamp_now += 1;
+        let mut changed: Vec<LocalId> = Vec::new();
+        for &(l, _) in &self.log[base..] {
+            if self.stamp[l.ix()] != self.stamp_now {
+                self.stamp[l.ix()] = self.stamp_now;
+                changed.push(l);
+            }
+        }
+        let ends: Vec<(LocalId, LState)> = changed
+            .into_iter()
+            .map(|l| (l, self.states[l.ix()].clone()))
+            .collect();
+        self.undo_to(base);
+        let Some(Frame::Match(frame)) = self.frames.last_mut() else {
+            unreachable!("an arm ends inside a match");
+        };
+        for (l, state) in ends {
+            frame.diffs.push((l, arm_index, state));
+        }
+        if next < arm_count {
+            return self.start_arm(next);
+        }
+        // Every arm has run: join, per local, the arms that changed it and the state at the match
+        // for those that did not.
+        let Some(Frame::Match(frame)) = self.frames.pop() else {
+            unreachable!("the frame is a match");
+        };
+        let mut diffs = frame.diffs;
+        diffs.sort_by_key(|(l, _, _)| *l);
+        let mut i = 0;
+        while i < diffs.len() {
+            let l = diffs[i].0;
+            let mut j = i;
+            let mut joined: Option<LState> = None;
+            let mut count = 0;
+            while j < diffs.len() && diffs[j].0 == l {
+                let s = &diffs[j].2;
+                joined = Some(match joined {
+                    None => s.clone(),
+                    Some(acc) => join_lstate(&acc, s),
+                });
+                count += 1;
+                j += 1;
+            }
+            let mut result = joined.expect("a group has an arm");
+            if count < arm_count {
+                // Some arm did not change the local, so it keeps the state at the match.
+                result = join_lstate(&result, &self.states[l.ix()]);
+            }
+            self.set(l, result);
+            i = j;
+        }
+        Ok(())
+    }
+
+    /// Runs the statements of the frames until the body's region is closed.
+    fn run(mut self) -> Result<(), VerifyError> {
+        let body = RegionId(0);
+        self.enter_region(body)?;
+        while let Some(frame) = self.frames.last() {
+            match *frame {
+                Frame::Region { id, pos } => {
+                    let stmts = self.f.regions[id.ix()].stmts;
+                    if (pos as usize) < stmts.count() {
+                        let stmt = self.f.stmts[stmts.ix().start + pos as usize];
+                        if let Some(Frame::Region { pos, .. }) = self.frames.last_mut() {
+                            *pos += 1;
+                        }
+                        self.stmt(stmt)?;
+                    } else {
+                        self.leave_region(id)?;
+                        self.frames.pop();
+                        if matches!(self.frames.last(), Some(Frame::Match(_))) {
+                            self.arm_done()?;
+                        }
+                    }
+                }
+                Frame::Match(_) => unreachable!("a match frame is popped by its last arm"),
+            }
+        }
+        let result = self.f.result();
+        if self.states[result.ix()].st != St::Full {
+            return Err(self.e(
+                Code::Return,
+                "the result is not full at the end of the function",
+            ));
+        }
+        if self.is_ref(self.f.locals[0].ty) {
+            return Err(self.e(Code::Return, "a function may not return a reference"));
+        }
+        Ok(())
+    }
+}

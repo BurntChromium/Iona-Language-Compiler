@@ -1,0 +1,13 @@
+# expect-error: maybe-full
+data Bool = False | True
+fn f(b: Bool) -> Int !{} {
+  let x: Int;
+  match b by move {
+    False => {
+      x = 1;
+    }
+    True => {
+    }
+  }
+  _0 = move x;
+}
