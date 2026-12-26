@@ -1,0 +1,765 @@
+# Iona implementation reference
+
+The authoritative statement of how the compiler and the interpreter are built: the exact
+forms of each representation, what each layer hands the next, and the algorithms each phase
+uses. The [architecture](iona-architecture.md) gives the layers and the reasons for them, the
+[specification](iona-semantics.md) gives the semantics, and
+[what the proofs require](iona-ir-requirements.md) lists the facts the IRs must carry. Where
+this document and the architecture disagree, this one wins and the architecture is corrected.
+
+Each decision is marked **Decided** (build from it), **Proposed** (the direction to build
+toward, open to revision before the code exists) or **Open** (not yet settled). This document
+is revised in place as decisions change; it is not a log.
+
+## Status by question
+
+| # | Question | Section | Status |
+| --- | --- | --- | --- |
+| 1 | Grammars for SIR and MIR | [SIR](#sir), [MIR](#mir) | Proposed |
+| 2 | Grammar for the bytecode | [Bytecode](#bytecode) | Proposed |
+| 3 | Shape of the AST | [Parse tree](#parse-tree), [Core](#core) | Proposed |
+| 4 | Structure of the interpreter, REPL | [Interpreter](#interpreter), [REPL](#repl) | Proposed |
+| 5 | Type checking algorithm | [Queue](#queue) | Open |
+| 6 | Effects and use modes in or after type checking | [Core](#core) (the passes), [Queue](#queue) | Proposed in outline |
+| 7 | Traits and the trait solver | [Queue](#queue) | Open |
+| 8 | HKTs and GATs | [Queue](#queue) | Open |
+| 9 | Layer-to-layer handoff | [Handoffs](#handoffs) | Proposed |
+| 10 | What facts each layer keeps | [Handoffs](#handoffs) | Proposed |
+| 11 | Safe parallelism per phase | [Queue](#queue) | Open |
+| 12 | Whole-compiler parallel structure, queries | [Queue](#queue) | Open |
+| 13 | Cache and interface for incremental builds | [Handoffs](#handoffs) (interface contents), [Queue](#queue) | Proposed in part |
+| 14 | Ownership checking algorithm | [Architecture](iona-architecture.md#computing-the-ownership-judgment-efficiently), [Queue](#queue) | Proposed in architecture |
+| 15 | A fast test suite | [Queue](#queue) | Open |
+| 16 | Session types, async sessions | [SIR](#sir) (no dedicated operations), [Queue](#queue) | Open |
+| 17 | Effects beyond host capabilities | [Queue](#queue) | Open |
+| 18 | The standard library in Iona source | [Intrinsics](#intrinsics) | Proposed in part |
+
+## Principles
+
+### Solve, check, forget
+
+Every phase has three steps:
+
+1. **Solve:** compute the unknowns (metavariables, use modes, origins, layouts).
+2. **Check:** confirm that the solution is legal and report user errors.
+3. **Forget:** write out the *residue* (the facts that later layers read, in the form
+   they read them) and drop the solver state.
+
+The residue is complete for its consumers: no later layer re-derives what the phase solved.
+Anything not in the residue is gone, so a phase must either settle a question fully or put
+the exact fact a later layer needs into the residue. [Handoffs](#handoffs) lists the residue
+of every phase. A phase that finds it needs something its predecessor forgot is a design
+defect in the predecessor's residue, fixed there, never patched by recomputation downstream.
+
+### Admitting an operation
+
+The IRs and the bytecode avoid the "x86 mistake" by one rule. **An operation earns a place
+in an IR only if some consumer needs to see it as a unit**, which means one of:
+
+- a verifier checks a property of it that it could not check of its parts;
+- an optimization reasons about it as a whole (for example, `retain` and `release` for
+  reference-count elision);
+- the runtime implements it with a privileged service (allocation, a host call, a task
+  switch);
+- it has no expansion in the layer below.
+
+Everything else is a call: arithmetic on library types, buffer operations, session
+operations and host operations are calls to [intrinsics](#intrinsics), which have ordinary
+signatures with types, effects and path effects. The verifier and the optimizer treat them as
+calls to functions whose bodies they cannot see, so adding an intrinsic changes a table, not
+an IR. IsoRev's machine IR grew seventeen slot operations, six checked-slot checks, scope
+operations and six suspension terminators; under this rule they are intrinsics or nothing.
+
+### Flat, typed indices
+
+**Decided** (architecture). Every representation after lexing is a set of arrays addressed by
+typed 32-bit indices. A phase's facts are columns indexed by the ids of the nodes they
+describe. Sparse facts (a few drops at a few nodes) are stored as a CSR pair: an offsets
+array with one entry per node and a flat items array.
+
+## Shared vocabulary
+
+**Proposed.** The ids every layer uses. Each is a `u32` newtype.
+
+| Id | Scope | Names |
+| --- | --- | --- |
+| `FileId`, `TokenId` | compilation, file | a source file, a token in it |
+| `ModuleId` | compilation | a module |
+| `DefId` | compilation | a top-level definition: function, type, constructor, trait, impl, intrinsic, resource |
+| `NodeId` | one body | a node of a parse tree, core body or SIR body |
+| `LocalId` | one body | a local binding |
+| `TypeId` | compilation, interned | a type |
+| `RowId` | compilation, interned | an effect row |
+| `PathId` | compilation, interned | a path relative to a local or parameter root |
+| `LayoutId` | program, interned | a machine layout |
+| `SymbolId` | compilation, interned | a name |
+
+Bodies are separate arrays, one per function, so `NodeId` and `LocalId` are local to a body.
+That makes per-function work independent, and an edit to one function leaves every other
+function's ids unchanged, which the incremental cache relies on.
+
+## Parse tree
+
+**Proposed.** The parse tree is the AST. The parser does not desugar (architecture rule 3).
+
+### Layout
+
+Postorder, as in Carbon. Columns, one entry per node:
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `kind` | `u8` | the node kind |
+| `token` | `TokenId` | the token the node is anchored at (its span) |
+| `size` | `u32` | the number of nodes in its subtree, itself included |
+
+A node's children are the subtrees immediately before it, and `size` lets a pass skip a
+subtree in O(1). A node is 12 bytes. Error recovery inserts an `Error` node with the
+subtree it could parse, so later passes see a well-formed tree.
+
+### One forward pass
+
+Postorder puts every leaf before its parent, so a bottom-up pass is one forward scan. The
+design question is the information that flows the other way, from a parent or a later
+sibling down to a child. Each case has a fixed answer:
+
+| Information | Answer |
+| --- | --- |
+| A binder's scope (`let`, lambda parameters, match arms) | An **introducer** leaf opens the construct before its children: `LetIntro`, `FnIntro`, `ArmIntro`. A forward pass pushes a scope when it sees the introducer and pops it at the construct's node. |
+| How a child is read (pattern or expression, `then` or `else` branch) | The same introducers. **Rule:** every construct whose children are interpreted differently from a plain expression opens with an introducer. |
+| The expected type, for bidirectional checking | Carried on a stack. The child that supplies it comes first in source order (a callee before its arguments, `let x : T` before the value), so it is on the stack when the child arrives. |
+| Forward references to top-level items | A module is a list of items. One scan over item headers (names and signatures, not bodies) runs before any body is checked. Bodies are then independent. |
+| Mutually recursive local functions | `LetRecIntro` is followed by all the bound names, then all the bodies. |
+| A method's receiver type, for dispatch | The receiver precedes the method node. If its type is still unknown at that point, the obligation is deferred to the end of the function, once; still unknown then is a user error asking for an annotation (as in Rust). |
+| A postfix ascription `e : T` | `T` arrives after `e`. `e` is inferred and then unified with `T`, with no expected type. |
+
+Two consequences for the surface syntax, which is designed later (roadmap item 14):
+
+- Constructs should be introduced by a keyword or token, so the parser can emit the
+  introducer without lookahead.
+- Data before functions. `xs |> map (fn x => x.len)` gives `x` a known type when `x.len` is
+  reached; `map (fn x => x.len) xs` does not. Receiver-first and pipeline forms make the
+  forward pass succeed without deferral more often.
+
+### Resolution
+
+Resolve is the first forward pass: it adds one column, `res: u32`, meaning a `LocalId`,
+`DefId` or nothing per node, and reports unknown names. The scope stack is its solver state
+and is forgotten.
+
+## Core
+
+**Proposed.** Desugar writes the core, a fresh postorder array per function body, from the
+resolved parse tree in one forward pass. Columns:
+
+| Column | Written by | Type | Meaning |
+| --- | --- | --- | --- |
+| `kind` | Desugar | `u8` | the node kind, below |
+| `payload` | Desugar | `u32` | per kind: `LocalId`, `DefId`, field index, literal index, child count, or an offset into `extra` |
+| `origin` | Desugar | `NodeId` of the parse tree | for diagnostics; the desugaring that made the node is implied by its kind |
+| `ty` | Infer | `TypeId` | the node's type, zonked |
+| `dispatch` | Infer | `DefId` + type-argument list in `extra` | for `Method` and operator nodes: the implementation chosen; for `Global`: the instantiation |
+| `mode` | Own | `u8` | for a path occurrence: move, copy, view or edit |
+| `kills`, `drops` | Own | CSR | see [Handoffs](#handoffs) |
+
+### The evaluation-order invariant
+
+**Children appear in evaluation order, and postorder puts each node after its children.** So
+a forward scan of the core visits the nodes in exactly the order the program evaluates
+them. That makes the core a stack-machine program, and every front-end analysis a forward
+abstract interpretation over it with a stack:
+
+- **Infer** keeps a stack of types (and expected types).
+- **Own** keeps Γ and a stack of places and values. Flow typing follows evaluation order, so
+  Own needs exactly this traversal. A branch records the undo-log position at each
+  `ArmIntro` and joins at the `Match` node (architecture, *Computing the ownership judgment
+  efficiently*).
+- **Lower** keeps a stack of SIR operands.
+
+None of them builds a tree, recurses, or visits a node twice.
+
+### Node kinds
+
+The core is the language after type-independent sugar is gone. It has no loops, no early
+exit and no `if` (a match on `Bool`). Kinds, with their children in order:
+
+| Kind | Payload | Children | Notes |
+| --- | --- | --- | --- |
+| `Lit` | literal index | none | integers, floats, string constants |
+| `Local` | `LocalId` | none | a path root occurrence |
+| `Field` | field index | the record expression | a chain `Local Field*` is one path occurrence, with one mode at its top node |
+| `Global` | `DefId` | none | a function or constructor used as a value |
+| `Call` | child count | callee, arguments | |
+| `Method` | `SymbolId`, count | receiver, arguments | Infer fills `dispatch`; downstream treats it as a `Call` |
+| `Construct` | `DefId` of the constructor | fields | records and variants |
+| `LetIntro` | none | none | opens a scope |
+| `Let` | none | `LetIntro`, pattern, value, body | |
+| `Assign` | none | target path, value | `Write` of the target |
+| `Seq` | none | first, second | the first's value is unit |
+| `ArmIntro` | none | none | opens an arm |
+| `Arm` | none | `ArmIntro`, pattern, body | |
+| `Match` | arm count | scrutinee, arms | by move or by reference: Own decides from the scrutinee's mode |
+| `FnIntro` | none | none | |
+| `Lambda` | parameter count | `FnIntro`, parameter patterns, body | |
+| `Speculate` | none | body | |
+| `PVar`, `PWild`, `PLit`, `PCtor` | `LocalId` / none / literal / `DefId` and count | sub-patterns for `PCtor` | patterns |
+
+There is no borrow node: every occurrence's use mode is inferred, and Own records it in the
+`mode` column. Session, buffer and host operations are calls to intrinsics.
+
+### Passes over the core
+
+**Proposed in outline** (question 6). Infer and Own are separate forward passes over the
+same array; neither re-enters the other. Infer decides types, dispatch and effect labels (an
+effect row is built as the calls are met, so host effects are part of inference). Own decides
+modes, path effects, kills and drops, and needs finished types (architecture, *Notes on the
+boundaries*). Effect containment is a check at declaration boundaries after Own, not a pass.
+The type-inference algorithm itself is question 5, in the [queue](#queue).
+
+## SIR
+
+**Proposed.** The Structured IR is the first representation in which every ownership action
+is explicit, and the last that is generic. Its responsibilities:
+
+- state each move, copy, borrow, write, drop and reference death, so no later layer reasons
+  about source ownership;
+- keep the structure (regions) that makes scope end, reference lifetime and speculation
+  local;
+- carry types, effect rows and path-effect contracts, for monomorphization, the parallel
+  scheduler and interfaces;
+- be checkable by a linear-time verifier.
+
+### Model
+
+SIR follows Rust's MIR in using **places**, not SSA values, for owned data, because Iona
+writes through edit references into owned locals, and a place is what a reference points to.
+It differs from Rust's MIR in keeping **structured regions** instead of a control-flow graph,
+because Iona's ownership is structured (no loops, joins at matches) and region ends are where
+drops and reference deaths are checked.
+
+- A **local** (`_n`) is a typed storage location, declared at the head of a region and
+  live until the region ends. Locals hold owned values, references and plain values alike.
+- A **place** is a local or a dereferenced reference local, followed by field steps.
+- An **operand** reads a place by `move` or `copy`, or is a constant.
+- Every place is either *initialized* or *empty*. Assignment fills an empty place; `move`
+  and `drop` empty it; `replace` swaps a full place's value.
+- A reference type is `ref[m] τ`, with no path. Paths and origins were Own's solver state;
+  what SIR keeps of them is the `kill` statements.
+- A match arm binds the payload fields as new locals: owned ones by a move match, references
+  by a view or edit match. A path into a sum payload exists only inside such an arm, so places
+  need no variant steps.
+
+### Grammar
+
+The textual form is used for dumps and tests and maps one to one onto the arrays.
+
+```ebnf
+module    = { item } ;
+item      = fn | data | intrinsic ;
+
+fn        = "fn" GLOBAL [ tparams ] "(" [ param { "," param } ] ")" "->" type
+            "!" row [ contract ] region ;
+param     = LOCAL ":" type ;                      (* a reference parameter has type ref[m] τ *)
+tparams   = "[" TVAR { "," TVAR } "]" ;
+contract  = "where" clause { "," clause } ;
+clause    = ( "reads" | "writes" | "consumes" ) path [ ":" type ]
+          | "disjoint" "(" LOCAL "," LOCAL ")"
+          | "returns" "from" path { "|" path }
+          | "captures" path ":" type ;            (* a closure contract *)
+
+region    = "{" { decl } { stmt } "}" ;
+decl      = "let" LOCAL ":" type ";" ;            (* empty until assigned *)
+
+stmt      = place "=" rvalue ";"                  (* fill an empty place *)
+          | "replace" place "," operand "->" LOCAL ";"   (* Write(place); the old value goes to an empty local *)
+          | "drop" place ";"                      (* Consume(place) *)
+          | "kill" LOCAL { "," LOCAL } ";"        (* these references are dead from here on *)
+          | "block" region
+          | "match" place "by" mode "{" { arm } "}"
+          | "speculate" region "else" region ;
+
+arm       = CTOR "(" [ LOCAL { "," LOCAL } ] ")" "=>" region ;
+mode      = "move" | "view" | "edit" ;
+
+rvalue    = operand
+          | "borrow" ( "view" | "edit" ) place
+          | "construct" CTOR [ targs ] "(" [ operand { "," operand } ] ")"
+          | "call" callee "(" [ operand { "," operand } ] ")"
+          | "closure" GLOBAL [ targs ] "[" [ operand { "," operand } ] "]" ;
+callee    = GLOBAL [ targs ] | operand ;          (* a definition, an intrinsic, or a closure value *)
+
+operand   = "move" place | "copy" place | CONST ;
+place     = [ "*" ] LOCAL { "." FIELD } ;         (* "*" dereferences a reference local *)
+
+type      = TVAR | GLOBAL [ targs ] | "ref" "[" ( "view" | "edit" ) "]" type
+          | "(" [ type { "," type } ] ")" "->" type "!" row ;
+targs     = "[" type { "," type } "]" ;
+row       = "{" [ label { "," label } ] [ "|" RVAR ] "}" ;
+path      = LOCAL { "." FIELD | "[*]" } ;
+```
+
+`_0` is the result place, as in Rust; a function fills it on every path. A match or block
+that produces a value fills a destination place declared before it, in every arm. There is
+no `yield` or `return`.
+
+### Why each construct is there
+
+| Construct | Earns its place because |
+| --- | --- |
+| `=` with `move` / `copy` operands | moves and copies are the ownership actions the verifier counts; at a type parameter, `copy` and `drop` are abstract and monomorphization makes them concrete |
+| `borrow` | creates a reference; the verifier checks its root outlives it |
+| `replace` | is `Write(π)`; returning the old value makes its drop explicit, and inside `speculate` lowering keeps it for undo instead of dropping it |
+| `drop` | is `Consume(π)` with nothing received; scope-end drops are written out |
+| `kill` | carries Own's invalidation as data, so the verifier can check that no reference is used after it dies |
+| `match` | is the only branch, and the only way into a sum payload |
+| `block` | scopes locals, so storage and reference lifetimes end at a known point |
+| `speculate` | needs a region: its undo set and its no-host-effects check are local to it |
+| `construct`, `closure` | build values whose layout monomorphization decides |
+| `call` | is every operation with a signature: definitions, closures and intrinsics |
+
+There is no `retain` or `release` (a `copy` or `drop` at a counted type, expanded in MIR), no
+session operation (endpoint types change state through intrinsics, and choice is a `match`
+on what `offer` returns), no buffer operation and no arithmetic operator. Fourteen
+constructs in all.
+
+### Verifier
+
+One forward pass per function, linear in its size. It checks:
+
+- every operand and result has the type the construct requires;
+- every place is initialized where it is read, moved, dropped or replaced, and empty where
+  it is assigned; the state is tracked per local, and per field for partially moved
+  records, so the cost is bounded by type depth;
+- at the end of a region, every local it declared is empty; a strict value is never dropped;
+- both arms of a match leave each outer place in the same state;
+- no reference local is used after a `kill` naming it, after its root is moved or dropped,
+  or outside the region of its root;
+- no call inside `speculate` has a host label in its row.
+
+The verifier does **not** re-prove that Own placed the kills correctly: that would mean
+recomputing the origin tries, which rule 1 forbids. Own's correctness comes from the Lean
+correspondence and differential testing. The verifier catches what lowering can break:
+reordering a use past a write, losing a drop, letting a reference escape.
+
+## MIR
+
+**Proposed.** The Machine IR is monomorphic SSA in which source types are gone. Its
+responsibilities: fix data layout, expand copies and drops, turn tail calls into loops where
+possible, and give the optimizer and both back ends (bytecode and, later, Cranelift) one
+input.
+
+### Model
+
+- Values are SSA, with three types: `i64`, `f64` and `ptr`. Narrow integers exist only in
+  memory: a narrow load extends to `i64` and a narrow store truncates. Booleans and tags are
+  `i64`.
+- **Layout** is decided once per type when MIR is built and recorded in the layout table. A
+  small non-recursive value (up to a fixed width, initially four words) is *flattened* into
+  several SSA values and passed as several arguments. Anything else lives in memory: a
+  stack slot if it does not escape, or a heap object.
+- Blocks take parameters instead of phi nodes. A function is a list of blocks; the first is
+  the entry and its parameters are the function's.
+- **Alias classes.** Each memory access carries the root it goes through: a distinct owned
+  root, or a parameter root. Linearity makes two distinct owned roots disjoint, and the
+  signature's `disjoint` clauses make two parameter roots disjoint. This is the ownership
+  residue the optimizer needs to reorder memory operations; it never reconstructs it.
+- **Effect classes.** Each call carries its callee's class: pure, reads (alias classes),
+  writes (alias classes), or host. Taken from the callee's row, it licenses reordering and
+  parallel scheduling.
+
+### Grammar
+
+```ebnf
+fn       = "fn" GLOBAL "(" [ vdecl { "," vdecl } ] ")" "->" "(" [ mty { "," mty } ] ")"
+           "{" { slot } block { block } "}" ;
+slot     = SLOT ":" SIZE "," ALIGN ";" ;
+block    = BLOCK "(" [ vdecl { "," vdecl } ] ")" ":" { inst } term ;
+vdecl    = VALUE ":" mty ;
+mty      = "i64" | "f64" | "ptr" ;
+
+inst     = [ VALUE { "," VALUE } "=" ] op ";" ;
+op       = "const" mty LITERAL
+         | "func" GLOBAL                          (* a function's code, as i64 *)
+         | binop VALUE "," VALUE
+         | unop VALUE
+         | "ptr.add" VALUE "," VALUE              (* ptr + i64 bytes *)
+         | "slot" SLOT                            (* the address of a stack slot *)
+         | "load" width mem
+         | "store" width mem "," VALUE
+         | "alloc" LAYOUT
+         | "free" VALUE
+         | "retain" VALUE
+         | "release" VALUE "," GLOBAL             (* GLOBAL: the drop function for when the count reaches zero *)
+         | "call" callee "(" [ VALUE { "," VALUE } ] ")" [ "!" eclass ]
+         | "intrinsic" INTRINSIC "(" [ VALUE { "," VALUE } ] ")" ;
+callee   = GLOBAL | VALUE ;
+mem      = VALUE "+" OFFSET [ "@" ALIAS ] ;
+width    = "u8" | "i8" | "u16" | "i16" | "u32" | "i32" | "64" ;
+
+binop    = "add" | "sub" | "mul" | "div" | "rem"
+         | "and" | "or" | "xor" | "shl" | "shr" | "sar"
+         | "eq" | "ne" | "lt" | "le" | "ltu" | "leu"
+         | "fadd" | "fsub" | "fmul" | "fdiv" | "feq" | "flt" | "fle" ;
+unop     = "neg" | "not" | "fneg" | "i2f" | "f2i" ;
+eclass   = "pure" | "reads" "(" ALIAS { "," ALIAS } ")"
+         | "writes" "(" ALIAS { "," ALIAS } ")" | "host" ;
+
+term     = "jump" target
+         | "branch" VALUE "," target "," target
+         | "switch" VALUE "[" { INTEGER ":" target } "]" "default" target
+         | "return" [ VALUE { "," VALUE } ]
+         | "tail" callee "(" [ VALUE { "," VALUE } ] ")"
+         | "trap" CODE ;
+target   = BLOCK "(" [ VALUE { "," VALUE } ] ")" ;
+```
+
+### Why each instruction is there
+
+- **Scalars, `ptr.add`, `load`, `store`, `slot`, control flow:** the irreducible machine.
+  Operator families share one instruction with an operator field, so adding an operator is an
+  enum case, not an instruction form.
+- **`alloc`, `free`:** the runtime's allocator. `alloc` takes a layout so the VM can size
+  and check the object.
+- **`retain`, `release`:** reference-count elision and reuse (architecture, *Optimization*)
+  reason about them as pairs; expanded into loads and branches they would be invisible.
+- **`call`, `tail`, `intrinsic`:** user code, guaranteed tail calls (iteration is recursion,
+  so a tail call must not grow the stack), and runtime services.
+- **`trap`:** a failure with no recovery: arithmetic overflow, a broken invariant.
+
+Not instructions: suspension (a task switch happens inside an intrinsic, since the VM's frames
+are data; see [Interpreter](#interpreter)), speculation (lowered to saves and restores),
+closures (an `alloc` and stores; a call through one is `call VALUE`), checked buffer access
+(intrinsics returning a result), and tags (a load). Twenty instruction forms in all, two of
+which carry an operator from a family of about thirty.
+
+### Building MIR from SIR
+
+One pass over each SIR instance:
+
+- locals become SSA values, or stack slots when borrowed;
+- `copy` and `drop` expand by the type's capability: plain is nothing, counted is
+  `retain` / `release`, owned is a call to the type's generated copy or drop function;
+- `match` becomes a `switch` on the tag; regions become blocks, and the destination place
+  becomes a block parameter;
+- a self tail call becomes a jump to a loop header; other tail calls become `tail`;
+- `kill` produces nothing.
+
+The verifier checks SSA dominance, types and block-argument counts in time near-linear in
+the function size.
+
+## Bytecode
+
+**Proposed.** The bytecode is MIR after register allocation, packaged for a standalone VM.
+Instruction selection is close to one to one.
+
+### Machine model
+
+- A **register machine**, as in Lua and Dalvik: fewer instructions dispatched than a stack
+  machine for the same program, and MIR's SSA values map onto registers by linear-scan
+  allocation.
+- Each frame has up to 256 registers, each a 64-bit word holding an `i64`, an `f64` or a
+  pointer. A function that needs more spills to its stack slots.
+- Registers are untyped in the VM; instructions are typed (`ADD` versus `FADD`). The VM stays
+  memory safe without a typed verifier because pointers are checked handles (see
+  [Heap](#heap)).
+- **Register windows** for calls: arguments are placed in consecutive registers, and the
+  callee's frame starts at the first argument, so passing arguments copies nothing.
+
+### Encoding
+
+Fixed 32-bit instruction words, little endian. Three formats:
+
+```
+ABC   | op:8 | A:8 | B:8 | C:8  |
+ABx   | op:8 | A:8 | Bx:16      |     (sBx: signed)
+sJ    | op:8 | sJ:24           |
+```
+
+### Instruction set
+
+| Group | Instructions | Format | Meaning |
+| --- | --- | --- | --- |
+| Data | `MOV A B` | ABC | `R[A] = R[B]` |
+| | `LOADK A Bx` | ABx | constant pool entry |
+| | `LOADI A sBx` | ABx | small integer |
+| | `FUNC A Bx` | ABx | a function's code index |
+| Integer | `ADD SUB MUL DIV REM AND OR XOR SHL SHR SAR` | ABC | `R[A] = R[B] op R[C]`; `ADD`, `SUB`, `MUL` trap on overflow, `DIV`, `REM` on zero (Open: see the [queue](#queue)) |
+| | `ADDI A B sC` | ABC | add a small immediate |
+| | `NEG NOT` | ABC | |
+| Float | `FADD FSUB FMUL FDIV FNEG I2F F2I` | ABC | |
+| Compare | `EQ NE LT LE LTU LEU FEQ FLT FLE` | ABC | result 0 or 1 |
+| Memory | `LD8U LD8S LD16U LD16S LD32U LD32S LD64` | ABC | `R[A] = mem[R[B] + C × width]` |
+| | `ST8 ST16 ST32 ST64` | ABC | `mem[R[A] + C × width] = R[B]` |
+| | `PADD A B C` | ABC | pointer plus byte offset in a register |
+| | `SLOT A Bx` | ABx | address of a stack slot |
+| Heap | `ALLOC A Bx` | ABx | allocate layout `Bx` |
+| | `FREE A` | ABC | |
+| | `RETAIN A` | ABC | |
+| | `RELEASE A Bx` | ABx | release; at zero, call drop function `Bx` |
+| Control | `JMP sJ`, `JT A sBx`, `JF A sBx` | sJ, ABx | jumps relative to the next instruction |
+| | `SWITCH A Bx` | ABx | jump table `Bx` |
+| | `CALL A Bx` | ABx | call function `Bx` with arguments from `R[A]`, results to `R[A]` |
+| | `CALLR A B` | ABC | call the code in `R[B]` |
+| | `TAIL A Bx`, `TAILR A B` | | the same, reusing the frame |
+| | `RET A B` | ABC | return `B` values from `R[A]` |
+| | `TRAP Bx` | ABx | fail with code `Bx` |
+| Runtime | `INTR A Bx` | ABx | call intrinsic import `Bx`, same convention as `CALL` |
+| | `EXT Bx` | ABx | extends the next instruction's last operand (offsets past 255, constants past 65535) |
+
+About sixty opcodes, against Lua 5.4's eighty-three and the JVM's two hundred. A
+superinstruction (a fused compare and branch, a load with a register offset) is added only
+with a measurement recorded in the instruction catalog, the same rule as optimizer passes.
+
+### Unit format
+
+A compiled module is a **unit**: one file, loadable by itself, linked against other units at
+load time. Sections, each optional except the header:
+
+| Section | Contents |
+| --- | --- |
+| Header | magic, format version, the unit's module name and interface hash |
+| Strings | names, for linking and diagnostics |
+| Layouts | size, alignment and pointer map of each layout |
+| Constants | the constant pool, including pinned string and table objects |
+| Functions | per function: name, parameter and result counts, register count, stack-slot sizes, code range |
+| Code | the instruction words |
+| Jump tables | for `SWITCH` |
+| Imports | functions from other units, by module, name and signature hash |
+| Intrinsic imports | intrinsics by name and signature hash |
+| Effects | the ROI atoms the unit's host intrinsics may request, and the entry row of each entry point |
+| Entry points | `main`, tests, REPL cells |
+| Type descriptors | constructor and field names per layout, for printing values in the REPL and in traps |
+| Debug | per function, a table from code offsets to source spans |
+
+Linking by name and signature hash means a unit runs against any build of its dependencies
+with matching interfaces, which is how the REPL and the prebuilt standard library work.
+
+## Interpreter
+
+**Proposed.** The interpreter is a standalone program: given units and a grant manifest, it
+runs them with no compiler present (constraint 4A).
+
+### Crates
+
+| Crate | Contents | Depends on |
+| --- | --- | --- |
+| `iona-bc` | the unit format: encoder, decoder, structural verifier | nothing |
+| `iona-vm` | loader, linker, heap, scheduler, interpreter loop, host providers | `iona-bc` |
+| `iona-run` | the `iona-run` binary: run units under a manifest | `iona-vm` |
+| compiler crates | emit units through `iona-bc`; the REPL drives `iona-vm` as a library | `iona-bc`, `iona-vm` |
+
+The VM never depends on the compiler. It is written in Rust (Proposed; this replaces the C VM
+the architecture mentioned): it shares `iona-bc` with the emitter, so the format has one
+definition, and safe Rust with checked handles keeps it memory safe without a typed bytecode
+verifier.
+
+### State is a value
+
+IsoRev's interpreter was hard to thread state through. Here all VM state is one value with
+no globals:
+
+```rust
+struct Vm {
+    units: Vec<LoadedUnit>,      // code, constants and resolved imports, by unit
+    heap: Heap,
+    tasks: Vec<Task>,            // each task: its frames and register stack, as data
+    scheduler: RunQueue,
+    host: HostTable,             // providers and the grants they enforce
+    repl: ReplSlots,             // REPL bindings; empty outside a REPL
+}
+```
+
+The interpreter loop is `Vm::run(&mut self, task)`. Calls push a frame (function, return
+address, register base) onto the task's frame stack; **the loop never recurses on the Rust
+stack**. So deep Iona recursion cannot overflow the host stack, a task can be suspended at any
+instruction and resumed later, and a task's whole state is plain data that can be inspected
+by a debugger or moved to a worker thread.
+
+### Loading
+
+1. Decode each unit and check it structurally in one pass: register operands within the
+   frame's count, jump targets inside the function and on instruction boundaries, function,
+   constant, layout and jump-table indices in range, call arities matching.
+2. Resolve imports against the units already loaded, by name and signature hash, and fail
+   with the missing or mismatched symbol.
+3. Rewrite unit-local function indices to global ones, so a call is one indexed load.
+4. Check the entry row's ROI atoms against the grant manifest before running anything.
+
+### Heap
+
+- A pointer is a 64-bit word: a 32-bit object handle and a 32-bit byte offset. Every load and
+  store checks that the handle is live and the access lies inside the object. That is the
+  VM's memory safety, and it costs one compare on each access.
+- Objects are kept in a slab with a free list. Counted objects carry a count; constants are
+  immortal.
+- Stack slots live in a per-task stack object; a reference to a local is a pointer into it,
+  checked against the current top.
+- There is no garbage collector: the compiler emits every `free` and `release`. In debug
+  runs, the VM reports objects still live at exit. **No leaks at exit** is an observable
+  property every test can assert, and it catches a missing drop anywhere in the pipeline.
+
+### Tasks and host calls
+
+- Tasks are green threads on one OS thread to begin with, scheduled cooperatively. A channel
+  receive on an empty channel parks the task inside the intrinsic, with the program counter
+  on the retrying instruction. Running tasks on worker threads is a later change to the
+  scheduler, not to the bytecode.
+- A host intrinsic goes to a provider registered in the host table. The provider checks the
+  request's index against the granted bound (ROI containment, as in IsoRev) before acting.
+- The loop checks an interrupt flag at calls and backward jumps, so Ctrl-C stops a runaway
+  REPL cell.
+- A trap ends the task with its code, the stack of source spans from the debug section, and
+  the values the type descriptors can print.
+
+## REPL
+
+**Proposed.** The REPL is in the compiler driver (`iona repl`); it keeps one compiler session
+and one `Vm` for its whole life (constraint 4B).
+
+### Cells are modules
+
+Cell *n* is compiled as module `cell_n`, which imports every earlier cell's interface and the
+standard library's. Nothing is rebuilt:
+
+- The standard library's interfaces and units are prebuilt. The REPL reads the interfaces
+  into its compiler session and loads the units into its VM **once**, at startup.
+- A cell is checked against interfaces only, compiled, emitted as a unit, loaded and linked
+  against what is already loaded. The work per cell is proportional to the cell.
+- Redefining `f` makes a new definition in the new module; later cells resolve `f` to it, and
+  earlier compiled code keeps calling the old one, as in ghci.
+- `:load` and `:reload` recompile changed source modules through the ordinary incremental
+  cache and load the new units.
+
+### Bindings are a threaded context
+
+A REPL binding holds an owned value, so it obeys linearity across cells. The REPL keeps a
+context Γ_repl, mapping each binding to its type, its slot in the VM, and its state (live or
+moved). Cell *n* is checked as the continuation of the cells before it:
+
+- Cell *n* compiles to an ordinary function whose parameters are the bindings it mentions,
+  by owned value or by reference as Own decides, and whose results are the bindings it
+  defines and the value it shows.
+- The driver calls it with arguments from the VM's REPL slots and stores the results back. A
+  binding the cell moved becomes moved in Γ_repl, and a later use is the usual ownership
+  error.
+- References cannot be bindings: they are second class and end with the cell.
+- At exit, the REPL drops the live bindings, and reports strict ones (an unclosed channel)
+  rather than drop them silently.
+
+No REPL instruction exists in the bytecode: a cell is a function, and the slots are an object
+the driver owns.
+
+### Grants and printing
+
+The REPL starts with a grant manifest, extended by `:grant` (for example
+`:grant fs.read["/tmp/**"]`); a cell whose row exceeds the grants is rejected before it runs.
+Results are printed by the VM from the unit's type descriptors, so a type needs no display
+implementation to be shown.
+
+## Intrinsics
+
+**Proposed in part** (question 18). An intrinsic is a `DefId` declared in Iona source with a
+signature and no body:
+
+```
+intrinsic buf_get[T] : (b : view Buf[T], i : Int) -> view T ! { reads(b[*]) }
+```
+
+The signature carries its types, effects and path effects, so every layer treats an
+intrinsic call as a call to an opaque function, and the standard library builds `Vec`,
+`String`, `Bytes`, maps and so on in ordinary Iona above it. The set is small and closed per
+release:
+
+| Family | Contents |
+| --- | --- |
+| Arithmetic | the operations the MIR operator families do not cover (wrapping arithmetic, bit counts) |
+| Slot buffers | allocate, length and capacity, get, put, take, split, resize, range copy, range compare, freeze to `Bytes` |
+| Tasks and sessions | spawn, send, receive, select, offer, close |
+| Host | one intrinsic per ROI operation, bound to a provider |
+
+Lowering emits the MIR instructions directly for arithmetic intrinsics; the rest stay
+`intrinsic` calls to the VM. Which buffer intrinsics exist is to be settled from IsoRev's
+slot API and the buffer proofs (`Iona/Buffer`).
+
+## Handoffs
+
+**Proposed** (questions 9 and 10). What each phase forgets, and what it passes on. Every row
+is a sealed value only its phase can construct.
+
+| Phase | Solver state, forgotten | Residue, passed on |
+| --- | --- | --- |
+| Lex | | token kinds and offsets |
+| Parse | | parse tree columns |
+| Resolve | scope stack | `res` column; module graph |
+| Desugar | | core arrays and `origin` |
+| Infer | union-find of metavariables, pending constraints, trait-solver goals | `ty` and `dispatch` columns; the function's generalized signature and effect row |
+| Own | Γ and its undo log, the per-root reference tries, origin sets | `mode` column; `kills` (per write or consume node, the reference locals that die there); `drops` (per node, the places dropped there, including scope ends and the arm that did not consume a value); the function's contract (reads, writes, consumes with types, `disjoint` pairs, returned origins, closure contracts) |
+| Lower | core arrays (kept only for diagnostics while the module is open) | SIR functions; requested instances |
+| Monomorphize | | SIR instances, memoized by definition and type arguments |
+| Build MIR | SIR instance | MIR function; layout table entries |
+| Optimize | analyses | MIR function |
+| Emit | MIR | bytecode unit |
+
+Two choices make the residues small:
+
+- **Origins are forgotten at Own.** They exist to decide kills. Once each kill is recorded as
+  a list of reference locals at its node, nothing needs the origin sets. The one exception is
+  the origins of a returned reference, which callers need, so they are part of the contract.
+  The total size of `kills` is linear, because each reference dies once.
+- **Contracts are the interface.** A caller is checked against a callee's contract, never its
+  body, so a module's interface is its contracts, its type declarations with their
+  capabilities, its effect rows, and the SIR bodies of its generic and inlinable functions.
+  Shipping SIR (Proposed; this answers the architecture's open question) means a client
+  monomorphizes a generic function without re-running Infer or Own on it.
+
+## Performance
+
+How the choices above keep the compiler fast, by phase:
+
+- **Front end.** Every analysis is one forward scan of a postorder array with a stack, in
+  evaluation order. No tree is built, no node is visited twice, and the deferred-dispatch
+  retry happens at most once per function.
+- **Facts.** Columns are written once by their phase and only read after. Interned types make
+  equality and per-type facts (capability, layout, copy, drop) array lookups.
+- **Verifiers.** The SIR verifier tracks one state per local (per field for partial moves)
+  and never searches for evidence; the MIR verifier is dominance plus local checks.
+- **Back end.** Instruction selection is nearly one to one. Register windows make calls cheap
+  in the VM, and loading rewrites call targets once so a call is an indexed load.
+- **REPL.** Work per cell is proportional to the cell: interfaces are read once and the
+  standard library is loaded once.
+- **Memory.** Each phase drops its solver state when it seals its output, and drops its input
+  arrays once nothing downstream reads them. Peak memory is the largest function's working
+  set plus the residues.
+
+## Queue
+
+The questions not yet worked through, with the current leaning. Each moves into its own
+section when it is settled.
+
+- **5. Type checking.** Leaning: bidirectional checking over the forward pass, with
+  Hindley–Milner unification (union-find, levels for generalization) per SCC, and
+  annotations required on public signatures.
+- **6. Effects and modes.** Leaning, outlined in [Core](#core): host-effect labels are
+  inferred inside Infer (they follow calls, as types do); use modes and path effects are Own,
+  a separate pass; containment is a check.
+- **7. Traits.** Leaning: coherent, non-overlapping implementations (as in IsoRev's trait
+  design), solved by a goal-directed solver with a per-SCC cache. What Rust's move to its
+  new trait solver and to Polonius teaches is to be written up.
+- **8. HKTs and GATs.** To study: IsoRev infers binder kinds from the arity of their uses
+  (`Check/Type/Kinds.hs`), which works but is clumsy. Leaning: explicit kinds in the interned
+  type representation from the start, so later features add kinds rather than retrofit them.
+- **11 and 12. Parallelism.** The architecture's plan: modules in dependency order, SCCs in
+  parallel within a module, instances in parallel after. Open: whether a query system is
+  needed or a scheduled pipeline over interfaces suffices.
+- **13. Incremental builds.** Interface contents are in [Handoffs](#handoffs). Open: the cache
+  key and the granularity (module or function).
+- **14. Ownership checking.** The algorithm is in the architecture; to move here with the
+  data structures made exact.
+- **15. Test speed.** Leaning: most tests run the compiler in process on small programs
+  through the textual core and SIR forms, never by spawning a process per case; the standard
+  library is built once per test run; end-to-end tests are a small layer on top.
+- **16. Sessions.** SIR and MIR need no session operations. Open: the surface types, the
+  asynchronous and exceptional variant, and how intrinsics expose them.
+- **17. Effects for concurrency and distribution.** Open.
+- **Arithmetic.** Whether `Int` overflow traps or wraps; the bytecode above assumes it traps.
+- **Speculation.** Undoing a `Consumes` path whose value was destroyed needs a snapshot,
+  not only the old values `replace` returns.

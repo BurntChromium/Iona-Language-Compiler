@@ -244,8 +244,8 @@ One item is worked on at a time, in this order.
   two different splits may overlap, and a resize moves parts, so it must kill them.
   This is a model of its own: splitting is not yet a command of the core.
 - [ ] **7. Design: IR forms.** Settle the typed core, the SIR and the MIR as a written
-  specification, starting from [what the proofs require them to carry](iona-ir-requirements.md). The build stages
-  work from it.
+  specification, starting from [what the proofs require them to carry](iona-ir-requirements.md). In progress
+  in the [implementation reference](iona-implementation.md); the build stages work from it.
 - [ ] **8. Build: typed core and reference interpreter.** The core representation and
   interning of the [architecture](iona-architecture.md), a plain textual form of the
   typed core for tests (not the language's syntax), and an interpreter that runs it.

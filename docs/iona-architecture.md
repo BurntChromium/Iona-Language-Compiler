@@ -4,7 +4,9 @@ How the Iona compiler is organized: which layer decides each fact, the order the
 analyses run in, how data moves between layers, and how each layer represents its
 program. It implements [the specification](iona-semantics.md); the compiler is written in
 Rust ([implementation language](#implementation-language)). Choices marked
-*proposed* are directions to confirm, not settled design.
+*proposed* are directions to confirm, not settled design. The exact forms of each
+representation, the handoffs between layers and the interpreter are in the
+[implementation reference](iona-implementation.md), which wins where the two differ.
 
 ## Rules
 
@@ -73,7 +75,8 @@ Notes on the boundaries:
   structured, so a syntax-directed judgment with joins at branches is exact. Tail
   calls become loops only in MIR, after ownership is settled.
 - **SIR carries, MIR consumes.** SIR states each ownership action (move, copy,
-  borrow, drop, retain, release) explicitly, and its verifier checks them, as
+  borrow, write, drop, reference death) explicitly; a copy or drop at a counted type
+  becomes a retain or release in MIR, and its verifier checks them, as
   Swift's ownership SSA does. Nothing after SIR reasons about source ownership.
 
 ## Analysis order
@@ -84,7 +87,7 @@ Per program:
    and independent modules in parallel.
 2. A module is checked against its dependencies' interfaces. An interface holds what
    the checker published: signatures, declared effect rows, capabilities of exported
-   types, parameter contracts and path effects, and the typed bodies of generic and
+   types, parameter contracts and path effects, and the SIR bodies of generic and
    inlinable functions (as in Go's export data).
 
 Per module:
@@ -152,10 +155,12 @@ checking) is carried on an explicit stack.
 ### Core, typed core and owned core
 
 Desugar builds the core into a fresh array, appending nodes as it goes; it never
-edits the parse tree. Each core node records its origin (a parse node plus the
-desugaring that produced it). Infer adds columns for the type and the dispatch
-decision of each node. Own adds columns for each occurrence's use mode and reference
-path, and a side array of the drops and kills attached to each node. Each phase
+edits the parse tree. The core is in postorder with children in evaluation order, so
+a forward scan visits nodes in the order the program runs them. Each core node records
+its origin (a parse node). Infer adds columns for the type and the dispatch
+decision of each node. Own adds a column for each occurrence's use mode, and side
+arrays of the drops and kills attached to each node; reference paths and origins are
+Own's working state and are not kept. Each phase
 writes its columns in one linear walk; earlier columns are read only, never
 rewritten.
 
@@ -171,7 +176,7 @@ parallel SCCs and modules intern without coordination beyond the shard lock.
 
 ### SIR: regions over flat operations
 
-A function is a tree of regions (scopes, match arms, session blocks, speculation),
+A function is a tree of regions (blocks, match arms, speculation),
 in the spirit of MLIR. The region tree is itself flat: each region is a range of
 operations plus a parent index. The nesting is what makes a scope end, a reference's
 lifetime and a speculation's undo log local. Operations carry explicit types, effects
@@ -276,7 +281,8 @@ concrete. If code size or compile time grows, adopt Go's approach: stencil by sh
 
 ## Back ends
 
-The interpreter back end emits bytecode for the C VM. For native code, proposed:
+The interpreter back end emits register bytecode for a standalone VM written in Rust
+([interpreter](iona-implementation.md#interpreter)). For native code, proposed:
 lower MIR to an existing code generator rather than writing instruction selection
 and register allocation. Cranelift fits best (fast compilation, a clean SSA input
 close to MIR, usable as a library); LLVM generates faster code at a much higher
@@ -318,6 +324,5 @@ most novel rules provably identical to their specification.
 
 - Whether SIR needs its own optimizations (for example, scheduling parallel regions)
   or whether all optimization waits for MIR.
-- Whether interfaces ship generic bodies as typed core or as SIR.
 - The dependency policy for the new compiler: which libraries (a code generator, a
   thread pool, a hash table) are allowed.
