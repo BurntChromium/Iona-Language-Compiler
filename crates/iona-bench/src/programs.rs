@@ -322,7 +322,7 @@ pub fn product_types(n: usize) -> String {
 }
 
 /// The locals that `deep_chain_matches` moves in its innermost arm.
-const CHAIN_LOCALS: usize = 1_000;
+const CHAIN_LOCALS: usize = 400;
 
 /// `n` matches nested in one another, each a chain-form match (a catch-all second arm), with
 /// `CHAIN_LOCALS` owned locals moved in the innermost arm. Each level's arm changes every local,

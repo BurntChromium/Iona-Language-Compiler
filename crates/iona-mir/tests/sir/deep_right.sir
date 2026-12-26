@@ -1,4 +1,4 @@
-# A right-leaning tree of 1500000 levels, built by a tail loop and dropped at once. The drop of
+# A right-leaning tree of 150000 levels, built by a tail loop and dropped at once. The drop of
 # each node walks its right child, and its left child waits on the worklist.
 data Bool lang bool = False | True
 data Tree = Leaf | Node(left: Tree, right: Tree)
@@ -29,7 +29,7 @@ fn main() -> Int !{} {
   let n: Int;
   let e: Tree;
   let t: Tree;
-  n = 1500000;
+  n = 150000;
   e = construct Leaf();
   t = call grow(move n, move e);
   drop t;
@@ -37,3 +37,4 @@ fn main() -> Int !{} {
 }
 # expect: 1
 # expect-leaks: 0
+# frames: 100000
