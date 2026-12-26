@@ -1006,9 +1006,14 @@ on them.
   the signature's parameter types, takes the result types from it, so an indirect call needs no
   result annotation, and requires an indirect tail call to return the function's results. An
   intrinsic's arguments are checked against its declared types.
-- **Frame size.** A function's registers, its parameters, four scratch registers, and the widest
+- **Frame size.** ~~A function's registers, its parameters, four scratch registers, and the widest
   call window or return or tail argument list, must fit in 256. A larger frame is rejected, with
-  the diagnostic code `frame`.
+  the diagnostic code `frame`.~~ A function's parameters, its four scratch registers and the widest
+  argument list of its calls, intrinsics, tail calls and returns must fit in 256 registers, and a
+  result always needs one. The reader checks this for every accepted program: a function with more
+  than 251 parameters is rejected at its name, and a call whose arguments do not fit beside the
+  caller's parameters and scratch registers is rejected at the call, both with the diagnostic code
+  `frame`. The verifier's check is the same rule and is a guard only.
 
 ### Building MIR from SIR
 

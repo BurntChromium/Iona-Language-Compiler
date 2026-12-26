@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# No dependencies: the unit format is the one contract between the compiler and the VM, and it
-# stays small enough to read in one sitting.
+# The unit format is the one contract between the compiler and the VM, and it stays small enough to
+# read in one sitting. Its only dependency is iona-base, which holds the limits the compiler and the
+# format share.
 [dependencies]
+iona-base = { path = "../iona-base" }

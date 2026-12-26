@@ -176,6 +176,15 @@ codes! {
          each nesting level.\n\n",
         "Add a catch-all `_` arm, which makes the match exhaustive without checking the nesting.\n",
     );
+    Frame => "frame", Error, concat!(
+        "A function's frame would need more registers than the machine has. A function's \
+         parameters, its scratch registers and the widest argument list of its calls must fit \
+         in the frame's 256 registers.\n\n",
+        "A function may have at most 251 parameters. A call may pass at most 252 minus the \
+         caller's own parameter count in arguments, because the caller's frame also holds its \
+         parameters and its scratch registers. Pass fewer values, or group some of them in a \
+         constructor value, which is one argument.\n",
+    );
 }
 
 impl fmt::Display for Code {

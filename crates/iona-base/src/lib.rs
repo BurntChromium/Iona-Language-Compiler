@@ -8,6 +8,7 @@
 mod code;
 mod diagnostic;
 mod json;
+pub mod limits;
 mod render;
 mod source;
 

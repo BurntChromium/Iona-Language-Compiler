@@ -38,7 +38,7 @@ pub enum Loc {
 }
 
 /// The registers the emitter needs before the allocator's pool: scratch registers.
-pub const SCRATCH: usize = 4;
+pub const SCRATCH: usize = iona_base::limits::SCRATCH_REGISTERS;
 
 /// The plan for one function: where each value lives, the window of each call, and the frame.
 #[derive(Clone, Debug)]
@@ -174,7 +174,9 @@ pub fn plan(func: &Function, cfg: &Cfg) -> Plan {
             }
         }
     }
-    let hi = 256usize.saturating_sub(window_width).max(lo);
+    let hi = iona_base::limits::FRAME_REGISTERS
+        .saturating_sub(window_width)
+        .max(lo);
 
     // Linear scan.
     let mut order: Vec<u32> = (0..nv as u32).collect();
@@ -290,7 +292,8 @@ pub fn plan(func: &Function, cfg: &Cfg) -> Plan {
         let block = &func.blocks[b.ix()];
         match block.term {
             Term::Return(values) => regs = regs.max(lo + values.count()),
-            Term::Tail { args, .. } => regs = regs.max(lo + args.count()),
+            // A tail call always names its base register, even with no arguments.
+            Term::Tail { args, .. } => regs = regs.max(lo + args.count().max(1)),
             _ => {}
         }
     }

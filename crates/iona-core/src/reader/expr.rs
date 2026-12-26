@@ -159,6 +159,21 @@ pub(super) fn check_fn<'a>(
         checker.bind(&param.name, param.ty, param.span);
     }
     checker.body.param_count = params.len() as u32;
+    if !iona_base::limits::frame_fits(params.len(), 0) {
+        let name = checker.ctx.program.defs[def.index()].name.clone();
+        let span = checker.ctx.program.defs[def.index()].span;
+        checker.fail(
+            Diagnostic::new(
+                Code::Frame,
+                format!(
+                    "`{name}` has {} parameters, and a function has at most {}",
+                    params.len(),
+                    iona_base::limits::MAX_PARAMS
+                ),
+            )
+            .with_primary(span, "this function has too many parameters for one frame"),
+        );
+    }
     checker.tasks.push(Task::Check {
         sx: body_sx,
         expected: ret,
@@ -858,6 +873,27 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         };
         let args = &kids[2..];
         let arity_ok = known && params.len() == args.len();
+        if arity_ok && !iona_base::limits::frame_fits(self.body.param_count as usize, args.len()) {
+            self.fail(
+                Diagnostic::new(
+                    Code::Frame,
+                    format!(
+                        "this call passes {} arguments, which the frame cannot hold",
+                        args.len()
+                    ),
+                )
+                .with_primary(
+                    tree.span(sx),
+                    format!(
+                        "the caller has {} parameters, so at most {} arguments fit",
+                        self.body.param_count,
+                        iona_base::limits::FRAME_REGISTERS
+                            - iona_base::limits::SCRATCH_REGISTERS
+                            - self.body.param_count as usize
+                    ),
+                ),
+            );
+        }
         if known && !arity_ok {
             self.fail(
                 Diagnostic::new(

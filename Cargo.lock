@@ -194,6 +194,9 @@ version = "0.1.0"
 [[package]]
 name = "iona-bc"
 version = "0.1.0"
+dependencies = [
+ "iona-base",
+]
 
 [[package]]
 name = "iona-bench"
@@ -229,6 +232,7 @@ dependencies = [
 name = "iona-mir"
 version = "0.1.0"
 dependencies = [
+ "iona-base",
  "iona-bc",
  "iona-sir",
  "iona-vm",

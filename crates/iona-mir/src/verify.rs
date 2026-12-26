@@ -684,11 +684,11 @@ fn check_function(
         ));
     }
 
-    // The frame: parameters, then the widest window any instruction or terminator needs, must
-    // fit below the top of the 256 registers. The emitter reserves four scratch registers after
-    // the parameters, and every window sits above them.
+    // The frame: the parameters, then the scratch registers, then the widest window any
+    // instruction or terminator needs, must fit in the frame's registers. The front end checks
+    // this for every accepted program, so a failure here is a compiler bug.
     let params = func.params().len();
-    let mut window = params.max(func.results.len());
+    let mut window = func.results.len();
     for inst in &func.insts {
         window = window.max(window_width(&inst.op, sigs, intrinsics, &func.sigs));
     }
@@ -699,13 +699,14 @@ fn check_function(
             _ => {}
         }
     }
-    if params + 4 + window > 256 {
+    if !iona_base::limits::frame_fits(params, window) {
         return Err(fail(
             Code::Frame,
             None,
             format!(
-                "the function needs {} registers, and only 256 are available",
-                params + 4 + window
+                "the function needs {} registers, and only {} are available",
+                params + iona_base::limits::SCRATCH_REGISTERS + window.max(1),
+                iona_base::limits::FRAME_REGISTERS
             ),
         ));
     }

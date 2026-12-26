@@ -325,25 +325,36 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// The SIR type of a core type, interned.
+    /// The SIR type of a core type, interned. A reference nests its referent, so the walk down
+    /// the references is an explicit stack: a type nested any depth lowers without recursion.
     fn ty(&mut self, core: CoreTypeId) -> Result<TyId, LowerError> {
-        if let Some(&ty) = self.ty_memo.get(&core) {
-            return Ok(ty);
-        }
-        let ty = match self.program.types.get(core) {
-            CoreTy::Int => self.int_ty,
-            CoreTy::Data(def) => {
-                let data = self.data_of[def.index()]
-                    .ok_or_else(|| bug("a type names a non-data definition", String::new()))?;
-                self.m.intern(Ty::Data(data))
+        // The references above the first type that is not one, outermost first.
+        let mut pending = Vec::new();
+        let mut current = core;
+        let mut base = loop {
+            if let Some(&ty) = self.ty_memo.get(&current) {
+                break ty;
             }
-            CoreTy::Ref(mode, inner) => {
-                let inner = self.ty(inner)?;
-                self.m.intern(Ty::Ref(ref_mode(mode), inner))
+            match self.program.types.get(current) {
+                CoreTy::Ref(mode, inner) => {
+                    pending.push((current, mode));
+                    current = inner;
+                }
+                CoreTy::Int => break self.int_ty,
+                CoreTy::Data(def) => {
+                    let data = self.data_of[def.index()]
+                        .ok_or_else(|| bug("a type names a non-data definition", String::new()))?;
+                    break self.m.intern(Ty::Data(data));
+                }
             }
         };
-        self.ty_memo.insert(core, ty);
-        Ok(ty)
+        // Each reference, innermost first, wraps the type below it.
+        while let Some((id, mode)) = pending.pop() {
+            base = self.m.intern(Ty::Ref(ref_mode(mode), base));
+            self.ty_memo.insert(id, base);
+        }
+        self.ty_memo.insert(core, base);
+        Ok(base)
     }
 
     fn is_ref(&self, ty: TyId) -> bool {

@@ -337,7 +337,7 @@ pub fn verify(unit: Unit) -> Result<Verified, VerifyError> {
             problem,
         };
         let sig = signatures[fi];
-        if sig.regs > 256 {
+        if usize::from(sig.regs) > iona_base::limits::FRAME_REGISTERS {
             return fail(
                 Location::Function(fi as u32),
                 Problem::Frame("more than 256 registers"),
