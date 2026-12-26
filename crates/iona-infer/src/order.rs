@@ -1,15 +1,11 @@
 //! The order in which bodies are checked: bottom-up over the call graph's strongly connected
 //! components, so that a callee's result is known before its callers use it.
 
-use iona_core::{Body, DefId, DefKind, Kind, Program};
+use iona_core::{Body, DefId, Kind};
 
 /// The indices of the bodies, each component after the components it calls. Tarjan's algorithm,
 /// with an explicit stack, so the depth of the call graph costs heap, not Rust stack.
-pub(crate) fn bottom_up(
-    bodies: &[(DefId, Box<Body>)],
-    slot_of: &[u32],
-    program: &Program,
-) -> Vec<usize> {
+pub(crate) fn bottom_up(bodies: &[(DefId, Box<Body>)], slot_of: &[u32]) -> Vec<usize> {
     let count = bodies.len();
     // The calls of each body, to bodies, as edges.
     let mut edges: Vec<Vec<usize>> = Vec::with_capacity(count);
@@ -27,7 +23,6 @@ pub(crate) fn bottom_up(
         }
         edges.push(out);
     }
-    let _ = program;
 
     const NONE: u32 = u32::MAX;
     let mut index = vec![NONE; count];
@@ -84,6 +79,5 @@ pub(crate) fn bottom_up(
             }
         }
     }
-    let _ = DefKind::Data { ctors: Vec::new() };
     order
 }

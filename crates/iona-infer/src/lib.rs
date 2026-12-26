@@ -97,7 +97,7 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
     st.bodies = (0..bodies.len()).map(|_| None).collect();
 
     let slot_of = slots(program, &bodies);
-    for k in order::bottom_up(&bodies, &slot_of, program) {
+    for k in order::bottom_up(&bodies, &slot_of) {
         let def = bodies[k].0;
         check::body(&mut st, program, &mut bodies[k].1, def, k as u32);
     }
