@@ -303,7 +303,11 @@ One item is worked on at a time, in this order.
 - [ ] **7a. Proof: buffers in the core.** Buffer paths (`π[*]`, the parts `π⟨L⟩` and
   `π⟨R⟩`), a split that kills the earlier parts of the same place, writes through parts that
   reach the parent's elements, and returned sums of references matched at once. This connects
-  the split theorem to core paths, which no theorem does yet.
+  the split theorem to core paths. Done (`Iona/Buffer/Live`): under the kill rules, live parts
+  form a tree, so two live parts are nested or separate; a write through a part is seen only
+  through parts nested with it, which the kill rule reaches; and writes through parts that are
+  not nested commute. Remaining: these rules as commands of the core, and returned sums of
+  references, which need a context entry for a sum of references.
 - [ ] **8. Build: typed core and reference interpreter.** The core representation and
   interning of the [architecture](iona-architecture.md), a plain textual form of the
   typed core for tests (not the language's syntax), and an interpreter that runs it.
