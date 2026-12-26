@@ -1,0 +1,1128 @@
+//! The check of one function body. The body is a postorder array, so one forward scan sees every
+//! node after its children. A value stack carries the result of each expression; patterns are
+//! bound from an explicit stack; a match keeps one frame open while its arms run.
+//!
+//! A match checks each arm from the state before the match, then rolls the state back. The
+//! joined state keeps what every arm did: a local whose entries disagree is dead, a reference
+//! whose arms agree keeps the union of their origins, and each arm's kills are applied again at
+//! their own times, so every arm's effects reach the code after the match.
+
+use std::rc::Rc;
+
+use iona_base::{Diagnostic, Span};
+use iona_core::{Body, DefId, DefKind, Disjoint, Kind, Named, RefMode, Ty, TypeId, UseMode};
+
+use super::diag;
+use super::env::Env;
+use super::store::{Cause, CauseKind, Entry, Event, ORIGIN_CAP, Origin, Step, Store};
+
+/// What a function does to its reference parameters, as seen from a call. Writes are recorded
+/// with the path into the parameter and the type written; reads are recorded for the contract
+/// but do not kill anything; returns say which parameter's places the result refers to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contract {
+    pub writes: Vec<(u32, Vec<Step>, TypeId)>,
+    pub reads: Vec<(u32, Vec<Step>)>,
+    pub returns: Vec<(u32, Vec<Step>, bool)>,
+}
+
+impl Contract {
+    /// The union of two contracts, in a fixed order so that equal contracts compare equal.
+    pub fn union(&self, other: &Contract) -> Contract {
+        let mut out = Contract {
+            writes: self.writes.iter().chain(&other.writes).cloned().collect(),
+            reads: self.reads.iter().chain(&other.reads).cloned().collect(),
+            returns: self.returns.iter().chain(&other.returns).cloned().collect(),
+        };
+        out.writes.sort();
+        out.writes.dedup();
+        out.reads.sort();
+        out.reads.dedup();
+        out.returns.sort();
+        out.returns.dedup();
+        out
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Plain,
+    /// Inside a pattern, or the marker of an arm: nothing to do on its own.
+    Skip,
+    /// The top of a `let` pattern: binds the value on the stack.
+    LetPattern,
+    /// The top of an arm pattern: binds the scrutinee of the open match.
+    ArmPattern,
+    /// The marker of a match's first arm: opens the match.
+    FirstArm,
+}
+
+/// The value of an expression, as far as the checks need it.
+#[derive(Clone, Debug)]
+enum Val {
+    /// An integer or an owned value.
+    Value,
+    /// A reference. `local` is the local it was read from, when it was read from one.
+    Ref {
+        mode: RefMode,
+        origins: Rc<[Origin]>,
+        span: Span,
+        local: Option<u32>,
+    },
+    /// The expression failed and its error was reported; nothing after it is checked.
+    Error,
+}
+
+struct ArmOutcome {
+    deltas: Vec<(u32, Option<Entry>)>,
+    events: Vec<Event>,
+    result: Val,
+}
+
+struct MatchFrame {
+    scrut: Val,
+    mark: usize,
+    events_start: usize,
+    arms: Vec<ArmOutcome>,
+}
+
+/// A path occurrence, split into its root local and its fields.
+struct Chain {
+    root: u32,
+    /// Each field: its index, its type, and the span of its name.
+    fields: Vec<(u32, TypeId, Span)>,
+    /// The span of the whole path.
+    span: Span,
+}
+
+pub struct Walker<'a, 'e> {
+    env: &'e Env<'a>,
+    body: &'a Body,
+    params: &'a [Named],
+    store: Store,
+    roles: Vec<Role>,
+    local_ty: Vec<Option<TypeId>>,
+    contracts: &'e [Contract],
+    contract: Contract,
+    diags: Vec<Diagnostic>,
+    report: bool,
+    frames: Vec<MatchFrame>,
+    vals: Vec<Val>,
+}
+
+/// Checks one function body under the contracts of the functions it calls. Diagnostics are
+/// produced only when `report` is set; the contract is produced either way.
+pub fn check_body(
+    env: &Env<'_>,
+    params: &[Named],
+    disjoint: &[Disjoint],
+    body: &Body,
+    contracts: &[Contract],
+    report: bool,
+) -> (Contract, Vec<Diagnostic>) {
+    let mut walker = Walker::new(env, params, disjoint, body, contracts, report);
+    walker.run();
+    (walker.contract, walker.diags)
+}
+
+impl<'a, 'e> Walker<'a, 'e> {
+    fn new(
+        env: &'e Env<'a>,
+        params: &'a [Named],
+        disjoint: &[Disjoint],
+        body: &'a Body,
+        contracts: &'e [Contract],
+        report: bool,
+    ) -> Self {
+        let local_count = body.local_count;
+        let pairs = disjoint
+            .iter()
+            .map(|d| {
+                let a = local_count + d.first;
+                let b = local_count + d.second;
+                (a.min(b), a.max(b))
+            })
+            .collect();
+        let mut walker = Walker {
+            env,
+            body,
+            params,
+            store: Store::new(local_count, body.param_count, pairs),
+            roles: roles(body),
+            local_ty: vec![None; local_count as usize],
+            contracts,
+            contract: Contract::default(),
+            diags: Vec::new(),
+            report,
+            frames: Vec::new(),
+            vals: Vec::new(),
+        };
+        walker.enter_params();
+        walker
+    }
+
+    /// Each parameter starts owned, or as a reference to its own abstract root.
+    fn enter_params(&mut self) {
+        for (i, param) in self
+            .params
+            .iter()
+            .enumerate()
+            .take(self.body.param_count as usize)
+        {
+            let Some(ty) = param.ty else { continue };
+            self.local_ty[i] = Some(ty);
+            match self.env.deref(ty) {
+                Some((mode, inner)) => {
+                    let root = self.store.param_root(i as u32);
+                    let node = self.store.root_node(root, inner);
+                    let origin = Origin {
+                        node,
+                        time: 0,
+                        summary: false,
+                    };
+                    self.store.set_local(
+                        i as u32,
+                        Entry::Ref {
+                            mode,
+                            origins: Rc::from([origin]),
+                            span: param.span,
+                        },
+                    );
+                }
+                None => self.store.set_local(i as u32, Entry::Owned),
+            }
+        }
+    }
+
+    fn run(&mut self) {
+        for i in 0..self.body.len() {
+            match self.roles[i] {
+                Role::Skip => {}
+                Role::FirstArm => self.open_match(),
+                Role::LetPattern => {
+                    let value = self.pop();
+                    self.bind(i, value);
+                }
+                Role::ArmPattern => {
+                    let scrut = self.frames.last().map_or(Val::Error, |f| f.scrut.clone());
+                    self.bind(i, scrut);
+                }
+                Role::Plain => self.node(i),
+            }
+        }
+        let result = self.pop();
+        self.check_return(result);
+    }
+
+    fn node(&mut self, i: usize) {
+        let body = self.body;
+        match body.kind[i] {
+            Kind::Lit => self.vals.push(Val::Value),
+            Kind::Local | Kind::Field => {
+                if body.mode[i].is_some() {
+                    self.occurrence(i);
+                }
+            }
+            Kind::Call => self.call(i),
+            Kind::Construct => {
+                let n = self.children(i).len();
+                self.pop_n(n);
+                self.vals.push(Val::Value);
+            }
+            Kind::LetIntro
+            | Kind::ArmIntro
+            | Kind::PVar
+            | Kind::PWild
+            | Kind::PLit
+            | Kind::PCtor => {}
+            Kind::Let => self.scope_end(i - 1, body.payload[i]),
+            Kind::Assign => self.assign(i),
+            Kind::Seq => {
+                let second = self.pop();
+                self.pop();
+                self.vals.push(second);
+            }
+            Kind::Arm => self.arm_end(i),
+            Kind::Match => self.match_end(),
+        }
+    }
+
+    fn pop(&mut self) -> Val {
+        self.vals.pop().unwrap_or(Val::Error)
+    }
+
+    fn pop_n(&mut self, n: usize) -> Vec<Val> {
+        let at = self.vals.len().saturating_sub(n);
+        let mut out = self.vals.split_off(at);
+        while out.len() < n {
+            out.insert(0, Val::Error);
+        }
+        out
+    }
+
+    fn error(&mut self, diagnostic: Diagnostic) {
+        if self.report {
+            self.diags.push(diagnostic);
+        }
+    }
+
+    fn local_name(&self, id: u32) -> String {
+        if let Some(param) = self
+            .params
+            .get(id as usize)
+            .filter(|_| id < self.body.param_count)
+        {
+            return param.name.clone();
+        }
+        self.body
+            .local_names
+            .get(id as usize)
+            .cloned()
+            .unwrap_or_else(|| "value".to_string())
+    }
+
+    /// The top nodes of the children of `i`, in order.
+    fn children(&self, i: usize) -> Vec<usize> {
+        let start = i + 1 - self.body.size[i] as usize;
+        let mut out = Vec::new();
+        let mut cursor = i;
+        while cursor > start {
+            let child = cursor - 1;
+            out.push(child);
+            cursor = child + 1 - self.body.size[child] as usize;
+        }
+        out.reverse();
+        out
+    }
+
+    fn chain(&self, top: usize) -> Chain {
+        let body = self.body;
+        let start = top + 1 - body.size[top] as usize;
+        let fields = (start + 1..=top)
+            .map(|j| (body.payload[j], body.ty[j], body.origin[j]))
+            .collect();
+        let origin = body.origin[start];
+        let span = Span {
+            file: origin.file,
+            start: origin.start,
+            end: body.origin[top].end,
+        };
+        Chain {
+            root: body.payload[start],
+            fields,
+            span,
+        }
+    }
+
+    /// The steps of a chain's fields. Records have one constructor, which is constructor 0.
+    fn steps(chain: &Chain) -> Vec<Step> {
+        chain
+            .fields
+            .iter()
+            .map(|&(field, ty, _)| Step { ctor: 0, field, ty })
+            .collect()
+    }
+
+    /// The path of a chain as the source writes it, such as `p.left.x`.
+    fn path_text(&self, chain: &Chain) -> String {
+        let mut text = self.local_name(chain.root);
+        let mut parent = self.local_ty[chain.root as usize];
+        if let Some((_, inner)) = parent.and_then(|ty| self.env.deref(ty)) {
+            parent = Some(inner);
+        }
+        for &(field, ty, _) in &chain.fields {
+            let name = parent
+                .and_then(|p| self.env.data_of(p))
+                .and_then(|data| self.env.ctors(data).first().copied())
+                .and_then(|ctor| self.env.ctor_fields(ctor).get(field as usize))
+                .map_or_else(|| field.to_string(), |named| named.name.clone());
+            text.push('.');
+            text.push_str(&name);
+            parent = Some(ty);
+        }
+        text
+    }
+
+    /// Where a path's value is, when it is read from a local: the root's own node and the place.
+    fn root_origin(&mut self, root: u32, time: u32) -> Origin {
+        let ty = self.local_ty[root as usize].expect("a bound local has a type");
+        let node = self.store.root_node(root, ty);
+        Origin {
+            node,
+            time,
+            summary: false,
+        }
+    }
+
+    fn occurrence(&mut self, top: usize) {
+        let chain = self.chain(top);
+        let mode = self.body.mode[top].expect("an occurrence has a mode");
+        let result = self.body.ty[top];
+        match self.store.locals[chain.root as usize].clone() {
+            None | Some(Entry::Dead(None)) => self.vals.push(Val::Error),
+            Some(Entry::Dead(Some(cause))) => {
+                let name = self.path_text(&chain);
+                let diagnostic = if cause.kind == CauseKind::Moved {
+                    diag::use_after_move(&name, chain.span, cause)
+                } else {
+                    diag::use_after_kill(&name, chain.span, cause, cause.span, false)
+                };
+                self.error(diagnostic);
+                self.store.set_local(chain.root, Entry::Dead(None));
+                self.vals.push(Val::Error);
+            }
+            Some(Entry::Owned) => self.owned_use(&chain, mode, result),
+            Some(Entry::Ref {
+                mode: borrow_mode,
+                origins,
+                span,
+            }) => self.ref_use(&chain, mode, result, borrow_mode, &origins, span),
+        }
+    }
+
+    fn owned_use(&mut self, chain: &Chain, mode: UseMode, result: TypeId) {
+        let name = self.path_text(chain);
+        match mode {
+            UseMode::Move if !chain.fields.is_empty() => {
+                self.error(diag::partial_move(&name, chain.span));
+                self.store.set_local(chain.root, Entry::Dead(None));
+                self.vals.push(Val::Error);
+            }
+            UseMode::Move => {
+                let time = self.store.tick();
+                let node = self.root_origin(chain.root, time).node;
+                self.store.apply(Event::Consume {
+                    node,
+                    time,
+                    span: chain.span,
+                    kind: CauseKind::Moved,
+                });
+                let cause = Cause {
+                    time,
+                    span: chain.span,
+                    kind: CauseKind::Moved,
+                };
+                self.store.set_local(chain.root, Entry::Dead(Some(cause)));
+                self.vals.push(Val::Value);
+            }
+            UseMode::Copy => {
+                if !self.env.copyable(result) {
+                    self.error(diag::not_copyable(&name, chain.span));
+                }
+                self.vals.push(Val::Value);
+            }
+            UseMode::View | UseMode::Edit => {
+                let now = self.store.tick();
+                let root = self.root_origin(chain.root, now);
+                let steps = Self::steps(chain);
+                let origins = self.derive(&[root], &steps, now);
+                let mode = if mode == UseMode::View {
+                    RefMode::View
+                } else {
+                    RefMode::Edit
+                };
+                self.vals.push(Val::Ref {
+                    mode,
+                    origins,
+                    span: chain.span,
+                    local: None,
+                });
+            }
+        }
+    }
+
+    fn ref_use(
+        &mut self,
+        chain: &Chain,
+        mode: UseMode,
+        result: TypeId,
+        borrow_mode: RefMode,
+        origins: &[Origin],
+        borrow: Span,
+    ) {
+        let name = self.path_text(chain);
+        if let Some((origin, cause)) = origins
+            .iter()
+            .find_map(|&o| self.store.dead(o).map(|c| (o, c)))
+        {
+            self.error(diag::use_after_kill(
+                &name,
+                chain.span,
+                cause,
+                borrow,
+                origin.summary,
+            ));
+            self.store.set_local(chain.root, Entry::Dead(None));
+            self.vals.push(Val::Error);
+            return;
+        }
+        match mode {
+            UseMode::Move if !chain.fields.is_empty() => {
+                self.error(diag::move_out_of_reference(&name, chain.span, borrow));
+                self.store.set_local(chain.root, Entry::Dead(None));
+                self.vals.push(Val::Error);
+            }
+            UseMode::Move => {
+                // Moving a reference moves the reference: its places stay as they were.
+                let time = self.store.tick();
+                self.store.set_local(
+                    chain.root,
+                    Entry::Dead(Some(Cause {
+                        time,
+                        span: chain.span,
+                        kind: CauseKind::Moved,
+                    })),
+                );
+                self.vals.push(Val::Ref {
+                    mode: borrow_mode,
+                    origins: Rc::from(origins),
+                    span: borrow,
+                    local: Some(chain.root),
+                });
+            }
+            UseMode::Copy => {
+                // Copying a reference reads its place.
+                if !self.env.copyable(result) {
+                    self.error(diag::not_copyable(&name, chain.span));
+                }
+                let steps = Self::steps(chain);
+                let reads: Vec<(u32, Vec<Step>)> = origins
+                    .iter()
+                    .filter(|o| o.node != super::store::ANY)
+                    .filter_map(|o| self.abstract_param_of(o.node))
+                    .map(|p| (p, steps.clone()))
+                    .collect();
+                self.contract.reads.extend(reads);
+                self.vals.push(Val::Value);
+            }
+            UseMode::View | UseMode::Edit => {
+                if mode == UseMode::Edit && borrow_mode == RefMode::View {
+                    self.error(diag::edit_through_view(&name, chain.span, borrow));
+                    self.store.set_local(chain.root, Entry::Dead(None));
+                    self.vals.push(Val::Error);
+                    return;
+                }
+                let now = self.store.tick();
+                let steps = Self::steps(chain);
+                let derived = self.derive(origins, &steps, now);
+                let new_mode = if mode == UseMode::View {
+                    RefMode::View
+                } else {
+                    RefMode::Edit
+                };
+                self.vals.push(Val::Ref {
+                    mode: new_mode,
+                    origins: derived,
+                    span: chain.span,
+                    local: None,
+                });
+            }
+        }
+    }
+
+    /// The parameter index of an abstract root, if `node` is under one.
+    fn abstract_param_of(&self, node: u32) -> Option<u32> {
+        let root = self.store.root_of(node);
+        self.store
+            .is_abstract(root)
+            .then(|| root - self.body.local_count)
+    }
+
+    /// The origins reached by `steps` from `origins`, at `now`. With no steps the origins are
+    /// re-timed: a derived reference is created when it is derived.
+    fn derive(&mut self, origins: &[Origin], steps: &[Step], now: u32) -> Rc<[Origin]> {
+        let extended = self.store.extend_all(origins, steps, now);
+        Rc::from(self.store.cap(extended))
+    }
+
+    /// Applies a write to each target, and records it in the contract when the target is under
+    /// a parameter.
+    fn write_targets(&mut self, targets: &[Origin], ty: TypeId, span: Span, now: u32) {
+        for &target in targets {
+            let payloads = if target.node == super::store::ANY {
+                None
+            } else if self.store.is_abstract(self.store.root_of(target.node)) {
+                let param = self.store.root_of(target.node) - self.body.local_count;
+                let steps = self.store.steps_of(target.node);
+                self.contract.writes.push((param, steps, ty));
+                Some(self.env.payloads(ty))
+            } else {
+                None
+            };
+            self.store.apply(Event::Write {
+                node: target.node,
+                time: now,
+                span,
+                payloads,
+            });
+        }
+    }
+
+    fn assign(&mut self, i: usize) {
+        let value_top = i - 1;
+        let target_top = value_top - self.body.size[value_top] as usize;
+        let _value = self.pop();
+        let chain = self.chain(target_top);
+        let ty = self.body.ty[target_top];
+        let name = self.path_text(&chain);
+        let now = self.store.tick();
+        let steps = Self::steps(&chain);
+        match self.store.locals[chain.root as usize].clone() {
+            None | Some(Entry::Dead(None)) => {}
+            Some(Entry::Dead(Some(cause))) => {
+                self.error(diag::use_after_move(&name, chain.span, cause));
+                self.store.set_local(chain.root, Entry::Dead(None));
+            }
+            Some(Entry::Owned) => {
+                let root = self.root_origin(chain.root, now);
+                let targets = self.derive(&[root], &steps, now);
+                self.write_targets(&targets, ty, chain.span, now);
+            }
+            Some(Entry::Ref {
+                mode,
+                origins,
+                span: borrow,
+            }) => {
+                if mode == RefMode::View {
+                    self.error(diag::edit_through_view(&name, chain.span, borrow));
+                    self.store.set_local(chain.root, Entry::Dead(None));
+                } else if let Some((_, cause)) = origins
+                    .iter()
+                    .find_map(|&o| self.store.dead(o).map(|c| (o, c)))
+                {
+                    self.error(diag::use_after_kill(
+                        &name, chain.span, cause, borrow, false,
+                    ));
+                    self.store.set_local(chain.root, Entry::Dead(None));
+                } else {
+                    let targets = self.derive(&origins, &steps, now);
+                    self.write_targets(&targets, ty, chain.span, now);
+                }
+            }
+        }
+        self.vals.push(Val::Value);
+    }
+
+    fn call(&mut self, i: usize) {
+        let body = self.body;
+        let def_index = body.payload[i] as usize;
+        let arg_tops = self.children(i);
+        let args = self.pop_n(arg_tops.len());
+        let spans: Vec<Span> = arg_tops.iter().map(|&t| body.origin[t]).collect();
+        let call_span = body.origin[i];
+        let def = &self.env.program.defs[def_index];
+        let (name, ret, disjoint, contract) = match &def.kind {
+            DefKind::Fn { ret, disjoint, .. } => (
+                def.name.clone(),
+                *ret,
+                disjoint.clone(),
+                self.contracts[def_index].clone(),
+            ),
+            DefKind::Intrinsic { params, ret, .. } => {
+                let contract = intrinsic_contract(self.env, params);
+                let none: Rc<[iona_core::Disjoint]> = Rc::from(Vec::new());
+                (def.name.clone(), *ret, none, contract)
+            }
+            _ => {
+                self.vals.push(Val::Error);
+                return;
+            }
+        };
+        if args.iter().any(|a| matches!(a, Val::Error)) {
+            self.vals.push(Val::Error);
+            return;
+        }
+        // Every reference argument must be live once all the arguments are evaluated.
+        for (j, arg) in args.iter().enumerate() {
+            let Val::Ref {
+                origins,
+                span: borrow,
+                local,
+                ..
+            } = arg
+            else {
+                continue;
+            };
+            let dead = origins
+                .iter()
+                .find_map(|&o| self.store.dead(o).map(|c| (o, c)));
+            if let Some((origin, cause)) = dead {
+                let shown =
+                    local.map_or_else(|| "the argument".to_string(), |id| self.local_name(id));
+                self.error(diag::use_after_kill(
+                    &shown,
+                    spans[j],
+                    cause,
+                    *borrow,
+                    origin.summary,
+                ));
+                if let Some(id) = local {
+                    self.store.set_local(*id, Entry::Dead(None));
+                }
+                self.vals.push(Val::Error);
+                return;
+            }
+        }
+        // Arguments the callee requires to be disjoint must not overlap.
+        for d in disjoint.iter() {
+            let (a, b) = (d.first as usize, d.second as usize);
+            if let (
+                Some(Val::Ref {
+                    origins: oa,
+                    span: sa,
+                    ..
+                }),
+                Some(Val::Ref { origins: ob, .. }),
+            ) = (args.get(a), args.get(b))
+            {
+                let overlapping = oa
+                    .iter()
+                    .any(|&x| ob.iter().any(|&y| self.store.overlap(x, y)));
+                if overlapping {
+                    let callee = name.clone();
+                    self.error(diag::not_disjoint(&callee, *sa, spans[b]));
+                    self.vals.push(Val::Error);
+                    return;
+                }
+            }
+        }
+        // The writes the callee makes, then the references it returns.
+        let now = self.store.tick();
+        for (p, steps, ty) in contract.writes.iter() {
+            if let Some(Val::Ref { origins, .. }) = args.get(*p as usize) {
+                let targets = self.store.extend_all(origins, steps, now);
+                self.write_targets(&targets, *ty, call_span, now);
+            }
+        }
+        let ret_now = self.store.tick();
+        match ret.map(|t| self.env.ty(t)) {
+            Some(Ty::Ref(mode, _)) => {
+                let mut origins = Vec::new();
+                for (p, steps, summary) in contract.returns.iter() {
+                    if let Some(Val::Ref { origins: from, .. }) = args.get(*p as usize) {
+                        for mut o in self.store.extend_all(from, steps, ret_now) {
+                            if *summary {
+                                o.summary = true;
+                            }
+                            origins.push(o);
+                        }
+                    }
+                }
+                if origins.is_empty() {
+                    self.vals.push(Val::Error);
+                } else {
+                    self.vals.push(Val::Ref {
+                        mode,
+                        origins: Rc::from(self.store.cap(origins)),
+                        span: call_span,
+                        local: None,
+                    });
+                }
+            }
+            _ => self.vals.push(Val::Value),
+        }
+    }
+
+    /// Binds the pattern whose top node is `top` to `value`.
+    fn bind(&mut self, top: usize, value: Val) {
+        let value = self.derive_val(&value, None);
+        let mut work = vec![(top, value)];
+        while let Some((n, v)) = work.pop() {
+            match self.body.kind[n] {
+                Kind::PVar => {
+                    let local = self.body.payload[n];
+                    let ty = self.body.ty[n];
+                    self.local_ty[local as usize] = Some(ty);
+                    let entry = match v {
+                        Val::Value => Entry::Owned,
+                        Val::Ref {
+                            mode,
+                            origins,
+                            span,
+                            ..
+                        } => Entry::Ref {
+                            mode,
+                            origins,
+                            span,
+                        },
+                        Val::Error => Entry::Dead(None),
+                    };
+                    self.store.set_local(local, entry);
+                }
+                Kind::PCtor => {
+                    let ctor = DefId::new(self.body.payload[n] as usize);
+                    let index = self.env.ctor_index(ctor);
+                    for (field, child) in self.children(n).into_iter().enumerate() {
+                        let step = Step {
+                            ctor: index,
+                            field: field as u32,
+                            ty: self.body.ty[child],
+                        };
+                        let derived = self.derive_val(&v, Some(step));
+                        work.push((child, derived));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// A value as a binder or part of one: a reference is re-created, extended by `step` when
+    /// there is one, and given the current time.
+    fn derive_val(&mut self, value: &Val, step: Option<Step>) -> Val {
+        match value {
+            Val::Ref {
+                mode,
+                origins,
+                span,
+                ..
+            } => {
+                let now = self.store.tick();
+                let steps: Vec<Step> = step.into_iter().collect();
+                let origins = self.derive(origins, &steps, now);
+                Val::Ref {
+                    mode: *mode,
+                    origins,
+                    span: *span,
+                    local: None,
+                }
+            }
+            other => other.clone(),
+        }
+    }
+
+    fn open_match(&mut self) {
+        let scrut = self.pop();
+        self.store.logging = true;
+        let mark = self.store.mark();
+        let events_start = self.store.events.len();
+        self.frames.push(MatchFrame {
+            scrut,
+            mark,
+            events_start,
+            arms: Vec::new(),
+        });
+    }
+
+    /// The end of one arm: the escape check and the ends of its locals, then the arm's changes
+    /// are recorded and rolled back so the next arm starts from the state before the match.
+    fn arm_end(&mut self, i: usize) {
+        let body_top = i - 1;
+        let mut result = self.pop();
+        self.check_escape(&mut result, body_top, body_top_bound(self.body, i));
+        self.end_locals(body_top_bound(self.body, i), body_top);
+        let Some(frame) = self.frames.last_mut() else {
+            return;
+        };
+        let mark = frame.mark;
+        let events_start = frame.events_start;
+        let touched = self.store.touched_since(mark);
+        let deltas = touched
+            .into_iter()
+            .map(|id| (id, self.store.locals[id as usize].clone()))
+            .collect();
+        let events = self.store.events.split_off(events_start);
+        self.store.rollback(mark);
+        if let Some(frame) = self.frames.last_mut() {
+            frame.arms.push(ArmOutcome {
+                deltas,
+                events,
+                result,
+            });
+        }
+    }
+
+    fn match_end(&mut self) {
+        let Some(frame) = self.frames.pop() else {
+            self.vals.push(Val::Error);
+            return;
+        };
+        self.store.logging = !self.frames.is_empty();
+        let mut ids: Vec<u32> = frame
+            .arms
+            .iter()
+            .flat_map(|a| a.deltas.iter().map(|(id, _)| *id))
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        for id in ids {
+            let pre = self.store.locals[id as usize].clone();
+            let entries: Vec<Option<Entry>> = frame
+                .arms
+                .iter()
+                .map(|a| {
+                    a.deltas
+                        .iter()
+                        .find(|(i, _)| *i == id)
+                        .map_or_else(|| pre.clone(), |(_, e)| e.clone())
+                })
+                .collect();
+            if let Some(merged) = merge_entries(entries) {
+                self.store.set_local(id, merged);
+            }
+        }
+        self.store.events.truncate(frame.events_start);
+        for arm in &frame.arms {
+            for event in &arm.events {
+                self.store.apply(event.clone());
+            }
+        }
+        let result = merge_vals(
+            frame.arms.iter().map(|a| a.result.clone()).collect(),
+            &mut self.store,
+        );
+        self.vals.push(result);
+    }
+
+    /// The end of a `let`: its value is the body's result, which stays on the stack.
+    fn scope_end(&mut self, body_top: usize, offset: u32) {
+        let mut result = self.pop();
+        self.check_escape(&mut result, body_top, offset_bound(self.body, offset));
+        self.end_locals(offset_bound(self.body, offset), body_top);
+        self.vals.push(result);
+    }
+
+    /// Ends the locals a scope bound. Owned ones are dropped, which kills the references into
+    /// them; references simply end.
+    fn end_locals(&mut self, bound: Vec<u32>, body_top: usize) {
+        for id in bound {
+            let Some(ty) = self.local_ty[id as usize] else {
+                continue;
+            };
+            if self.env.deref(ty).is_some() {
+                continue;
+            }
+            let time = self.store.tick();
+            let node = self.root_origin(id, time).node;
+            let span = self.body.origin[body_top];
+            self.store.apply(Event::Consume {
+                node,
+                time,
+                span,
+                kind: CauseKind::Dropped,
+            });
+        }
+    }
+
+    /// A result that refers to a local the scope binds has nothing to refer to once the scope
+    /// ends. The result is replaced by an error so the same mistake is not reported again.
+    fn check_escape(&mut self, result: &mut Val, body_top: usize, bound: Vec<u32>) {
+        let Val::Ref {
+            origins,
+            span: borrow,
+            ..
+        } = result.clone()
+        else {
+            return;
+        };
+        let owned: Vec<u32> = bound
+            .into_iter()
+            .filter(|id| self.local_ty[*id as usize].is_some_and(|ty| self.env.deref(ty).is_none()))
+            .collect();
+        let hit = origins
+            .iter()
+            .find(|o| o.node == super::store::ANY || owned.contains(&self.store.root_of(o.node)));
+        if let Some(origin) = hit {
+            let name = if origin.node == super::store::ANY {
+                "a value".to_string()
+            } else {
+                let root = self.store.root_of(origin.node);
+                self.local_name(root)
+            };
+            let span = self.body.origin[body_top];
+            self.error(diag::reference_escapes(&name, span, borrow));
+            *result = Val::Error;
+        }
+    }
+
+    /// The function's result: a reference must refer to a reference parameter, and must still
+    /// be live. Its places become the contract's returns.
+    fn check_return(&mut self, result: Val) {
+        let Val::Ref {
+            origins,
+            span: borrow,
+            ..
+        } = result
+        else {
+            return;
+        };
+        let root_span = self.body.origin[self.body.len().saturating_sub(1)];
+        for origin in origins.iter() {
+            if let Some(cause) = self.store.dead(*origin) {
+                self.error(diag::use_after_kill(
+                    "the result",
+                    root_span,
+                    cause,
+                    borrow,
+                    origin.summary,
+                ));
+                return;
+            }
+        }
+        for origin in origins.iter() {
+            if origin.node == super::store::ANY {
+                self.error(diag::reference_escapes("a value", root_span, borrow));
+                return;
+            }
+            match self.abstract_param_of(origin.node) {
+                Some(param) => {
+                    let steps = self.store.steps_of(origin.node);
+                    self.contract.returns.push((param, steps, origin.summary));
+                }
+                None => {
+                    let root = self.store.root_of(origin.node);
+                    let name = self.local_name(root);
+                    self.error(diag::reference_escapes(&name, root_span, borrow));
+                    return;
+                }
+            }
+        }
+        self.contract.writes.sort();
+        self.contract.writes.dedup();
+        self.contract.returns.sort();
+        self.contract.returns.dedup();
+    }
+}
+
+/// The locals a `let` or an arm binds: the list in the body's extra table.
+fn offset_bound(body: &Body, offset: u32) -> Vec<u32> {
+    body.list(offset).to_vec()
+}
+
+fn body_top_bound(body: &Body, arm: usize) -> Vec<u32> {
+    offset_bound(body, body.payload[arm])
+}
+
+/// The contract of an intrinsic: it writes through each edit parameter at its root, and its
+/// result, when it is a reference, refers to every reference parameter.
+fn intrinsic_contract(env: &Env<'_>, params: &[Named]) -> Contract {
+    let mut contract = Contract::default();
+    for (i, param) in params.iter().enumerate() {
+        let Some(ty) = param.ty else { continue };
+        if let Some((mode, inner)) = env.deref(ty) {
+            if mode == RefMode::Edit {
+                contract.writes.push((i as u32, Vec::new(), inner));
+            }
+            contract.returns.push((i as u32, Vec::new(), false));
+        }
+    }
+    contract
+}
+
+/// The roles of the nodes: which are patterns, which are arm markers, and where a match opens.
+fn roles(body: &Body) -> Vec<Role> {
+    let n = body.len();
+    let mut roles = vec![Role::Plain; n];
+    let size = |j: usize| body.size[j] as usize;
+    let mark_pattern = |roles: &mut Vec<Role>, top: usize, role: Role| {
+        let start = top + 1 - size(top);
+        for r in roles.iter_mut().take(top).skip(start) {
+            *r = Role::Skip;
+        }
+        roles[top] = role;
+    };
+    for (i, kind) in body.kind.iter().enumerate() {
+        match kind {
+            Kind::Let => {
+                let body_top = i - 1;
+                let pat_top = body_top - size(body_top);
+                mark_pattern(&mut roles, pat_top, Role::LetPattern);
+            }
+            Kind::Arm => {
+                let body_top = i - 1;
+                let pat_top = body_top - size(body_top);
+                mark_pattern(&mut roles, pat_top, Role::ArmPattern);
+                let marker = pat_top + 1 - size(pat_top) - 1;
+                roles[marker] = Role::Skip;
+            }
+            _ => {}
+        }
+    }
+    for i in 0..n {
+        if body.kind[i] == Kind::Match {
+            let arms = body.payload[i] as usize;
+            let mut top = i - 1;
+            for _ in 1..arms {
+                top -= size(top);
+            }
+            let marker = top + 1 - size(top);
+            roles[marker] = Role::FirstArm;
+        }
+    }
+    roles
+}
+
+/// The entry two arms leave a local in. Agreeing entries stay; a dead one wins over a live
+/// one; references of one mode keep the union of their origins.
+fn merge_entries(entries: Vec<Option<Entry>>) -> Option<Entry> {
+    let present: Vec<Entry> = entries.into_iter().flatten().collect();
+    let first = present.first()?.clone();
+    if present.iter().all(|e| *e == first) {
+        return Some(first);
+    }
+    if let Some(dead) = present.iter().find(|e| matches!(e, Entry::Dead(Some(_)))) {
+        return Some(dead.clone());
+    }
+    if present.iter().any(|e| matches!(e, Entry::Dead(_))) {
+        return Some(Entry::Dead(None));
+    }
+    if present.iter().all(|e| matches!(e, Entry::Owned)) {
+        return Some(Entry::Owned);
+    }
+    let refs: Vec<(RefMode, Rc<[Origin]>, Span)> = present
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Ref {
+                mode,
+                origins,
+                span,
+            } => Some((*mode, origins.clone(), *span)),
+            _ => None,
+        })
+        .collect();
+    if refs.len() == present.len() && refs.iter().all(|r| r.0 == refs[0].0) {
+        let union: Vec<Origin> = refs.iter().flat_map(|r| r.1.iter().copied()).collect();
+        let origins: Rc<[Origin]> = Rc::from(union);
+        return Some(Entry::Ref {
+            mode: refs[0].0,
+            origins,
+            span: refs[0].2,
+        });
+    }
+    Some(Entry::Dead(None))
+}
+
+/// The value two arms leave an expression with.
+fn merge_vals(values: Vec<Val>, store: &mut Store) -> Val {
+    if values.iter().any(|v| matches!(v, Val::Error)) || values.is_empty() {
+        return Val::Error;
+    }
+    let refs: Vec<(RefMode, Rc<[Origin]>, Span)> = values
+        .iter()
+        .filter_map(|v| match v {
+            Val::Ref {
+                mode,
+                origins,
+                span,
+                ..
+            } => Some((*mode, origins.clone(), *span)),
+            _ => None,
+        })
+        .collect();
+    if refs.is_empty() {
+        return Val::Value;
+    }
+    if refs.len() != values.len() || refs.iter().any(|r| r.0 != refs[0].0) {
+        return Val::Error;
+    }
+    let union: Vec<Origin> = refs.iter().flat_map(|r| r.1.iter().copied()).collect();
+    Val::Ref {
+        mode: refs[0].0,
+        origins: Rc::from(store.cap(union)),
+        span: refs[0].2,
+        local: None,
+    }
+}
+
+#[allow(dead_code)]
+const _ORIGIN_CAP_IS_USED: usize = ORIGIN_CAP;

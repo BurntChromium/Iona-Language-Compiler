@@ -1,9 +1,8 @@
-; A constructor pattern that meets a field holding a reference matches the value it names.
+; A data type cannot hold a reference, so a field of reference type is an error where it is declared.
 (data Box (B (v Int)))
-(data Holder (H (r (ref view Box))))
+(data Holder (H (r (ref view Box)))) ; expect-error: stored-reference
 (fn main () Int
   (let (bind b Box) (new B 7)
     (let (bind h Holder) (new H (view b))
       (match (move h)
         ((H (B (bind x (ref view Int)))) (copy x))))))
-; expect: 7

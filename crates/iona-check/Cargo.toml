@@ -1,0 +1,9 @@
+[package]
+name = "iona-check"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+iona-base = { path = "../iona-base" }
+iona-core = { path = "../iona-core" }

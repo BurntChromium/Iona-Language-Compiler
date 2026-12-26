@@ -1,0 +1,22 @@
+//! The ownership checker over the typed core of `iona-core`.
+//!
+//! It decides, for each function body, whether every use of a value or a reference is allowed:
+//! an owned value is moved at most once and not after a move, a reference is used only while
+//! the place it points into has not been changed, and a reference result refers only to what
+//! its function was given. Its one output is diagnostics; the program is not changed.
+//!
+//! The check follows the rules of the Lean model (`formalization/Iona/Core`): the kill of a
+//! write, the kill of a consume, and the alias kill between declared-disjoint parameters.
+//! Functions are checked callee first, one strongly connected component at a time. Each one's
+//! contract (what it writes through its parameters and what its result refers to) is inferred
+//! from its body, and a recursive component is iterated until its contracts stop growing.
+//!
+//! Out of scope, by design: the check does not free anything, so it keeps no drop or root
+//! residue, and it does not check termination. A function that does not terminate is not an
+//! ownership error.
+
+#![forbid(unsafe_code)]
+
+mod own;
+
+pub use own::check;

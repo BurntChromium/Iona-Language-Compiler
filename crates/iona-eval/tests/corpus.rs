@@ -70,6 +70,15 @@ fn check(path: &Path, text: &str) -> Vec<String> {
     let mut read = read(&mut map, &[file]);
     let unimplemented = check_intrinsics(&read.program);
     read.diagnostics.extend(unimplemented);
+    // Ownership runs only on a program that read without errors.
+    if !read
+        .diagnostics
+        .iter()
+        .any(|d| d.severity() == Severity::Error)
+    {
+        let owned = iona_check::check(&read.program);
+        read.diagnostics.extend(owned);
+    }
 
     if !read.bugs.is_empty() {
         failures.push(format!(
