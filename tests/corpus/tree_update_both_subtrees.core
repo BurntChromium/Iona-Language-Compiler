@@ -1,0 +1,4 @@
+(data Tree (Leaf) (Node (l Tree) (v Int) (r Tree)))
+(fn bump ((t (ref edit Tree))) Unit (match (move t) ((Leaf) (new Unit)) ((Node (bind l (ref edit Tree)) (bind v (ref edit Int)) (bind r (ref edit Tree))) (let _ (call bump (move l)) (let _ (call bump (move r)) (assign v (call add (copy v) 1)))))))
+(fn total ((t (ref view Tree))) Int (match (view t) ((Leaf) 0) ((Node (bind l (ref view Tree)) (bind v (ref view Int)) (bind r (ref view Tree))) (call add (call total (view l)) (call add (copy v) (call total (view r)))))))
+(fn main () Int (let (bind tr Tree) (new Node (new Node (new Leaf) 1 (new Leaf)) 10 (new Node (new Leaf) 100 (new Leaf))) (seq (call bump (edit tr)) (call total (view tr))))) ; expect: 114

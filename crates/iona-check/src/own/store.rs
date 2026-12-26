@@ -8,8 +8,9 @@
 //! of the place, and two maxima kept on each ancestor cover the descendants.
 //!
 //! Two rules keep the trie finite and the check fast. A place whose type is already among its
-//! ancestors' types is not extended; the reference stops at the parent as a summary, so the
-//! number of places under one root is bounded by the number of types. A reference holds at most
+//! ancestors' types is still a node, but it is a summary: it stands for the place and everything
+//! below it, and nothing is extended past it. So the depth under one root is bounded by the
+//! number of types, and the summary's siblings stay precise. A reference holds at most
 //! `ORIGIN_CAP` origins; beyond that they merge into one summary per root, and past that into a
 //! single origin that every kill reaches.
 
@@ -259,7 +260,9 @@ impl Store {
     }
 
     /// Extends an origin by one step. The step's type is checked against the types already on
-    /// the path, and a repeat turns the origin into a summary at the parent.
+    /// the path, including the parent's. A repeat makes the new node itself a summary: it
+    /// stands for the place and everything below it, and nothing is extended past it. The
+    /// parent and the siblings of the repeating step stay precise.
     pub fn extend(&mut self, origin: Origin, step: Step, now: u32) -> Origin {
         if origin.node == ANY || origin.summary {
             return Origin {
@@ -268,17 +271,7 @@ impl Store {
             };
         }
         let parent = origin.node;
-        let mut cur = parent;
-        while cur != NONE {
-            if self.nodes[cur as usize].ty == step.ty {
-                return Origin {
-                    node: parent,
-                    time: now,
-                    summary: true,
-                };
-            }
-            cur = self.nodes[cur as usize].parent;
-        }
+        let repeats = self.type_on_path(parent, step.ty);
         let key = (parent, step);
         let node = match self.children.get(&key) {
             Some(&node) => node,
@@ -293,8 +286,20 @@ impl Store {
         Origin {
             node,
             time: now,
-            summary: false,
+            summary: repeats,
         }
+    }
+
+    /// Whether `ty` is the type of `node` or of one of its ancestors.
+    fn type_on_path(&self, node: u32, ty: TypeId) -> bool {
+        let mut cur = node;
+        while cur != NONE {
+            if self.nodes[cur as usize].ty == ty {
+                return true;
+            }
+            cur = self.nodes[cur as usize].parent;
+        }
+        false
     }
 
     /// Extends each origin by the same steps.
