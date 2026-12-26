@@ -31,6 +31,7 @@ const LIMITS: fn() -> Limits = || Limits {
     registers: 512,
     slot_bytes: 256,
     budget: 5000,
+    objects: 64,
 };
 
 /// A random operand of the given kind, within the unit's tables.

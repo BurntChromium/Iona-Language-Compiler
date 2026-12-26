@@ -1,31 +1,57 @@
-//! The heap: objects addressed by handles, with reference counts and checked access.
+//! The heap: objects named by generation-tagged pointers, with reference counts and checked access.
 //!
-//! **Choice (not in the design).** The design keeps objects in a slab with a free list and
-//! reuses slots. A reused slot would make a stale pointer to a freed object read the new
-//! object, and use-after-free could not be detected. So handles are never reused: each
-//! allocation takes the next handle, and a table maps handles to the slab slot of a live object
-//! (or to "freed"). The table costs four bytes per allocation ever made, and the slab slots are
-//! reused as the design says. Exhausting the 32-bit handle space is a stop.
+//! The handle table has one entry per index. An entry holds the slab slot of the object that
+//! has the index (or `FREED`), and the index's generation. Allocation takes the index at the
+//! front of a FIFO queue of freed indices, and only when that queue is empty does the table
+//! grow. So the table is as large as the peak number of live objects, not the number of
+//! allocations. Freeing bumps the entry's generation. A pointer made before the free carries the
+//! old generation, so it is detected as stale, until the generation wraps after 256 frees of the
+//! index.
+//!
+//! Objects larger than the offset field can name, and more live objects than the index field
+//! can name, are refused: the run stops with the resource's limit.
+
+use std::collections::VecDeque;
 
 use iona_bc::unit::Layout;
 
-use crate::pointer::FIRST_HEAP_HANDLE;
+use crate::pointer::{self, FIRST_HEAP_INDEX, OFFSET_MAX};
+use crate::report::Leak;
 
-/// The table entry of a handle whose object is freed.
+/// The slab slot of a freed index.
 const FREED: u32 = u32::MAX;
 
 /// Why an allocation was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// The live bytes would exceed the heap's limit.
+    /// The live bytes would exceed the heap's byte limit.
     Bytes { limit: u64 },
-    /// The handle space is exhausted.
-    Handles,
+    /// The object is larger than the offset field can address.
+    Size { limit: u64 },
+    /// Every index is live, or the object limit is reached.
+    Objects { limit: usize },
+}
+
+/// The outcome of looking up a pointer's index and generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lookup {
+    /// A live object, by slab slot.
+    Live(usize),
+    /// The index names an object that is freed, or the generation is stale.
+    Dead,
+    /// The index is reserved, or was never given to an object.
+    Unknown,
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    slot: u32,
+    generation: u8,
 }
 
 /// A heap object.
 pub struct Object {
-    pub handle: u32,
+    pub index: u32,
     pub layout: u32,
     pub count: u32,
     pub bytes: Vec<u8>,
@@ -33,41 +59,67 @@ pub struct Object {
 
 /// The heap of one run.
 pub struct Heap {
-    /// The slab slot of each handle, or `FREED`. The first two entries are never used.
-    table: Vec<u32>,
+    table: Vec<Entry>,
+    /// Freed indices, reused first in, first out.
+    free: VecDeque<u32>,
     slab: Vec<Object>,
     free_slots: Vec<u32>,
     live_bytes: u64,
-    limit: u64,
+    byte_limit: u64,
+    object_limit: usize,
 }
 
 impl Heap {
-    /// An empty heap whose live objects may total `limit` bytes.
-    pub fn new(limit: u64) -> Heap {
+    /// An empty heap whose live objects may total `byte_limit` bytes, and number `object_limit`.
+    pub fn new(byte_limit: u64, object_limit: usize) -> Heap {
         Heap {
-            table: vec![FREED; FIRST_HEAP_HANDLE as usize],
+            table: vec![
+                Entry {
+                    slot: FREED,
+                    generation: 0,
+                };
+                FIRST_HEAP_INDEX as usize
+            ],
+            free: VecDeque::new(),
             slab: Vec::new(),
             free_slots: Vec::new(),
             live_bytes: 0,
-            limit,
+            byte_limit,
+            object_limit,
         }
     }
 
-    /// Allocates a zeroed object of `size` bytes with a count of one, and returns its handle.
+    /// Allocates a zeroed object of `size` bytes with a count of one. Returns a pointer to it.
     ///
-    /// The bytes are allocated only after the limit is checked, so a layout cannot make the VM
-    /// allocate more than the limit allows.
-    pub fn alloc(&mut self, layout: u32, size: u32) -> Result<u32, Refused> {
-        if self.live_bytes + u64::from(size) > self.limit {
-            return Err(Refused::Bytes { limit: self.limit });
+    /// Every check is made before the bytes are allocated, so a layout cannot make the VM
+    /// allocate more than the limits allow.
+    pub fn alloc(&mut self, layout: u32, size: u32) -> Result<u64, Refused> {
+        if u64::from(size) > OFFSET_MAX {
+            return Err(Refused::Size { limit: OFFSET_MAX });
         }
-        let handle = self.table.len();
-        if handle > u32::MAX as usize - 1 {
-            return Err(Refused::Handles);
+        if self.live_bytes + u64::from(size) > self.byte_limit {
+            return Err(Refused::Bytes {
+                limit: self.byte_limit,
+            });
         }
-        let handle = handle as u32;
+        let index = match self.free.pop_front() {
+            Some(index) => index,
+            None => {
+                let objects = self.table.len() - FIRST_HEAP_INDEX as usize;
+                if objects >= self.object_limit || self.table.len() > pointer::INDEX_MAX as usize {
+                    return Err(Refused::Objects {
+                        limit: self.object_limit,
+                    });
+                }
+                self.table.push(Entry {
+                    slot: FREED,
+                    generation: 0,
+                });
+                (self.table.len() - 1) as u32
+            }
+        };
         let object = Object {
-            handle,
+            index,
             layout,
             count: 1,
             bytes: vec![0; size as usize],
@@ -82,24 +134,24 @@ impl Heap {
                 (self.slab.len() - 1) as u32
             }
         };
-        self.table.push(slot);
+        let entry = &mut self.table[index as usize];
+        entry.slot = slot;
         self.live_bytes += u64::from(size);
-        Ok(handle)
+        Ok(pointer::make(index, entry.generation, 0))
     }
 
-    /// The slab slot of a live object, or `None` when the handle was freed or never given.
-    pub fn slot_of(&self, handle: u32) -> Option<usize> {
-        match self.table.get(handle as usize) {
-            Some(&slot) if slot != FREED => Some(slot as usize),
-            _ => None,
+    /// Looks up the object a pointer's index and generation name.
+    pub fn lookup(&self, index: u32, generation: u8) -> Lookup {
+        if index < FIRST_HEAP_INDEX {
+            return Lookup::Unknown;
         }
-    }
-
-    /// Whether a handle was given to an object that is now freed.
-    pub fn was_freed(&self, handle: u32) -> bool {
-        (handle as usize) < self.table.len()
-            && self.table[handle as usize] == FREED
-            && handle >= FIRST_HEAP_HANDLE
+        match self.table.get(index as usize) {
+            None => Lookup::Unknown,
+            Some(entry) if entry.slot != FREED && entry.generation == generation => {
+                Lookup::Live(entry.slot as usize)
+            }
+            Some(_) => Lookup::Dead,
+        }
     }
 
     /// The object in a slab slot.
@@ -112,36 +164,40 @@ impl Heap {
         &mut self.slab[slot]
     }
 
-    /// Frees a live object's storage and marks its handle as freed.
+    /// Frees a live object's storage. Its index is freed and its generation bumped, so pointers
+    /// made for the object become stale.
     pub fn free(&mut self, slot: usize) {
         let object = &mut self.slab[slot];
-        let handle = object.handle;
+        let index = object.index;
         let size = object.bytes.len() as u64;
         object.bytes = Vec::new();
         object.count = 0;
-        self.table[handle as usize] = FREED;
+        let entry = &mut self.table[index as usize];
+        entry.slot = FREED;
+        entry.generation = entry.generation.wrapping_add(1);
+        self.free.push_back(index);
         self.live_bytes -= size;
         self.free_slots.push(slot as u32);
     }
 
-    /// The objects still live, in handle order, with their layouts' names.
-    pub fn live(&self, layouts: &[Layout]) -> Vec<crate::report::Leak> {
+    /// The objects still live, in index order, with their layouts' names.
+    pub fn live(&self, layouts: &[Layout]) -> Vec<Leak> {
         let mut leaks = Vec::new();
-        for (handle, &slot) in self
+        for (index, entry) in self
             .table
             .iter()
             .enumerate()
-            .skip(FIRST_HEAP_HANDLE as usize)
+            .skip(FIRST_HEAP_INDEX as usize)
         {
-            if slot == FREED {
+            if entry.slot == FREED {
                 continue;
             }
-            let object = &self.slab[slot as usize];
+            let object = &self.slab[entry.slot as usize];
             let name = layouts
                 .get(object.layout as usize)
                 .map_or_else(String::new, |layout| layout.name.clone());
-            leaks.push(crate::report::Leak {
-                handle: handle as u32,
+            leaks.push(Leak {
+                index: index as u32,
                 layout: name,
                 size: object.bytes.len() as u32,
                 count: object.count,

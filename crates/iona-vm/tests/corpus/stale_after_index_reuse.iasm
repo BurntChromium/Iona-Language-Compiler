@@ -1,0 +1,13 @@
+# A freed object's index is reused by a new object, and a pointer to the old object is still
+# stale: its generation no longer matches the index.
+# expect-fault: invalid-access:use-after-free
+# expect-leaks: 1
+layout cell 8 8
+entry main main
+fn main() -> 1 regs 4
+  alloc r1, cell
+  free r1
+  alloc r2, cell
+  ld64 r0, r1[0]
+  ret r0, 1
+end

@@ -15,8 +15,8 @@ use iona_bc::op::Op;
 use iona_bc::unit::{Function, StopCode};
 
 use crate::arith;
-use crate::heap::{Heap, Refused};
-use crate::pointer::{self, NULL_HANDLE, SLOT_HANDLE};
+use crate::heap::{Heap, Lookup, Refused};
+use crate::pointer::{self, NULL_INDEX, SLOT_INDEX};
 use crate::program::Program;
 use crate::report::{Access, Fault, Limits, Outcome, Run, Stop, TRACE_LIMIT, TraceFrame};
 
@@ -32,7 +32,7 @@ struct Frame {
     /// The first byte of the frame's slot area.
     slot_base: usize,
     /// The object a drop function is dropping: freed when the frame returns.
-    release: Option<u32>,
+    release: Option<u64>,
 }
 
 /// Why a run ends early.
@@ -110,7 +110,7 @@ pub fn run(program: &Program, entry: &str, args: &[u64], limits: &Limits) -> Res
     let mut machine = Machine {
         program,
         limits,
-        heap: Heap::new(limits.heap_bytes),
+        heap: Heap::new(limits.heap_bytes, limits.objects),
         regs: Vec::new(),
         slots: Vec::new(),
         frames: Vec::new(),
@@ -232,7 +232,7 @@ impl<'p> Machine<'p> {
 
     /// Pushes a frame for `callee`, whose registers start at `base`. The caller's `pc` is already
     /// the instruction after its call.
-    fn enter(&mut self, callee: u32, base: usize, release: Option<u32>) -> Result<(), Halt> {
+    fn enter(&mut self, callee: u32, base: usize, release: Option<u64>) -> Result<(), Halt> {
         if self.frames.len() >= self.limits.frames {
             return Err(stop(
                 StopCode::StackExhausted,
@@ -325,14 +325,13 @@ impl<'p> Machine<'p> {
 
     /// The object a counted operation or a store works on, from a pointer to its start.
     fn object_slot(&self, pointer: u64) -> Result<usize, Halt> {
-        let handle = pointer::handle(pointer);
-        match handle {
-            NULL_HANDLE => Err(Access::Null.into()),
-            SLOT_HANDLE => Err(Access::NotHeap.into()),
-            _ => match self.heap.slot_of(handle) {
-                Some(slot) => Ok(slot),
-                None if self.heap.was_freed(handle) => Err(Access::UseAfterFree.into()),
-                None => Err(Access::UnknownHandle.into()),
+        match pointer::index(pointer) {
+            NULL_INDEX => Err(Access::Null.into()),
+            SLOT_INDEX => Err(Access::NotHeap.into()),
+            index => match self.heap.lookup(index, pointer::generation(pointer)) {
+                Lookup::Live(slot) => Ok(slot),
+                Lookup::Dead => Err(Access::UseAfterFree.into()),
+                Lookup::Unknown => Err(Access::UnknownHandle.into()),
             },
         }
     }
@@ -341,11 +340,13 @@ impl<'p> Machine<'p> {
     /// the bytes are. Every load and store goes through here.
     fn locate(&self, pointer: u64, index: u64, width: usize) -> Result<Place, Halt> {
         let delta = index.checked_mul(width as u64).ok_or(Access::OffsetRange)?;
-        let at = u64::from(pointer::offset(pointer)) + delta;
+        let at = u64::from(pointer::offset(pointer))
+            .checked_add(delta)
+            .ok_or(Access::OffsetRange)?;
         let width = width as u64;
-        match pointer::handle(pointer) {
-            NULL_HANDLE => Err(Access::Null.into()),
-            SLOT_HANDLE => {
+        match pointer::index(pointer) {
+            NULL_INDEX => Err(Access::Null.into()),
+            SLOT_INDEX => {
                 if at + width > self.slots.len() as u64 {
                     return Err(Access::AboveTop.into());
                 }
@@ -476,18 +477,15 @@ impl<'p> Machine<'p> {
             Op::St32 => self.store(base, insn, 4)?,
             Op::St64 => self.store(base, insn, 8)?,
             // **Choice (not in the design).** The design makes `ptr.add` total, but a pointer's
-            // offset is 32 bits, so a result outside that range has no representation. It
+            // offset is 28 bits, so a result outside that range has no representation. It
             // faults here rather than wrapping into a different valid pointer.
             Op::PAdd => {
                 let pointer = self.get(base, insn.b);
                 let delta = self.get(base, c) as i64;
                 let moved = i64::from(pointer::offset(pointer)) + delta;
-                let offset = u32::try_from(moved).map_err(|_| Access::OffsetRange)?;
-                self.set(
-                    base,
-                    insn.a,
-                    pointer::make(pointer::handle(pointer), offset),
-                );
+                let moved = u64::try_from(moved).map_err(|_| Access::OffsetRange)?;
+                let moved = pointer::with_offset(pointer, moved).ok_or(Access::OffsetRange)?;
+                self.set(base, insn.a, moved);
             }
             Op::Slot => {
                 let offsets = &program
@@ -500,8 +498,9 @@ impl<'p> Machine<'p> {
                     .get(insn.x as usize)
                     .ok_or_else(|| internal("a slot index is out of range"))?;
                 let at = frame.slot_base as u64 + u64::from(offset);
-                let at = u32::try_from(at).map_err(|_| Access::OffsetRange)?;
-                self.set(base, insn.a, pointer::make(SLOT_HANDLE, at));
+                let at = pointer::with_offset(pointer::make(SLOT_INDEX, 0, 0), at)
+                    .ok_or(Access::OffsetRange)?;
+                self.set(base, insn.a, at);
             }
             Op::Alloc => {
                 let layout = program
@@ -510,31 +509,29 @@ impl<'p> Machine<'p> {
                     .layouts
                     .get(insn.x as usize)
                     .ok_or_else(|| internal("a layout index is out of range"))?;
-                let handle = match self.heap.alloc(insn.x as u32, layout.size) {
-                    Ok(handle) => handle,
+                let pointer = match self.heap.alloc(insn.x as u32, layout.size) {
+                    Ok(pointer) => pointer,
                     Err(Refused::Bytes { limit }) => {
                         return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
                     }
-                    Err(Refused::Handles) => {
-                        return Err(stop(
-                            StopCode::HeapExhausted,
-                            "handles",
-                            u64::from(u32::MAX),
-                        ));
+                    Err(Refused::Size { limit }) => {
+                        return Err(stop(StopCode::HeapExhausted, "object bytes", limit));
+                    }
+                    Err(Refused::Objects { limit }) => {
+                        return Err(stop(StopCode::HeapExhausted, "objects", limit as u64));
                     }
                 };
-                self.set(base, insn.a, pointer::make(handle, 0));
+                self.set(base, insn.a, pointer);
             }
             Op::Free => {
                 let pointer = self.get(base, insn.a);
-                let handle = pointer::handle(pointer);
-                let slot = match handle {
-                    NULL_HANDLE => return Err(Access::Null.into()),
-                    SLOT_HANDLE => return Err(Access::NotHeap.into()),
-                    _ => match self.heap.slot_of(handle) {
-                        Some(slot) => slot,
-                        None if self.heap.was_freed(handle) => return Err(Fault::DoubleFree.into()),
-                        None => return Err(Access::UnknownHandle.into()),
+                let slot = match pointer::index(pointer) {
+                    NULL_INDEX => return Err(Access::Null.into()),
+                    SLOT_INDEX => return Err(Access::NotHeap.into()),
+                    index => match self.heap.lookup(index, pointer::generation(pointer)) {
+                        Lookup::Live(slot) => slot,
+                        Lookup::Dead => return Err(Fault::DoubleFree.into()),
+                        Lookup::Unknown => return Err(Access::UnknownHandle.into()),
                     },
                 };
                 if pointer::offset(pointer) != 0 {
@@ -565,7 +562,7 @@ impl<'p> Machine<'p> {
                     // instruction after this `RELEASE`.
                     let regs = usize::from(self.function(frame.function)?.regs);
                     let new_base = base + regs;
-                    self.enter(insn.x as u32, new_base, Some(pointer::handle(pointer)))?;
+                    self.enter(insn.x as u32, new_base, Some(pointer))?;
                     self.regs[new_base] = pointer;
                 }
             }
@@ -644,8 +641,8 @@ impl<'p> Machine<'p> {
             .pop()
             .ok_or_else(|| internal("no frame to return from"))?;
         self.slots.truncate(frame.slot_base);
-        if let Some(handle) = frame.release {
-            self.finish_drop(handle)?;
+        if let Some(pointer) = frame.release {
+            self.finish_drop(pointer)?;
         }
         if self.frames.is_empty() {
             return Ok(Some(self.regs[base..base + count].to_vec()));
@@ -655,11 +652,10 @@ impl<'p> Machine<'p> {
 
     /// Frees an object whose drop function has returned. A drop that stored a reference to the
     /// object has resurrected it, which is a fault.
-    fn finish_drop(&mut self, handle: u32) -> Result<(), Halt> {
+    fn finish_drop(&mut self, pointer: u64) -> Result<(), Halt> {
         let slot = self
-            .heap
-            .slot_of(handle)
-            .ok_or_else(|| internal("a dropped object is no longer live"))?;
+            .object_slot(pointer)
+            .map_err(|_| internal("a dropped object is no longer live"))?;
         if self.heap.object(slot).count != 0 {
             return Err(Fault::DropResurrected.into());
         }

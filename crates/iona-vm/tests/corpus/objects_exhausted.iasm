@@ -1,0 +1,13 @@
+# A third live object exceeds the limit of two live objects, though the heap has bytes to spare.
+# limit: objects 2
+# expect-stop: heap-exhausted
+# expect-resource: objects
+layout cell 8 8
+entry main main
+fn main() -> 1 regs 4
+  alloc r1, cell
+  alloc r2, cell
+  alloc r3, cell
+  loadi r0, 0
+  ret r0, 1
+end

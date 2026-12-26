@@ -8,7 +8,7 @@
 //! - `# expect-stop: NAME` and optionally `# expect-resource: NAME`
 //! - `# expect-leaks: N` the number of objects live at exit
 //! - `# args: v1 v2 ...` arguments of the entry point
-//! - `# limit: NAME VALUE` a configured limit: `heap`, `frames`, `registers`, `slot-bytes`, `budget`
+//! - `# limit: NAME VALUE` a configured limit: `heap`, `objects`, `frames`, `registers`, `slot-bytes`, `budget`
 //! - `# entry: NAME` the entry point, `main` by default
 //!
 //! Each file is assembled, encoded, decoded, loaded and run in this process, so the whole
@@ -91,6 +91,7 @@ fn parse_expect(text: &str) -> Result<Expect, String> {
                     .map_err(|e| format!("{amount}: {e}"))?;
                 match name {
                     "heap" => expect.limits.heap_bytes = amount,
+                    "objects" => expect.limits.objects = amount as usize,
                     "frames" => expect.limits.frames = amount as usize,
                     "registers" => expect.limits.registers = amount as usize,
                     "slot-bytes" => expect.limits.slot_bytes = amount as usize,

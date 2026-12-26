@@ -1,0 +1,12 @@
+# Pointer arithmetic that moves past the 28-bit offset field has no representation, so it faults.
+# expect-fault: invalid-access:offset-range
+layout cell 8 8
+const far 268435456
+entry main main
+fn main() -> 1 regs 5
+  alloc r1, cell
+  loadk r2, far
+  padd r3, r1, r2
+  loadi r0, 0
+  ret r0, 1
+end

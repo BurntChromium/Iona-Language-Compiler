@@ -16,6 +16,8 @@ pub struct Limits {
     pub slot_bytes: usize,
     /// The number of calls and backward jumps the run may make before it is interrupted.
     pub budget: u64,
+    /// The most objects live at once. Each needs one index of the handle table.
+    pub objects: usize,
 }
 
 impl Default for Limits {
@@ -26,6 +28,7 @@ impl Default for Limits {
             registers: 1 << 20,
             slot_bytes: 1 << 20,
             budget: 1 << 40,
+            objects: (1 << 28) - 2,
         }
     }
 }
@@ -37,9 +40,9 @@ pub enum Access {
     Null,
     /// A stack-slot pointer was used where a heap object is required.
     NotHeap,
-    /// The handle was never given to an object.
+    /// The index was never given to an object.
     UnknownHandle,
-    /// The handle's object has been freed.
+    /// The pointer's object has been freed, or its index has been reused since.
     UseAfterFree,
     /// The access lies outside the object or the slot area.
     OutOfBounds { offset: u64, width: u64, size: u64 },
@@ -83,8 +86,8 @@ pub enum Fault {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stop {
     pub code: StopCode,
-    /// The resource that ran out: `heap bytes`, `handles`, `frames`, `registers`, `slot bytes`
-    /// or `budget`.
+    /// The resource that ran out: `heap bytes`, `object bytes`, `objects`, `frames`, `registers`,
+    /// `slot bytes` or `budget`.
     pub resource: &'static str,
     /// The configured limit of that resource.
     pub limit: u64,
@@ -110,7 +113,8 @@ pub struct TraceFrame {
 /// An object still live at the end of a run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leak {
-    pub handle: u32,
+    /// The table index of the object.
+    pub index: u32,
     pub layout: String,
     pub size: u32,
     pub count: u32,

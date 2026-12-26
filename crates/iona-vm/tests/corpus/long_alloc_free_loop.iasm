@@ -1,0 +1,28 @@
+# Two hundred thousand allocations and frees of one object, under a heap of 64 bytes and a limit
+# of two live objects. Freed indices are reused, so the run needs no more than its peak live count.
+# limit: heap 64
+# limit: objects 2
+# limit: frames 3
+# expect: 0
+# expect-leaks: 0
+layout cell 16 8
+const count 200000
+entry main main
+fn churn(n) -> 1 regs 4
+  loadi r1, 0
+  eq r2, n, r1
+  jf r2, step
+  ret r1, 1
+step:
+  alloc r3, cell
+  st64 r3[0], n
+  free r3
+  addi r2, n, -1
+  mov r0, r2
+  tail r0, churn
+end
+fn main() -> 1 regs 3
+  loadk r0, count
+  call r0, churn
+  ret r0, 1
+end
