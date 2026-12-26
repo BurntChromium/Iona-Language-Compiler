@@ -319,7 +319,7 @@ One item is worked on at a time, in this order.
 - [ ] **10. Build: SIR, verifier, MIR and bytecode,** for the first-order core, built from
   the back end up so that each piece runs and is tested from its textual form.
   - [ ] **10a.** `Own` records the drops and reference roots that lowering reads.
-  - [ ] **10b.** The bytecode format, its textual assembly, the loader and the VM.
+  - [x] **10b.** The bytecode format, its textual assembly, the loader and the VM.
   - [ ] **10c.** MIR, its textual form and verifier, and the bytecode emitter.
   - [ ] **10d.** SIR, its textual form and verifier, and building MIR from it.
   - [ ] **10e.** Lowering the typed core to SIR. The test programs run on the VM with its
