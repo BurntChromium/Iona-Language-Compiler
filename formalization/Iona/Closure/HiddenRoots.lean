@@ -155,6 +155,20 @@ theorem captured_killed_not_invocable {E : Row} {Γ Γ' : Ctx} {a₁ a₂ r₁ r
     ¬ HasCmd E Γ (.call a₁ a₂ r₁ r₂ xp xa out dst ρ₁ ρ₂ decl body) Γ' :=
   OneShot.call_ref_gone_rejected hg
 
+/-- Negative, with the write: after a write through a root that aliases a held view capture `c` of
+payload type, the capture is gone, and a call that invokes through `c` is untypable. The write is
+the one the body performs through its parameter, so this is the spec's "using a held closure after
+an aliasing write is not typable". -/
+theorem alias_write_blocks_invoke {Rs : List Var} {dis : Var → Var → Bool} {E : Row}
+    {Γ Γ' : Ctx} {c a₁ a₂ r₂ xp xa out dst ρ₁ ρ₂ : Var} {decl : Decl} {body : Cmd}
+    {w q : Path} {tw t : Ty} {m : Mode} {ps : List Path}
+    (hz : Γ c = some (.ref m ps t)) (hq : q ∈ ps)
+    (hw : manyRoots Rs w.root = true) (hr : manyRoots Rs q.root = true)
+    (hne : w.root ≠ q.root) (hd : dis w.root q.root = false) (hp : Ty.inPayloadB t tw = true) :
+    ¬ HasCmd E (killAll (killA (manyRoots Rs) dis) [(w, tw)] Γ)
+        (.call a₁ a₂ c r₂ xp xa out dst ρ₁ ρ₂ decl body) Γ' :=
+  captured_killed_not_invocable (alias_kill hz hq hw hr hne hd hp)
+
 /-! ## The kill is type based: a non-payload write leaves a capture alone -/
 
 /-- A write whose type does not put a capture's type inside a sum payload, and that does not
@@ -173,6 +187,25 @@ theorem nonpayload_write_keeps {Rs : List Var} {dis : Var → Var → Bool} {w :
   have hc : ps.any (fun q => strictB w q || (manyRoots Rs w.root && manyRoots Rs q.root &&
       decide (w.root ≠ q.root) && !dis w.root q.root && Ty.inPayloadB t tw)) = false :=
     List.any_eq_false.mpr (fun q hq h => absurd (h.symm.trans (key q hq)) (by decide))
+  simp only [killA, hz]
+  exact if_neg (by rw [hc]; decide)
+
+/-- Design check: a hidden root left out of `Rs` is not an abstract root for the kill, so a write
+through another root does not kill a capture on it, even with a payload type. The hidden roots of
+the captures must therefore be listed in `Rs`. -/
+theorem unlisted_root_not_killed {Rs : List Var} {dis : Var → Var → Bool} {w : Path} {tw t : Ty}
+    {Γ : Ctx} {z : Var} {m : Mode} {ps : List Path}
+    (hz : Γ z = some (.ref m ps t)) (hH : ∀ x ∈ ps, manyRoots Rs x.root = false)
+    (hs : ∀ x ∈ ps, strictB w x = false) :
+    killA (manyRoots Rs) dis w tw Γ z = Γ z := by
+  have key : ∀ x ∈ ps, (strictB w x || (manyRoots Rs w.root && manyRoots Rs x.root &&
+      decide (w.root ≠ x.root) && !dis w.root x.root && Ty.inPayloadB t tw)) = false := by
+    intro x hx
+    rw [hs x hx, hH x hx]
+    simp
+  have hc : ps.any (fun q => strictB w q || (manyRoots Rs w.root && manyRoots Rs q.root &&
+      decide (w.root ≠ q.root) && !dis w.root q.root && Ty.inPayloadB t tw)) = false :=
+    List.any_eq_false.mpr (fun x hx h => absurd (h.symm.trans (key x hx)) (by decide))
   simp only [killA, hz]
   exact if_neg (by rw [hc]; decide)
 

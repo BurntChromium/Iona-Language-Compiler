@@ -66,3 +66,5 @@ import Iona.Oracle.Examples
 
 import Iona.Closure.OneShot
 import Iona.Closure.OneShotExamples
+import Iona.Closure.HiddenRoots
+import Iona.Closure.ViewCall
