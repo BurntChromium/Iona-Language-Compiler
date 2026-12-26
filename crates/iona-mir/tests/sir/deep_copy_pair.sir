@@ -1,0 +1,74 @@
+# A deep copy of a tree that holds a forest, 100000 steps deep (two types of one group). Each copy
+# is read by a walk that consumes it, so both copies are dropped by their reads. Each step adds one
+# to the depth: the sum is 2 * 100000.
+data Bool lang bool = False | True
+data Tree = Leaf | Node(forest: Forest)
+data Forest group Tree = FNil | FCons(head: Tree, rest: Forest)
+intrinsic eq(a: Int, b: Int) -> Bool
+intrinsic sub(a: Int, b: Int) -> Int
+intrinsic add(a: Int, b: Int) -> Int
+
+fn grow(n: Int, acc: Tree) -> Tree !{} {
+  let z: Bool;
+  let m: Int;
+  let nil: Forest;
+  let cons: Forest;
+  let t: Tree;
+  z = call eq(copy n, 0);
+  match z by move {
+    True => {
+      drop n;
+      _0 = move acc;
+    }
+    False => {
+      m = call sub(move n, 1);
+      nil = construct FNil();
+      cons = construct FCons(move acc, move nil);
+      t = construct Node(move cons);
+      _0 = call grow(move m, move t);
+    }
+  }
+}
+
+fn depth(t: Tree, acc: Int) -> Int !{} {
+  match t by move {
+    Leaf => {
+      _0 = move acc;
+    }
+    Node(f) => {
+      _0 = call walk(move f, move acc);
+    }
+  }
+}
+
+fn walk(f: Forest, acc: Int) -> Int !{} {
+  let a: Int;
+  match f by move {
+    FNil => {
+      _0 = move acc;
+    }
+    FCons(h, rest) => {
+      drop rest;
+      a = call add(move acc, 1);
+      _0 = call depth(move h, move a);
+    }
+  }
+}
+
+fn main() -> Int !{} {
+  let n: Int;
+  let e: Tree;
+  let t: Tree;
+  let c: Tree;
+  let x: Int;
+  let y: Int;
+  n = 100000;
+  e = construct Leaf();
+  t = call grow(move n, move e);
+  c = copy t;
+  x = call depth(move t, 0);
+  y = call depth(move c, 0);
+  _0 = call add(move x, move y);
+}
+# expect: 200000
+# expect-leaks: 0

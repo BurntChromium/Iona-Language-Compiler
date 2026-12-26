@@ -226,6 +226,7 @@ impl<'a> Lowering<'a> {
                 self.m.datas.push(Data {
                     name,
                     owned: program.owned.get(index).copied().unwrap_or(false),
+                    group: id,
                     tag: false,
                     ctors: Range { start: 0, len: 0 },
                     lang: program.lang.role_of(DefId::new(index)),
@@ -234,6 +235,17 @@ impl<'a> Lowering<'a> {
                 if self.m.datas[id.0 as usize].lang == Some(Lang::Unit) {
                     self.unit_ty = Some(self.m.intern(Ty::Data(id)));
                 }
+            }
+        }
+        // The groups, once every data type has its id: a group's representative is a data type.
+        for (index, def) in program.defs.iter().enumerate() {
+            if let DefKind::Data { .. } = def.kind {
+                let rep = program.group.get(index).map_or(index, |g| g.index());
+                let Some(group) = self.data_of.get(rep).copied().flatten() else {
+                    return Err(bug("a recursive group has no data type", def.name.clone()));
+                };
+                let id = self.data_of[index].expect("a data type has an id");
+                self.m.datas[id.0 as usize].group = group;
             }
         }
         for (index, def) in program.defs.iter().enumerate() {

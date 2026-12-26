@@ -123,6 +123,11 @@ pub struct Data {
     /// The capability: whether the type is owned (it has no copy). Decided by the core, once, and
     /// given to the module; the verifier checks it is consistent with the fields.
     pub owned: bool,
+    /// The recursive group the type belongs to: the representative of its strongly connected
+    /// component in the field graph, which is a data type of the same group and is its own group.
+    /// Decided by the core, once, and given to the module; the verifier checks it. A type that is
+    /// in no cycle is its own group.
+    pub group: DataId,
     /// Whether every constructor is nullary, so a value is one word: its constructor's tag. Set
     /// once, from the constructors, by [`Module::seal_data`]; the verifier checks it.
     pub tag: bool,

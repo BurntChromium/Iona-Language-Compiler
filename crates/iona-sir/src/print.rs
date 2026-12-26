@@ -5,14 +5,14 @@
 //! the printer walks the place's type as the parser did.
 
 use crate::model::{
-    Arm, ArmKey, Ctor, CtorId, Function, LocalKind, MatchMode, Module, Operand, Place, Range,
+    Arm, ArmKey, Ctor, CtorId, DataId, Function, LocalKind, MatchMode, Module, Operand, Place, Range,
     RefMode, Region, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
 };
 
 /// Prints a module as SIR text.
 pub fn print(m: &Module) -> String {
     let mut out = String::new();
-    for data in &m.datas {
+    for (d, data) in m.datas.iter().enumerate() {
         out.push_str("data ");
         out.push_str(m.name(data.name));
         if let Some(lang) = data.lang {
@@ -21,6 +21,10 @@ pub fn print(m: &Module) -> String {
         }
         if data.owned {
             out.push_str(" owned");
+        }
+        if data.group != DataId(d as u32) {
+            out.push_str(" group ");
+            out.push_str(m.name(m.datas[data.group.ix()].name));
         }
         out.push_str(" =");
         for (i, ctor) in m.ctors[data.ctors.ix()].iter().enumerate() {

@@ -1,0 +1,42 @@
+# A zig-zag tree of 1500000 levels: each step adds a node on the left of a node on the right, so
+# the path from the root alternates between the two fields. Built by a tail loop and dropped at once.
+data Bool lang bool = False | True
+data Tree = Leaf | Node(left: Tree, right: Tree)
+intrinsic eq(a: Int, b: Int) -> Bool
+intrinsic sub(a: Int, b: Int) -> Int
+
+fn grow(n: Int, acc: Tree) -> Tree !{} {
+  let z: Bool;
+  let m: Int;
+  let leaf: Tree;
+  let a: Tree;
+  let t: Tree;
+  z = call eq(copy n, 0);
+  match z by move {
+    True => {
+      drop n;
+      _0 = move acc;
+    }
+    False => {
+      m = call sub(move n, 1);
+      leaf = construct Leaf();
+      a = construct Node(move acc, move leaf);
+      leaf = construct Leaf();
+      t = construct Node(move leaf, move a);
+      _0 = call grow(move m, move t);
+    }
+  }
+}
+
+fn main() -> Int !{} {
+  let n: Int;
+  let e: Tree;
+  let t: Tree;
+  n = 750000;
+  e = construct Leaf();
+  t = call grow(move n, move e);
+  drop t;
+  _0 = 1;
+}
+# expect: 1
+# expect-leaks: 0

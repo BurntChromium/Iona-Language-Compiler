@@ -1,0 +1,53 @@
+# A match that moves the left child out of a deep tree, then drops the right child: the moved
+# child is returned intact, and the rest is dropped with no leak.
+data Bool lang bool = False | True
+data Tree = Leaf | Node(left: Tree, right: Tree)
+intrinsic eq(a: Int, b: Int) -> Bool
+intrinsic sub(a: Int, b: Int) -> Int
+
+fn grow(n: Int, acc: Tree) -> Tree !{} {
+  let z: Bool;
+  let m: Int;
+  let leaf: Tree;
+  let t: Tree;
+  z = call eq(copy n, 0);
+  match z by move {
+    True => {
+      drop n;
+      _0 = move acc;
+    }
+    False => {
+      m = call sub(move n, 1);
+      leaf = construct Leaf();
+      t = construct Node(move acc, move leaf);
+      _0 = call grow(move m, move t);
+    }
+  }
+}
+
+fn left_of(t: Tree) -> Tree !{} {
+  match t by move {
+    Leaf => {
+      _0 = construct Leaf();
+    }
+    Node(l, r) => {
+      drop r;
+      _0 = move l;
+    }
+  }
+}
+
+fn main() -> Int !{} {
+  let n: Int;
+  let e: Tree;
+  let t: Tree;
+  let kept: Tree;
+  n = 1500000;
+  e = construct Leaf();
+  t = call grow(move n, move e);
+  kept = call left_of(move t);
+  drop kept;
+  _0 = 1;
+}
+# expect: 1
+# expect-leaks: 0

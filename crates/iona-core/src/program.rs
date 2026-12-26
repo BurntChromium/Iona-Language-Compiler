@@ -283,6 +283,10 @@ pub struct Program {
     /// Each definition's capability, by index: whether it is an owned data type. Set once by
     /// [`crate::capability::compute`] after reading; false for every other definition.
     pub owned: Vec<bool>,
+    /// Each definition's recursive group, by index: the representative of its strongly connected
+    /// component in the field graph. A definition that is in no cycle is its own group. Set by
+    /// [`crate::capability::compute`] with `owned`.
+    pub group: Vec<DefId>,
     /// The prelude's lang items. Set by the reader; every role is present in a program that is
     /// read without errors.
     pub lang: LangItems,

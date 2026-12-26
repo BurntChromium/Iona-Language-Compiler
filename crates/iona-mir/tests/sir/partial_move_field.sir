@@ -1,0 +1,47 @@
+# A record whose left field is moved out, then dropped: the moved field is freed on its own, and
+# the drop of the record skips the null it leaves behind, with no leak.
+data Bool lang bool = False | True
+data Tree = Leaf | Node(left: Tree, right: Tree)
+data Pair = Pair(left: Tree, right: Tree)
+intrinsic eq(a: Int, b: Int) -> Bool
+intrinsic sub(a: Int, b: Int) -> Int
+
+fn grow(n: Int, acc: Tree) -> Tree !{} {
+  let z: Bool;
+  let m: Int;
+  let leaf: Tree;
+  let t: Tree;
+  z = call eq(copy n, 0);
+  match z by move {
+    True => {
+      drop n;
+      _0 = move acc;
+    }
+    False => {
+      m = call sub(move n, 1);
+      leaf = construct Leaf();
+      t = construct Node(move acc, move leaf);
+      _0 = call grow(move m, move t);
+    }
+  }
+}
+
+fn main() -> Int !{} {
+  let n: Int;
+  let e: Tree;
+  let t: Tree;
+  let f: Tree;
+  let p: Pair;
+  let x: Tree;
+  n = 1500000;
+  e = construct Leaf();
+  t = call grow(move n, move e);
+  f = construct Leaf();
+  p = construct Pair(move t, move f);
+  x = move p.left;
+  drop x;
+  release p;
+  _0 = 1;
+}
+# expect: 1
+# expect-leaks: 0

@@ -189,6 +189,25 @@ pub fn verify(m: &Module) -> Result<(), VerifyError> {
             });
         }
     }
+    // A recursive group names a data type, which is its own group. Any partition of the types into
+    // groups is sound; the core's is the finest that keeps each cycle whole.
+    for (d, data) in m.datas.iter().enumerate() {
+        let g = data.group.ix();
+        if g >= m.datas.len() {
+            return Err(VerifyError {
+                code: Code::Capability,
+                function: m.name(data.name).to_owned(),
+                message: format!("data type {d} is in group {g}, which is out of range"),
+            });
+        }
+        if m.datas[g].group.ix() != g {
+            return Err(VerifyError {
+                code: Code::Capability,
+                function: m.name(data.name).to_owned(),
+                message: format!("data type {d} is in group {g}, which is not its own group"),
+            });
+        }
+    }
     // A data type is owned when one of its fields is: the core decides it, and this checks it.
     for (d, data) in m.datas.iter().enumerate() {
         if data.owned {

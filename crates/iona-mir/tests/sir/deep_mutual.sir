@@ -1,0 +1,43 @@
+# A tree that holds a forest, and a forest that holds trees: the two types are one recursive group.
+# Forest is declared in the group of Tree, as the core would declare it. Each step wraps the tree in a forest of one, and the forest in a node, so the tree is 750000
+# levels of a node and a forest deep. Dropped at once, with no leak.
+data Bool lang bool = False | True
+data Tree = Leaf | Node(forest: Forest)
+data Forest group Tree = FNil | FCons(head: Tree, rest: Forest)
+intrinsic eq(a: Int, b: Int) -> Bool
+intrinsic sub(a: Int, b: Int) -> Int
+
+fn grow(n: Int, acc: Tree) -> Tree !{} {
+  let z: Bool;
+  let m: Int;
+  let nil: Forest;
+  let cons: Forest;
+  let t: Tree;
+  z = call eq(copy n, 0);
+  match z by move {
+    True => {
+      drop n;
+      _0 = move acc;
+    }
+    False => {
+      m = call sub(move n, 1);
+      nil = construct FNil();
+      cons = construct FCons(move acc, move nil);
+      t = construct Node(move cons);
+      _0 = call grow(move m, move t);
+    }
+  }
+}
+
+fn main() -> Int !{} {
+  let n: Int;
+  let e: Tree;
+  let t: Tree;
+  n = 750000;
+  e = construct Leaf();
+  t = call grow(move n, move e);
+  drop t;
+  _0 = 1;
+}
+# expect: 1
+# expect-leaks: 0

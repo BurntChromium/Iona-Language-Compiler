@@ -7,10 +7,9 @@
 //! is moved as a pointer. Flattening small values is a later optimization.
 //!
 //! Copy and drop are generated per heap type. A drop frees the object after dropping its fields,
-//! and a copy builds the object and fills its fields. The last field of a constructor that has the
-//! type itself (the spine of a list) is iterated in a loop, not recursed into, so a long list
-//! takes constant frame space. The frames of the glue are therefore bounded by the nesting of
-//! fields that are not spine, not by the length of a list.
+//! and a copy builds the object and fills its fields. The heap fields of the type's recursive
+//! group are walked by a loop, and the others are called, so the frames of the glue are bounded by
+//! the nesting of groups, which form a DAG, and not by the depth of a value. See the glue module.
 //!
 //! The builder takes SIR that has been verified. It assumes the verifier's rules and reports only
 //! what it cannot lower, such as an intrinsic that is not in the prelude.
@@ -63,19 +62,18 @@ pub fn is_heap(m: &sir::Module, ty: sir::TyId) -> bool {
 
 pub use crate::layout::field_offset;
 
-/// The index of a constructor's spine field: its last field of the data type itself, if any.
-pub fn spine(m: &sir::Module, ctor: sir::CtorId) -> Option<usize> {
-    let data = m.ctors[ctor.ix()].data;
-    m.fields_of(ctor)
-        .iter()
-        .rposition(|f| m.ty(f.ty) == sir::Ty::Data(data))
-}
-
-/// The glue of one heap type: its functions and the layouts of its constructors.
+/// The glue of one heap type: its functions.
 #[derive(Clone, Copy, Debug)]
 pub struct GlueOf {
     pub drop: FuncId,
     pub copy: FuncId,
+    pub copy_into: FuncId,
+}
+
+/// The loops of a recursive group of more than one type, shared by its members.
+#[derive(Clone, Copy, Debug)]
+pub struct SharedOf {
+    pub drop: FuncId,
     pub copy_into: FuncId,
 }
 
@@ -89,6 +87,16 @@ pub struct Ctx<'a> {
     pub ctor_layout: Vec<Option<LayoutId>>,
     /// The glue of each heap type, by data type id.
     pub glue: Vec<Option<GlueOf>>,
+    /// The members of each recursive group, by the representative's id, in SIR order.
+    pub members: Vec<Vec<sir::DataId>>,
+    /// The position of each data type among the members of its group, by data type id.
+    pub position: Vec<usize>,
+    /// The shared loops of each group of more than one type, by the representative's id.
+    pub shared: Vec<Option<SharedOf>>,
+    /// The layout of a worklist cell of a drop: its kind, the object and the rest of the stack.
+    pub drop_cell: LayoutId,
+    /// The layout of a worklist cell of a copy: its kind, the source, the hole and the rest.
+    pub copy_cell: LayoutId,
     /// The module's source spans, and the id of each distinct span taken from SIR.
     pub spans: Vec<Span>,
     span_ids: HashMap<(Sym, u32, u32), SpanId>,
@@ -149,6 +157,11 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         layouts: Vec::new(),
         ctor_layout: vec![None; src.ctors.len()],
         glue: vec![None; src.datas.len()],
+        members: vec![Vec::new(); src.datas.len()],
+        position: vec![0; src.datas.len()],
+        shared: vec![None; src.datas.len()],
+        drop_cell: LayoutId(0),
+        copy_cell: LayoutId(0),
         spans: Vec::new(),
         span_ids: HashMap::new(),
     };
@@ -179,6 +192,24 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
             cx.ctor_layout[ci] = Some(LayoutId(cx.layouts.len() as u32 - 1));
         }
     }
+    // The worklist cells of the glue: the kind is the tag word, then the pointers.
+    let cell = |cx: &mut Ctx<'_>, name: &str, words: u32, pointers: Vec<u32>| {
+        let name = cx.sym(name);
+        cx.layouts.push(Layout {
+            name,
+            size: 8 * words,
+            align: 8,
+            pointers,
+        });
+        LayoutId(cx.layouts.len() as u32 - 1)
+    };
+    cx.drop_cell = cell(&mut cx, "glue.drop_cell", 3, vec![field_offset(0), field_offset(1)]);
+    cx.copy_cell = cell(
+        &mut cx,
+        "glue.copy_cell",
+        4,
+        vec![field_offset(0), field_offset(1), field_offset(2)],
+    );
 
     // The type table: each data type in SIR order, with its constructors in tag order. A
     // constructor's layout is the one decided above, so a tag type has none.
@@ -205,11 +236,21 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         types.push(TypeDesc { name, constructors });
     }
 
-    // Function ids: the SIR functions first, then three glue functions per heap type.
+    // The groups: each heap type's position among the members of its group.
+    for (d, _) in src.datas.iter().enumerate() {
+        if src.is_tag_type(sir::DataId(d as u32)) {
+            continue;
+        }
+        let group = src.datas[d].group.ix();
+        cx.position[d] = cx.members[group].len();
+        cx.members[group].push(sir::DataId(d as u32));
+    }
+
+    // Function ids: the SIR functions first, then the glue of each heap type (three functions),
+    // then the shared loops of each group of more than one type (two functions).
     let n = src.fns.len() as u32;
     let mut next = n;
-    for (d, data) in src.datas.iter().enumerate() {
-        let _ = data;
+    for (d, _) in src.datas.iter().enumerate() {
         if src.is_tag_type(sir::DataId(d as u32)) {
             continue;
         }
@@ -220,20 +261,52 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         });
         next += 3;
     }
-
-    let mut functions: Vec<Function> = Vec::with_capacity(next as usize);
-    for func in &src.fns {
-        functions.push(func::lower(&mut cx, func)?);
-    }
-    for (d, glue_ids) in cx.glue.clone().iter().enumerate() {
-        if let Some(g) = glue_ids {
-            let data = sir::DataId(d as u32);
-            functions.push(glue::drop_fn(&mut cx, data));
-            functions.push(glue::copy_fn(&mut cx, data, g.copy_into));
-            functions.push(glue::copy_into_fn(&mut cx, data));
+    for g in 0..src.datas.len() {
+        if cx.members[g].len() > 1 {
+            cx.shared[g] = Some(SharedOf {
+                drop: FuncId(next),
+                copy_into: FuncId(next + 1),
+            });
+            next += 2;
         }
     }
-    debug_assert_eq!(functions.len() as u32, next);
+
+    let mut bodies: Vec<Option<Function>> = (0..next).map(|_| None).collect();
+    for (i, func) in src.fns.iter().enumerate() {
+        bodies[i] = Some(func::lower(&mut cx, func)?);
+    }
+    for (d, glue_ids) in cx.glue.clone().iter().enumerate() {
+        let Some(g) = glue_ids else { continue };
+        let data = sir::DataId(d as u32);
+        let rep = src.datas[d].group.ix();
+        let tname = glue::glue_name(&cx, data, "drop");
+        let cname = glue::glue_name(&cx, data, "copy_into");
+        let members = cx.members[rep].clone();
+        if members.len() > 1 {
+            let shared = cx.shared[rep].expect("a group of several types has shared loops");
+            bodies[g.drop.0 as usize] = Some(glue::drop_wrap(&mut cx, data, shared.drop, &tname));
+            bodies[g.copy_into.0 as usize] =
+                Some(glue::copy_into_wrap(&mut cx, data, shared.copy_into, &cname));
+        } else {
+            bodies[g.drop.0 as usize] = Some(glue::drop_loop(&mut cx, &members, &tname));
+            bodies[g.copy_into.0 as usize] = Some(glue::copy_loop(&mut cx, &members, &cname));
+        }
+        let copy_name = glue::glue_name(&cx, data, "copy");
+        bodies[g.copy.0 as usize] = Some(glue::copy_fn(&mut cx, g.copy_into, &copy_name));
+    }
+    for (rep, shared) in cx.shared.clone().iter().enumerate() {
+        let Some(shared) = shared else { continue };
+        let members = cx.members[rep].clone();
+        let rname = src.name(src.datas[rep].name).to_owned();
+        let dname = format!("{rname}.drop_group");
+        let cname = format!("{rname}.copy_into_group");
+        bodies[shared.drop.0 as usize] = Some(glue::drop_loop(&mut cx, &members, &dname));
+        bodies[shared.copy_into.0 as usize] = Some(glue::copy_loop(&mut cx, &members, &cname));
+    }
+    let functions: Vec<Function> = bodies
+        .into_iter()
+        .map(|f| f.expect("every function id has a body"))
+        .collect();
 
     let mut entries = Vec::new();
     for (i, func) in src.fns.iter().enumerate() {

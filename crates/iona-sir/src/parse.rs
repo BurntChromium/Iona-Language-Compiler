@@ -286,6 +286,7 @@ impl<'a> Parser<'a> {
         self.m.datas.push(Data {
             name: sym,
             owned: false,
+            group: id,
             tag: false,
             ctors: Range::default(),
             lang: None,
@@ -385,6 +386,21 @@ impl<'a> Parser<'a> {
         } else {
             false
         };
+        // The recursive group, when it is not the type itself. Its name may come later in the text.
+        let declared_group = if self.is_word("group") {
+            self.pos += 1;
+            let at = self.offset();
+            let gname = self.name()?;
+            if gname == name {
+                return Err(ParseError {
+                    offset: at,
+                    message: format!("`{name}` is its own group, so its `group` clause is left out"),
+                });
+            }
+            Some(self.data_ref(gname))
+        } else {
+            None
+        };
         self.expect_sym("=")?;
         let first = self.m.ctors.len() as u32;
         let mut tag = 0;
@@ -443,6 +459,7 @@ impl<'a> Parser<'a> {
         }
         let data = &mut self.m.datas[id.ix()];
         data.owned = declared_owned;
+        data.group = declared_group.unwrap_or(id);
         data.lang = lang;
         data.ctors = Range {
             start: first,
