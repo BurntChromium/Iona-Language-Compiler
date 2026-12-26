@@ -336,9 +336,17 @@ closure whose captures it cannot see. There the captured origins must be hidden 
 of the receiving function, which may alias its other parameters, so that the alias kill applies.
 That is the many-parameter form of item P1a and is not proven; capability-aware copy and drop of
 closures is not modelled either.
-- [ ] **10g. Build: pattern compilation.** Nested patterns, catch-all arms and constructor or
+- [ ] **10g. Build: pattern compilation.** ~~Nested patterns, catch-all arms and constructor or
   literal patterns in `let` compile to single-level matches, without duplicating arm bodies.
-  Today the reader and `Own` accept them and lowering reports them as not supported.
+  Today the reader and `Own` accept them and lowering reports them as not supported.~~
+  Nested patterns, catch-all arms and constructor or literal patterns in `let` compile without
+  duplicating an arm's body. A match that is not a single switch on tags or integers is tried
+  arm by arm in source order: each arm's test selects on tags and integers only, and the arm's
+  binders are bound after it is selected, in the match's mode. A `let` with a constructor pattern
+  needs a type with one constructor; any other refutable `let` pattern is a user diagnostic. A
+  match whose arms do not cover every value is the diagnostic `non-exhaustive-match`, decided once
+  when the body is read; a pattern nested past 256 levels, or a check over its budget, is
+  `match-too-complex`, and a catch-all arm fixes both.
 - [ ] **11. Build: automatic parallelism.** Scheduling of commuting subterms, including parts of a split buffer.
 - [ ] **12. Build: type and effect inference,** then generics by monomorphization.
 - [ ] **13. Build: sessions and tasks,** from the literature. Channels carry values by

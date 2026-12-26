@@ -229,6 +229,15 @@ There is no borrow node: every occurrence's use mode is inferred, and Own record
 operator trait family that the package's [arithmetic mode](#arithmetic-modes) selects.
 Session, buffer and host operations are calls to intrinsics.
 
+**Exhaustiveness is decided on the core, once, when a body is read.** The reader checks each
+`Match` for coverage, and each `Let` pattern for refutability, with the usefulness test of
+Maranget's algorithm over `PVar`, `PLit` and `PCtor` (`crates/iona-core/src/reader/exhaust.rs`).
+A match with a catch-all arm needs no check. A split buckets the rows by constructor in one pass,
+so it costs the rows, not the constructors times the rows. Wildcard rows are copied into each
+bucket, so the cost is the buckets times the wildcard rows, and the step budget bounds it. A
+pattern nested deeper than 256 levels is not read, and a check that runs out of budget reports
+`match-too-complex`. Lowering and `Own` take the patterns as given.
+
 ### Textual form
 
 **Decided** for the typed core's tests. It is an S-expression form, deliberately not the
@@ -742,7 +751,9 @@ stmt      = place "=" rvalue ";"                  (* fill an empty place *)
           | "replace" place "," operand "->" LOCAL ";"   (* Write(place); the old value goes to an empty local *)
           | "drop" place ";"                      (* Consume(place) *)
           | "release" LOCAL ";"                   (* a maybe-full local: drop it if it holds a value, then leave it empty *)
-          | "block" region
+          | ~~"block" region~~
+          | "block" [ LABEL ] region          (* a labelled block is the target of exits to it *)
+          | "exit" LABEL ";"                  (* ends this path by leaving the enclosing labelled block LABEL: the regions it leaves hold no owned value, and its paths join where it ends *)
           | "match" place "by" mode "{" { arm } "}"
           | "speculate" LOCAL region "{" arm arm "}" ; (* the region fills LOCAL : Result[T, E], E plain;
                                                      the Ok and Err arms then match it by move *)
@@ -750,6 +761,7 @@ stmt      = place "=" rvalue ";"                  (* fill an empty place *)
 arm       = ~~CTOR "(" [ LOCAL { "," LOCAL } ] ")" "=>" region ;~~
 arm       = ( CTOR "(" [ LOCAL { "," LOCAL } ] ")" | CONST | "_" ) "=>" region ;
                                                   (* a constructor arm of a data match; a literal or the default "_" arm of a match on Int, the default last *)
+                                                  (* ~~on a data match, a default "_" arm last, which takes the constructors no other arm names and binds nothing~~ *)
 mode      = "move" | "view" | "edit" ;
 
 rvalue    = operand
@@ -786,6 +798,7 @@ no `yield` or `return`.
 | `of` on a reference local | carries the roots Own found, so the verifier can check that a reference does not outlive what it borrows from |
 | `match` | is the only branch, and the only way into a sum payload |
 | `block` | scopes locals, so storage and reference lifetimes end at a known point |
+| `exit` | ends a path inside a labelled block, so a chain of arms can fail a test and fall to the next arm without copying a body; the paths join where the block ends |
 | `speculate` | needs a region: the trail opens and closes around it, and its checks (no host effects, no session operations, a plain error type) are local to it |
 | `construct`, `closure` | build values whose layout monomorphization decides |
 | `call` | is every operation with a signature: definitions, closures and intrinsics |
@@ -793,7 +806,7 @@ no `yield` or `return`.
 ~~There is no `retain` or `release` (a `copy` or `drop` at a counted type, expanded in MIR), no~~ There is no `retain` (a `copy` or `drop` at a counted type, expanded in MIR); `release` is the statement above, for a maybe-full local, and no
 session operation (endpoint types change state through intrinsics, and choice is a `match`
 on what `offer` returns), no buffer operation and no arithmetic operator, and no kill
-([Ownership checking](#residue)). Thirteen constructs in all.
+([Ownership checking](#residue)). ~~Thirteen~~ Fourteen constructs in all.
 
 ### Verifier
 
@@ -816,8 +829,14 @@ One forward pass per function, linear in its size. It checks:
 - a function that returns a reference has roots that are reference parameters: the `of` clause
   of its signature, or by default every reference parameter. A returned reference rooted in a
   local is rejected;
-- a match on `Int` has literal arms, distinct, and a default arm last; it binds nothing and is
-  by move;
+- ~~a match on `Int` has literal arms, distinct, and a default arm last; it binds nothing and is
+  by move;~~
+- a match on `Int` has literal arms, distinct, and a default arm last; a match on a data type has
+  constructor arms and may end in a default arm that takes the constructors no other arm names.
+  Neither kind of default arm binds anything, and a literal arm on a data type is rejected;
+- an `exit` names an enclosing labelled block, and the regions it leaves hold no owned value. A
+  block's paths join at its end: each local a path changed is joined once, with the state each
+  path leaves it in;
 - inside `speculate`, no call has a host or `session` label in its row, and the result's error
   type is plain; its `Ok` arm starts from the state after the region, its `Err` arm from the
   state on entry.
@@ -846,7 +865,11 @@ comes before its first use. The verifier reports each check by a code: `type`, `
   decided. The verifier only checks that the flag agrees with the type's capability.
 - **Joins are linear.** An arm records only the locals whose state it changed. A local a nested
   match released is back at its starting state, so it is not re-recorded at each enclosing
-  join; a deep nest of matches verifies in time linear in its size.
+  join; a deep nest of matches verifies in time linear in its size. A labelled block keeps the
+  same bound: it records the locals it changed, each with its state when first changed, so an
+  exit reads only those. A block end drops records that are back in their recorded state, and a
+  join leaves out locals whose region has closed, so a chain of arms verifies in time linear in
+  its arms.
 
 ## MIR
 
@@ -1002,8 +1025,10 @@ One pass over each SIR instance:
 - `match` becomes a `switch` on the tag; regions become blocks, and the destination place
   becomes a block parameter;
 ~~- a self tail call becomes a jump to a loop header; other tail calls become `tail`;~~
-- a call is in tail position when it assigns `_0` from a function and is the last statement of
-  the body, or of a block or match arm that is itself in tail position. Such a call becomes
+- a call is in tail position when it assigns `_0` from a function and nothing that matters runs
+  after it on its path. An exit continues at the end of its block, so a call before an exit to a
+  block that ends the function is in tail position; an unreachable statement does not count.
+  Such a call becomes
   `tail`, unless an argument is a reference rooted in a local of this frame, which would point
   into this frame's slots. A drop or a release after the call takes it out of tail position, so
   it is an ordinary call. The implementation emits `tail` for every tail call; a self call that
@@ -2433,8 +2458,16 @@ The Lean proofs build in their own job, cached, and run only when `formalization
 - The ownership property test (`crates/iona/tests/ownership_property.rs`) checks 2000 generated
   programs by default, or the number in `IONA_DIFF_PROGRAMS`. Every program the checker accepts
   must run without a compiler bug.
+- The pattern property test (`crates/iona/tests/pattern_property.rs`) generates one match per
+  program over a pair of options: its arms nest constructors, literals, binders and catch-alls.
+  An oracle works out, over the values the scrutinee can hold, whether the arms cover them all
+  and which arm a value selects. A covering match must be accepted and run to the oracle's value;
+  a gap must be reported as `non-exhaustive-match`. The ownership of the patterns' parts is covered
+  by corpus programs (`match_*`, `let_*`), not by this generator.
 - The scaling checks time each bench phase (read, render, own, lower, run, pipeline) at N and 8N,
-  and fail when the ratio exceeds 20. Run them with `cargo test -p iona-bench --release`.
+  and fail when the ratio exceeds 20. Run them with `cargo test -p iona-bench --release`. The
+  nested-pattern cases (`wide-nested-arms`, `wide-nested-exhaustive`) cover the chain lowering and
+  the exhaustiveness check at the same scale.
 
 ## Performance
 
