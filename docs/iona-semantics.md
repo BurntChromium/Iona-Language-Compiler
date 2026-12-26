@@ -187,15 +187,23 @@ never write or consume a path comparable with one the other reads, writes or con
 and their host labels commute. That is an optimization,
 not a semantic change, and the commutation theorem licenses it.
 
+Sends are asynchronous: a message is buffered, and a sender waits only when the buffer is
+full. Tasks on one node share fate, so a local peer never fails while its partner runs, and
+local session operations are total. A function that communicates is an ordinary function;
+there is no `async` colouring. Choice labels are the constructors of an enum.
+
 Across nodes, Iona uses exceptional asynchronous session types: endpoints stay
 linear in typing, and a crashed peer is a cancellation that propagates through the
-sessions that depend on it. Values that cross a node must be serializable, which
-excludes references and closures whose code the peer lacks.
+sessions that depend on it. A remote endpoint has its own type, `Remote[S]`, whose
+operations return the cancellation as a `Result`, and `cancel` abandons an endpoint
+mid-protocol. Starting a process on another node is a host effect. Values that cross a node
+must be serializable, which excludes references, closures and local endpoints.
 
 ## Speculation
 
 `speculate e` runs `e` and, if it fails, restores the paths in `e`'s `Writes` and
-`Consumes` to their state on entry. `e` admits no host effects. The implementation
+`Consumes` to their state on entry. `e` admits no host effects and no session operations,
+since a message, once seen by its peer, cannot be taken back. The implementation
 keeps an undo log over exactly those paths.
 
 ## Compiler pipeline
@@ -308,7 +316,8 @@ exists.
 - [ ] **P5 Speculation.** Restoring the written and consumed paths returns the entry
   store on those paths and leaves the rest unchanged.
 - [ ] **P6 Sessions.** Fidelity and deadlock freedom for tree topologies (CP/GV
-  results), then exceptional asynchronous sessions.
+  results), with buffered sends; that operations on distinct endpoints of one task commute;
+  then exceptional asynchronous sessions.
 - [ ] Generics, stored references, counted objects.
 - [ ] **Termination.** Soundness of the size-change check with size contracts, and
   productivity of processes on iterative sessions.

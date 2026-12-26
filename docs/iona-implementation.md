@@ -30,11 +30,11 @@ is revised in place as decisions change; it is not a log.
 | 13 | Cache and interface for incremental builds | [Incremental compilation](#incremental-compilation) | Proposed |
 | 14 | Ownership checking algorithm | [Ownership checking](#ownership-checking) | Proposed |
 | 15 | A fast test suite | [Testing](#testing) | Proposed |
-| 16 | Session types, async sessions | [SIR](#sir) (no dedicated operations), [Queue](#queue) | Open |
-| 17 | Effects beyond host capabilities | [Queue](#queue) | Open |
+| 16 | Session types, async sessions | [Sessions and tasks](#sessions-and-tasks) | Proposed |
+| 17 | Effects beyond host capabilities | [Effects beyond host capabilities](#effects-beyond-host-capabilities) | Proposed |
 | 18 | The standard library in Iona source | [Intrinsics](#intrinsics-and-the-standard-library) | Proposed |
 | — | Termination (totality) | [Termination](#termination) | Proposed |
-| — | Compile-time evaluation | [Compile-time evaluation](#compile-time-evaluation) | Proposed in outline |
+| — | Compile-time evaluation, build scripts | [Compile-time evaluation](#compile-time-evaluation) | Proposed |
 
 ## Principles
 
@@ -989,9 +989,9 @@ by a debugger or moved to a worker thread.
 
 ### Tasks and host calls
 
-- Tasks are green threads on one OS thread to begin with, scheduled cooperatively. A channel
-  receive on an empty channel parks the task inside the intrinsic, with the program counter
-  on the retrying instruction. Running tasks on worker threads is a later change to the
+- Tasks are green threads on one OS thread to begin with, scheduled cooperatively. A receive
+  on an empty channel, or a send to a full one, parks the task inside the intrinsic, with the
+  program counter on the retrying instruction ([Local tasks](#local-tasks)). Running tasks on worker threads is a later change to the
   scheduler, not to the bytecode.
 - A host intrinsic goes to a provider registered in the host table. The provider checks the
   request's index against the granted bound (ROI containment, as in IsoRev) before acting.
@@ -1101,7 +1101,7 @@ a call to a function whose body it cannot see. Each is total:
 | `Float` (10) | `fadd fsub fmul fdiv fneg feq flt fle float_bits float_of_bits` | one MIR operator each |
 | Conversions (4) | `int_of_byte byte_of_int` (truncating) `float_of_int int_of_float` (saturating) | one MIR operator each, or none |
 | Buffers (about 12) | allocate; capacity; read, write, take and put an element; split; resize; copy and compare a range; freeze into `Frozen`; read a frozen element | VM calls, or loads and stores |
-| Tasks and sessions (6) | `spawn send receive select offer close` | VM calls |
+| Tasks and sessions (6, plus `cancel` and the remote forms) | `spawn send receive select offer close` | VM calls |
 | Host (1 mechanism) | below | VM calls to providers |
 
 Most of the count is arithmetic that maps to one MIR operator each, which is the machine, not
@@ -1148,6 +1148,115 @@ compiler's knowledge of the library is the short lang-item list. Two things stil
   second class and may not sit inside data. Either the rule admits a returned sum of
   references that the caller must match at once (as a by-reference match does), or element
   access takes a different form ([queue](#queue)).
+
+## Sessions and tasks
+
+**Proposed** (question 16). Binary session types over linear endpoints, in the tradition of
+CP and GV, which Par also follows. The same session types serve tasks on one node and
+processes across nodes; what differs is the endpoint type and what happens when a peer fails.
+
+### Types
+
+- A session type `S` is a type of kind `Session` ([Types and kinds](#types-and-kinds)).
+  `dual(S)` swaps `!`/`?` and `⊕`/`&`, and is computed once per interned type and memoized.
+- `rec X.S` is interned with de Bruijn indices, so two recursive sessions are equal exactly
+  when they are the same interned type. Recursion is iso-recursive in the representation:
+  an operation's signature unfolds `rec` once when matching the endpoint, so users never
+  write fold or unfold, and equality never needs a coinductive check.
+- **Choice is labelled by an enum.** `⊕E{c : S_c}` and `&E{c : S_c}` name a declared enum `E`
+  whose constructors are the labels, so a label is an ordinary constructor, with an ordinary
+  tag in the runtime.
+- **Two endpoint types:** `Chan[S]` for a peer on the same node, `Remote[S]` for a peer on
+  another node. Both are strict.
+- **Sendability is computed per type**, like capabilities. A type is *sendable* when it
+  contains no reference, and a *wire* type when it is sendable and also contains no closure
+  and no `Chan`. Local sends need sendable values; remote sends need wire values.
+
+### Operations
+
+The operations are intrinsics with session-typed signatures, so SIR and MIR need no session
+constructs ([SIR](#why-each-construct-is-there)):
+
+```
+spawn   : ((Chan[dual S]) →ε ()) → Chan[S]            the child runs the function with the other end
+send    : (Chan[!T.S], T) → Chan[S]                    T sendable, moved
+receive : Chan[?T.S] → (T, Chan[S])
+select  : (Chan[⊕E{…}], c) → Chan[S_c]                 c a constructor of E, static
+offer   : Chan[&E{…}] → Branch(E, …)                    a sum with one constructor per label, carrying Chan[S_c]
+close   : Chan[end] → ()
+```
+
+A process loops over a recursive session by recursion, and each operation's result is
+`stepped` ([Termination](#termination)), so the loop is productive. Spawning creates a fresh
+pair, and endpoints are linear, so process topologies stay trees and are deadlock free. The
+remote operations have the same shapes over `Remote[S]`, with the differences below.
+
+### Local tasks
+
+- **A channel is one heap object:** a message queue and the state of its two ends. An
+  endpoint value is a pointer to it with a bit for which end. At any moment the session type
+  lets only one side send, so one queue per channel suffices.
+- **Sends are buffered, with backpressure.** A send enqueues and continues; a send to a full
+  queue (default capacity 64, a run parameter) parks the sender until the receiver drains it.
+  Buffering only relaxes synchronous semantics, which is already deadlock free on trees, so it
+  cannot introduce a deadlock. A receive on an empty queue parks the receiver. A message moves
+  its value's words and transfers ownership of any heap objects it points to; nothing is
+  copied, since tasks share the heap.
+- **No function colouring.** Parking happens inside the intrinsic, and the VM's frames are
+  data ([State is a value](#state-is-a-value)), so a function that receives is an ordinary
+  function. There is no `async` or `await`. A native back end keeps this property by running
+  tasks on their own stacks.
+- **Shared fate.** A stop in any task stops the invocation. A local peer therefore never
+  fails while its partner runs, and the local operations are total, with no error results.
+- The VM reports a state in which every task is parked as a fault, since the types rule it
+  out.
+
+### Remote peers
+
+Across nodes, partial failure is real, so remote operations are exceptional asynchronous
+session types (Fowler, Lindley, Morris and Decova), with the failure returned as a value,
+since a total language has no exceptions:
+
+- `send`, `receive`, `select` and `offer` on `Remote[S]` return `Result[_, Cancelled]`. On
+  `Cancelled` the endpoint is gone.
+- `cancel : Remote[S] → ()` abandons an endpoint at any point of its protocol, and its peer's
+  next operation returns `Cancelled`. A task that sees `Cancelled` must still dispose of its
+  other strict endpoints, and Own makes it do so; that is how cancellation propagates through
+  the sessions that depend on the failed one.
+- **Starting a remote process** is `node.spawn`, an ROI host operation whose index selects
+  nodes ([Effects beyond host capabilities](#effects-beyond-host-capabilities)). It takes a
+  top-level function, named by its `StableId`, and wire arguments, never a closure. The
+  remote VM loads the same units by content hash, so code identity across nodes is the unit
+  hash plus the function.
+- **Serialization** is done by the VM from the layouts' pointer maps: owned data is a tree, and
+  a counted object is copied once per message even if referenced twice. The network transport
+  is a host provider.
+- A `Remote` endpoint cannot itself be sent at first; delegation across nodes is open.
+
+## Effects beyond host capabilities
+
+**Proposed** (question 17). Which other parts of the system need effects:
+
+| Concern | Effect? | Why |
+| --- | --- | --- |
+| Local concurrency (`spawn`) | No | Endpoints are linear values, so their operations already appear as path effects (each consumes its endpoint and returns the next). Ownership orders them, and deadlock freedom comes from the types. |
+| Session operations inside `speculate` | One internal label, `session` | A message on an endpoint created outside the speculation has been seen by its peer and cannot be undone. Every session intrinsic carries `session`, and `speculate` admits neither host labels nor `session`. |
+| Distribution | Yes: `node`, an ROI resource | Running code on other machines uses an external resource, so least privilege applies: a library cannot start remote processes unless its row says so and the grants allow it. The index selects nodes or node classes. |
+| Partial failure | No: a type | Failure shows in `Remote[S]`'s `Result`s, where the code must handle it, not in a row. |
+| Asynchrony | No | There is no function colouring to track ([Local tasks](#local-tasks)). |
+| Divergence | No | Every function terminates ([Termination](#termination)). |
+| Resource exhaustion | No | Limits are run parameters, and exhaustion is a stop ([Stops](#stops)). |
+
+**Parallel scheduling** uses what is already there:
+
+- Path effects decide independence of pure code (the commutation theorem).
+- Session operations on distinct endpoints commute. On a tree, the peers of two different
+  endpoints can interact only through the task that holds both, so the order of its
+  operations on them cannot change what either peer sees. This needs a proof, alongside P6.
+- **Host operations commute only where their resource says so.** A resource declaration
+  states which of its operations commute, for example reads with reads, or any operations on
+  disjoint indices when its index domain supplies a disjointness test. With no such
+  statement, host operations keep their order.
 
 ## Handoffs
 
@@ -1250,7 +1359,7 @@ function-level keys in [incremental compilation](#incremental-compilation).
 
 ### Compile-time evaluation
 
-**Proposed in outline.** Iona will have compile-time evaluation, among other uses for build
+**Proposed.** Iona will have compile-time evaluation, among other uses for build
 scripts written in Iona. It fits the task graph as follows:
 
 - **Compile-time code is ordinary Iona.** It goes through the whole pipeline to units and
@@ -1275,9 +1384,35 @@ scripts written in Iona. It fits the task graph as follows:
 - **Build scripts.** A package's build script is an Iona program run before the package's
   modules are scheduled. Its outputs (generated modules, options) feed module discovery, and
   a generated module is keyed by its content like any other.
-- **Open:** whether compile-time code can produce types or declarations, as in Zig. That
-  would put evaluation inside Resolve and Signatures and make the graph's edges depend on
-  evaluation results. The base design produces values only.
+- **Values, not types.** Compile-time code produces values. Declarations enter a build
+  through generated modules, which a build script writes before its package's modules are
+  scheduled, as with Cargo's build scripts or `go generate`. Type-level computation inside a
+  module is left to generics, traits and associated types. So compile-time evaluation never
+  runs inside Resolve or Signatures, and the task graph's edges never depend on its results.
+
+### Build scripts and the supply chain
+
+A build is the classic way for a dependency to escape its declared authority: Cargo build
+scripts and npm install hooks are native code with all of the user's access. Iona keeps
+build code inside the effect system:
+
+- **The VM is the sandbox.** Build scripts and compile-time code are Iona, run on the VM. They
+  reach the host only through providers, and every provider call is checked against grants,
+  so there is no native code path around the checks.
+- **Grants are per package and denied by default.** A dependency's build script receives only
+  what the root project grants it, as ROI bounds: typically reading its own sources and
+  writing to its own output directory. A dependency's manifest can request grants; it cannot
+  give them to itself.
+- **Narrow indices.** `fs.write` is bounded to the package's output directory. Running an
+  external process is the strongest grant, since the process is outside the effect system,
+  so its index names the exact programs allowed, and the audit report lists it prominently.
+  The network is not granted to builds by default.
+- **Locked.** The lock file records each dependency's granted atoms. A new version that asks
+  for more fails the build until the root project approves the difference, as a changed
+  checksum would.
+- **Audited.** `iona audit` lists, per package, the effects its build script and its
+  compile-time code inferred and the grants they received, next to the effect rows of the
+  program itself.
 
 ### Determinism
 
@@ -1475,9 +1610,10 @@ How the choices above keep the compiler fast, by phase:
 The questions not yet worked through, with the current leaning. Each moves into its own
 section when it is settled.
 
-- **16. Sessions.** SIR and MIR need no session operations. Open: the surface types, the
-  asynchronous and exceptional variant, and how intrinsics expose them.
-- **17. Effects for concurrency and distribution.** Open.
+- **Delegation across nodes.** Whether a `Remote` endpoint can be sent, and what a crash
+  of the forwarding node means for it.
+- **Cancellation ergonomics.** A task that sees `Cancelled` must dispose of its other
+  endpoints by hand; a library combinator may cover the common case.
 - **Recursion through higher-order functions.** Sized parameters (a contract that `map`
   applies its function only to parts of its argument) would admit `map size t.children`
   in a recursive `size`. Until then such recursion is rejected.
