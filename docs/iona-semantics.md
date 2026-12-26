@@ -322,7 +322,7 @@ One item is worked on at a time, in this order.
   - [ ] **10a.** `Own` records the drops and reference roots that lowering reads.
   - [x] **10b.** The bytecode format, its textual assembly, the loader and the VM.
   - [x] **10c.** MIR, its textual form and verifier, and the bytecode emitter.
-  - [x] **10d.** SIR, its textual form and verifier, and building MIR from it.
+  - [ ] **10d.** SIR, its textual form and verifier, and building MIR from it.
   - [ ] **10e.** Lowering the typed core to SIR. The test programs run on the VM with its
     leak check, and item 8's interpreter is deleted: one way to run programs.
 - [ ] **10f. Build: closures and speculation,** in the core, `Own` and the back end. They come

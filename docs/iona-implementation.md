@@ -722,7 +722,9 @@ stmt      = place "=" rvalue ";"                  (* fill an empty place *)
           | "speculate" LOCAL region "{" arm arm "}" ; (* the region fills LOCAL : Result[T, E], E plain;
                                                      the Ok and Err arms then match it by move *)
 
-arm       = CTOR "(" [ LOCAL { "," LOCAL } ] ")" "=>" region ;
+arm       = ~~CTOR "(" [ LOCAL { "," LOCAL } ] ")" "=>" region ;~~
+arm       = ( CTOR "(" [ LOCAL { "," LOCAL } ] ")" | CONST | "_" ) "=>" region ;
+                                                  (* a constructor arm of a data match; a literal or the default "_" arm of a match on Int, the default last *)
 mode      = "move" | "view" | "edit" ;
 
 rvalue    = operand
@@ -783,7 +785,14 @@ One forward pass per function, linear in its size. It checks:
   released, and `release` is checked at run time (a flag, or a null pointer for a heap value).
   Joining full with empty gives maybe-full, and maybe-full absorbs both.
 - every root of a reference local is declared in an enclosing region, and no reference local
-  is used after one of its roots is moved or dropped;
+  is used after one of its roots is moved or dropped (released, too). A write does not kill a
+  reference: Own has judged it. Consuming a reference local kills nothing, since a reference owns
+  nothing; a copy of a reference carries its roots, and so does a call that returns one;
+- a function that returns a reference has roots that are reference parameters: the `of` clause
+  of its signature, or by default every reference parameter. A returned reference rooted in a
+  local is rejected;
+- a match on `Int` has literal arms, distinct, and a default arm last; it binds nothing and is
+  by move;
 - inside `speculate`, no call has a host or `session` label in its row, and the result's error
   type is plain; its `Ok` arm starts from the state after the region, its `Err` arm from the
   state on entry.
@@ -955,7 +964,13 @@ One pass over each SIR instance:
   `retain` / `release`, owned is a call to the type's generated copy or drop function;
 - `match` becomes a `switch` on the tag; regions become blocks, and the destination place
   becomes a block parameter;
-- a self tail call becomes a jump to a loop header; other tail calls become `tail`;
+~~- a self tail call becomes a jump to a loop header; other tail calls become `tail`;~~
+- a call is in tail position when it assigns `_0` from a function and is the last statement of
+  the body, or of a block or match arm that is itself in tail position. Such a call becomes
+  `tail`, unless an argument is a reference rooted in a local of this frame, which would point
+  into this frame's slots. A drop or a release after the call takes it out of tail position, so
+  it is an ordinary call. The implementation emits `tail` for every tail call; a self call that
+  becomes a jump to a loop header is a later optimization;
 - `speculate` becomes a trail enter, the region, and a branch on the result's tag: to a commit
   and the `Ok` arm, or to an abort and the `Err` arm; in a logged instance, each store is preceded by a log call, each `free` becomes
   a deferred free, and each call through a value goes to its logged twin

@@ -38,6 +38,10 @@ Lean model and the implementation reference, and merges accepted work to `main`.
 - Bytecode: `FREE`, `RETAIN` and `RELEASE` name an object by its start; `FREE` needs a count of one.
 - SIR: `release LOCAL` is a statement, for a local a match leaves maybe-full. The verifier tracks full, empty and maybe-full per place; a maybe-full place may only be released (`maybe-full` code). The match rule for places is the one in the verifier list: where arms differ, the place is maybe-full, not an error.
 - SIR textual form: the implemented subset is in `iona-implementation.md` under SIR ("The implemented subset"). It has no `speculate`, closure, evidence or counted types yet.
+- SIR: a write does not kill references (only a move, drop or release of a root does), so a view of one field and a write to a sibling field are both valid, and an edit through a reference leaves a second copy of it valid.
+- SIR: a function may return a reference; its roots are the reference parameters named in an `of` clause, or all of them by default. A returned reference rooted in a local is rejected.
+- SIR: a match on `Int` takes literal arms and a default arm last. The corpus uses it (`_` in `own_move_then_join_not_used` and others).
+- MIR: a call in tail position becomes a MIR tail call (see "Building MIR from SIR" for the definition). A reference needs no release slot, since it owns nothing.
 - MIR: locals are SSA, join parameters or stack slots by a planning pass (Building MIR from SIR). Heap types get generated `drop`, `copy` and `copy_into` functions with spine loops, and a moved field is nulled (Heap layout and generated glue).
 - Stops: until hosts exist, a step budget is spent at calls, tail calls and backward jumps, and running out stops the run with `interrupted`.
 - Bytecode: the assembly syntax is specified in a new subsection of "## Bytecode".
@@ -50,6 +54,8 @@ Lean model and the implementation reference, and merges accepted work to `main`.
 - MIR: the bytecode unit's `interface_hash` is 0 and entries carry no atoms until linking and effect rows exist; intrinsic hashes are FNV-1a of the name and signature.
 
 ## Notes for later stages
+
+- **10d, deep trees.** Dropping or copying a deep tree whose recursion goes through fields that are not the spine (the last field of its own type) uses VM frames in proportion to the depth, and can reach the stack limit. Lists are iterated along the spine and use constant frames; trees are not. A tree that deep needs an explicit stack in its glue, or a stack that grows, before the limit is hit.
 
 - **10c, dangling slots.** A call that passes a reference to a local (or to anything in the
   caller's frame) must not be a tail call, and must not become a loop back-edge that reuses that
