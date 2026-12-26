@@ -18,6 +18,7 @@ is revised in place as decisions change; it is not a log.
 | 1 | Grammars for SIR and MIR | [SIR](#sir), [MIR](#mir) | Proposed |
 | 2 | Grammar for the bytecode | [Bytecode](#bytecode) | Proposed |
 | 3 | Shape of the AST | [Parse tree](#parse-tree), [Core](#core) | Proposed |
+| — | Surface syntax | [Surface syntax](#surface-syntax) | Decided |
 | 4 | Structure of the interpreter, REPL | [Interpreter](#interpreter), [REPL](#repl) | Proposed |
 | 5 | Type checking algorithm | [Type checking](#type-checking), [Types and kinds](#types-and-kinds) | Proposed |
 | 6 | Effects and use modes in or after type checking | [Front-end passes](#front-end-passes) | Proposed |
@@ -114,6 +115,286 @@ Bodies are separate arrays, one per function, so `NodeId` and `LocalId` are loca
 That makes per-function work independent, and an edit to one function leaves every other
 function's ids unchanged, which the incremental cache relies on.
 
+## Surface syntax
+
+**Decided.** The language users write. It keeps IsoRev's look (`fn`, `match` with `|` arms,
+application by juxtaposition, `|>`, `[T]` generics, `! {…}` and `!!` effects, braces with
+newlines, functions inside their types, `tests { }`) and drops what IsoRev grew one case at a
+time. Ownership is invisible at a use: there are no sigils, no `drop`, and no lifetimes. Only
+the kind of a reference parameter (`view` or `edit`) is ever written. How a use's mode follows
+from its position is in the [specification](iona-semantics.md#use-modes).
+
+### A program
+
+```
+// A singly linked list.
+type List[A] {
+  | Nil
+  | Cons A List[A]
+
+  // The number of elements. Reads the list and leaves it in place.
+  pub fn len (self : view Self) -> Int =
+    match self {
+      | Nil -> 0
+      | Cons _ rest -> 1 + rest.len
+    }
+
+  pub fn map[B] (self : view Self) (f : fn (view A) -> B) -> List[B] =
+    match self {
+      | Nil -> Nil
+      | Cons x rest -> Cons (f x) (rest.map f)
+    }
+}
+
+type Account {
+  owner : String
+  balance : Money
+
+  pub fn deposit (self : edit Self) (amount : Money) -> () =
+    self.balance := self.balance + amount
+}
+
+// An amount of money in cents: a distinct type over Int.
+type Money = Int derives Eq, Ord, Add, Sub
+
+fn load (p : Path) -> Result[Config, IoError | ParseError] !! = {
+  let bytes = file.read p?
+  Config.parse bytes?
+}
+
+fn top_totals (orders : view Vec[Order]) -> List[Money] =
+  orders.iter
+    |> filter (fn o -> o.paid)
+    |> map (fn o -> o.total)
+    |> take 3
+    |> collect
+
+tests {
+  test "an empty list has no elements" { Nil.len == 0 }
+}
+```
+
+### Lexical structure
+
+- **Names.** `LOWER` is `[a-z_][A-Za-z0-9_]*` and names values, functions, fields, modules and
+  resources. `UPPER` is `[A-Z][A-Za-z0-9_]*` and names types, constructors, traits and type
+  parameters. `_` alone is the wildcard.
+- **Literals.** `INT` is decimal digits, or `0x` and hexadecimal digits, with `_` allowed
+  between digits. `FLOAT` is digits, `.`, digits, and an optional exponent. `STRING` is one line
+  between double quotes, with the escapes `\\`, `\"`, `\n`, `\r`, `\t` and `\u{…}` (1 to 6 hex
+  digits naming a Unicode scalar value). A negative number is the prefix `-` applied to a
+  literal. There are no character, list or boolean literals: `True` and `False` are
+  constructors of the library type `Bool`.
+- **Reserved words.** `fn type alias session trait impl resource import pub opaque as let match
+  if else speculate view edit once where for derives and or not`.
+- **Contextual words**, keywords only where shown in the grammar: `tests`, `test` and `lang` (items),
+  `send recv choose offer end then dual` (sessions), `from` and `disjoint` (signatures),
+  `commute` (resources).
+- **Comments.** `//` to the end of the line. **Doc comments are positional:** the comment lines
+  directly above a declaration, with no blank line between, document it, whether it is an item, a
+  field, a constructor or a function in a type. The comment lines that open a file, followed by a
+  blank line, document the module. The lexer attaches each doc block to the next token; there is
+  no `///` or `//!`.
+- **Separators.** `SEP` is a newline or `;`, and a run of them is one `SEP`. A newline is not a
+  `SEP` when it is inside `(…)` or `[…]`, when the line ends with a token that cannot end an
+  item (a binary operator, `=`, `->`, `:`, `,`, `|>`, `(`, `[` or `{`), or when the next line
+  starts with a token that cannot start one (`|>`, a binary operator other than `-`, `else`,
+  `where`, `)`, `]` or `}`). So a pipeline continues on lines that begin with `|>`, and `} else {`
+  may break before `else`.
+
+### Grammar
+
+EBNF: `[…]` optional, `{…}` repeated, `|` alternatives, quoted tokens literal. `SEP?` is an
+optional separator.
+
+```ebnf
+(* Modules. The file's path names the module. *)
+module      = SEP? { import SEP } { item SEP } EOF ;  (* the lexer ends every file with a SEP *)
+import      = "import" mpath [ "as" LOWER ] [ "(" name { "," name } ")" ] ;
+mpath       = LOWER { "." LOWER } ;
+name        = LOWER | UPPER ;
+
+item        = [ "lang" STRING ] [ "pub" [ "opaque" ] ] decl | impl | tests ;   (* "lang": std only *)
+decl        = fn | typedecl | alias | session | trait | resource ;
+
+(* Functions. A missing body declares an intrinsic, which only the standard library may do;
+   in a trait it declares a required method. *)
+fn          = "fn" LOWER [ generics ] params [ "->" result ] [ effects ] [ where ]
+              [ "=" expr ] ;
+params      = "(" ")" | param { param } ;
+param       = "(" LOWER ":" type ")" ;
+result      = type [ "from" LOWER { "," LOWER } ] ;     (* "from": the roots of a returned reference *)
+effects     = "!!" | "!" row ;
+row         = "{" [ entry { "," entry } ] "}" | UPPER ;  (* UPPER: an alias of a row *)
+entry       = UPPER                                     (* a row variable or row alias *)
+            | LOWER "." ( LOWER [ "[" STRING "]" ] | "*" ) ;   (* resource.op["index"], resource.* *)
+where       = "where" constraint { "," constraint } ;
+constraint  = type ":" bound { "+" bound }
+            | type "==" type
+            | "disjoint" LOWER LOWER ;
+bound       = tname [ targs ] ;
+generics    = "[" gparam { "," gparam } "]" ;
+gparam      = UPPER [ ":" kind ] ;
+kind        = UPPER [ "->" kind ] | "(" kind ")" ;     (* Type, Row, Session *)
+
+(* Types. *)
+type        = tterm { "|" tterm } ;                     (* an error union *)
+tterm       = ( "view" | "edit" ) tatom | fntype | tatom ;
+fntype      = [ "once" ] [ "edit" ] "fn" ( "(" ")" | "(" type ")" { "(" type ")" } )
+              "->" type [ effects ] ;
+tatom       = tname [ targs ]
+            | "dual" tatom
+            | "(" ")" | "(" type ")" | "(" type "," type { "," type } ")" ;
+tname       = { LOWER "." } UPPER { "." UPPER } ;       (* module path, then type or projection *)
+targs       = "[" targ { "," targ } "]" ;
+targ        = type | row ;
+
+(* Type declarations: a record or a sum, or a distinct type over another. *)
+typedecl    = "type" UPPER [ generics ] [ derives ] "{" SEP? [ members ] SEP? "}"
+            | "type" UPPER [ generics ] "=" type [ derives ] [ "{" SEP? { member SEP } "}" ] ;
+derives     = "derives" bound { "," bound } ;
+members     = ( fields | ctors | member ) { SEP member } ;
+fields      = field { fsep field } ;
+field       = LOWER ":" type ;
+ctors       = ctor { SEP? ctor } ;
+ctor        = "|" UPPER ( { tatom } | "{" SEP? fields [ fsep ] "}" ) ;
+member      = [ "pub" ] fn ;
+fsep        = "," SEP? | SEP ;
+alias       = "alias" UPPER [ generics ] "=" ( type | row ) ;
+
+(* Sessions. A session recurses by naming itself. *)
+session     = "session" UPPER [ generics ] "=" stype ;
+stype       = ( "send" | "recv" ) tatom "then" stype
+            | ( "choose" | "offer" ) tname "{" SEP? sarm { SEP? sarm } SEP? "}"
+            | "end" | "dual" stype | tname [ targs ] | "(" stype ")" ;
+sarm        = "|" UPPER "->" stype ;
+
+(* Traits and implementations. *)
+trait       = "trait" UPPER [ generics ] [ where ] "{" SEP? { tmember SEP } "}" ;
+tmember     = fn | "type" UPPER [ generics ] [ ":" kind ] ;
+impl        = "impl" [ generics ] tname [ targs ] "for" type [ where ]
+              "{" SEP? { imember SEP } "}" ;
+imember     = fn | "type" UPPER [ generics ] "=" type ;
+
+(* Resources: host operations. A parameter in [...] is the operation's index. *)
+resource    = "resource" LOWER "{" SEP? { rmember SEP } "}" ;
+rmember     = "fn" LOWER [ "[" LOWER ":" type "]" ] [ params ] "->" type
+            | "commute" LOWER { "," LOWER } ;
+
+(* Tests: helpers inside are not part of the module's namespace. *)
+tests       = "tests" "{" SEP? { ( decl | impl | test ) SEP } "}" ;
+test        = "test" STRING block ;
+
+(* Expressions, loosest first. *)
+expr        = pipe [ ":=" pipe ] ;                      (* a write: the left side is a place *)
+pipe        = disj { "|>" stage } ;
+stage       = name { "." name } [ targs ] { arg } { "?" } ;   (* a bare name: a method of the value,
+                                                     else a function; a path: a function *)
+disj        = conj { "or" conj } ;
+conj        = neg { "and" neg } ;
+neg         = "not" neg | cmp ;
+cmp         = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
+sum         = prod { ( "+" | "-" ) prod } ;
+prod        = unary { ( "*" | "/" | "%" ) unary } ;
+unary       = "-" unary | try ;
+try         = app { "?" } ;
+app         = postfix { arg } | form ;
+arg         = postfix ;
+postfix     = atom { "." name [ targs ] } ;             (* a field, method, module or type member *)
+atom        = name [ targs ] | literal | block | record
+            | "(" ")" | "(" expr ")" | "(" expr "," expr { "," expr } ")" ;
+form        = match | if | lambda | speculate ;
+literal     = INT | FLOAT | STRING ;
+record      = name { "." name } "{" SEP? [ finit { fsep finit } [ fsep ] ] "}" ;
+finit       = LOWER "=" expr ;
+
+block       = "{" SEP? bitem { SEP bitem } SEP? "}" ;
+bitem       = "let" pattern [ ":" type ] "=" expr | expr ;
+match       = "match" scrut "{" SEP? arm { SEP? arm } SEP? "}" ;
+arm         = "|" pattern "->" expr ;
+if          = "if" scrut block [ "else" ( block | if ) ] ;
+scrut       = expr ;                                    (* with no "{" starting an atom; see below *)
+lambda      = "fn" lparam { lparam } "->" expr ;
+lparam      = LOWER | "_" | "(" ")" | "(" pattern [ ":" type ] ")" ;
+speculate   = "speculate" block ;
+
+(* Patterns. *)
+pattern     = cname { patom } | cname "{" SEP? [ pfield { fsep pfield } [ fsep ] ] "}" | patom ;
+patom       = "_" | LOWER | cname | literal | "-" ( INT | FLOAT )
+            | "(" ")" | "(" pattern ")" | "(" pattern "," pattern { "," pattern } ")" ;
+cname       = { LOWER "." } UPPER { "." UPPER } ;       (* a constructor, qualified if needed *)
+pfield      = LOWER "=" pattern ;
+```
+
+**Braces.** After `match e` and `if c`, the `{` opens the arms or the branch, and inside the
+scrutinee or condition a `{` never starts a block or a record unless it is in parentheses
+(`speculate {` is allowed, since its keyword comes first). Elsewhere, a `{` after a name starts
+a record when the next tokens are `LOWER =` or `}`, and a block otherwise. So the parser decides
+every `{` from at most two tokens.
+
+**Introducers.** Every construct whose children are read differently from a plain expression
+starts with a token the parser sees first: `fn`, `let`, `match`, `|`, `if`, `speculate`, `type`,
+`session`, `trait`, `impl`, `resource`, `tests`. That is what the parse tree's one forward pass
+needs ([One forward pass](#one-forward-pass)).
+
+### Rules beyond the grammar
+
+Each is checked by the layer named, with a diagnostic at the construct.
+
+- **Signatures** (Resolve, Infer). Every parameter's type is written. A `pub` function writes its
+  result type and its effects (`! {…}` or `!!`); a private one may leave out its result type,
+  which is inferred. No effects annotation means no effects. `from` appears only after a result
+  that is a reference.
+- **Types.** A type body holds fields (a record) or `|` constructors (a sum), never both, then its
+  functions. A record's constructor is named after its type. In a distinct type
+  (`type Money = Int`), the type's name is its constructor and `value` is its one field; its body
+  holds only functions. An alias is only another name: it has no body, no `derives` and no
+  constructor. `opaque` applies to type declarations, and hides constructors, fields and `value`
+  outside the module.
+- **Methods.** A function in a type body whose first parameter is named `self` is a method:
+  `x.f a` calls it with `x` as `self`. Another function in a body is called through the type,
+  `T.f a`. Trait methods in scope are also called with a dot. A method's name may not also be a
+  field's name.
+- **Pipes.** `x |> f a b` evaluates `x`, then `a` and `b`, and calls `f` with `x` first. For a
+  bare name, Infer looks `f` up first among the methods of `x`'s type, trait methods in scope
+  included, and only then among the functions in scope. A qualified name (`list.sum`) is always
+  a function. A `?` after a stage applies to the stage's call.
+- **Application.** Every function takes all its arguments: there is no partial application. A
+  negative argument needs parentheses (`f (-x)`), since `f -x` is a subtraction. `.` binds
+  tighter than application, so `f x.y` is `f (x.y)`.
+- **Blocks.** A block's items are `let`s and expressions; every item but the last has type `()`,
+  and the last is the block's value. `let` takes only a pattern that cannot fail.
+- **`if`** without `else` has a branch of type `()`.
+- **Writes.** The left side of `:=` is a field path or a local reference with `edit` access, and
+  the write's value is `()`. It is non-associative, and written as an item or a body.
+- **A call that returns a sum of references, and `speculate`,** must be the scrutinee of a
+  `match`. Binding one with `let`, or passing or returning it, is an error that says to match the
+  call directly.
+- **Error unions.** The members of `A | B` are data types. A pattern names a member's constructor
+  directly, and qualifies it (`IoError.Other`) only when two members share the name.
+- **Resources.** An operation's `[index]` type implements the library trait `Index`, which reads a
+  row's or grant's `STRING` and orders indices ([Host operations](#what-the-compiler-provides)).
+  The string in a row is parsed at compile time. `commute a, b` says that the listed operations
+  commute with each other.
+- **Lang items.** `lang "role"` marks a standard library declaration that the compiler refers
+  to ([Lang items](#what-the-compiler-provides)). Only the standard library may write it, each
+  role is marked once, and a missing role is a diagnostic at the library.
+- **Tests.** The block of a `test` has type `Bool`. A name declared inside `tests` is visible only
+  inside it.
+- **Evaluation order is left to right as written,** for arguments, operands, record fields,
+  tuple elements and pipe stages. Ownership errors depend on it, and Desugar never reorders.
+- **Desugaring never copies a subtree** ([architecture rule 3](iona-architecture.md#rules)). `if`
+  becomes a match on `Bool`, `and` and `or` become `if`s, `?` becomes a match that returns the
+  error, and a pipe into a function becomes a call; each mentions its operand once. A pipe into a
+  method, like any method call, is left for Infer, which needs the receiver's type.
+
+### Spans for implicit events
+
+Ownership diagnostics point at events the user did not write: a borrow, a copy, a drop at the end
+of an arm or scope. Each points at the nearest token the user wrote: the name used, the call, the
+`|` of the arm, or the closing `}` of the scope. The message names the event in words ("dropped
+here, at the end of the block"), since the program has no `drop` to point at.
+
 ## Parse tree
 
 **Proposed.** The parse tree is the AST. The parser does not desugar (architecture rule 3).
@@ -144,17 +425,11 @@ sibling down to a child. Each case has a fixed answer:
 | How a child is read (pattern or expression, `then` or `else` branch) | The same introducers. **Rule:** every construct whose children are interpreted differently from a plain expression opens with an introducer. |
 | The expected type, for bidirectional checking | Carried on a stack. The child that supplies it comes first in source order (a callee before its arguments, `let x : T` before the value), so it is on the stack when the child arrives. |
 | Forward references to top-level items | A module is a list of items. One scan over item headers (names and signatures, not bodies) runs before any body is checked. Bodies are then independent. |
-| Mutually recursive local functions | `LetRecIntro` is followed by all the bound names, then all the bodies. |
 | A method's receiver type, for dispatch | The receiver precedes the method node. If its type is still unknown at that point, the obligation is deferred to the end of its inference group, once; still unknown then is a user error asking for an annotation (as in Rust). |
-| A postfix ascription `e : T` | `T` arrives after `e`. `e` is inferred and then unified with `T`, with no expected type. |
 
-Two consequences for the surface syntax, which is designed later (roadmap item 14):
-
-- Constructs should be introduced by a keyword or token, so the parser can emit the
-  introducer without lookahead.
-- Data before functions. `xs |> map (fn x => x.len)` gives `x` a known type when `x.len` is
-  reached; `map (fn x => x.len) xs` does not. Receiver-first and pipeline forms make the
-  forward pass succeed without deferral more often.
+The [surface syntax](#surface-syntax) is built for this pass. Its constructs open with an
+introducer token, and methods and pipes put the data first: in `xs |> map (fn x -> x.len)`, `x`
+has a known type when `x.len` is reached.
 
 ### Resolution
 
@@ -241,7 +516,7 @@ pattern nested deeper than 256 levels is not read, and a check that runs out of 
 ### Textual form
 
 **Decided** for the typed core's tests. It is an S-expression form, deliberately not the
-surface syntax, which is not yet designed. `;` starts a line comment.
+[surface syntax](#surface-syntax): it writes every type and use mode the front end infers. `;` starts a line comment.
 
 ```
 file     = item*
@@ -1462,7 +1737,13 @@ library magic. The irreducible runtime surface is the buffers, the session opera
 host mechanism: about thirty entry points.
 
 **Host operations are a mechanism, not a list.** A `resource` declaration in source declares
-its operations, their signatures and their index domains (ROI, as in IsoRev). The compiler
+its operations and their signatures ([grammar](#grammar)). An operation's index is its `[…]`
+parameter, and the index's type is its domain (ROI, as in IsoRev): any type with an
+implementation of the library trait `Index`, which parses the string a row or a grant writes,
+orders indices (`covers`: a grant of `"./target"` covers a write to `"./target/out.bin"`), and
+may say when two are disjoint. The string in a row is parsed at compile time
+([Compile-time evaluation](#compile-time-evaluation)), and a grant's when the manifest is read.
+So each resource reads its own index syntax, with no grammar for it. The compiler
 treats every operation of every resource the same way: a call becomes a host call naming the
 operation by its resource and operation identity, the unit's effects section lists it, and the
 VM binds it to a provider by that identity at load time. No resource is known to the
@@ -1477,10 +1758,18 @@ declarations (the marker, not the module path, is what the compiler finds):
 | `Option`, `Result` | `?` and the results of partial intrinsics |
 | `String` and its constructor from constant bytes | string literals: a literal is a constant `Frozen[Byte]` passed to that constructor |
 | The operator trait families | operators, in each [arithmetic mode](#arithmetic-modes) |
+| `Index` | the index literals of effect rows and grants, and the order between indices |
+| The generic shape types (a sum of constructors, a product of fields, a field) | `derives` |
 
 **4. Code generated from declarations.** Layouts, copy and drop functions, construction and
-matching, closure environments. These follow from each type's declaration by one generic rule,
-never from which type it is.
+matching, closure environments, and each data type's generic shape. These follow from each
+type's declaration by one generic rule, never from which type it is.
+
+**Deriving.** A derivable trait defines its implementation once, in Iona, for the generic shape
+types. `type Player derives Eq { … }` then implements `Eq` for `Player` through its shape, and
+monomorphization turns that into code specific to `Player`. The compiler knows no derivable
+trait, and a user's trait is derivable the same way. On a distinct type (`type Money = Int`),
+`derives` reuses the implementation of the type it is over.
 
 ### Arithmetic modes
 
@@ -1804,8 +2093,9 @@ since a total language has no exceptions:
   endpoints can interact only through the task that holds both, so the order of its
   operations on them cannot change what either peer sees. This needs a proof, alongside P6.
 - **Host operations commute only where their resource says so.** A resource declaration
-  states which of its operations commute, for example reads with reads, or any operations on
-  disjoint indices when its index domain supplies a disjointness test. With no such
+  states which of its operations commute (`commute read`: reads with reads), and any operations
+  on disjoint indices commute when the index domain's `Index` implementation defines
+  `disjoint`. With no such
   statement, host operations keep their order.
 
 ## Manifest and grants
@@ -2104,20 +2394,20 @@ in the Lean model. Each costs O(1) per event:
 - Columns count characters. Wide characters may misalign; this is accepted for now.
 - `--message-format json` renders the same data for tools.
 
-An example for `use-after-kill`, with its three labels. The surface syntax is not
-designed, so the source is illustrative:
+An example for `use-after-kill`, with its three labels:
 
 ```
-error[use-after-kill]: `head` is used after the value it refers to was moved
- --> src/main.iona:6:11
+error[use-after-kill]: `x` is used after the value it refers to was moved
+ --> src/main.iona:7:7
   |
-4 |     let head = xs.head
-  |                ------- `head` refers to `xs.head` from here
-5 |     consume(xs)
-  |             -- `xs` is moved here
-6 |     print(head)
-  |           ^^^^ `head` is used here
-  = help: use `head` before `xs` is moved
+4 |   match xs.first {
+  |         -------- `x` refers into `xs` from here
+5 |     | Some x -> {
+6 |       consume xs
+  |               -- `xs` is moved here
+7 |       x.show
+  |       ^ `x` is used here
+  = help: use `x` before `xs` is moved
 ```
 
 ### Testing

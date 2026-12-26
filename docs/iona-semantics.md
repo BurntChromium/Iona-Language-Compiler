@@ -17,8 +17,8 @@ Effects enforce least privilege. A function's effect row states every host
 capability it can use, so a dependency cannot reach the file system, the network or
 the clock unless its signature says so and the program's grants allow it.
 
-Iona descends from two earlier designs. It keeps the functional syntax of the first
-Iona and the ownership, effects and sessions of IsoRev. It does not keep IsoRev's
+Iona descends from two earlier designs. It keeps the functional style of the first Iona,
+and the ownership, effects, sessions and much of the surface syntax of IsoRev. It does not keep IsoRev's
 reversibility, whose cost did not pay off; speculation records the changes it makes and
 undoes them on failure instead.
 
@@ -91,10 +91,28 @@ Every occurrence of a variable has one use mode, inferred by the checker:
   view references may point to the same place.
 
 The mode follows from where the occurrence appears and from its type, never from later code.
-Where a reference is expected, it is a view, or an edit when the reference may be written.
-Where a value is expected, it is a copy for a copyable type and a move otherwise. A match on a
-place takes it by the strongest mode its arms use the binders in. The
-[syntax constraints](syntax-constraints.md#how-a-use-mode-is-inferred) give the positions.
+Only the kind of a reference parameter is written
+([surface syntax](iona-implementation.md#surface-syntax)); the checker decides the rest:
+
+- **Where a reference is expected** (an argument to a reference parameter, a method's `self`
+  taken by reference, the target of a write, a path beneath one of these), the use is a view,
+  or an edit when the reference may be written.
+- **Where a value is expected** (an argument to a value parameter, a constructor field, a
+  result, the value of a `let`), a copyable type is copied and any other type is moved.
+- **A match on a place** takes it by move if an arm moves an owned binder, otherwise by edit if
+  an arm writes through a binder, and otherwise by view. A match on any other expression moves
+  it.
+- **A `let` never borrows a place.** A local holds a reference only when bound to a call that
+  returns one, or as a binder of a match by reference.
+- **There is no last-use rule.** Moving a plain value instead of copying it changes nothing
+  observable, and for a counted type the optimizer turns a copy at a last use into a move.
+- **A temporary for a reference.** An expression that is not a place, used where a reference
+  is expected, is bound to a fresh local whose scope is the enclosing block item, and the
+  reference is taken to that local. The scope's end drops the local and kills every reference
+  into it, so such a reference cannot outlive the item.
+
+A later use of a moved value is therefore an error at that use, which points at the move and
+says why it moved.
 
 A parameter's contract summarizes the modes of its uses in the body.
 
@@ -104,6 +122,12 @@ A parameter's contract summarizes the modes of its uses in the body.
 τ ::= Int | Bool | D[τ̄] | Buf[τ] | Ref[m, π, τ] | (τ̄) →ε τ | Chan[S]     m ∈ {view, edit}
 π ::= x | π.f | π.C.i | π[*] | π⟨L⟩ | π⟨R⟩
 ```
+
+**Error unions.** `E₁ | E₂` is a type whose values are the values of its member data types:
+a sum of all their constructors. It is commutative and idempotent (`A | A` is `A`), and its
+capability is the meet of its members'. A value of a member is widened to the union where the
+union is expected: by `?` and by a constructor in a union position. A match on a union names
+member constructors. Widening never loses a value, so it needs nothing beyond the typing of sums.
 
 A path names a location by its route from an owner: a variable, then field and
 variant steps. `[*]` stands for every element of a buffer, and `⟨L⟩`, `⟨R⟩` for the two
@@ -261,15 +285,13 @@ details each layer.
   would admit scope guards and structs that share a subsystem.
 - **Shared servers.** Sessions beyond tree topologies need priorities for deadlock
   freedom; deferred.
-- **Mutable record fields.** Admitted by the path rules; whether the surface
-  language exposes them before buffers settle is open.
 
 ## Roadmap
 
 Proofs come first where the idea is new, because a failure there changes the design.
-Formalizing known results can wait. The compiler is built from the core outward;
-surface syntax, lexing and parsing come last and do not block the stages before them.
-One item is worked on at a time, in this order.
+Formalizing known results can wait. The compiler is built from the core outward: the back
+end first, from a textual form of the typed core, then the front end down to that core, then
+the features that need both. One item is worked on at a time, in this order.
 
 ### Proven
 
@@ -410,22 +432,58 @@ may alias, and a *view* closure's call is shown to kill nothing (item 4: reads d
   - *Results are rendered from the SIR module's types.* Fix: the driver renders from the unit's
     type descriptors, as the [REPL](iona-implementation.md#grants-and-printing) does, so
     running a unit needs no SIR.
-- [ ] **12. Build: type and effect inference,** then generics by monomorphization.
-- [ ] **13. Build: sessions and tasks,** from the literature. Channels carry values by
-  move or copy, never references. Lending is a protocol that sends a value and receives
-  it back, and it must say what a crashed borrower loses. A stopped task tree's memory is
-  reclaimed by marking from the surviving roots through the layouts' pointer maps
-  ([Stops](iona-implementation.md#stops)). The unit already carries the maps.
-- [ ] **14. Build: front end.** Lexer, parser, resolution and desugaring, once the
-  surface syntax is designed. With real programs to measure, check how often `Own` rejects a
-  safe program through its two summaries: the origin cap (past eight roots, a write to any local
-  kills every live reference) and recursion points (a write through a reference summarized there
-  ends that reference too). Either one is made more precise if it rejects programs people write
-  ([The origin cap](iona-implementation.md#the-origin-cap),
+- [ ] **11. Build: lexer and parser** for the [surface syntax](iona-implementation.md#surface-syntax).
+  Tokens and separators, positional doc comments, and the postorder
+  [parse tree](iona-implementation.md#parse-tree) with its introducers, built in one pass with
+  error recovery. Syntax errors are diagnostics with spans. Tests are programs with their
+  expected diagnostics.
+- [ ] **12. Build: resolution and modules,** for one package. Each file is a module, imports
+  build the module graph, and every name becomes an id
+  ([Resolution](iona-implementation.md#resolution)), including the members of a type's body,
+  `Type.member` paths, aliases, `pub`, `opaque` and the private scope of `tests`. Lang items are
+  found by their `lang` marker, as item 10h finds them in the textual core form.
+- [ ] **13. Build: desugaring to the core.** `if`, `and`, `or`, `?`, pipes into functions, blocks
+  and `let` patterns become core forms, each operand mentioned once
+  ([rules](iona-implementation.md#rules-beyond-the-grammar)). Method calls and pipes into methods
+  stay for item 14. The textual core form stays as the test language of the layers below.
+- [ ] **14. Build: type inference and use modes.** Types of the core
+  ([Type checking](iona-implementation.md#type-checking)): bidirectional, with kinds, distinct
+  types and aliases, generic functions over types without bounds, method and pipe lookup,
+  [error unions](#types-and-paths) and their widening. `Own` then infers each use's mode from its
+  position and binds temporaries for references ([Use modes](#use-modes)), where the test form
+  wrote modes. From here, surface programs run end to end. With real programs to measure, check
+  how often `Own` rejects a safe program through its two summaries: the origin cap (past eight
+  roots, a write to any local kills every live reference) and recursion points (a write through a
+  reference summarized there ends that reference too). Either one is made more precise if it
+  rejects programs people write ([The origin cap](iona-implementation.md#the-origin-cap),
   [Recursive types in the trie](iona-implementation.md#recursive-types-in-the-trie)).
-- [ ] **11. Build: automatic parallelism.** Scheduling of commuting subterms, including parts
-  of a split buffer, on the [per-task heaps](iona-implementation.md#heap). It comes after the
-  front end because nothing before it depends on it.
+- [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
+  bounds and `where` clauses, associated types,
+  [higher-kinded types and GATs](iona-implementation.md#higher-kinded-types-and-gats), trait
+  methods with a dot, the operator trait families and
+  [arithmetic modes](iona-implementation.md#arithmetic-modes), `derives` through the generic shape
+  of a data type ([Deriving](iona-implementation.md#what-the-compiler-provides)), and generic code
+  instantiated by monomorphization.
+- [ ] **16. Build: effects and resources.** Effect rows, `!!` inferred per strongly connected
+  component, and containment of each inferred row in the declared one. `resource` declarations,
+  index domains through `Index` with their literals parsed at compile time, `commute`, and grants
+  read from the [manifest](iona-implementation.md#manifest-and-grants) and checked at load.
+- [ ] **17. Build: termination.** The [size-change check](iona-implementation.md#termination) per
+  strongly connected component, with size contracts, and productivity of processes. Until it
+  runs, totality is assumed rather than checked.
+- [ ] **18. Build: sessions and tasks,** from the literature. Session declarations, `Chan` and
+  the session intrinsics ([Sessions and tasks](iona-implementation.md#sessions-and-tasks)).
+  Channels carry values by move or copy, never references. Lending is a protocol that sends a
+  value and receives it back, and it must say what a crashed borrower loses. A stopped task
+  tree's memory is reclaimed by marking from the surviving roots through the layouts' pointer
+  maps ([Stops](iona-implementation.md#stops)). The unit already carries the maps.
+- [ ] **19. Build: packages, interfaces and incremental compilation.** Modules checked against
+  their dependencies' interfaces ([architecture rule 8](iona-architecture.md#rules)),
+  [parallel](iona-implementation.md#parallel-compilation) and
+  [incremental](iona-implementation.md#incremental-compilation) compilation, and several
+  packages with their own manifests.
+- [ ] **20. Build: automatic parallelism.** Scheduling of commuting subterms, including parts
+  of a split buffer, on the [per-task heaps](iona-implementation.md#heap).
 
 ### Later formalization
 

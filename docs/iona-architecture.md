@@ -50,7 +50,7 @@ Each rule answers a failure of the IsoRev compiler.
 | Lex | bytes | token array | tokens, spans | lexical |
 | Parse | tokens | parse tree | syntax, with no desugaring | syntax |
 | Resolve | parse tree, dependency interfaces | resolved tree | names to ids, module graph, imports | names, imports |
-| Desugar | resolved tree | core | type-independent sugar (`?`, pipelines, `if`, `let` patterns); origins | none |
+| Desugar | resolved tree | core | type-independent sugar (`?`, `if`, `and`/`or`, pipes into functions, `let` patterns); origins | none |
 | Infer | core | typed core | types, generic instantiation, trait evidence, effect rows, match exhaustiveness | types, dispatch, exhaustiveness |
 | Own | typed core | owned core | use modes, references and paths, invalidation, drops, path effects, parameter contracts, size relations of recursive calls | ownership |
 | Terminate | call matrices of an SCC | (check) | recursion terminates and corecursion is productive | termination |
@@ -63,8 +63,8 @@ Each rule answers a failure of the IsoRev compiler.
 
 Notes on the boundaries:
 
-- **Dispatch needs types.** A method call or operator cannot be desugared before its
-  receiver's type is known, so Desugar leaves those nodes and Infer replaces each
+- **Dispatch needs types.** A method call, a pipe into a method, or an operator cannot be
+  desugared before its receiver's type is known, so Desugar leaves those nodes and Infer replaces each
   with a direct call to the implementation it chose. The typed core has no sugar.
 - **Infer and Own are separate passes with separate owners.** Ownership depends on
   capabilities, which depend on types that unification may not have fixed until
