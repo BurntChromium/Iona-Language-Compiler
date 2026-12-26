@@ -1,11 +1,13 @@
 //! Differential test of the ownership checker (`iona-check`) against the Lean decision procedure
 //! (`formalization/Iona/Oracle`, the function `run`, sound for `HasCmd`).
 //!
-//! A seeded generator (`gen.rs`) makes model programs over every command constructor, with calls
-//! whose two reference arguments may or may not alias and whose declared rows are exact. Each
-//! program is rendered twice from one elaborated command (`model.rs`, `translate.rs`): in the
-//! oracle's text form, and as textual core for the checker. The two verdicts are compared on
-//! acceptance. A disagreement is shrunk (`shrink.rs`) and classified, and fails the test unless
+//! A seeded generator (`generate.rs`) makes model programs over every command constructor, with
+//! calls whose two reference arguments may or may not alias, and with templates for the shapes the
+//! checker's rules turn on. Each program is rendered twice (`model.rs`, `translate.rs`): the oracle's
+//! text is printed from the elaborated command, which has every implicit drop explicit; the
+//! checker's text is printed from the program as generated, so the checker releases its owners
+//! itself, at scope ends and at joins, and that release is what is compared with the oracle's
+//! explicit drops. The two verdicts are compared on acceptance. A disagreement is shrunk (`shrink.rs`) and classified, and fails the test unless
 //! `allow.rs` explains it.
 //!
 //! Tiers:
@@ -51,7 +53,7 @@ const CALL_SHAPES: &[&str] = &[
     "call: not declared disjoint",
 ];
 
-/// The two texts of a program, and the elaborated command both are printed from.
+/// The two texts of a program, and the elaborated command the oracle's text is printed from.
 pub struct Rendered {
     pub oracle: String,
     pub rust: String,
@@ -60,8 +62,9 @@ pub struct Rendered {
     pub features: BTreeSet<&'static str>,
 }
 
-/// Renders a generated program: its declared rows are filled from the bodies, its implicit drops
-/// are made explicit, and both texts are printed from the result.
+/// Renders a generated program: its declared rows are filled from the bodies. The oracle's text is
+/// printed from the program with its implicit drops made explicit; the checker's text is printed
+/// from the program as it is, leaving those drops to the checker.
 pub fn render(cmd: &Cmd) -> Rendered {
     let mut filled = cmd.clone();
     let features = fill_decls(&mut filled);
@@ -69,7 +72,7 @@ pub fn render(cmd: &Cmd) -> Rendered {
     let elaborated = elaborate(&filled, &mut own);
     Rendered {
         oracle: oracle_text(&elaborated),
-        rust: translate::to_textual(&elaborated),
+        rust: translate::to_textual(&filled),
         elaborated,
         features,
     }

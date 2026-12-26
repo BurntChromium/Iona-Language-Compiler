@@ -17,6 +17,8 @@
 //!   a join releases an owner that one arm consumed. The model has only explicit `drop`. The
 //!   elaboration pass (`model::elaborate`) puts an explicit `drop` where the compiler would
 //!   release, and `drop x` is `(let _ (move x) ...)`, which consumes `x` and kills its references.
+//!   The checker's text leaves these drops out, so the checker's own release is what is tested
+//!   against the oracle's explicit ones.
 //! * **Declared disjointness is a clause.** A call whose declaration says `disj` names the two
 //!   parameters in `(disjoint a1 a2)` on the callee; otherwise the callee has no such clause.
 //! * **Declared rows are inferred, not written.** The model writes a call's declared writes and
