@@ -142,6 +142,24 @@ pub const CASES: &[Case] = &[
         ],
     },
     Case {
+        name: "wide-nested-arms",
+        generate: programs::wide_nested_arms,
+        base: 1_000,
+        phases: &[
+            Phase::Read,
+            Phase::Own,
+            Phase::Lower,
+            Phase::Run,
+            Phase::Pipeline,
+        ],
+    },
+    Case {
+        name: "wide-nested-exhaustive",
+        generate: programs::wide_nested_exhaustive,
+        base: 1_000,
+        phases: &[Phase::Read, Phase::Own, Phase::Lower, Phase::Run],
+    },
+    Case {
         name: "wide-reference-join",
         generate: programs::wide_reference_join,
         base: 1_000,
