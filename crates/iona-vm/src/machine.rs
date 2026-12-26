@@ -475,6 +475,9 @@ impl<'p> Machine<'p> {
             Op::St16 => self.store(base, insn, 2)?,
             Op::St32 => self.store(base, insn, 4)?,
             Op::St64 => self.store(base, insn, 8)?,
+            // **Choice (not in the design).** The design makes `ptr.add` total, but a pointer's
+            // offset is 32 bits, so a result outside that range has no representation. It
+            // faults here rather than wrapping into a different valid pointer.
             Op::PAdd => {
                 let pointer = self.get(base, insn.b);
                 let delta = self.get(base, c) as i64;

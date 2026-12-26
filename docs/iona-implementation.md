@@ -963,6 +963,12 @@ ABx   | op:8 | A:8 | Bx:16      |     (sBx: signed)
 sJ    | op:8 | sJ:24           |
 ```
 
+`EXT` widens the `x` operand of the next instruction, which is `C` for `Abc`, `Bx` for `Abx` and
+`sJ` for `Sj`. Its 16 payload bits are the high bits: the operand is `payload << width | low`,
+where `width` is 8, 16 or 24, and a signed operand is sign-extended from the wider field. So an
+operand may take 24, 32 or 40 bits. One `EXT` at most precedes an instruction, only one whose
+operand can be widened. Register operands never widen, and unused fields must be zero.
+
 ### Instruction set
 
 | Group | Instructions | Format | Meaning |
@@ -995,8 +1001,10 @@ sJ    | op:8 | sJ:24           |
 | Runtime | `INTR A Bx` | ABx | call intrinsic import `Bx`, same convention as `CALL` |
 | | `EXT Bx` | ABx | extends the next instruction's last operand (offsets past 255, constants past 65535) |
 
-About sixty-five opcodes, against Lua 5.4's eighty-three and the JVM's two hundred. A
-superinstruction (a fused compare and branch, a load with a register offset) is added only
+About sixty-five opcodes, against Lua 5.4's eighty-three and the JVM's two hundred. There are
+sixty-six, `EXT` included. `FREE`, `RETAIN` and `RELEASE` name an object by its start: an
+interior pointer is a fault. `FREE` needs a count of one, so a shared object is released, not
+freed. A superinstruction (a fused compare and branch, a load with a register offset) is added only
 with a measurement recorded in the instruction catalog, the same rule as optimizer passes.
 
 ### Unit format
@@ -1022,6 +1030,47 @@ load time. Sections, each optional except the header:
 
 Linking by name and signature hash means a unit runs against any build of its dependencies
 with matching interfaces, which is how the REPL and the prebuilt standard library work.
+
+### Assembly syntax
+
+The textual form of a unit. Tests are written in it, and the disassembler prints it. It is line
+based: one declaration or instruction per line, `#` starts a comment, names are identifiers, and
+the punctuation `, [ ] ( ) :` and `->` are tokens of their own. Declarations may come in any
+order, since names are resolved after the whole file is read. Registers are `rN` below 256, and
+a parameter's name is an alias for its register.
+
+| Line | Meaning |
+| --- | --- |
+| `module NAME` | the module name |
+| `interface HASH` | the interface hash, in hexadecimal |
+| `layout NAME SIZE ALIGN [ptrs OFFSET ...]` | a layout and the offsets of its pointer words |
+| `const NAME VALUE` | a constant: an integer (a `0x` literal is a bit pattern), or a float, which is stored as its bits |
+| `atom NAME` | an effect atom |
+| `intrinsic NAME HASH` | an intrinsic import |
+| `type LAYOUT CONSTRUCTOR [FIELD ...]` | the constructor and field names of a layout |
+| `entry NAME FUNCTION [ATOM ...]` | an entry point |
+| `fn NAME(PARAM, ...) -> RESULTS regs COUNT` ... `end` | a function: its parameters, result count and register count |
+| `local NAME SIZE ALIGN` | a stack slot of the function |
+| `LABEL:` | a jump target, in the function |
+| `span FILE START END` | the source span of the next instruction |
+
+Instructions take the operands of their table row, in this order:
+
+- `op rA, rB, rC` for the integer, float and comparison families, `padd`, `addo`, `subo` and `mulo`
+  (`addo` writes `rA` and `rA + 1`);
+- `mov`, `neg`, `not`, `fneg`, `i2f` and `f2i` take two registers;
+- `addi rA, rB, IMM`, `loadi rA, IMM`, `loadk rA, CONST` and `func rA, FUNCTION`;
+- `ldN rA, rB[INDEX]` and `stN rA[INDEX], rB`, where `INDEX` counts elements of `N/8` bytes, so
+  `ld64 r1, r2[3]` reads at byte 24; the `[INDEX]` may be left out for zero;
+- `slot rA, LOCAL`, `alloc rA, LAYOUT`, `free rA`, `retain rA` and `release rA, FUNCTION`;
+- `jmp LABEL`, `jt rA, LABEL`, `jf rA, LABEL` and `switch rA [LABEL, ...] default LABEL`, where
+  the selector's value picks an entry of the list, and any other value takes the default;
+- `call rA, FUNCTION`, `tail rA, FUNCTION`, `callr rA, rB`, `tailr rA, rB` and `ret rA, COUNT`;
+- `intr rA, INTRINSIC` and `unreachable`.
+
+The assembler writes `EXT` words where an operand does not fit, and places jumps. `ext` cannot
+be written by hand. A unit's binary form is a magic word, a version, and tagged sections; its
+encodings are in the codec's source, and the codec keeps no names apart from the string table.
 
 ## Interpreter
 
@@ -1079,8 +1128,17 @@ by a debugger or moved to a worker thread.
 - A pointer is a 64-bit word: a 32-bit object handle and a 32-bit byte offset. Every load and
   store checks that the handle is live and the access lies inside the object. That is the
   VM's memory safety, and it costs one compare on each access.
-- Objects are kept in a slab with a free list. Counted objects carry a count; constants are
-  immortal.
+- ~~Objects are kept in a slab with a free list. Counted objects carry a count; constants are
+  immortal.~~
+- Objects are kept in a slab, and a slab slot is reused once its object is freed, but a handle
+  is never reused. A table maps each handle to its object's slot, or to *freed*, so a stale
+  pointer faults instead of reaching the next object given that slot. The table costs four
+  bytes per allocation ever made, and the handle space is 2^32 - 2, past which allocation is a
+  stop. Counted objects carry a count.
+- A `release` that reaches zero calls its drop function with the object's pointer, in a frame
+  above the caller. The drop function releases the object's parts and returns. It must not
+  `free` the object: the VM frees the storage when the drop function returns, and a drop that
+  left a new reference to the object is a fault.
 - Stack slots live in a per-task stack object; a reference to a local is a pointer into it,
   checked against the current top.
 - There is no garbage collector: the compiler emits every `free` and `release`. In debug
@@ -1097,6 +1155,9 @@ by a debugger or moved to a worker thread.
   request's index against the granted bound (ROI containment, as in IsoRev) before acting.
 - The loop checks an interrupt flag at calls and backward jumps, so Ctrl-C stops a runaway
   REPL cell.
+- **Until hosts exist,** the loop spends a step budget at the same points: each call, tail call
+  and backward jump. When the budget is spent, the run stops with `interrupted`. The budget is
+  a run parameter, as the other limits are.
 - A stop or fault ends the invocation with its code and the stack of source spans from the
   debug section ([Stops](#stops)).
 
