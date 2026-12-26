@@ -38,25 +38,21 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
     }
 
     /// Checks one pattern against `expected` (`None` when the value had an error), binding
-    /// its locals. Binders in one pattern must have distinct names.
-    pub fn pat(&mut self, sx: u32, expected: Option<TypeId>, first_local: u32) -> Result<(), Stop> {
+    /// its locals. Binders in one pattern must have distinct names. `levels` is the pattern's
+    /// nesting: the top pattern of an arm or a `let` is one level.
+    pub fn pat(
+        &mut self,
+        sx: u32,
+        expected: Option<TypeId>,
+        first_local: u32,
+        levels: usize,
+    ) -> Result<(), Stop> {
         let tree = self.ctx.tree;
         let origin = tree.span(sx);
         if !tree.nodes[sx as usize].is_list {
             let text = tree.atom(sx).expect("an atom");
             if text == "_" {
-                // A wildcard binds a local that no name refers to, so Own sees the value it
-                // takes and drops it at the end of its scope.
-                let local = self.bind_anonymous("_", expected, origin);
-                self.undo.push((String::new(), local));
-                self.emit(
-                    Kind::PVar,
-                    local.raw(),
-                    origin,
-                    expected,
-                    None,
-                    self.body.len(),
-                );
+                self.wildcard(origin, expected);
                 return Ok(());
             }
             if text.parse::<i64>().is_ok() {
@@ -117,7 +113,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                 Ok(())
             }
             Some(_) if tree.nodes[sx as usize].is_list => {
-                self.ctor_pattern(sx, kids, expected, first_local)
+                self.ctor_pattern(sx, kids, expected, first_local, levels)
             }
             _ => Err(self.syntax(
                 origin,
@@ -126,15 +122,45 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         }
     }
 
+    /// A wildcard: a local no name refers to, so Own sees the value it takes and drops it at the
+    /// end of its scope.
+    fn wildcard(&mut self, origin: Span, expected: Option<TypeId>) {
+        let local = self.bind_anonymous("_", expected, origin);
+        self.undo.push((String::new(), local));
+        self.emit(
+            Kind::PVar,
+            local.raw(),
+            origin,
+            expected,
+            None,
+            self.body.len(),
+        );
+    }
+
     fn ctor_pattern(
         &mut self,
         sx: u32,
         kids: &[u32],
         expected: Option<TypeId>,
         first_local: u32,
+        levels: usize,
     ) -> Result<(), Stop> {
         let tree = self.ctx.tree;
         let origin = tree.span(sx);
+        if levels > iona_base::limits::MAX_PATTERN_DEPTH {
+            // The pattern is too deep to read. It is reported once, and the subtree is replaced
+            // by a wildcard, so no later pass sees a pattern past the limit. The body is not kept.
+            self.fail(
+                Diagnostic::new(
+                    Code::MatchTooComplex,
+                    "this pattern is nested too deeply to check",
+                )
+                .with_primary(origin, "add a catch-all `_` arm, or split the pattern"),
+            );
+            self.too_deep = true;
+            self.wildcard(origin, expected);
+            return Ok(());
+        }
         let name = self.simple(kids[0])?;
         let subs = &kids[1..];
         let info = match self.ctor_fields(name) {
@@ -150,6 +176,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                         sx: sub,
                         expected: None,
                         first_local,
+                        levels: levels + 1,
                     });
                 }
                 return Ok(());
@@ -234,6 +261,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                 sx: sub,
                 expected,
                 first_local,
+                levels: levels + 1,
             });
         }
         Ok(())

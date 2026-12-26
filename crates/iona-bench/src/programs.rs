@@ -320,3 +320,40 @@ pub fn product_types(n: usize) -> String {
     out.push_str(") 0))\n");
     out
 }
+
+/// The locals that `deep_chain_matches` moves in its innermost arm.
+const CHAIN_LOCALS: usize = 1_000;
+
+/// `n` matches nested in one another, each a chain-form match (a catch-all second arm), with
+/// `CHAIN_LOCALS` owned locals moved in the innermost arm. Each level's arm changes every local,
+/// so the cost of a level must not grow with the open blocks above it times the locals changed:
+/// it must be the changes its own paths make.
+pub fn deep_chain_matches(n: usize) -> String {
+    let depth = n.max(1);
+    let mut out = String::from(
+        "(data Opt (None) (Some (v Opt)))\n(fn main () Int\n  (let (bind o Opt) (new None)\n",
+    );
+    for i in 0..CHAIN_LOCALS {
+        writeln!(out, "  (let (bind x{i} Opt) (new None)").unwrap();
+    }
+    for level in 0..depth {
+        write!(
+            out,
+            "(match (view o) ((Some (bind w{level} (ref view Opt)))"
+        )
+        .unwrap();
+    }
+    for i in 0..CHAIN_LOCALS {
+        write!(out, "(let (bind t{i} Opt) (move x{i}) ").unwrap();
+    }
+    out.push('1');
+    for _ in 0..CHAIN_LOCALS {
+        out.push(')');
+    }
+    for _ in 0..depth {
+        out.push_str(") (_ 0))");
+    }
+    out.push_str(&")".repeat(CHAIN_LOCALS + 2));
+    out.push('\n');
+    out
+}

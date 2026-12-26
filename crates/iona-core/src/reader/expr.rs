@@ -55,11 +55,12 @@ pub(super) enum Task {
         mark: usize,
         origin: Span,
     },
-    /// Checks a pattern against an expected type, binding its locals.
+    /// Checks a pattern against an expected type, binding its locals. `levels` is its nesting.
     Pat {
         sx: u32,
         expected: Option<TypeId>,
         first_local: u32,
+        levels: usize,
     },
     /// Emits a constructor pattern after its sub-patterns.
     PatCtor {
@@ -136,6 +137,9 @@ pub(super) struct Checker<'c, 't, 'a> {
     pub tasks: Vec<Task>,
     pub results: Vec<Option<TypeId>>,
     pub failed: bool,
+    /// A pattern of this body is nested past the limit, so the body is not checked for
+    /// exhaustiveness: the reader has already reported it as too complex.
+    pub too_deep: bool,
     pub unit: TypeId,
 }
 
@@ -182,8 +186,10 @@ pub(super) fn check_fn<'a>(
     });
     checker.tasks.push(Task::Expr(body_sx));
     checker.run()?;
-    for diagnostic in super::exhaust::check_body(checker.ctx.program, &checker.body) {
-        checker.fail(diagnostic);
+    if !checker.too_deep {
+        for diagnostic in super::exhaust::check_body(checker.ctx.program, &checker.body) {
+            checker.fail(diagnostic);
+        }
     }
     if checker.failed {
         return Ok(None);
@@ -218,6 +224,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
             tasks: Vec::new(),
             results: Vec::new(),
             failed: false,
+            too_deep: false,
             unit,
         }
     }
@@ -382,6 +389,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                         sx: pat,
                         expected: value,
                         first_local,
+                        levels: 1,
                     });
                 }
                 Task::LetEnd {
@@ -399,7 +407,8 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                     sx,
                     expected,
                     first_local,
-                } => self.pat(sx, expected, first_local)?,
+                    levels,
+                } => self.pat(sx, expected, first_local, levels)?,
                 Task::PatCtor {
                     start,
                     ctor,
@@ -554,6 +563,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
             sx: parts[0],
             expected: state.scrut_ty,
             first_local,
+            levels: 1,
         });
         Ok(())
     }

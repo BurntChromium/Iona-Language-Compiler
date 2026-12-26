@@ -7,9 +7,10 @@
 //! integer column never has every value named, so it needs a catch-all.
 //!
 //! The cost is linear when no pattern nests: one column, grouped by constructor. A nested pattern
-//! can make the splits multiply, so the check has a budget of steps, and a pattern nested deeper
-//! than `MAX_NEST` is not read at all. Past either limit the match is reported as too complex, and
-//! the fix is a catch-all arm. A match with a catch-all arm is exhaustive without any check.
+//! can make the splits multiply, so the check has a budget of steps. Past the budget the match is
+//! reported as too complex, and the fix is a catch-all arm. A match with a catch-all arm is
+//! exhaustive without any check. The reader already limits pattern nesting to
+//! `iona_base::limits::MAX_PATTERN_DEPTH`, so the recursion here is bounded by that limit.
 
 use std::collections::BTreeMap;
 
@@ -21,10 +22,6 @@ use crate::program::{Body, DefKind, Kind, Program};
 /// The steps one body may spend on exhaustiveness. A match of flat patterns spends a step per arm
 /// and per constructor, so the budget is only reached by nests that split many times.
 const BUDGET: u32 = 1 << 20;
-
-/// The deepest pattern the check reads. Reading and splitting recurse once per level, so the
-/// bound keeps the check within the stack; a deeper pattern is reported as too complex.
-const MAX_NEST: u32 = 256;
 
 /// A pattern, as the check reads it: a catch-all, an integer, or a constructor with its
 /// sub-patterns.
@@ -86,28 +83,25 @@ pub(super) fn check_body(program: &Program, body: &Body) -> Vec<Diagnostic> {
     diags
 }
 
-/// Reads a pattern node into the checker's form. A pattern nested deeper than `MAX_NEST` is
-/// reported as a stop, before the recursion gets deep.
-fn build(body: &Body, node: usize, depth: u32) -> Result<Pat, Stop> {
-    if depth > MAX_NEST {
-        return Err(Stop::Budget);
-    }
-    Ok(match body.kind[node] {
+/// Reads a pattern node into the checker's form. The recursion is bounded by the pattern depth
+/// limit, which the reader enforces before a body reaches this check.
+fn build(body: &Body, node: usize) -> Pat {
+    match body.kind[node] {
         Kind::PVar => Pat::Wild,
         Kind::PLit => Pat::Lit,
         Kind::PCtor => {
             let subs = body
                 .children(node)
                 .into_iter()
-                .map(|sub| build(body, sub, depth + 1))
-                .collect::<Result<Vec<_>, _>>()?;
+                .map(|sub| build(body, sub))
+                .collect();
             Pat::Ctor {
                 ctor: DefId::new(body.payload[node] as usize),
                 subs,
             }
         }
         _ => Pat::Wild,
-    })
+    }
 }
 
 fn non_exhaustive(span: Span) -> Diagnostic {
@@ -137,10 +131,7 @@ fn too_complex(span: Span) -> Diagnostic {
 impl Check<'_> {
     /// Whether the arm patterns, one column, cover every value of their type.
     fn exhaustive(&mut self, body: &Body, arms: &[usize]) -> Result<bool, Stop> {
-        let rows = arms
-            .iter()
-            .map(|&p| build(body, p, 0).map(|pat| vec![pat]))
-            .collect::<Result<Vec<_>, _>>()?;
+        let rows: Vec<Vec<Pat>> = arms.iter().map(|&p| vec![build(body, p)]).collect();
         Ok(!self.useful(&rows, 1)?)
     }
 

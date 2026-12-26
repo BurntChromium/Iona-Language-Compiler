@@ -160,6 +160,18 @@ pub const CASES: &[Case] = &[
         ],
     },
     Case {
+        name: "deep-chain-matches",
+        generate: programs::deep_chain_matches,
+        base: 30,
+        phases: &[
+            Phase::Read,
+            Phase::Own,
+            Phase::Lower,
+            Phase::Run,
+            Phase::Pipeline,
+        ],
+    },
+    Case {
         name: "wide-nested-arms",
         generate: programs::wide_nested_arms,
         base: 1_000,

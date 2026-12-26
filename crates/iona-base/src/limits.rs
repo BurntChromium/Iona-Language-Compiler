@@ -23,3 +23,9 @@ pub fn frame_fits(params: usize, width: usize) -> bool {
 /// operators and types, each counted once per level. The parser reports deeper input as
 /// `nesting-too-deep` rather than growing the Rust stack.
 pub const MAX_SYNTAX_NESTING: usize = 256;
+
+/// The deepest nesting of constructor patterns: the top pattern of an arm or a `let` is one
+/// level, and each constructor inside it adds one. The core reader reports a deeper pattern as
+/// `match-too-complex`, whether or not the match has a catch-all arm, so the later passes can
+/// recurse over patterns within the Rust stack.
+pub const MAX_PATTERN_DEPTH: usize = 256;
