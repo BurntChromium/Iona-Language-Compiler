@@ -177,12 +177,12 @@ codes! {
         "Add a catch-all `_` arm, which makes the match exhaustive without checking the nesting.\n",
     );
     LangItem => "lang-item", Error, concat!(
-        "A `lang` marker names a data type that the compiler's rules depend on, such as `unit` or \
-         `bool`. Only the prelude may write one. Each role is marked once, by one data type, and \
-         the marked type has the shape its role needs.\n\n",
-        "For example, `(lang unit (data Unit (Unit (x Int))))` is reported, because a unit type \
-         has no fields. A `lang` marker in a program's own file is reported as well: the program \
-         declares its own data types with `data`, which the compiler does not look for by role.\n",
+        "A `lang` marker names a declaration that the compiler's rules depend on, such as the \
+         type marked `unit` or `bool`. Only the standard library may write one. Each role is \
+         marked once, by one declaration, and the marked type has the shape its role needs.\n\n",
+        "For example, `lang \"unit\" pub type Unit { | Unit Int }` is reported, because a unit \
+         type has no fields. A `lang` marker in a program's own file is reported as well: the \
+         program declares its own types without a role, which the compiler does not look for.\n",
     );
     Frame => "frame", Error, concat!(
         "A function's frame would need more registers than the machine has. A function's \

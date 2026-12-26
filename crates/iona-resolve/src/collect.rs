@@ -130,6 +130,23 @@ fn lang_role(mx: &mut Mx<'_, '_>, lang_node: usize) -> Option<Lang> {
     }
 }
 
+/// Whether the constructors are exactly these, in this order, each positional (not a record
+/// constructor) with this number of fields.
+fn ctor_shape(mx: &Mx<'_, '_>, ctors: &[usize], expected: &[(&str, usize)]) -> bool {
+    let tree = &mx.info.parsed.tree;
+    ctors.len() == expected.len()
+        && ctors.iter().zip(expected).all(|(&c, &(name, fields))| {
+            let names_it = tree.kinds[c] == N::Ctor
+                && mx.child(c, N::Name).is_some_and(|n| mx.text(n) == name);
+            let arity = tree
+                .children(c)
+                .into_iter()
+                .filter(|&k| !matches!(tree.kinds[k], N::Kw | N::Name))
+                .count();
+            names_it && arity == fields
+        })
+}
+
 /// Records the declaration a role marks, once per role, and checks its shape.
 fn record_lang(mx: &mut Mx<'_, '_>, role: Lang, def: DefId, decl: usize) {
     let name_span = mx.cx.defs[def.0 as usize].span;
@@ -175,6 +192,8 @@ fn record_lang(mx: &mut Mx<'_, '_>, role: Lang, def: DefId, decl: usize) {
                             .iter()
                             .all(|&k| matches!(tree.kinds[k], N::Kw | N::Name)))
             }
+            Lang::Option => ctor_shape(mx, &ctors, &[("Some", 1), ("None", 0)]) && !has_fields,
+            Lang::Result => ctor_shape(mx, &ctors, &[("Ok", 1), ("Err", 1)]) && !has_fields,
         };
     if !shape_ok {
         mx.cx.diags.push(

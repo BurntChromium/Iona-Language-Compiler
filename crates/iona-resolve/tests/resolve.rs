@@ -8,7 +8,7 @@ use std::io;
 use std::path::Path;
 
 use iona_base::SourceMap;
-use iona_resolve::{Res, Resolution, resolve_entry};
+use iona_resolve::{Lang, Res, Resolution, resolve_entry};
 use iona_syntax::NodeKind;
 
 /// A resolved program with the map that gives its positions.
@@ -809,4 +809,15 @@ fn a_pub_import_re_exports_a_record_name_as_type_and_constructor() {
         ("util/m.iona", "pub type Point { x : Int, y : Int }\n"),
     ]);
     p.expect_clean();
+}
+
+#[test]
+fn the_standard_library_marks_every_lang_role_once() {
+    // Each role is found in std, and its shape is checked there: a broken std is a diagnostic
+    // at the library, so a clean program means every role is present and well formed.
+    let p = prog(&[("main.iona", "fn main () -> Int = 1\n")]);
+    p.expect_clean();
+    for lang in Lang::ALL {
+        assert!(p.res.lang(lang).is_some(), "no `{}` role", lang.word());
+    }
 }

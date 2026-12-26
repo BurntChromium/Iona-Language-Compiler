@@ -87,7 +87,7 @@ pub struct Resolution {
     /// fields, methods, resource operations and associated types are members.
     pub members: HashMap<(DefId, Sym), DefId>,
     /// The definition each lang role marks, indexed by `Lang as usize`.
-    pub lang: [Option<DefId>; 2],
+    pub lang: [Option<DefId>; Lang::COUNT],
     /// The modules in dependency order. Empty if the import graph has a cycle.
     pub order: Vec<ModId>,
     /// The entry module, if the file could be read.
@@ -201,7 +201,7 @@ pub(crate) struct Cx<'a> {
     pub defs: Vec<Def>,
     pub members: HashMap<(DefId, Sym), DefId>,
     pub diags: Vec<Diagnostic>,
-    pub lang: [Option<DefId>; 2],
+    pub lang: [Option<DefId>; Lang::COUNT],
     pub budget: usize,
     pub prelude: Option<ModId>,
     pub self_sym: Sym,
@@ -421,7 +421,7 @@ pub fn resolve_entry(
         defs,
         members: HashMap::new(),
         diags,
-        lang: [None; 2],
+        lang: [None; Lang::COUNT],
         budget: SUGGESTION_BUDGET,
         prelude: program.prelude,
         self_sym,

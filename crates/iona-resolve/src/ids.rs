@@ -159,16 +159,21 @@ pub struct Def {
 pub enum Lang {
     Bool,
     Unit,
+    Option,
+    Result,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 2] = [Lang::Bool, Lang::Unit];
+    pub const ALL: [Lang; 4] = [Lang::Bool, Lang::Unit, Lang::Option, Lang::Result];
+    pub const COUNT: usize = Lang::ALL.len();
 
     /// The role's word in a `lang` marker.
     pub fn word(self) -> &'static str {
         match self {
             Lang::Bool => "bool",
             Lang::Unit => "unit",
+            Lang::Option => "option",
+            Lang::Result => "result",
         }
     }
 

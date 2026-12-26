@@ -1,5 +1,5 @@
 // A value, or the error that replaced it.
-pub type Result[A, E] {
+lang "result" pub type Result[A, E] {
   | Ok A
   | Err E
 }
