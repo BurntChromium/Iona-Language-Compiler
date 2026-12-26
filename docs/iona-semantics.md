@@ -394,7 +394,7 @@ may alias, and a *view* closure's call is shown to kill nothing (item 4: reads d
   match whose arms do not cover every value is the diagnostic `non-exhaustive-match`, decided once
   when the body is read; a pattern nested past 256 levels, or a check over its budget, is
   `match-too-complex`, and a catch-all arm fixes both.
-- [ ] **10h. Build: finish the first-order back end.** What items 10 and 10g left open.
+- [x] **10h. Build: finish the first-order back end.** What items 10 and 10g left open.
   - ~~*`Unit` is found by its name*~~ Done. `Unit` and `Bool`, which was also found by name, are
     marked `lang` in the prelude, and the reader resolves them once into a table on `Program`.
     Other library types go through the same table when they arrive.
@@ -402,11 +402,10 @@ may alias, and a *view* closure's call is shown to kill nothing (item 4: reads d
     operator computes and the VM calls it. The emitter does not fold constants, contrary to what
     this item first said, so there was no third copy.
   - ~~*The parallel move is quadratic*~~ Done.
-  - *Deep trees exhaust the VM stack.* The generated drop and copy functions walk a list along
-    its spine (the last field of its own type) in constant frames, but recurse through any
-    other field of the type, so a deep tree reaches the stack limit. Fix: the glue keeps an
-    explicit worklist of pending subtrees in a heap object, so its frames are constant for
-    every shape ([generated glue](iona-implementation.md#heap-layout-and-generated-glue)).
+  - ~~*Deep trees exhaust the VM stack.*~~ Done. The glue walks each recursive group with a loop
+    and keeps an explicit worklist of pending subtrees in heap cells, so its frames are constant
+    for every shape ([generated glue](iona-implementation.md#heap-layout-and-generated-glue)). A
+    drop of a branching structure allocates worklist cells, so it can stop with heap-exhausted.
   - ~~*A stale slot pointer can go unnoticed.*~~ Done. A slot pointer carries its frame's
     serial, as a heap pointer carries its generation, and the serial changes on each frame
     entry and tail call ([Heap](iona-implementation.md#heap)).

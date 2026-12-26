@@ -1124,7 +1124,7 @@ leaving a place in different states on two arms.
 The implemented subset (`crates/iona-sir`) is first-order and monomorphic: `Int`, data types,
 `ref[m] T` of those, calls, prelude intrinsics and an empty effect row. It has no `speculate`,
 `closure`, evidence or counted types. Its textual form is ASCII:
-`data NAME [owned] = C(f: T) | D`, `intrinsic NAME(p: T) -> T`, `fn NAME(p: T) -> T !{} { ... }`,
+`data NAME [owned] [group G] = C(f: T) | D`, `intrinsic NAME(p: T) -> T`, `fn NAME(p: T) -> T !{} { ... }`,
 `let x: T [of r];`, `replace P, OP -> L;`, `release L;`, `drop P;`,
 `match P by move|view|edit { C(b) => { ... } }`, with `P = RV;` for a fill. A declaration
 comes before its first use. The verifier reports each check by a code: `type`, `copy-owned`,
@@ -1137,7 +1137,10 @@ comes before its first use. The verifier reports each check by a code: `type`, `
   verifier treats it conservatively: it borrows from every owned local and reference
   parameter, and a call with an unknown result lets every reference argument flow into it.
 - **Capabilities.** A data type's `owned` flag is set by lowering from the core, where it is
-  decided. The verifier only checks that the flag agrees with the type's capability.
+  decided. The verifier only checks that the flag agrees with the type's capability. The
+  recursive group (`group G`, the representative of the type's strongly connected component) is
+  decided by the core the same way. The verifier checks that each group names a type that is its
+  own group, and nothing more: a finer partition only makes the glue recurse more.
 - **Joins are linear.** An arm records only the locals whose state it changed. A local a nested
   match released is back at its starting state, so it is not re-recorded at each enclosing
   join; a deep nest of matches verifies in time linear in its size. A labelled block keeps the
@@ -1338,20 +1341,39 @@ type is a heap object: word 0 is the constructor's tag, and field *i* is at byte
 small values into words is a later optimization. Each constructor's layout lists the offsets
 of its heap-typed fields, so a collector or a check can find them.
 
-Each heap type gets three generated functions:
+Each heap type gets three generated functions. A *recursive group* is a strongly connected
+component of the field graph: two data types are in one group when each reaches the other through
+fields. The core decides the groups once, with the capabilities, and SIR carries them as
+`data T group G`, written only when the group is not the type itself. A field is *walked* when it
+is a heap field of a type in the same group as the type being walked. A field of another group is
+called, as before. The groups form a DAG, so the frames of the glue are bounded by the nesting of
+groups and not by the depth of a value.
 
-- `T.drop(p)` drops the fields that are not the spine, calling their drop functions, and frees
-  the object. The spine is the last field of the type's own type (the tail of a list). It is
-  iterated in a loop, not called, so a long list is dropped in constant frame space. A null
-  pointer is an empty field, and drops nothing.
+- `T.drop(p)` calls the drop functions of its fields that are not walked, and frees the object. ~~It
+  drops the fields that are not the spine, calling their drop functions, and frees the object. The
+  spine is the last field of the type's own type (the tail of a list). It is iterated in a loop,
+  not called, so a long list is dropped in constant frame space.~~ The walked fields are iterated:
+  the last walked field is the next object of a loop, and each other walked field is pushed on a
+  worklist. The worklist is a linked stack of heap cells, each with a kind (which type of the group
+  the object is), the object and the rest of the stack. A cell is allocated when it is pushed and
+  freed when it is popped, and the loop ends when the stack is empty. So a list allocates no cell,
+  and a drop of a branching structure allocates one cell per pending subtree. It can therefore stop
+  with heap-exhausted, where a list cannot. A null pointer is an empty field, and drops nothing.
 - `T.copy(p)` makes a one-word hole in its own frame and calls `T.copy_into(p, hole)`, which
-  builds each new cell, stores its pointer into the hole, and loops along the spine. A long
-  list is copied in constant frame space.
+  builds each new object, stores its pointer into the hole, and walks the fields the same way.
+  ~~It builds each new cell, stores its pointer into the hole, and loops along the spine. A long
+  list is copied in constant frame space.~~ A walked field's copy has a hole inside the new object,
+  and its worklist cell carries the source, the hole and the rest of the stack.
+- A group of one type has its loop in `T.drop` and `T.copy_into`. A group of several types has
+  one loop per operation, shared by its members: a top block selects the member's head by its
+  position, and each member's `T.drop` and `T.copy_into` pass their position to it. The loop has
+  one entry, so its control flow is reducible.
 - Moving a field out of a record stores null in its place, so the drop of a partly moved
   record skips that field.
 
 Loop back-edges carry only heap pointers, never addresses into a frame, so no slot pointer
-escapes a glue function. The verifier's slot rule applies to these functions unchanged.
+escapes a glue function. A hole in a worklist cell is an address inside a heap object, not in a
+frame. The verifier's slot rule applies to these functions unchanged.
 
 ### Data representation
 
