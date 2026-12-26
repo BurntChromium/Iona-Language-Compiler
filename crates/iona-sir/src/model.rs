@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use iona_core::Primitive;
+use iona_core::{Lang, Primitive};
 
 /// Defines an id type: a `u32` index into some array.
 macro_rules! index_id {
@@ -127,6 +127,9 @@ pub struct Data {
     /// once, from the constructors, by [`Module::seal_data`]; the verifier checks it.
     pub tag: bool,
     pub ctors: Range,
+    /// The lang role the type plays, if the prelude marks it. Set by the core's reader and given
+    /// to the module; the rules that depend on a role read it here, never the name.
+    pub lang: Option<Lang>,
 }
 
 /// A constructor: its name, its data type, its tag (its index among the data type's

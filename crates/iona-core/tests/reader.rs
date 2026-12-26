@@ -2,7 +2,7 @@
 //! without recursion.
 
 use iona_base::{Diagnostic, SourceMap};
-use iona_core::{Read, read};
+use iona_core::{Lang, Read, read};
 
 fn read_text(text: &str) -> Read {
     let mut map = SourceMap::new();
@@ -312,4 +312,23 @@ fn a_let_with_a_refutable_pattern_is_reported() {
          (fn f () Int (let (Some (bind x Int)) (new Some 1) (copy x)))",
     );
     assert_eq!(codes(&out), ["refutable-let"]);
+}
+
+#[test]
+fn a_program_own_data_types_do_not_disturb_the_lang_items() {
+    let out = assert_clean("(data Verdict (No) (Yes)) (fn main () Bool (new True))");
+    assert_eq!(
+        out.program.defs[out.program.lang.get(Lang::Bool).unwrap().index()].name,
+        "Bool"
+    );
+    assert_eq!(
+        out.program.defs[out.program.lang.get(Lang::Unit).unwrap().index()].name,
+        "Unit"
+    );
+}
+
+#[test]
+fn a_lang_marker_in_a_program_is_a_diagnostic() {
+    let out = read_text("(lang unit (data Mine (Mine))) (fn main () Int 1)");
+    assert_eq!(codes(&out), ["lang-item"]);
 }

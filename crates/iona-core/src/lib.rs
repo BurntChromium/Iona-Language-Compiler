@@ -10,6 +10,7 @@
 mod capability;
 mod ids;
 mod intrinsic;
+mod lang;
 mod program;
 mod reader;
 mod sexp;
@@ -17,6 +18,7 @@ mod types;
 
 pub use ids::{DefId, LocalId, NodeId, TypeId};
 pub use intrinsic::{Primitive, Row, Scalar, TABLE as INTRINSICS};
+pub use lang::{Lang, LangItems};
 pub use program::{
     Body, Def, DefKind, Disjoint, FUNCTION_SCOPE, Kind, MatchDrop, Named, NodeRoots, Program,
     RefRoots, ScopeDrop, UseMode,

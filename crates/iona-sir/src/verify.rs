@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use iona_core::Scalar;
+use iona_core::{Lang, Scalar};
 
 use crate::model::{
     Arm, ArmKey, CtorId, DataId, Function, GlobalDef, GlobalId, LocalId, LocalKind, MatchMode,
@@ -157,7 +157,7 @@ pub fn verify(m: &Module) -> Result<(), VerifyError> {
         let row = decl.prim.row();
         let scalar = |ty: TyId| match m.ty(ty) {
             Ty::Int => Some(Scalar::Int),
-            Ty::Data(d) if m.name(m.datas[d.ix()].name) == "Bool" => Some(Scalar::Bool),
+            Ty::Data(d) if m.datas[d.ix()].lang == Some(Lang::Bool) => Some(Scalar::Bool),
             _ => None,
         };
         let params_ok = decl.params.len() == row.params.len()

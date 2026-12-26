@@ -1,8 +1,8 @@
 ; The prelude: the types and intrinsics every program has. Its text is part of the
 ; language's definition, so it is read like any other file.
 
-(data Unit (Unit))
-(data Bool (False) (True))
+(lang unit (data Unit (Unit)))
+(lang bool (data Bool (False) (True)))
 
 (intrinsic add ((a Int) (b Int)) Int)
 (intrinsic sub ((a Int) (b Int)) Int)

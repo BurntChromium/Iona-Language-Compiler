@@ -13,6 +13,7 @@ use iona_base::Span;
 
 use crate::ids::{DefId, TypeId};
 use crate::intrinsic::Primitive;
+use crate::lang::LangItems;
 use crate::types::{Ty, Types};
 
 /// What a node is. The kinds are the core's table, restricted to the forms the reader makes.
@@ -282,6 +283,9 @@ pub struct Program {
     /// Each definition's capability, by index: whether it is an owned data type. Set once by
     /// [`crate::capability::compute`] after reading; false for every other definition.
     pub owned: Vec<bool>,
+    /// The prelude's lang items. Set by the reader; every role is present in a program that is
+    /// read without errors.
+    pub lang: LangItems,
 }
 
 impl Program {

@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use iona_core::Primitive;
+use iona_core::{Lang, Primitive};
 
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
@@ -288,6 +288,7 @@ impl<'a> Parser<'a> {
             owned: false,
             tag: false,
             ctors: Range::default(),
+            lang: None,
         });
         self.data_defined.push(false);
         self.data_first_use.push(self.offset());
@@ -358,6 +359,26 @@ impl<'a> Parser<'a> {
             });
         }
         self.data_defined[id.ix()] = true;
+        let lang = if self.is_word("lang") {
+            self.pos += 1;
+            let at = self.offset();
+            let word = self.name()?;
+            let Some(lang) = Lang::from_word(word) else {
+                return Err(ParseError {
+                    offset: at,
+                    message: format!("no lang role named `{word}`"),
+                });
+            };
+            if self.m.datas.iter().any(|d| d.lang == Some(lang)) {
+                return Err(ParseError {
+                    offset: at,
+                    message: format!("lang role `{word}` is marked twice"),
+                });
+            }
+            Some(lang)
+        } else {
+            None
+        };
         let declared_owned = if self.is_word("owned") {
             self.pos += 1;
             true
@@ -422,6 +443,7 @@ impl<'a> Parser<'a> {
         }
         let data = &mut self.m.datas[id.ix()];
         data.owned = declared_owned;
+        data.lang = lang;
         data.ctors = Range {
             start: first,
             len: self.m.ctors.len() as u32 - first,

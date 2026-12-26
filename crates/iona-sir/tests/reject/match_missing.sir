@@ -1,5 +1,5 @@
 # expect-error: match
-data Bool = False | True
+data Bool lang bool = False | True
 fn f(b: Bool) -> Int !{} {
   match b by move {
     False => {

@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 use iona_base::{FileId, SourceMap, Span as CoreSpan};
 use iona_core::{
-    Body, DefKind, FUNCTION_SCOPE, Kind, Named, Program, RefMode as CoreRef, RefRoots,
+    Body, DefId, DefKind, FUNCTION_SCOPE, Kind, Lang, Named, Program, RefMode as CoreRef, RefRoots,
     Ty as CoreTy, TypeId as CoreTypeId, UseMode,
 };
 
@@ -228,9 +228,10 @@ impl<'a> Lowering<'a> {
                     owned: program.owned.get(index).copied().unwrap_or(false),
                     tag: false,
                     ctors: Range { start: 0, len: 0 },
+                    lang: program.lang.role_of(DefId::new(index)),
                 });
                 self.data_of[index] = Some(id);
-                if def.name == "Unit" {
+                if self.m.datas[id.0 as usize].lang == Some(Lang::Unit) {
                     self.unit_ty = Some(self.m.intern(Ty::Data(id)));
                 }
             }
@@ -263,7 +264,7 @@ impl<'a> Lowering<'a> {
                     },
                 });
                 self.ctor_of[ctor_def.index()] = Some(cid);
-                if def.name == "Unit" && program.defs[ctor_def.index()].name == "Unit" {
+                if self.m.datas[data.0 as usize].lang == Some(Lang::Unit) {
                     self.unit_ctor = Some(cid);
                 }
             }

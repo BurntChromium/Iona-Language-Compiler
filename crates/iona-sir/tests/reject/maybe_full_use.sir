@@ -1,5 +1,5 @@
 # expect-error: maybe-full
-data Bool = False | True
+data Bool lang bool = False | True
 fn f(b: Bool) -> Int !{} {
   let x: Int;
   match b by move {

@@ -14,6 +14,7 @@ use iona_base::{Code, Diagnostic, Span};
 use super::Names;
 use super::items::Ctx;
 use crate::ids::{DefId, LocalId, TypeId};
+use crate::lang::Lang;
 use crate::program::{Body, DefKind, Kind, UseMode};
 use crate::types::{RefMode, Ty};
 
@@ -200,7 +201,11 @@ fn is_integer(text: &str) -> bool {
 
 impl<'c, 't, 'a> Checker<'c, 't, 'a> {
     fn new(ctx: &'c mut Ctx<'t, 'a>, names: &'c Names<'a>) -> Self {
-        let unit_def = *names.types.get("Unit").expect("the prelude declares Unit");
+        let unit_def = ctx
+            .program
+            .lang
+            .get(Lang::Unit)
+            .expect("the reader checks bodies only when the prelude marks Unit");
         let unit = ctx.program.types.intern(Ty::Data(unit_def));
         Checker {
             ctx,

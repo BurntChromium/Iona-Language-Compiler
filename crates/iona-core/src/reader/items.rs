@@ -8,6 +8,7 @@ use super::expr::{self, Stop};
 use super::{Names, Read};
 use crate::ids::{DefId, TypeId};
 use crate::intrinsic::{Primitive, Scalar, TABLE};
+use crate::lang::Lang;
 use crate::program::{Body, Def, DefKind, Disjoint, Named, Program};
 use crate::sexp::Tree;
 use crate::types::{RefMode, Ty};
@@ -19,6 +20,9 @@ pub(super) struct Ctx<'t, 'a> {
     pub program: &'t mut Program,
     pub diags: &'t mut Vec<Diagnostic>,
 }
+
+/// The index of the prelude among the files read: its tree comes first.
+const PRELUDE_FILE: usize = 0;
 
 /// A top-level declaration that was declared, with the definition it created.
 struct Item {
@@ -36,7 +40,7 @@ pub(super) fn read_all(trees: &[Tree<'_>], all_parsed: bool, out: &mut Read) {
     let program = &mut out.program;
     let diags = &mut out.diagnostics;
 
-    // Pass 1: declare every top-level name.
+    // Pass 1: declare every top-level name, and the lang items.
     for (file, tree) in trees.iter().enumerate() {
         for &node in tree.children(0) {
             let mut ctx = Ctx {
@@ -53,6 +57,11 @@ pub(super) fn read_all(trees: &[Tree<'_>], all_parsed: bool, out: &mut Read) {
             }
         }
     }
+    // Every role must be marked by the prelude. Without them the bodies cannot be checked.
+    let mut lang_ok = match trees.first() {
+        Some(prelude) => check_lang_roles_marked(program, diags, prelude.span(0)),
+        None => false,
+    };
 
     // Pass 2: resolve every signature and data field.
     for item in &items {
@@ -67,6 +76,11 @@ pub(super) fn read_all(trees: &[Tree<'_>], all_parsed: bool, out: &mut Read) {
         if signature(&mut ctx, &names, item).is_err() {
             stopped[item.tree] = true;
         }
+    }
+    // A lang item's shape depends on its fields, which pass 2 resolves.
+    lang_ok &= check_lang_shapes(program, diags);
+    if !lang_ok {
+        return;
     }
 
     // Pass 3: check every body.
@@ -140,6 +154,66 @@ fn named_pair<'a>(ctx: &mut Ctx<'_, 'a>, node: u32) -> Result<(&'a str, u32), St
     }
     let name = simple_name(ctx, kids[0])?;
     Ok((name, kids[1]))
+}
+
+/// Checks that the prelude marks every lang role, and reports each role it does not mark at the
+/// prelude. Returns whether every role is marked.
+fn check_lang_roles_marked(program: &Program, diags: &mut Vec<Diagnostic>, prelude: Span) -> bool {
+    let mut marked_all = true;
+    for lang in Lang::ALL {
+        if program.lang.get(lang).is_none() {
+            marked_all = false;
+            diags.push(
+                Diagnostic::new(
+                    Code::LangItem,
+                    format!("the prelude does not mark the `{}` lang item", lang.word()),
+                )
+                .with_primary(prelude, "the prelude declares no such role")
+                .with_help(format!(
+                    "mark a data type with `(lang {} (data ...))`",
+                    lang.word()
+                )),
+            );
+        }
+    }
+    marked_all
+}
+
+/// Checks that each marked data type has the shape its role needs: `unit` has one constructor
+/// with no fields, and `bool` has two, with none, false first. Returns whether every shape fits.
+fn check_lang_shapes(program: &Program, diags: &mut Vec<Diagnostic>) -> bool {
+    let mut fits_all = true;
+    for lang in Lang::ALL {
+        let Some(def) = program.lang.get(lang) else {
+            continue;
+        };
+        let item = &program.defs[def.index()];
+        let DefKind::Data { ctors } = &item.kind else {
+            continue;
+        };
+        let (count, shape) = match lang {
+            Lang::Unit => (1, "exactly one constructor, with no fields"),
+            Lang::Bool => (2, "exactly two constructors, with no fields, false first"),
+        };
+        let fieldless = ctors.iter().all(|ctor| {
+            matches!(
+                &program.defs[ctor.index()].kind,
+                DefKind::Ctor { fields, .. } if fields.is_empty()
+            )
+        });
+        if ctors.len() != count || !fieldless {
+            fits_all = false;
+            diags.push(
+                Diagnostic::new(
+                    Code::LangItem,
+                    format!("the `{}` lang item must have {shape}", lang.word()),
+                )
+                .with_primary(item.span, format!("`{}` is declared here", item.name))
+                .with_help(format!("the `{}` role needs {shape}", lang.word())),
+            );
+        }
+    }
+    fits_all
 }
 
 /// Declares a name in the value or type namespace, reporting a duplicate.
@@ -238,6 +312,7 @@ fn declare<'a>(
                 def: data,
             });
         }
+        "lang" => return declare_lang(ctx, names, node, file, items),
         "intrinsic" | "fn" => {
             let is_fn = head == "fn";
             // A function is `(fn name (params) type (disjoint a b)* body)`; an intrinsic has no
@@ -281,6 +356,75 @@ fn declare<'a>(
         }
         _ => return Err(not_a_declaration(ctx, node)),
     }
+    Ok(())
+}
+
+/// Declares a lang item, `(lang ROLE (data ...))`. Only the prelude may write one. The marked
+/// data type is declared as any data type is, and the role is recorded once, for that type.
+fn declare_lang<'a>(
+    ctx: &mut Ctx<'_, 'a>,
+    names: &mut Names<'a>,
+    node: u32,
+    file: usize,
+    items: &mut Vec<Item>,
+) -> Result<(), Stop> {
+    if file != PRELUDE_FILE {
+        ctx.diags.push(
+            Diagnostic::new(
+                Code::LangItem,
+                "a `lang` marker is written only in the prelude",
+            )
+            .with_primary(
+                ctx.tree.span(node),
+                "this declaration is not in the prelude",
+            )
+            .with_help(
+                "declare the type with `data`: the compiler finds only the prelude's lang items",
+            ),
+        );
+        return Err(Stop);
+    }
+    let kids = ctx.tree.children(node);
+    let marked = kids.get(2).copied();
+    let is_data = marked.is_some_and(|m| {
+        ctx.tree.nodes[m as usize].is_list
+            && ctx.tree.children(m).first().and_then(|&h| ctx.tree.atom(h)) == Some("data")
+    });
+    if kids.len() != 3 || ctx.tree.atom(kids[1]).is_none() || !is_data {
+        ctx.diags.push(
+            Diagnostic::new(Code::LangItem, "expected `(lang ROLE (data ...))`")
+                .with_primary(ctx.tree.span(node), "a lang item is a role and a data type"),
+        );
+        return Err(Stop);
+    }
+    let word = ctx.tree.atom(kids[1]).unwrap_or_default();
+    let Some(lang) = Lang::from_word(word) else {
+        let roles: Vec<&str> = Lang::ALL.iter().map(|lang| lang.word()).collect();
+        ctx.diags.push(
+            Diagnostic::new(Code::LangItem, format!("no lang role named `{word}`"))
+                .with_primary(ctx.tree.span(kids[1]), "this role is not known")
+                .with_note(format!("the roles are: {}", roles.join(", "))),
+        );
+        return Err(Stop);
+    };
+    let before = items.len();
+    declare(ctx, names, kids[2], file, items)?;
+    let def = items[before].def;
+    let span = ctx.program.defs[def.index()].span;
+    if let Some(first) = ctx.program.lang.get(lang) {
+        let first_span = ctx.program.defs[first.index()].span;
+        ctx.diags.push(
+            Diagnostic::new(
+                Code::LangItem,
+                format!("the `{word}` lang item is marked twice"),
+            )
+            .with_primary(span, "marked again here")
+            .with_secondary(first_span, "first marked here")
+            .with_help("a role is marked by one data type"),
+        );
+        return Ok(());
+    }
+    ctx.program.lang.set(lang, def);
     Ok(())
 }
 
@@ -372,7 +516,7 @@ fn signature<'a>(ctx: &mut Ctx<'_, 'a>, names: &Names<'a>, item: &Item) -> Resul
                     body: None,
                 }
             } else {
-                let prim = intrinsic_primitive(ctx, names, item.def, &params, ret);
+                let prim = intrinsic_primitive(ctx, item.def, &params, ret);
                 DefKind::Intrinsic {
                     prim,
                     params: params.into(),
@@ -390,7 +534,6 @@ fn signature<'a>(ctx: &mut Ctx<'_, 'a>, names: &Names<'a>, item: &Item) -> Resul
 /// any other is a user diagnostic at the declaration, and yields no primitive.
 fn intrinsic_primitive(
     ctx: &mut Ctx<'_, '_>,
-    names: &Names<'_>,
     def: DefId,
     params: &[Named],
     ret: Option<TypeId>,
@@ -432,7 +575,7 @@ fn intrinsic_primitive(
         );
         return None;
     }
-    let bool_def = names.types.get("Bool").copied();
+    let bool_def = ctx.program.lang.get(Lang::Bool);
     let scalar_of = |ty: TypeId| match ctx.program.types.get(ty) {
         Ty::Int => Some(Scalar::Int),
         Ty::Data(d) if Some(d) == bool_def => Some(Scalar::Bool),

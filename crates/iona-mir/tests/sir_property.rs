@@ -370,7 +370,7 @@ fn evaluate(m: &Module, entry: &str, fuel: u64) -> Result<(Val, usize), String> 
 /// program calls. Each helper is well formed on its own; the test checks the whole program.
 const HELPERS: &str = "data List = Nil | Cons(head: Int, tail: List)
 data Pt = Pt(x: Int, y: Int)
-data Bool = False | True
+data Bool lang bool = False | True
 intrinsic add(a: Int, b: Int) -> Int
 intrinsic sub(a: Int, b: Int) -> Int
 intrinsic eq(a: Int, b: Int) -> Bool

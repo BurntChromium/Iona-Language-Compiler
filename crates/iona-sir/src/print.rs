@@ -15,6 +15,10 @@ pub fn print(m: &Module) -> String {
     for data in &m.datas {
         out.push_str("data ");
         out.push_str(m.name(data.name));
+        if let Some(lang) = data.lang {
+            out.push_str(" lang ");
+            out.push_str(lang.word());
+        }
         if data.owned {
             out.push_str(" owned");
         }
