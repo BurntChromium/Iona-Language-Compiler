@@ -1,0 +1,17 @@
+# A view of one field and a write to a sibling field are both allowed while the view lives.
+# The view reads x, which is 3, and the write sets y to 9 (its old value 4 is dropped).
+data Pt = Pt(x: Int, y: Int)
+fn main() -> Int !{} {
+  let p: Pt;
+  let v: ref[view] Int of p;
+  let old: Int;
+  p = construct Pt(3, 4);
+  v = borrow view p.x;
+  replace p.y, 9 -> old;
+  _0 = copy *v;
+  drop old;
+  drop v;
+  drop p;
+}
+# expect: 3
+# expect-leaks: 0

@@ -517,6 +517,56 @@ impl<'a> Parser<'a> {
         let ret = self.ty()?;
         st.func.ret = ret;
         st.func.locals[0].ty = ret;
+        let ret_is_ref = matches!(self.m.ty(ret), Ty::Ref(..));
+        let mut ret_roots = Vec::new();
+        if self.is_word("of") {
+            let of_at = self.offset();
+            if !ret_is_ref {
+                return Err(ParseError {
+                    offset: of_at,
+                    message: "only a function that returns a reference has roots".to_owned(),
+                });
+            }
+            self.pos += 1;
+            loop {
+                let at = self.offset();
+                let root = self.name()?;
+                match st.names.get(root) {
+                    Some(&rid)
+                        if params.contains(&rid)
+                            && matches!(self.m.ty(st.func.locals[rid.ix()].ty), Ty::Ref(..)) =>
+                    {
+                        ret_roots.push(rid);
+                    }
+                    _ => {
+                        return Err(ParseError {
+                            offset: at,
+                            message: format!("`{root}` is not a reference parameter"),
+                        });
+                    }
+                }
+                if self.is_sym(",") {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+        } else if ret_is_ref {
+            // Without a clause, a returned reference may borrow from any reference parameter.
+            ret_roots = params
+                .iter()
+                .copied()
+                .filter(|p| matches!(self.m.ty(st.func.locals[p.ix()].ty), Ty::Ref(..)))
+                .collect();
+        }
+        if ret_is_ref {
+            let start = st.func.lists.len() as u32;
+            st.func.lists.extend(ret_roots);
+            st.func.locals[0].roots = Roots::List(Range {
+                start,
+                len: st.func.lists.len() as u32 - start,
+            });
+        }
         self.expect_sym("!")?;
         self.expect_sym("{")?;
         self.expect_sym("}")?;

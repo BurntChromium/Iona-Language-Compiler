@@ -1,0 +1,21 @@
+# A function returns a reference into a field of its parameter. The result is rooted in the
+# parameter (by default, every reference parameter), and the caller's local declares the root.
+# The caller reads 3.
+data Pt = Pt(x: Int, y: Int)
+fn pick(a: ref[view] Pt) -> ref[view] Int !{} {
+  _0 = borrow view *a.x;
+  drop a;
+}
+fn main() -> Int !{} {
+  let p: Pt;
+  let q: ref[view] Pt of p;
+  let rr: ref[view] Int of p;
+  p = construct Pt(3, 4);
+  q = borrow view p;
+  rr = call pick(move q);
+  _0 = copy *rr;
+  drop rr;
+  drop p;
+}
+# expect: 3
+# expect-leaks: 0

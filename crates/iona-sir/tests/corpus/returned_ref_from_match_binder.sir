@@ -1,0 +1,46 @@
+# A reference returned from a by-reference match: the binder inherits the scrutinee's roots, so
+# the result is rooted in the list parameter, and in the default parameter in the other arm.
+# first_or returns 4 for a cons and the default 9 for nil; main returns 4 + 9.
+data List = Nil | Cons(head: Int, tail: List)
+intrinsic add(a: Int, b: Int) -> Int
+fn first_or(l: ref[view] List, d: ref[view] Int) -> ref[view] Int !{} {
+  match *l by view {
+    Nil => {
+      _0 = move d;
+    }
+    Cons(h, t) => {
+      _0 = move h;
+      drop t;
+    }
+  }
+  drop l;
+  release d;
+}
+fn main() -> Int !{} {
+  let n: List;
+  let l: List;
+  let lr: ref[view] List of l;
+  let d: Int;
+  let dr: ref[view] Int of d;
+  let a: ref[view] Int of l, d;
+  let b: ref[view] Int of d;
+  let x: Int;
+  let y: Int;
+  n = construct Nil();
+  l = construct Cons(4, move n);
+  d = 9;
+  lr = borrow view l;
+  dr = borrow view d;
+  a = call first_or(move lr, move dr);
+  x = copy *a;
+  drop a;
+  b = borrow view d;
+  y = call pick_default(move b);
+  _0 = call add(move x, move y);
+  drop l;
+  drop d;
+}
+fn pick_default(r: ref[view] Int) -> Int !{} {
+  _0 = copy *r;
+  drop r;
+}

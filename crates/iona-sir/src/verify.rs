@@ -331,6 +331,26 @@ impl<'a> Checker<'a> {
         out
     }
 
+    /// Checks that every root of a reference local is also a root of the reference it is
+    /// copied into, or the result of a call with it as an argument.
+    fn check_roots_carried(&self, src: LocalId, dst: LocalId) -> Result<(), VerifyError> {
+        let have = self.flat_roots(dst);
+        for root in self.flat_roots(src) {
+            if !have.contains(&root) {
+                return Err(self.e(
+                    Code::Root,
+                    format!(
+                        "`{}` is not among the roots of `{}`, which carries `{}`",
+                        self.local_name(dst),
+                        self.local_name(src),
+                        self.local_name(root)
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Checks that a local is in scope.
     fn in_scope(&self, l: LocalId) -> Result<(), VerifyError> {
         let region = self.f.locals[l.ix()].region;
@@ -352,7 +372,7 @@ impl<'a> Checker<'a> {
                 return Err(self.e(
                     Code::DeadReference,
                     format!(
-                        "`{}` is used after its root `{}` was moved, dropped, released or written",
+                        "`{}` is used after its root `{}` was moved, dropped or released",
                         self.local_name(r),
                         self.local_name(root)
                     ),
@@ -435,10 +455,15 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Consumes a place: its state becomes empty, and every reference into its local dies.
+    /// Consumes a place: its state becomes empty, and every reference into its local dies. A
+    /// reference is not an owner, so consuming a reference local kills nothing: what it borrows
+    /// from is its roots, and those are unaffected.
     fn consume(&mut self, place: Place) {
         self.clock += 1;
         self.set_place(place, St::Empty);
+        if self.is_ref(self.ty_of(place.local)) {
+            return;
+        }
         let root = self.states[place.local.ix()].clone();
         self.set(
             place.local,
@@ -501,7 +526,19 @@ impl<'a> Checker<'a> {
         dst: Option<LocalId>,
     ) -> Result<(), VerifyError> {
         match rv {
-            Rvalue::Use(op) => self.operand(op, expected),
+            Rvalue::Use(op) => {
+                self.operand(op, expected)?;
+                if let (Some(dst), Ty::Ref(..)) = (dst, self.m.ty(expected)) {
+                    let src = match op {
+                        Operand::Move(p) | Operand::Copy(p) if !p.deref => Some(p.local),
+                        _ => None,
+                    };
+                    if let Some(src) = src {
+                        self.check_roots_carried(src, dst)?;
+                    }
+                }
+                Ok(())
+            }
             Rvalue::Borrow(mode, place) => {
                 let Some(dst) = dst else {
                     return Err(self.e(Code::Type, "a reference is stored in a field"));
@@ -581,6 +618,16 @@ impl<'a> Checker<'a> {
                 let ops = self.f.operands_of(args).to_vec();
                 if ops.len() != params.len() {
                     return Err(self.e(Code::Type, "a call has the wrong number of arguments"));
+                }
+                if let (Some(dst), Ty::Ref(..)) = (dst, self.m.ty(ret)) {
+                    for op in &ops {
+                        if let Operand::Move(p) | Operand::Copy(p) = *op
+                            && !p.deref
+                            && matches!(self.m.ty(self.ty_of(p.local)), Ty::Ref(..))
+                        {
+                            self.check_roots_carried(p.local, dst)?;
+                        }
+                    }
                 }
                 for (op, ty) in ops.into_iter().zip(params) {
                     self.operand(op, ty)?;
@@ -706,29 +753,11 @@ impl<'a> Checker<'a> {
                 if self.states[old.ix()].st != St::Empty {
                     return Err(self.e(Code::PlaceState, "the old value's local is not empty"));
                 }
-                // Writing kills every reference into the written local's owners, and the
-                // reference written through stays valid: it is made again after the write.
+                // A write does not kill references: Own has already judged them, and only a move,
+                // drop or release of a root ends a reference's validity. The old value is a new
+                // value in its local, made now.
                 self.clock += 1;
                 let clock = self.clock;
-                let roots = if dst.deref {
-                    self.flat_roots(dst.local)
-                } else {
-                    vec![dst.local]
-                };
-                for root in roots {
-                    let s = self.states[root.ix()].clone();
-                    self.set(
-                        root,
-                        LState {
-                            consumed: clock,
-                            ..s
-                        },
-                    );
-                }
-                if dst.deref {
-                    let s = self.states[dst.local.ix()].clone();
-                    self.set(dst.local, LState { made: clock, ..s });
-                }
                 let s = self.states[old.ix()].clone();
                 self.set(
                     old,
@@ -751,6 +780,16 @@ impl<'a> Checker<'a> {
             Stmt::Release(l) => {
                 self.in_scope(l)?;
                 self.clock += 1;
+                if self.is_ref(self.ty_of(l)) {
+                    self.set(
+                        l,
+                        LState {
+                            st: St::Empty,
+                            ..self.states[l.ix()].clone()
+                        },
+                    );
+                    return Ok(());
+                }
                 let s = self.states[l.ix()].clone();
                 self.set(
                     l,
@@ -974,7 +1013,18 @@ impl<'a> Checker<'a> {
             ));
         }
         if self.is_ref(self.f.locals[0].ty) {
-            return Err(self.e(Code::Return, "a function may not return a reference"));
+            for root in self.flat_roots(result) {
+                if self.f.locals[root.ix()].kind != LocalKind::Param {
+                    return Err(self.e(
+                        Code::Return,
+                        format!(
+                            "the returned reference borrows from `{}`, which is not a parameter",
+                            self.local_name(root)
+                        ),
+                    ));
+                }
+            }
+            self.check_live(result)?;
         }
         Ok(())
     }

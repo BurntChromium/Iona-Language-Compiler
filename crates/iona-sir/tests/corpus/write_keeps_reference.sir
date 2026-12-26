@@ -1,0 +1,14 @@
+# A write to a root does not kill a reference to it: Own judged the write, and only a move,
+# drop or release of the root ends the reference. The reference reads the new value, 2.
+fn f() -> Int !{} {
+  let p: Int;
+  let old: Int;
+  let r: ref[view] Int of p;
+  p = 1;
+  r = borrow view p;
+  replace p, 2 -> old;
+  _0 = copy *r;
+  drop old;
+  drop r;
+  drop p;
+}

@@ -1,0 +1,8 @@
+# expect-error: root
+fn f() -> ref[view] Int !{} {
+  let p: Int;
+  let r: ref[view] Int of p;
+  p = 1;
+  r = borrow view p;
+  _0 = move r;
+}
