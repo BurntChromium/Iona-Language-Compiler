@@ -423,7 +423,12 @@ Each is checked by the layer named, with a diagnostic at the construct.
 - **Namespaces.** Types (with traits, sessions, resources and aliases) and values (functions and
   constructors) are separate, so a record's constructor shares its type's name. Module
   qualifiers share the value namespace. Declaring or importing the same name twice in one
-  namespace is an error.
+  namespace is an error~~.~~, except that constructors of different sum types may share a name.
+- **Shared constructor names.** `Type.Ctor` always names one constructor. A bare shared name,
+  in a pattern or an expression, is the constructor of the type expected there; where no type is
+  expected, it is an error that says to write `Type.Ctor`. Importing the name `with` imports all
+  of that module's constructors of that name. A constructor still may not share its name with a
+  function, or with a record's or distinct type's constructor.
 - **Shadowing.** A `let`, parameter or pattern binder may reuse any visible name, a local, a
   top-level or imported name, or a qualifier; the newest binding wins. One pattern may not bind a
   name twice.
