@@ -1480,8 +1480,10 @@ Grants are declared separately for each phase:
 | Build | build scripts and compile-time code, per package | each build script's and each compile-time use's inferred row, before it runs |
 | Test | test entry points | each test's row, before the suite runs it |
 | Run | `main`, the REPL's cells | the entry row, before the program starts; each cell's row, before it runs |
-| Audit | the effect bill of materials of the whole dependency graph ([Audit](#audit)) | every package's effects, against the grants of every phase |
+| Audit | computing the effect bill of materials of the whole dependency graph ([Audit](#audit)) | audit's own file access, against the audit grants; every package's effects, against the grants of every phase |
 
+- A project created by `iona new` has no build, test or run grants, and the audit grants
+  described in [Audit](#audit).
 - The phases do not inherit from each other. Tests needing a scratch directory do not give
   `main` one, and a build script's process grant does not reach the program.
 - **Gap reports.** Build, test and run each report a gap between what their code needs and
@@ -1518,8 +1520,13 @@ graph, transitively, the effects its code can perform in each phase, and the gra
   audit was: packages as components with their hashes, the dependency graph, and the effects
   and grants as namespaced properties of each component. A human-readable report is the
   default.
-- Open: what the manifest's audit section declares, since audit runs no package code.
-  Candidates: per-dependency effect allowances, and which kinds of change need approval.
+- **The manifest's audit section grants the audit phase's own effects,** like the other
+  phases' sections. A project created by `iona new` starts with audit grants to read the
+  sources, the dependency sources, the manifest and the lock file, and to write under
+  `target/audit/`; nothing else, and no network. Audit performs its file access through the
+  same providers and grant checks as Iona code, so its output goes where the manifest says.
+  The section is deliberately minimal; extensions (such as per-dependency effect allowances,
+  or audit checks written in Iona) are for later.
 
 ## Handoffs
 
@@ -1877,8 +1884,6 @@ section when it is settled.
   of the forwarding node means for it.
 - **Cancellation ergonomics.** A task that sees `Cancelled` must dispose of its other
   endpoints by hand; a library combinator may cover the common case.
-- **The manifest's audit section.** What it declares, since audit runs no package code
-  ([Audit](#audit)).
 - **Richer speculation errors.** An `Err` payload with heap parts, kept through the abort
   without duplicating restored owners ([Speculation](#the-failure-value)).
 - **Recursion through higher-order functions.** Sized parameters (a contract that `map`
