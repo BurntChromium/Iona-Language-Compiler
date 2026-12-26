@@ -18,3 +18,8 @@ pub const MAX_PARAMS: usize = FRAME_REGISTERS - SCRATCH_REGISTERS - 1;
 pub fn frame_fits(params: usize, width: usize) -> bool {
     params + SCRATCH_REGISTERS + width.max(1) <= FRAME_REGISTERS
 }
+
+/// The deepest nesting of the surface syntax: parentheses, blocks, lambdas, matches, unary
+/// operators and types, each counted once per level. The parser reports deeper input as
+/// `nesting-too-deep` rather than growing the Rust stack.
+pub const MAX_SYNTAX_NESTING: usize = 256;

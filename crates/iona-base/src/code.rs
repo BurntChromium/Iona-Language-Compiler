@@ -193,6 +193,42 @@ codes! {
          parameters and its scratch registers. Pass fewer values, or group some of them in a \
          constructor value, which is one argument.\n",
     );
+    UnterminatedString => "unterminated-string", Error, concat!(
+        "A string literal is not closed on the line where it starts. Strings are one line long, so ",
+        "the closing quote must come before the end of the line.\n\n",
+        "For example, `\"hello` with no closing quote. Add the quote, or split the text.\n",
+    );
+    BadEscape => "bad-escape", Error, concat!(
+        "A backslash in a string is not followed by one of the escapes the language has: `\\\\`, ",
+        "`\\\"`, `\\n`, `\\r`, `\\t` and `\\u{…}`, where the braces hold one to six hex digits.\n\n",
+        "For example, `\\q` is not an escape. Write the character itself, or one of the listed escapes.\n",
+    );
+    InvalidUnicodeScalar => "invalid-unicode-scalar", Error, concat!(
+        "A `\\u{…}` escape names a number that is not a Unicode scalar value. Scalar values are the ",
+        "code points up to 10FFFF, except the surrogates D800 to DFFF.\n\n",
+        "For example, `\\u{D800}` is rejected. Use a code point outside the surrogate range.\n",
+    );
+    BadNumber => "bad-number", Error, concat!(
+        "A number literal is malformed. Underscores may appear only between two digits, a hexadecimal ",
+        "literal needs at least one digit after `0x`, and a float has digits on both sides of its point.\n\n",
+        "For example, `1_` and `0x` are rejected, and `1_000` is accepted.\n",
+    );
+    NumberTooLarge => "number-too-large", Error, concat!(
+        "An integer literal is larger than the largest 64-bit signed integer. The one value just past ",
+        "that range, 9223372036854775808, is valid only directly after a prefix `-`, which makes the ",
+        "smallest integer.\n\n",
+        "For example, `-9223372036854775808` is accepted, and `9223372036854775808` is not.\n",
+    );
+    UnexpectedCharacter => "unexpected-character", Error, concat!(
+        "A character appears that is not part of the language's text: not a letter, digit, string, ",
+        "comment or punctuation mark the language uses. Names are ASCII.\n\n",
+        "For example, `@` or `é` in a name is rejected. Remove the character.\n",
+    );
+    NestingTooDeep => "nesting-too-deep", Error, concat!(
+        "Parentheses, blocks, or other nested constructs go deeper than the parser's limit of 256 ",
+        "levels. The limit keeps the compiler's own stack bounded whatever the input.\n\n",
+        "Split the deeply nested expression into named parts with `let`, or into separate functions.\n",
+    );
 }
 
 impl fmt::Display for Code {

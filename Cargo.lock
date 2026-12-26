@@ -247,6 +247,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "iona-syntax"
+version = "0.1.0"
+dependencies = [
+ "iona-base",
+]
+
+[[package]]
 name = "iona-vm"
 version = "0.1.0"
 dependencies = [
