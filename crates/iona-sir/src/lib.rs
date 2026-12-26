@@ -13,11 +13,13 @@
 
 #![forbid(unsafe_code)]
 
+pub mod lower;
 pub mod model;
 pub mod parse;
 pub mod print;
 pub mod verify;
 
+pub use lower::{LowerError, lower};
 pub use model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, GlobalDef, GlobalId, Local,
     LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode, Region, RegionId, Roots,

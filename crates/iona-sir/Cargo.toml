@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# The Structured IR depends on nothing: its textual form, its verifier and its data model are
-# checked from text alone, so the crate can be tested without the front end.
+# The Structured IR's textual form, verifier and data model are checked from text alone. The
+# lowering from the typed core is the one module that reads the front end's types, so the core
+# and the base crate are its only dependencies.
 [dependencies]
+iona-base = { path = "../iona-base" }
+iona-core = { path = "../iona-core" }
