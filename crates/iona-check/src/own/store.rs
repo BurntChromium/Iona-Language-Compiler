@@ -224,6 +224,11 @@ impl Store {
         index
     }
 
+    /// The type of the place a node names.
+    pub fn ty_of(&self, node: u32) -> TypeId {
+        self.nodes[node as usize].ty
+    }
+
     pub fn root_of(&self, node: u32) -> u32 {
         self.nodes[node as usize].root
     }
@@ -300,6 +305,22 @@ impl Store {
                 let mut cur = Origin { time: now, ..o };
                 for &step in steps {
                     cur = self.extend(cur, step, now);
+                }
+                cur
+            })
+            .collect()
+    }
+
+    /// The origins a binder takes from a value: the same registrations, each extended by the
+    /// steps and keeping its creation time. Binding borrows nothing, so a kill between the
+    /// borrow and the binding, such as one in a match arm the binding joins, still applies.
+    pub fn extend_kept(&mut self, origins: &[Origin], steps: &[Step]) -> Vec<Origin> {
+        origins
+            .iter()
+            .map(|&o| {
+                let mut cur = o;
+                for &step in steps {
+                    cur = self.extend(cur, step, cur.time);
                 }
                 cur
             })

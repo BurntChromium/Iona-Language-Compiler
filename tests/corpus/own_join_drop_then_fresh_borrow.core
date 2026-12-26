@@ -1,0 +1,4 @@
+(data Box (Box (v Int)))
+(fn main () Int (let (bind x Box) (new Box 1) (let (bind y Box) (new Box 2)
+  (let (bind z Int) (match (new False) ((True) (let _ (move x) (copy y.v))) ((False) (copy x.v)))
+    (copy z)))))  ; expect: 1

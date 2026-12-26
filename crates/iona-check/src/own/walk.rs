@@ -21,7 +21,7 @@ use super::store::{Cause, CauseKind, Entry, Event, ORIGIN_CAP, Origin, Step, Sto
 /// but do not kill anything; returns say which parameter's places the result refers to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contract {
-    pub writes: Vec<(u32, Vec<Step>, TypeId)>,
+    pub writes: Vec<(u32, Vec<Step>)>,
     pub reads: Vec<(u32, Vec<Step>)>,
     pub returns: Vec<(u32, Vec<Step>, bool)>,
 }
@@ -74,6 +74,10 @@ enum Val {
 }
 
 struct ArmOutcome {
+    /// The arm's node, its end time and its span: where a drop the join adds is recorded.
+    node: usize,
+    end: u32,
+    span: Span,
     deltas: Vec<(u32, Option<Entry>)>,
     events: Vec<Event>,
     result: Val,
@@ -314,13 +318,27 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
     }
 
-    /// The steps of a chain's fields. Records have one constructor, which is constructor 0.
-    fn steps(chain: &Chain) -> Vec<Step> {
-        chain
-            .fields
-            .iter()
-            .map(|&(field, ty, _)| Step { ctor: 0, field, ty })
-            .collect()
+    /// The steps of a chain's fields, each with the field's declared type. A node's recorded
+    /// type is the occurrence's result, which for a reference is a reference, so the declared
+    /// type is the one an alias check can compare against. Records have one constructor, which
+    /// is constructor 0.
+    fn chain_steps(&self, chain: &Chain) -> Vec<Step> {
+        let mut parent = self.local_ty[chain.root as usize].map(|ty| match self.env.deref(ty) {
+            Some((_, inner)) => inner,
+            None => ty,
+        });
+        let mut out = Vec::with_capacity(chain.fields.len());
+        for &(field, _, _) in &chain.fields {
+            let ty = parent
+                .and_then(|p| self.env.data_of(p))
+                .and_then(|data| self.env.ctors(data).first().copied())
+                .and_then(|ctor| self.env.ctor_fields(ctor).get(field as usize))
+                .and_then(|named| named.ty)
+                .expect("a checked field has a declared type");
+            out.push(Step { ctor: 0, field, ty });
+            parent = Some(ty);
+        }
+        out
     }
 
     /// The path of a chain as the source writes it, such as `p.left.x`.
@@ -415,7 +433,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             UseMode::View | UseMode::Edit => {
                 let now = self.store.tick();
                 let root = self.root_origin(chain.root, now);
-                let steps = Self::steps(chain);
+                let steps = self.chain_steps(chain);
                 let origins = self.derive(&[root], &steps, now);
                 let mode = if mode == UseMode::View {
                     RefMode::View
@@ -486,7 +504,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 if !self.env.copyable(result) {
                     self.error(diag::not_copyable(&name, chain.span));
                 }
-                let steps = Self::steps(chain);
+                let steps = self.chain_steps(chain);
                 let reads: Vec<(u32, Vec<Step>)> = origins
                     .iter()
                     .filter(|o| o.node != super::store::ANY)
@@ -505,7 +523,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                     return;
                 }
                 let now = self.store.tick();
-                let steps = Self::steps(chain);
+                let steps = self.chain_steps(chain);
                 let derived = self.derive(origins, &steps, now);
                 let new_mode = if mode == UseMode::View {
                     RefMode::View
@@ -539,15 +557,15 @@ impl<'a, 'e> Walker<'a, 'e> {
 
     /// Applies a write to each target, and records it in the contract when the target is under
     /// a parameter.
-    fn write_targets(&mut self, targets: &[Origin], ty: TypeId, span: Span, now: u32) {
+    fn write_targets(&mut self, targets: &[Origin], span: Span, now: u32) {
         for &target in targets {
             let payloads = if target.node == super::store::ANY {
                 None
             } else if self.store.is_abstract(self.store.root_of(target.node)) {
                 let param = self.store.root_of(target.node) - self.body.local_count;
                 let steps = self.store.steps_of(target.node);
-                self.contract.writes.push((param, steps, ty));
-                Some(self.env.payloads(ty))
+                self.contract.writes.push((param, steps));
+                Some(self.env.payloads(self.store.ty_of(target.node)))
             } else {
                 None
             };
@@ -565,10 +583,9 @@ impl<'a, 'e> Walker<'a, 'e> {
         let target_top = value_top - self.body.size[value_top] as usize;
         let _value = self.pop();
         let chain = self.chain(target_top);
-        let ty = self.body.ty[target_top];
         let name = self.path_text(&chain);
         let now = self.store.tick();
-        let steps = Self::steps(&chain);
+        let steps = self.chain_steps(&chain);
         match self.store.locals[chain.root as usize].clone() {
             None | Some(Entry::Dead(None)) => {}
             Some(Entry::Dead(Some(cause))) => {
@@ -579,7 +596,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             Some(Entry::Owned) => {
                 let root = self.root_origin(chain.root, now);
                 let targets = self.derive(&[root], &steps, now);
-                self.write_targets(&targets, ty, chain.span, now);
+                self.write_targets(&targets, chain.span, now);
             }
             Some(Entry::Ref {
                 mode,
@@ -600,7 +617,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                     self.store.set_local(chain.root, Entry::Dead(None));
                 } else {
                     let targets = self.derive(&origins, &steps, now);
-                    self.write_targets(&targets, ty, chain.span, now);
+                    self.write_targets(&targets, chain.span, now);
                 }
             }
         }
@@ -692,10 +709,10 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
         // The writes the callee makes, then the references it returns.
         let now = self.store.tick();
-        for (p, steps, ty) in contract.writes.iter() {
+        for (p, steps) in contract.writes.iter() {
             if let Some(Val::Ref { origins, .. }) = args.get(*p as usize) {
                 let targets = self.store.extend_all(origins, steps, now);
-                self.write_targets(&targets, *ty, call_span, now);
+                self.write_targets(&targets, call_span, now);
             }
         }
         let ret_now = self.store.tick();
@@ -756,11 +773,16 @@ impl<'a, 'e> Walker<'a, 'e> {
                 Kind::PCtor => {
                     let ctor = DefId::new(self.body.payload[n] as usize);
                     let index = self.env.ctor_index(ctor);
+                    let fields = self.env.ctor_fields(ctor);
                     for (field, child) in self.children(n).into_iter().enumerate() {
+                        let ty = fields
+                            .get(field)
+                            .and_then(|named| named.ty)
+                            .expect("a checked constructor field has a declared type");
                         let step = Step {
                             ctor: index,
                             field: field as u32,
-                            ty: self.body.ty[child],
+                            ty,
                         };
                         let derived = self.derive_val(&v, Some(step));
                         work.push((child, derived));
@@ -771,8 +793,8 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
     }
 
-    /// A value as a binder or part of one: a reference is re-created, extended by `step` when
-    /// there is one, and given the current time.
+    /// A value as a binder or part of one: a reference keeps its registrations, extended by
+    /// `step` when there is one, and keeps their times.
     fn derive_val(&mut self, value: &Val, step: Option<Step>) -> Val {
         match value {
             Val::Ref {
@@ -781,9 +803,9 @@ impl<'a, 'e> Walker<'a, 'e> {
                 span,
                 ..
             } => {
-                let now = self.store.tick();
                 let steps: Vec<Step> = step.into_iter().collect();
-                let origins = self.derive(origins, &steps, now);
+                let origins = self.store.extend_kept(origins, &steps);
+                let origins = Rc::from(self.store.cap(origins));
                 Val::Ref {
                     mode: *mode,
                     origins,
@@ -820,6 +842,8 @@ impl<'a, 'e> Walker<'a, 'e> {
         };
         let mark = frame.mark;
         let events_start = frame.events_start;
+        let end = self.store.tick();
+        let span = self.body.origin[i];
         let touched = self.store.touched_since(mark);
         let deltas = touched
             .into_iter()
@@ -829,6 +853,9 @@ impl<'a, 'e> Walker<'a, 'e> {
         self.store.rollback(mark);
         if let Some(frame) = self.frames.last_mut() {
             frame.arms.push(ArmOutcome {
+                node: i,
+                end,
+                span,
                 deltas,
                 events,
                 result,
@@ -837,7 +864,7 @@ impl<'a, 'e> Walker<'a, 'e> {
     }
 
     fn match_end(&mut self) {
-        let Some(frame) = self.frames.pop() else {
+        let Some(mut frame) = self.frames.pop() else {
             self.vals.push(Val::Error);
             return;
         };
@@ -861,6 +888,24 @@ impl<'a, 'e> Walker<'a, 'e> {
                         .map_or_else(|| pre.clone(), |(_, e)| e.clone())
                 })
                 .collect();
+            // A local that one arm moved or dropped is dropped in each arm that left it owned,
+            // at the end of that arm. The drop kills what refers into it there, so a result
+            // that refers to it is dead after the join.
+            if entries.iter().any(|e| matches!(e, Some(Entry::Dead(_)))) {
+                let ty = self.local_ty[id as usize].expect("a bound local has a type");
+                let node = self.store.root_node(id, ty);
+                for (k, entry) in entries.iter().enumerate() {
+                    if matches!(entry, Some(Entry::Owned)) {
+                        let arm = &mut frame.arms[k];
+                        arm.events.push(Event::Consume {
+                            node,
+                            time: arm.end,
+                            span: arm.span,
+                            kind: CauseKind::Dropped,
+                        });
+                    }
+                }
+            }
             if let Some(merged) = merge_entries(entries) {
                 self.store.set_local(id, merged);
             }
@@ -1033,9 +1078,9 @@ fn intrinsic_contract(env: &Env<'_>, params: &[Named]) -> Contract {
     let mut contract = Contract::default();
     for (i, param) in params.iter().enumerate() {
         let Some(ty) = param.ty else { continue };
-        if let Some((mode, inner)) = env.deref(ty) {
+        if let Some((mode, _)) = env.deref(ty) {
             if mode == RefMode::Edit {
-                contract.writes.push((i as u32, Vec::new(), inner));
+                contract.writes.push((i as u32, Vec::new()));
             }
             contract.returns.push((i as u32, Vec::new(), false));
         }
