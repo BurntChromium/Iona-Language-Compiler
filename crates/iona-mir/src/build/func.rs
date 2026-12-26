@@ -99,7 +99,7 @@ fn tail_statements(f: &sir::Function) -> Vec<bool> {
 pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, BuildError> {
     let name = cx.sym(cx.sir.name(f.name));
     let ret = repr(cx.sir, f.ret);
-    let plan = plan(f);
+    let plan = plan(cx.sir, f);
     let mut e = Emit::new(name, vec![ret]);
     let mut store = Vec::with_capacity(plan.slot.len());
     for (l, &in_slot) in plan.slot.iter().enumerate() {
@@ -129,7 +129,7 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
 }
 
 /// The first pass: fills, borrows and releases per local, match destinations, and storage.
-fn plan(f: &sir::Function) -> Plan {
+fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
     let n = f.locals.len();
     let mut fills = vec![0u32; n];
     let mut borrowed = vec![false; n];
@@ -213,6 +213,15 @@ fn plan(f: &sir::Function) -> Plan {
         }
     }
 
+    // A reference owns nothing, so releasing one only empties it: it needs no slot and no flag.
+    // Storing a reference in a slot would be storing a pointer into the frame, which the MIR
+    // verifier forbids when the reference borrows a slot local.
+    let is_ref: Vec<bool> = f
+        .locals
+        .iter()
+        .map(|local| matches!(sir.ty(local.ty), STy::Ref(..)))
+        .collect();
+    let released: Vec<bool> = (0..n).map(|l| released[l] && !is_ref[l]).collect();
     let slot = (0..n)
         .map(|l| borrowed[l] || released[l] || (fills[l] > 1 && !is_dest[l]))
         .collect();
@@ -636,13 +645,12 @@ impl<'c, 'a> Lower<'c, 'a> {
         };
         let ops: Vec<Operand> = self.f.operands_of(args).to_vec();
         for op in ops {
-            if let Operand::Move(p) | Operand::Copy(p) = op {
-                if !p.deref
-                    && matches!(self.sir().ty(self.ty_of(p.local)), STy::Ref(..))
-                    && self.borrows_frame(p.local)
-                {
-                    return Ok(false);
-                }
+            if let Operand::Move(p) | Operand::Copy(p) = op
+                && !p.deref
+                && matches!(self.sir().ty(self.ty_of(p.local)), STy::Ref(..))
+                && self.borrows_frame(p.local)
+            {
+                return Ok(false);
             }
         }
         let vals = self.operands(args)?;
@@ -672,6 +680,9 @@ impl<'c, 'a> Lower<'c, 'a> {
     /// of a type with nothing to drop only clears its flag.
     fn release(&mut self, l: LocalId) -> Result<(), BuildError> {
         let Some((slot, Some(flag))) = self.slot_of(l) else {
+            if matches!(self.sir().ty(self.ty_of(l)), STy::Ref(..)) {
+                return Ok(());
+            }
             return self.err("a released local has no flag");
         };
         let ty = self.ty_of(l);
