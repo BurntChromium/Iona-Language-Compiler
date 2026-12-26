@@ -203,7 +203,12 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         });
         LayoutId(cx.layouts.len() as u32 - 1)
     };
-    cx.drop_cell = cell(&mut cx, "glue.drop_cell", 3, vec![field_offset(0), field_offset(1)]);
+    cx.drop_cell = cell(
+        &mut cx,
+        "glue.drop_cell",
+        3,
+        vec![field_offset(0), field_offset(1)],
+    );
     cx.copy_cell = cell(
         &mut cx,
         "glue.copy_cell",
@@ -285,8 +290,12 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         if members.len() > 1 {
             let shared = cx.shared[rep].expect("a group of several types has shared loops");
             bodies[g.drop.0 as usize] = Some(glue::drop_wrap(&mut cx, data, shared.drop, &tname));
-            bodies[g.copy_into.0 as usize] =
-                Some(glue::copy_into_wrap(&mut cx, data, shared.copy_into, &cname));
+            bodies[g.copy_into.0 as usize] = Some(glue::copy_into_wrap(
+                &mut cx,
+                data,
+                shared.copy_into,
+                &cname,
+            ));
         } else {
             bodies[g.drop.0 as usize] = Some(glue::drop_loop(&mut cx, &members, &tname));
             bodies[g.copy_into.0 as usize] = Some(glue::copy_loop(&mut cx, &members, &cname));

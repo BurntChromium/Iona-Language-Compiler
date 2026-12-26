@@ -1,0 +1,4 @@
+# A tree and a forest that hold each other: Forest is declared in the group of Tree, so the printer
+# writes the clause, and the glue of both is one shared loop.
+data Tree = Leaf | Node(forest: Forest)
+data Forest group Tree = FNil | FCons(head: Tree, rest: Forest)

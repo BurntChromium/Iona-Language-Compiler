@@ -1,0 +1,4 @@
+# A group names a type whose own group is another type: the representative must be its own group.
+# expect-error: capability
+data A group B = X(b: B) | Z
+data B group A = Y(a: A) | W

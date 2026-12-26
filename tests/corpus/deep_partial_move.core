@@ -1,0 +1,16 @@
+; A match moves the left child of a deep tree out and drops the right one: the moved child is
+; returned intact, and the drop of the rest and of the child, both deep, leaves no object behind.
+(data Tree (Leaf) (Node (l Tree) (r Tree)))
+(fn grow ((n Int) (acc Tree)) Tree
+  (match (call eq (copy n) 0)
+    ((True) (move acc))
+    ((False) (call grow (call sub (copy n) 1) (new Node (move acc) (new Leaf))))))
+(fn left_of ((t Tree)) Tree
+  (match (move t)
+    ((Leaf) (new Leaf))
+    ((Node (bind l Tree) (bind r Tree)) (move l))))
+(fn main () Int
+  (let (bind t Tree) (call grow 200000 (new Leaf))
+    (let (bind k Tree) (call left_of (move t))
+      7))) ; expect: 7
+; stack-limit: 100000

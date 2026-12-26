@@ -5,8 +5,8 @@
 //! the printer walks the place's type as the parser did.
 
 use crate::model::{
-    Arm, ArmKey, Ctor, CtorId, DataId, Function, LocalKind, MatchMode, Module, Operand, Place, Range,
-    RefMode, Region, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
+    Arm, ArmKey, Ctor, CtorId, DataId, Function, LocalKind, MatchMode, Module, Operand, Place,
+    Range, RefMode, Region, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
 };
 
 /// Prints a module as SIR text.

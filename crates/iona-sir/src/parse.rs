@@ -394,7 +394,9 @@ impl<'a> Parser<'a> {
             if gname == name {
                 return Err(ParseError {
                     offset: at,
-                    message: format!("`{name}` is its own group, so its `group` clause is left out"),
+                    message: format!(
+                        "`{name}` is its own group, so its `group` clause is left out"
+                    ),
                 });
             }
             Some(self.data_ref(gname))
