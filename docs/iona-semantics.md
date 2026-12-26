@@ -193,9 +193,13 @@ captures) and its **capture kind**: *none* (it captures no references), *view* (
 references are only read) or *edit* (some may be written). Both are inferred where the closure is
 created. A weaker kind is accepted where a stronger one is expected: none, then view, then edit.
 A function that receives a closure sees only its type. The captured references are hidden
-parameter roots that may alias the function's own reference parameters, so calling a *view*
-closure kills nothing, and a write through one of the function's parameters kills a *view* or
-*edit* closure it holds. A *none* closure is never killed.
+parameter roots that may alias the function's own reference parameters, ~~so calling a *view*
+closure kills nothing,~~ so calling a *view* closure adds no writes of its own, but the call still
+has the writes of its arguments, which kill what they alias, the closure's captures included. A
+closure's body is likewise checked with its captures possibly aliasing its parameters. A write
+through one of the function's parameters kills a *view* or *edit* closure it holds when the write
+could change the shape of a captured place, as for any reference, and the closure dies when any
+capture does. A *none* closure is never killed.
 
 ## Soundness
 
@@ -382,7 +386,11 @@ of the receiving function, which may alias its other parameters, so that the ali
 That is the many-parameter form of item P1a and is not proven; capability-aware copy and drop of
 closures is not modelled either. What such a function may assume is the closure's
 [capture kind](#typing-judgment). The many-parameter form is proven first, for hidden roots that
-may alias, and a *view* closure's call is shown to kill nothing (item 4: reads do not kill).
+may alias, and a *view* closure's call is shown to kill nothing (item 4: reads do not kill). Proven
+(`Iona/Closure/HiddenRoots`, `ViewCall`): the alias kill holds over any number of roots, hidden
+ones included, and a call whose declaration writes nothing kills nothing. A call that writes an
+argument aliasing a view capture does kill it (`viewCall_typed`), which corrected the typing
+judgment. Not proven: calls with more than two reference arguments.
 - [x] **10g. Build: pattern compilation.** ~~Nested patterns, catch-all arms and constructor or
   literal patterns in `let` compile to single-level matches, without duplicating arm bodies.
   Today the reader and `Own` accept them and lowering reports them as not supported.~~
