@@ -25,9 +25,9 @@ is revised in place as decisions change; it is not a log.
 | 8 | HKTs and GATs | [Higher-kinded types and GATs](#higher-kinded-types-and-gats) | Proposed |
 | 9 | Layer-to-layer handoff | [Handoffs](#handoffs) | Proposed |
 | 10 | What facts each layer keeps | [Handoffs](#handoffs) | Proposed |
-| 11 | Safe parallelism per phase | [Queue](#queue) | Open |
-| 12 | Whole-compiler parallel structure, queries | [Queue](#queue) | Open |
-| 13 | Cache and interface for incremental builds | [Handoffs](#handoffs) (interface contents), [Queue](#queue) | Proposed in part |
+| 11 | Safe parallelism per phase | [Safety rules](#safety-rules) | Proposed |
+| 12 | Whole-compiler parallel structure, queries | [Parallel compilation](#parallel-compilation) | Proposed |
+| 13 | Cache and interface for incremental builds | [Incremental compilation](#incremental-compilation) | Proposed |
 | 14 | Ownership checking algorithm | [Architecture](iona-architecture.md#computing-the-ownership-judgment-efficiently), [Queue](#queue) | Proposed in architecture |
 | 15 | A fast test suite | [Queue](#queue) | Open |
 | 16 | Session types, async sessions | [SIR](#sir) (no dedicated operations), [Queue](#queue) | Open |
@@ -102,6 +102,7 @@ array with one entry per node and a flat items array.
 | `PathId` | compilation, interned | a path relative to a local or parameter root |
 | `LayoutId` | program, interned | a machine layout |
 | `SymbolId` | compilation, interned | a name |
+| `StableId` | persistent, 128-bit | a definition across compilations ([Stable identities](#stable-identities)) |
 
 Bodies are separate arrays, one per function, so `NodeId` and `LocalId` are local to a body.
 That makes per-function work independent, and an edit to one function leaves every other
@@ -1071,8 +1072,210 @@ Two choices make the residues small:
   The total size of `kills` is linear, because each reference dies once.
 - **Contracts are the interface.** A caller is checked against a callee's contract, never its
   body, so a module's interface is its contracts, its type declarations with their
-  capabilities, its effect rows, and the SIR bodies of its generic and inlinable functions.
-  Shipping SIR rather than typed core means a client monomorphizes a generic function without re-running Infer or Own on it.
+  capabilities and its effect rows, plus the SIR bodies of its generic and inlinable
+  functions ([the interface](#the-interface-in-two-halves)). Shipping SIR rather than typed
+  core means a client monomorphizes a generic function without re-running Infer or Own on it.
+
+## Parallel compilation
+
+**Proposed** (question 12). The compiler is a **task graph** run on a pool of worker threads,
+built while the compiler runs. It is not a demand-driven query system.
+
+### Tasks and their dependencies
+
+| Task | Unit | Waits for |
+| --- | --- | --- |
+| Parse | file | nothing; scheduled as soon as an import names the file |
+| Resolve | module | Parse of the module, and the *declared names* of its imports (their Parse) |
+| Signatures | module | Resolve, and Signatures of its imports: types, written signatures, trait and implementation headers, elaborated to interned types |
+| Infer | inference group | Signatures of everything the group mentions, and Infer of the unannotated groups it calls |
+| Own, Terminate | SCC of the full call graph | Infer of the SCC, and Own of every SCC it calls, in any module |
+| Lower | function | Own of its SCC |
+| Interface | module | Own of its public functions, Lower of its generic and inlinable ones |
+| Monomorphize | program | Lower of what is reachable from the entry points; instances are requested as discovered |
+| Build MIR, Optimize | SCC of the instance call graph | Monomorphize of its instances, and Optimize of the SCCs it calls (the inliner reads optimized callees) |
+| Emit | instance | Optimize |
+
+When to pull in other modules: a file is parsed the moment some parsed file imports it, so
+discovery of the module graph runs in parallel with everything else. Nothing waits for a
+whole module to finish checking:
+
+- **Resolution needs names, not types.** A module resolves against its imports' declared
+  names, available right after they parse.
+- **Inference needs signatures, not bodies.** Public functions have written signatures, so a
+  module's bodies are inferred in parallel with its dependencies' bodies. This is the same
+  pipelining Rust gets from splitting crate metadata from code generation, at a finer grain.
+- **Ownership needs contracts.** A call's effect on the caller comes from the callee's
+  contract, which Own infers from the callee's body, so Own waits per *callee SCC*, not per
+  module. A trait method's contract is declared in the trait and checked against each
+  implementation, so a call through evidence waits for nothing.
+
+### The executor
+
+- Each task has a count of unfinished dependencies. A finished task decrements its
+  dependents, and a task whose count reaches zero goes onto the finishing worker's deque.
+  Idle workers steal from other deques.
+- Tasks are added while the graph runs: Parse adds the Parse tasks of its imports, Infer adds
+  the Own tasks of the call graph it found, Monomorphize adds instance tasks as it requests
+  them.
+- Tiny tasks (most SCCs are one small function) are batched by module up to a size threshold,
+  so scheduling costs stay small next to the work.
+- An output is reference counted, and is dropped when its last dependent finishes. That is how
+  [solve, check, forget](#solve-check-forget) frees memory in a parallel build.
+- The executor is in-house, on `std::thread::scope` with a deque per worker. A fork–join
+  library such as rayon fits a static recursion, not a graph whose edges are discovered while
+  it runs, and the in-house executor is a few hundred lines with no dependency.
+
+### Why not a query system
+
+A query system (rustc's queries, salsa) memoizes every fact on demand and records the
+dependencies of each. It suits an editor, where requests arrive in no particular order. For
+this compiler it costs more than it gives:
+
+- Iona's dependency structure is known before checking starts: imports are explicit, public
+  signatures are written, and there are no macros. A precomputed graph schedules it with no
+  per-fact bookkeeping.
+- A shared, mutable dependency graph is what made rustc's front end hard to parallelize.
+  Here the only shared mutable state is write-once ([Safety](#safety-rules)).
+- On-demand queries let any layer compute any fact whenever it likes, which works against the
+  rule that one layer decides each fact. Here a phase can read only the outputs of the tasks
+  it waits for.
+
+An editor can still get fine-grained reuse later, without a query engine, from the
+function-level keys in [incremental compilation](#incremental-compilation).
+
+### Compile-time evaluation
+
+Compile-time evaluation is outside the base graph. If some is added (IsoRev evaluated index
+domains at compile time), a module that evaluates code from module D gets an edge from its
+checking task to D's emitted unit, the code runs on the VM, and the module graph must stay
+acyclic through those edges.
+
+### Determinism
+
+The bytes a build writes depend only on its inputs, never on thread timing:
+
+- Interned ids are assigned in whatever order threads arrive, so no output may depend on their
+  values. Interfaces and units serialize types structurally, and definitions by
+  [stable id](#stable-identities).
+- No output iterates a hash map in its internal order.
+- Diagnostics are collected per task and sorted by file, span and code before printing.
+
+The test suite checks this by compiling its corpus with one worker and with many, and
+comparing the bytes.
+
+## Safety rules
+
+**Proposed** (question 11). The rules every phase follows so that running phases in parallel
+is safe by construction:
+
+1. **Phases are functions.** A task reads immutable inputs (the sealed outputs of finished
+   tasks, shared by `Arc`) and returns a new output. Its working state (Infer's metavariable
+   table, Own's Γ) is local to the task and never shared.
+2. **Tasks see only finished outputs.** The executor hands a task the outputs of its
+   completed dependencies, so no task can read a partial result.
+3. **Shared mutable state is write-once.** The only shared tables are the interners (symbols,
+   types, paths, evidence, layouts), the trait-goal cache and the instance table. An entry is
+   written once and never changed. Two threads that compute the same entry compute equal
+   values, and the first write wins. A reader sees an entry as absent or final, never in
+   between.
+4. **Interners are sharded and append only.** A shard is chosen by hash and guarded by its
+   own lock for insertion; values live in chunked arenas that never move, so reading by id
+   takes no lock. This is the one module with `unsafe` code. It is kept small, tested under
+   Miri, and every other crate forbids `unsafe`.
+5. **Nothing waits inside a task.** Requesting an instance interns its key and enqueues a task
+   if the key is new, and never blocks for the result, so recursive instances cannot deadlock.
+   A recursive SCC's fixed point runs inside its own task.
+6. **Diagnostics are output.** A task returns its diagnostics with its result; there is no
+   global sink.
+7. **The type system enforces the rules.** Sealed outputs are `Send + Sync` with no interior
+   mutability, and working state is `!Sync`, so a rule broken in code is a compile error in
+   the compiler.
+
+## Incremental compilation
+
+**Proposed** (question 13). Each cache entry is keyed by the hash of exactly what it reads. A
+change stops propagating at the first output whose hash comes out the same (*early cutoff*),
+as in Go and Bazel. There are two levels: modules in the front end, functions in the back end.
+
+### Stable identities
+
+`DefId`s and interned ids are numbered per compilation, so nothing persistent uses them. A
+definition's **`StableId`** is the 128-bit hash of its module path, its name and a
+disambiguator. Every interned type memoizes its 128-bit **fingerprint**, the hash of its
+structure with definitions named by `StableId`. Loading an interface maps stable ids to the
+session's `DefId`s.
+
+The hash is SipHash-1-3 with 128-bit output, as in rustc, implemented in house with test
+vectors. Rust's `DefaultHasher` is not usable here: its output is not guaranteed stable
+across Rust releases.
+
+### The interface, in two halves
+
+A module's interface is split by who reads it, so that each reader's key depends only on
+what it reads:
+
+| Half | Contents | Read by |
+| --- | --- | --- |
+| Check interface | exported names; type declarations with kinds and capabilities; signatures, bounds and effect rows; contracts (path effects, `disjoint` pairs, returned origins, closure and size contracts); traits and implementation headers | dependents' front ends |
+| Code interface | SIR bodies of generic and inlinable functions; layout-relevant facts of exported types | monomorphization and the back end |
+
+Editing a generic function's body changes only the code interface, so dependents are not
+re-checked, only re-monomorphized where they use it.
+
+### Front-end entries: per module
+
+- **Key:** the module's source hash, the check-interface hashes of its direct imports, the
+  compiler version and the options that affect checking.
+- **Value:** both interface halves, the SIR of all the module's functions, its warnings, and
+  its import list.
+- On a hit, the module is not even parsed: the cached import list gives its edges in the
+  module graph.
+- **Cutoff:** after a miss, if the new check interface hashes the same as before, every
+  dependent's key is unchanged and they hit. Editing a function's body without changing its
+  signature or inferred contract re-checks exactly one module. A body edit that does change
+  an inferred contract (the function now writes a path it did not) correctly re-checks the
+  dependents, because their ownership results depend on it.
+
+### Back-end entries: per instance
+
+- **Key:** the fingerprint of the instance, which is the generic SIR body's hash together
+  with the type arguments' fingerprints, plus the back-end options.
+- **Value:** the instance's emitted code, with calls to other functions left symbolic and
+  fixed up at link time, together with the list of everything the compilation read beyond
+  its own body (layouts, callee signatures, the bodies of inlined callees), each with its
+  hash.
+- **Validation on a hit:** recompute the hashes on that list, and recompile if any differ.
+  The list is recorded while compiling, so a key never has to predict what inlining will
+  read. This is the red–green check of query systems, done once per function rather than
+  once per fact.
+- Monomorphization reruns on every build. It is linear in the reachable SIR, and its output
+  is mostly cache hits. Units are re-linked from cached function code, which is a copy.
+
+### The store
+
+- A directory of immutable files named by key. Each is written to a temporary file and then
+  renamed, so concurrent builds and parallel workers share it safely.
+- Each entry carries its own hash and the compiler version; a mismatch or a corrupt file is a
+  miss, never an error.
+- Old entries are evicted least recently used.
+- Distributed libraries, the standard library first, are the same two interface halves plus
+  units, prebuilt. The REPL and every build read them without recompiling.
+
+### Finer front-end reuse, later
+
+Function bodies are already separate arrays with local ids, so a later step can key Infer
+and Own per function: by the body's hash and the hashes of the signatures and contracts it
+mentions. That gives an editor function-level reuse with the same phases and no query engine.
+It is to be built when measured editor or REPL latency calls for it.
+
+### Testing it
+
+- **Incremental equals clean.** A test applies a sequence of edits to a project and builds
+  after each. Every incremental build's units and diagnostics must equal a clean build's,
+  byte for byte. This relies on [determinism](#determinism).
+- **Cutoff budgets.** A body-only edit in a leaf of the standard library re-checks one module;
+  a no-op build hashes the sources and parses none.
 
 ## Performance
 
@@ -1087,6 +1290,9 @@ How the choices above keep the compiler fast, by phase:
   and never searches for evidence; the MIR verifier is dominance plus local checks.
 - **Back end.** Instruction selection is nearly one to one. Register windows make calls cheap
   in the VM, and loading rewrites call targets once so a call is an indexed load.
+- **Parallelism and reuse.** Bodies are inferred in parallel with their dependencies'
+  bodies; a body edit re-checks one module, and the back end recompiles only the instances
+  whose recorded inputs changed.
 - **REPL.** Work per cell is proportional to the cell: interfaces are read once and the
   standard library is loaded once.
 - **Memory.** Each phase drops its solver state when it seals its output, and drops its input
@@ -1098,11 +1304,6 @@ How the choices above keep the compiler fast, by phase:
 The questions not yet worked through, with the current leaning. Each moves into its own
 section when it is settled.
 
-- **11 and 12. Parallelism.** The architecture's plan: modules in dependency order, SCCs in
-  parallel within a module, instances in parallel after. Open: whether a query system is
-  needed or a scheduled pipeline over interfaces suffices.
-- **13. Incremental builds.** Interface contents are in [Handoffs](#handoffs). Open: the cache
-  key and the granularity (module or function).
 - **14. Ownership checking.** The algorithm is in the architecture; to move here with the
   data structures made exact.
 - **15. Test speed.** Leaning: most tests run the compiler in process on small programs

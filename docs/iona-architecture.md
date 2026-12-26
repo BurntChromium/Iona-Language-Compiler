@@ -200,10 +200,11 @@ place or rebuild them, never walking pointer graphs.
   the representation it receives, or the interfaces of other modules.
 - **The driver owns effects and caching.** It reads files, schedules modules and
   functions on a work-stealing pool, and caches each phase result by a hash of its
-  input and its dependencies' interfaces. Caching is coarse at first (per module for
-  the front end, per instance for the back end), as Go's per-package model is, and
-  becomes a finer query system (as in rustc and rust-analyzer) only if measurements
-  call for it.
+  input and its dependencies' interfaces. Caching is per module for the front end and
+  per instance for the back end, with early cutoff on interface hashes, as Go's
+  per-package model has; there is no query system
+  ([parallel](iona-implementation.md#parallel-compilation) and
+  [incremental](iona-implementation.md#incremental-compilation) compilation).
 - **Diagnostics carry a typed origin:** user (with code, span, notes and hints) or
   invariant (the phase and the violated check). The CLI never classifies a
   diagnostic by its text.
@@ -326,5 +327,6 @@ most novel rules provably identical to their specification.
 
 - Whether SIR needs its own optimizations (for example, scheduling parallel regions)
   or whether all optimization waits for MIR.
-- The dependency policy for the new compiler: which libraries (a code generator, a
-  thread pool, a hash table) are allowed.
+- The dependency policy for the new compiler: whether a code generator is allowed. The
+  thread pool and the stable hash are in house
+  ([implementation reference](iona-implementation.md#the-executor)).
