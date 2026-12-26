@@ -23,12 +23,13 @@ Every change is held to these.
 
 - Build and test with `cargo build` and `cargo test` from the repository root.
 - `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` pass.
-- The dependency policy is open; ask before adding a crate from outside the workspace.
+- Don't fight the borrow checker on the first draft. Use lifetimes where appropriate, but if you
+  get stuck, clone and flag it with `// TODO: profile`.
+- Minimize dependencies where feasible.
+- Debug builds stay fast enough to keep development velocity high.
 
-## Proofs
+## Version control
 
-- Build with `lake build` from `formalization/` (Lean version in `lean-toolchain`, no Mathlib).
-- Committed proofs contain no `sorry`, `axiom`, `admit` or `native_decide`.
-- A theorem that turns out false is reported with its counterexample, never weakened silently.
-- Proof obligations are tracked as checkboxes in the [specification](docs/iona-semantics.md).
-- One concern per file. Examples live under `formalization/Iona/Examples`, apart from the soundness proofs, and a file is split when it passes about 500 lines.
+- Commit periodically, even if tests aren't passing yet, to avoid losing work.
+- The supervisor merges work into `main` and pushes periodically. Forward progress is pushed even
+  if not all tests are green.

@@ -102,7 +102,8 @@ consumed and invalidated.
   extend the written path, and every reference under another, not disjoint, root
   whose type sits inside a sum payload of τ, the parameter reference itself included.
   Nothing else can dangle, because a write never changes the shape of a record.
-- **Join**: Γ₁ ⊓ Γ₂ pointwise, with `†` dominating. A droppable owner consumed on
+- **Join**: Γ₁ ⊓ Γ₂ pointwise, with `†` dominating, except that references of one mode
+  and type join to a reference holding both sets of origins. A droppable owner consumed on
   one branch is dropped on the other; a strict one is an error.
 - **Scope end**: every owner is `†` or droppable, and the compiler drops the
   droppable ones. Leaving a scope consumes its roots, which kills every reference
@@ -212,7 +213,7 @@ One item is worked on at a time, in this order.
   aliasing parameter roots is safe for every instantiation and changes caller state
   only within its declared writes. The `call` command substitutes argument paths,
   checks `disjoint`, and composes under nesting. A call may return a reference rooted
-  at one parameter. The core's calls are not recursive, take two references and one
+  in its parameters. The core's calls are not recursive, take two references and one
   owned value, and carry the callee body inline, so it is checked at each call site.
 
 ### Next
@@ -242,7 +243,7 @@ One item is worked on at a time, in this order.
   resize as a write, and a split into disjoint parts, without which two parts of one
   buffer are never incomparable.
 - [ ] **7. Design: IR forms.** Settle the typed core, the SIR and the MIR as a written
-  specification, starting from what the proofs require them to carry. The build stages
+  specification, starting from [what the proofs require them to carry](iona-ir-requirements.md). The build stages
   work from it.
 - [ ] **8. Build: typed core and reference interpreter.** The core representation and
   interning of the [architecture](iona-architecture.md), a plain textual form of the
