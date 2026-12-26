@@ -392,15 +392,24 @@ impl<'r> Ds<'r> {
             .get(local.0 as usize)
             .copied()
             .unwrap_or(u32::MAX);
-        if mapped == u32::MAX {
-            self.bug(
-                "a local is used before its binder is desugared",
-                "the binder of a use precedes it in evaluation order",
-            );
-            None
-        } else {
-            Some(mapped)
+        if mapped != u32::MAX {
+            return Some(mapped);
         }
+        // A construct that is not supported, or is in error, may leave its binders unbound, since
+        // it reports its own diagnostic and does not desugar its parts. Its uses then get a local
+        // of their own: the program is rejected by that diagnostic, so nothing lowers them.
+        if self
+            .diags
+            .iter()
+            .any(|d| d.severity() == iona_base::Severity::Error)
+        {
+            return Some(self.bind_local(local, "_"));
+        }
+        self.bug(
+            "a local is used before its binder is desugared",
+            "the binder of a use precedes it in evaluation order",
+        );
+        None
     }
 
     /// Binds a resolver local of the current module to a new core local.
