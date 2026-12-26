@@ -7,6 +7,7 @@
 //! ([`Ds::subtree_start`]). Nothing is copied and nothing is reordered.
 
 use iona_base::{Code, Diagnostic, Span};
+use iona_core::call;
 use iona_core::{Body, DefId, DefKind, Kind, NO_CANDIDATE, Primitive, SymbolId, TypeId};
 use iona_resolve::{DefId as RDefId, DefKind as RKind, LocalId as RLocal, Res};
 use iona_syntax::{NodeKind, TokenKind};
@@ -97,21 +98,11 @@ pub(crate) fn function(ds: &mut Ds<'_>, decl: usize, expr: usize) -> Option<Body
         }
     }
     ds.body.param_count = count;
-    if !iona_base::limits::frame_fits(count as usize, 0) {
-        let span = ds
-            .child(decl, NodeKind::Name)
-            .map(|n| ds.span(n))
-            .unwrap_or_else(|| ds.span(decl));
-        ds.diags.push(
-            Diagnostic::new(
-                Code::Frame,
-                format!(
-                    "a function has {count} parameters, and a function has at most {}",
-                    iona_base::limits::MAX_PARAMS
-                ),
-            )
-            .with_primary(span, "this function has too many parameters for one frame"),
-        );
+    let name = ds.child(decl, NodeKind::Name);
+    let span = name.map(|n| ds.span(n)).unwrap_or_else(|| ds.span(decl));
+    let text = name.map(|n| ds.text(n)).unwrap_or("");
+    if let Some(diagnostic) = call::too_many_parameters(text, count as usize, span) {
+        ds.diags.push(diagnostic);
     }
     ds.tasks.clear();
     ds.tasks.push(Task::Expr(expr));
@@ -222,18 +213,29 @@ impl Ds<'_> {
         self.push_node(Kind::Construct, ctor.raw(), span, 0);
     }
 
-    /// Reports an arity mismatch between a call and its declaration.
-    fn arity_check(&mut self, def: DefId, given: usize, span: Span) {
+    /// Reports an arity mismatch between a call and its declaration. Returns whether the arity
+    /// matches.
+    fn arity_check(&mut self, def: DefId, given: usize, span: Span) -> bool {
         let expected = self.arity_of(def);
-        if expected != given {
-            let name = self.program.defs[def.index()].name.clone();
-            self.diags.push(
-                Diagnostic::new(
-                    Code::WrongArgumentCount,
-                    format!("`{name}` takes {expected} arguments, not {given}"),
-                )
-                .with_primary(span, format!("called with {given} arguments here")),
-            );
+        if expected == given {
+            return true;
+        }
+        let declared = &self.program.defs[def.index()];
+        let listed = match declared.kind {
+            DefKind::Ctor { .. } => call::Listed::Constructor,
+            _ => call::Listed::Function,
+        };
+        let diagnostic =
+            call::arity_mismatch(listed, &declared.name, expected, given, span, declared.span);
+        self.diags.push(diagnostic);
+        false
+    }
+
+    /// Reports a call of a function whose arguments do not fit the frame of the function it is in.
+    fn frame_check(&mut self, given: usize, span: Span) {
+        let caller = self.body.param_count as usize;
+        if let Some(diagnostic) = call::frame_overflow(caller, given, span) {
+            self.diags.push(diagnostic);
         }
     }
 
@@ -508,7 +510,9 @@ fn path_value(ds: &mut Ds<'_>, path: usize) {
         },
         Head::Def(def) => match ds.callee(def, span) {
             Some(Callee::Fun(f)) => {
-                ds.arity_check(f, 0, span);
+                if ds.arity_check(f, 0, span) {
+                    ds.frame_check(0, span);
+                }
                 ds.push_node(Kind::Call, f.raw(), span, 0);
             }
             Some(Callee::Ctor(c)) => {
@@ -577,7 +581,9 @@ fn app(ds: &mut Ds<'_>, node: usize) {
                         Callee::Ctor(c) => (c, Kind::Construct),
                     };
                     if info.members.is_empty() {
-                        ds.arity_check(target, args.len(), span);
+                        if ds.arity_check(target, args.len(), span) && kind == Kind::Call {
+                            ds.frame_check(args.len(), span);
+                        }
                         let mut seq = arg_tasks;
                         seq.push(Task::Node {
                             kind,
@@ -884,7 +890,9 @@ fn stage_tasks(ds: &mut Ds<'_>, node: usize) -> Vec<Task> {
         }
         Some(def) => match ds.callee(def, name_span) {
             Some(Callee::Fun(f)) => {
-                ds.arity_check(f, children, span);
+                if ds.arity_check(f, children, span) {
+                    ds.frame_check(children, span);
+                }
                 seq.push(Task::Node {
                     kind: Kind::Call,
                     payload: f.raw(),

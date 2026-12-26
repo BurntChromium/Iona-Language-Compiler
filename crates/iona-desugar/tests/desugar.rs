@@ -437,3 +437,42 @@ fn a_tests_block_is_skipped_and_not_desugared() {
     assert!(r.resolve_errors.is_empty(), "{:?}", r.resolve_errors);
     assert_clean(&r);
 }
+
+/// `big` takes `n` parameters and calls `small`, which takes `args` parameters, with `args`
+/// arguments: a call from a caller whose frame holds `n` parameters.
+fn caller_with_params(n: usize, args: usize) -> String {
+    let params: Vec<String> = (0..n).map(|i| format!("(p{i} : Int)")).collect();
+    let small: Vec<String> = (0..args).map(|i| format!("(a{i} : Int)")).collect();
+    let call: Vec<String> = (0..args).map(|_| "1".to_string()).collect();
+    format!(
+        "fn small {} -> Int = 0\nfn big {} -> Int = (small {})\nfn main () -> Int = 0\n",
+        small.join(" "),
+        params.join(" "),
+        call.join(" ")
+    )
+}
+
+#[test]
+fn a_call_past_the_frame_is_reported_as_the_reader_reports_it() {
+    // 250 parameters leave room for one argument: a call with three does not fit the frame.
+    let text = caller_with_params(250, 3);
+    let found = diagnostics(&text);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("frame "), "{found:?}");
+}
+
+#[test]
+fn a_call_that_fits_the_frame_is_clean() {
+    let text = caller_with_params(250, 1);
+    assert_eq!(diagnostics(&text), Vec::<String>::new());
+}
+
+#[test]
+fn an_arity_mismatch_has_the_shared_message() {
+    let text = "fn two (a : Int) (b : Int) -> Int = a\nfn main () -> Int = (two 1)\n";
+    let r = run(text);
+    assert_eq!(
+        r.out.diagnostics[0].message,
+        "`two` takes 2 arguments, but 1 was given"
+    );
+}

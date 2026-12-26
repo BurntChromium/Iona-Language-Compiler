@@ -14,6 +14,7 @@ default-members = [
     "crates/iona-resolve",
     "crates/iona-desugar",
     "crates/iona-syntax",
+    "crates/iona-check",
 ]
 
 [workspace.package]

@@ -107,11 +107,9 @@ fn intrinsic_op(prim: Primitive, args: &[ValueId]) -> Option<Op> {
         Primitive::Shr => bin(BinOp::Shr),
         Primitive::Sar => bin(BinOp::Sar),
         Primitive::Eq => bin(BinOp::Eq),
-        Primitive::Ne => bin(BinOp::Ne),
         Primitive::Lt => bin(BinOp::Lt),
         Primitive::Le => bin(BinOp::Le),
         Primitive::Ltu => bin(BinOp::Ltu),
-        Primitive::Leu => bin(BinOp::Leu),
     }
 }
 

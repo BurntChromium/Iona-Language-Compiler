@@ -5,8 +5,8 @@ use std::process::ExitCode;
 
 use iona::pipeline::{self, Failure, Ran};
 use iona_base::{
-    Code, Options, Severity, SourceMap, color_enabled, exit_status, render, render_bug,
-    sort_diagnostics,
+    Bug, Code, Diagnostic, Options, Severity, SourceMap, color_enabled, exit_status, render,
+    render_bug, sort_diagnostics,
 };
 use iona_vm::Limits;
 
@@ -26,6 +26,25 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// Writes the diagnostics and the compiler bugs to standard error, colored when it is a terminal
+/// and `NO_COLOR` is not set.
+fn report(map: &SourceMap, diagnostics: &[Diagnostic], bugs: &[Bug]) {
+    let options = Options {
+        color: color_enabled(
+            std::io::stderr().is_terminal(),
+            std::env::var_os("NO_COLOR").is_some(),
+        ),
+    };
+    let mut stderr = String::new();
+    for diagnostic in diagnostics {
+        stderr.push_str(&render(diagnostic, map, &options));
+    }
+    for bug in bugs {
+        stderr.push_str(&render_bug(bug, map, &options));
+    }
+    eprint!("{stderr}");
 }
 
 /// Prints the explanation of a diagnostic code, or lists the known codes.
@@ -64,20 +83,10 @@ fn parse_file(path: &str) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let options = Options {
-        color: color_enabled(
-            std::io::stderr().is_terminal(),
-            std::env::var_os("NO_COLOR").is_some(),
-        ),
-    };
     let text = map.text(file).to_string();
     let mut diagnostics = iona_syntax::parse(file, &text).diagnostics;
     sort_diagnostics(&mut diagnostics, &map);
-    let mut stderr = String::new();
-    for diagnostic in &diagnostics {
-        stderr.push_str(&render(diagnostic, &map, &options));
-    }
-    eprint!("{stderr}");
+    report(&map, &diagnostics, &[]);
     ExitCode::from(exit_status(&diagnostics, false))
 }
 
@@ -91,19 +100,8 @@ fn resolve_file(path: &str) -> ExitCode {
     let resolution = iona_resolve::resolve_entry(&mut map, entry, &mut read);
     let mut diagnostics = resolution.diagnostics.clone();
     sort_diagnostics(&mut diagnostics, &map);
-    let options = Options {
-        color: color_enabled(
-            std::io::stderr().is_terminal(),
-            std::env::var_os("NO_COLOR").is_some(),
-        ),
-    };
-    let mut stderr = String::new();
-    for diagnostic in &diagnostics {
-        stderr.push_str(&render(diagnostic, &map, &options));
-    }
-    eprint!("{stderr}");
-    let has_errors = diagnostics.iter().any(|d| d.severity() == Severity::Error);
-    ExitCode::from(if has_errors { 1 } else { 0 })
+    report(&map, &diagnostics, &[]);
+    ExitCode::from(exit_status(&diagnostics, false))
 }
 
 /// Resolves and desugars a program, reporting its diagnostics. Exit status: 0 when the program
@@ -121,25 +119,8 @@ fn desugar_file(path: &str) -> ExitCode {
         bugs.extend(desugared.bugs);
     }
     sort_diagnostics(&mut diagnostics, &map);
-    let options = Options {
-        color: color_enabled(
-            std::io::stderr().is_terminal(),
-            std::env::var_os("NO_COLOR").is_some(),
-        ),
-    };
-    let mut stderr = String::new();
-    for diagnostic in &diagnostics {
-        stderr.push_str(&render(diagnostic, &map, &options));
-    }
-    for bug in &bugs {
-        stderr.push_str(&render_bug(bug, &map, &options));
-    }
-    eprint!("{stderr}");
-    if !bugs.is_empty() {
-        return ExitCode::from(101);
-    }
-    let has_errors = diagnostics.iter().any(|d| d.severity() == Severity::Error);
-    ExitCode::from(if has_errors { 1 } else { 0 })
+    report(&map, &diagnostics, &bugs);
+    ExitCode::from(exit_status(&diagnostics, !bugs.is_empty()))
 }
 
 /// Reads a file, reports its diagnostics, and runs its `main`.
@@ -162,28 +143,14 @@ fn run_file(path: &str) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let options = Options {
-        color: color_enabled(
-            std::io::stderr().is_terminal(),
-            std::env::var_os("NO_COLOR").is_some(),
-        ),
-    };
     let read = pipeline::read_and_check(&mut map, file);
-    let mut stderr = String::new();
-    for diagnostic in &read.diagnostics {
-        stderr.push_str(&render(diagnostic, &map, &options));
-    }
-    for bug in &read.bugs {
-        stderr.push_str(&render_bug(bug, &map, &options));
-    }
+    report(&map, &read.diagnostics, &read.bugs);
     let has_errors = read
         .diagnostics
         .iter()
         .any(|d| d.severity() == Severity::Error);
-    eprint!("{stderr}");
     if !read.bugs.is_empty() || has_errors {
-        let status = exit_status(&read.diagnostics, !read.bugs.is_empty());
-        return ExitCode::from(status);
+        return ExitCode::from(exit_status(&read.diagnostics, !read.bugs.is_empty()));
     }
 
     match pipeline::run_main(&read.program, &map, &Limits::default()) {

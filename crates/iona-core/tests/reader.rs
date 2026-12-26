@@ -304,6 +304,34 @@ fn a_pattern_nested_too_deep_to_check_asks_for_a_catch_all() {
     assert_eq!(codes(&out), ["match-too-complex"]);
 }
 
+/// The prelude declares every intrinsic of the table, so a declaration of one of them is a
+/// redeclaration, which is reported with the signature check. Each of these is wrong in one way.
+#[test]
+fn an_intrinsic_declaration_is_checked_against_the_table() {
+    let heap = read_text(
+        "(data Opt (N) (S (v Int)))\n\
+         (intrinsic eq ((a Opt) (b Opt)) Bool)\n\
+         (fn main () Int 0)",
+    );
+    assert!(
+        codes(&heap).contains(&"type-mismatch"),
+        "{:?}",
+        codes(&heap)
+    );
+    let arity = read_text("(intrinsic eq ((a Int)) Bool)\n(fn main () Int 0)");
+    assert!(
+        codes(&arity).contains(&"wrong-argument-count"),
+        "{:?}",
+        codes(&arity)
+    );
+    let result = read_text("(intrinsic eq ((a Int) (b Int)) Int)\n(fn main () Int 0)");
+    assert!(
+        codes(&result).contains(&"type-mismatch"),
+        "{:?}",
+        codes(&result)
+    );
+}
+
 /// A match whose first arm nests `levels` constructors, with a catch-all second arm.
 fn nested_some_match(levels: usize) -> String {
     let mut pat = String::new();

@@ -8,7 +8,8 @@
 //! program can name. Once every test has passed, the **binds** walk the pattern again in the
 //! match's mode (move, view or edit), binding the arm's binders, and the body runs in the
 //! innermost region. Nothing is copied: a body is placed once, and each test is one match with
-//! its selected constructor and a default arm, so the code is linear in the patterns' size.
+//! its selected constructor and a default arm. Each walk visits each pattern node once, so the
+//! code is linear in the patterns' size.
 
 use super::*;
 

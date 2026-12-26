@@ -4,7 +4,8 @@
 //! names the locals it borrows from. The crate has three parts: [`model`] holds the flat data,
 //! [`parse`] and [`print`] convert to and from the textual form, and [`verify`] runs the checks
 //! of the implementation reference in one forward pass per function. The crate has no
-//! dependencies and no `unsafe` code, and no phase recurses on the input.
+//! dependencies and no `unsafe` code. No phase recurses on the input except over constructor
+//! patterns, whose depth the core reader bounds by `iona_base::limits::MAX_PATTERN_DEPTH`.
 //!
 //! The scope is the first-order core: integers, data types (records and sums, possibly
 //! recursive), references, calls, matches, assignment, drops and releases. Generics, evidence,

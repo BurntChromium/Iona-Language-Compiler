@@ -100,20 +100,18 @@ impl<'a> Parser<'a> {
 
     /// A type: a union of type terms, `type | type`.
     pub(crate) fn type_(&mut self) -> Res {
-        self.nested(|p| {
-            let s = p.start();
-            let first = p.pos as TokenId;
-            p.type_term()?;
-            let mut members = 1;
-            while p.eat(K::Pipe).is_some() {
-                p.type_term()?;
-                members += 1;
-            }
-            if members > 1 {
-                p.finish(N::TyUnion, first, s);
-            }
-            Ok(())
-        })
+        let s = self.start();
+        let first = self.pos as TokenId;
+        self.type_term()?;
+        let mut members = 1;
+        while self.eat(K::Pipe).is_some() {
+            self.type_term()?;
+            members += 1;
+        }
+        if members > 1 {
+            self.finish(N::TyUnion, first, s);
+        }
+        Ok(())
     }
 
     /// `view atype`, `edit atype`, a function type, or an atomic type.
@@ -121,7 +119,7 @@ impl<'a> Parser<'a> {
         match self.kind() {
             K::View => self.type_ref(),
             K::Edit if self.kind_at(1) != K::Fn => self.type_ref(),
-            K::Once | K::Edit | K::Fn => self.fn_type(),
+            K::Once | K::Edit | K::Fn => self.nested(|p| p.fn_type()),
             _ => self.atype(),
         }
     }

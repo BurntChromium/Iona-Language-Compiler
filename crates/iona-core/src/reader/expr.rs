@@ -13,6 +13,7 @@ use iona_base::{Code, Diagnostic, Span};
 
 use super::Names;
 use super::items::Ctx;
+use crate::call;
 use crate::ids::{DefId, LocalId, TypeId};
 use crate::lang::Lang;
 use crate::program::{Body, DefKind, Kind, UseMode};
@@ -164,20 +165,10 @@ pub(super) fn check_fn<'a>(
         checker.bind(&param.name, param.ty, param.span);
     }
     checker.body.param_count = params.len() as u32;
-    if !iona_base::limits::frame_fits(params.len(), 0) {
-        let name = checker.ctx.program.defs[def.index()].name.clone();
-        let span = checker.ctx.program.defs[def.index()].span;
-        checker.fail(
-            Diagnostic::new(
-                Code::Frame,
-                format!(
-                    "`{name}` has {} parameters, and a function has at most {}",
-                    params.len(),
-                    iona_base::limits::MAX_PARAMS
-                ),
-            )
-            .with_primary(span, "this function has too many parameters for one frame"),
-        );
+    let declared = &checker.ctx.program.defs[def.index()];
+    if let Some(diagnostic) = call::too_many_parameters(&declared.name, params.len(), declared.span)
+    {
+        checker.fail(diagnostic);
     }
     checker.tasks.push(Task::Check {
         sx: body_sx,
@@ -889,52 +880,21 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         };
         let args = &kids[2..];
         let arity_ok = known && params.len() == args.len();
-        if arity_ok && !iona_base::limits::frame_fits(self.body.param_count as usize, args.len()) {
-            self.fail(
-                Diagnostic::new(
-                    Code::Frame,
-                    format!(
-                        "this call passes {} arguments, which the frame cannot hold",
-                        args.len()
-                    ),
-                )
-                .with_primary(
-                    tree.span(sx),
-                    format!(
-                        "the caller has {} parameters, so at most {} arguments fit",
-                        self.body.param_count,
-                        iona_base::limits::FRAME_REGISTERS
-                            - iona_base::limits::SCRATCH_REGISTERS
-                            - self.body.param_count as usize
-                    ),
-                ),
-            );
+        if arity_ok
+            && let Some(diagnostic) =
+                call::frame_overflow(self.body.param_count as usize, args.len(), tree.span(sx))
+        {
+            self.fail(diagnostic);
         }
         if known && !arity_ok {
-            self.fail(
-                Diagnostic::new(
-                    Code::WrongArgumentCount,
-                    format!(
-                        "`{name}` takes {} argument{}, but {} {} given",
-                        params.len(),
-                        plural(params.len()),
-                        args.len(),
-                        if args.len() == 1 { "was" } else { "were" }
-                    ),
-                )
-                .with_primary(
-                    tree.span(sx),
-                    format!("{} argument{} here", args.len(), plural(args.len())),
-                )
-                .with_secondary(
-                    decl_span,
-                    format!(
-                        "`{name}` is declared with {} parameter{}",
-                        params.len(),
-                        plural(params.len())
-                    ),
-                ),
-            );
+            self.fail(call::arity_mismatch(
+                call::Listed::Function,
+                name,
+                params.len(),
+                args.len(),
+                tree.span(sx),
+                decl_span,
+            ));
         }
         // A callee that is not a function is not called: its arguments are only checked.
         match callee {
@@ -1001,30 +961,14 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         };
         let arity_ok = info.fields.len() == args.len();
         if !arity_ok {
-            self.fail(
-                Diagnostic::new(
-                    Code::WrongArgumentCount,
-                    format!(
-                        "`{ctor_name}` takes {} field{}, but {} {} given",
-                        info.fields.len(),
-                        plural(info.fields.len()),
-                        args.len(),
-                        if args.len() == 1 { "was" } else { "were" }
-                    ),
-                )
-                .with_primary(
-                    tree.span(sx),
-                    format!("{} field{} here", args.len(), plural(args.len())),
-                )
-                .with_secondary(
-                    info.span,
-                    format!(
-                        "`{ctor_name}` is declared with {} field{}",
-                        info.fields.len(),
-                        plural(info.fields.len())
-                    ),
-                ),
-            );
+            self.fail(call::arity_mismatch(
+                call::Listed::Constructor,
+                ctor_name,
+                info.fields.len(),
+                args.len(),
+                tree.span(sx),
+                info.span,
+            ));
         }
         let ty = self.ctx.program.types.intern(Ty::Data(info.data));
         self.tasks.push(Task::Construct {
