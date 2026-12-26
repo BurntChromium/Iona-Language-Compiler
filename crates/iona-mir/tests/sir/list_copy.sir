@@ -1,0 +1,35 @@
+# A copy of a list is a deep copy: summing the original and the copy gives twice the sum.
+# The list is 1, 2, so 3 + 3 = 6.
+data List = Nil | Cons(head: Int, tail: List)
+intrinsic add(a: Int, b: Int) -> Int
+
+fn sum(l: List) -> Int !{} {
+  match l by move {
+    Nil => {
+      _0 = 0;
+    }
+    Cons(h, t) => {
+      let r: Int;
+      r = call sum(move t);
+      _0 = call add(move h, move r);
+    }
+  }
+}
+
+fn main() -> Int !{} {
+  let n: List;
+  let t: List;
+  let l: List;
+  let c: List;
+  let a: Int;
+  let b: Int;
+  n = construct Nil();
+  t = construct Cons(2, move n);
+  l = construct Cons(1, move t);
+  c = copy l;
+  a = call sum(move l);
+  b = call sum(move c);
+  _0 = call add(move a, move b);
+}
+# expect: 6
+# expect-leaks: 0

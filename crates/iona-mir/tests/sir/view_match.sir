@@ -1,0 +1,42 @@
+# A match by edit binds a reference into the head of a list, and an edit through it writes the
+# head. set_head returns the old head: the first call gives 4 and leaves 10 behind, the second
+# gives 10. main returns 4 + 10.
+data List = Nil | Cons(head: Int, tail: List)
+intrinsic add(a: Int, b: Int) -> Int
+
+fn set_head(l: ref[edit] List) -> Int !{} {
+  match *l by edit {
+    Nil => {
+      _0 = 0;
+    }
+    Cons(h, t) => {
+      let old: Int;
+      replace *h, 10 -> old;
+      _0 = move old;
+      drop h;
+      drop t;
+    }
+  }
+  drop l;
+}
+
+fn main() -> Int !{} {
+  let n: List;
+  let t: List;
+  let l: List;
+  let r: ref[edit] List of l;
+  let q: ref[edit] List of l;
+  let a: Int;
+  let b: Int;
+  n = construct Nil();
+  t = construct Cons(5, move n);
+  l = construct Cons(4, move t);
+  r = borrow edit l;
+  a = call set_head(move r);
+  q = borrow edit l;
+  b = call set_head(move q);
+  drop l;
+  _0 = call add(move a, move b);
+}
+# expect: 14
+# expect-leaks: 0

@@ -117,10 +117,11 @@ fn plan(f: &sir::Function) -> Plan {
                 if dst.path.len == 0 && !dst.deref {
                     fills[dst.local.ix()] += 1;
                 }
-                if let Rvalue::Borrow(_, p) = rv {
-                    if !p.deref && p.path.len == 0 {
-                        borrowed[p.local.ix()] = true;
-                    }
+                if let Rvalue::Borrow(_, p) = rv
+                    && !p.deref
+                    && p.path.len == 0
+                {
+                    borrowed[p.local.ix()] = true;
                 }
             }
             Stmt::Replace { dst, old, .. } => {
@@ -150,16 +151,16 @@ fn plan(f: &sir::Function) -> Plan {
         for arm in arm_list {
             stamp += 1;
             for inner in f.region_stmts(arm.body) {
-                if let Stmt::Assign { dst, .. } = *inner {
-                    if dst.path.len == 0 && !dst.deref {
-                        let l = dst.local.ix();
-                        if mark[l] != stamp {
-                            mark[l] = stamp;
-                            count[l] += 1;
-                            if count[l] == 1 {
-                                cands.push(dst.local);
-                            }
-                        }
+                if let Stmt::Assign { dst, .. } = *inner
+                    && dst.path.len == 0
+                    && !dst.deref
+                    && mark[dst.local.ix()] != stamp
+                {
+                    let l = dst.local.ix();
+                    mark[l] = stamp;
+                    count[l] += 1;
+                    if count[l] == 1 {
+                        cands.push(dst.local);
                     }
                 }
             }
@@ -411,26 +412,31 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let ty = self.place_ty(p);
                 let loc = self.place_loc(p)?;
                 let v = self.value_of(loc, repr(self.sir(), ty));
-                if is_heap(self.sir(), ty) {
-                    let g = self.glue(ty)?;
-                    let out = self.e.value(Ty::Ptr);
-                    let args = self.e.list(&[v]);
-                    let effect = self.heap_effect();
-                    self.e.inst(
-                        self.block,
-                        Op::Call {
-                            callee: Callee::Direct(g.copy),
-                            args,
-                            effect,
-                        },
-                        &[out],
-                    );
-                    Ok(out)
-                } else {
-                    Ok(v)
-                }
+                self.copy_value(ty, v)
             }
         }
+    }
+
+    /// A copy of a value: a heap value is copied by its type's copy function, and a word is
+    /// itself.
+    fn copy_value(&mut self, ty: sir::TyId, v: ValueId) -> Result<ValueId, BuildError> {
+        if !is_heap(self.sir(), ty) {
+            return Ok(v);
+        }
+        let g = self.glue(ty)?;
+        let out = self.e.value(Ty::Ptr);
+        let args = self.e.list(&[v]);
+        let effect = self.heap_effect();
+        self.e.inst(
+            self.block,
+            Op::Call {
+                callee: Callee::Direct(g.copy),
+                args,
+                effect,
+            },
+            &[out],
+        );
+        Ok(out)
     }
 
     fn operands(&mut self, range: Range) -> Result<Vec<ValueId>, BuildError> {
@@ -449,7 +455,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let ty = self.place_ty(p);
                 let loc = self.place_loc(p)?;
                 if self.cx.faults.borrow_copies {
+                    // The fault: the reference is to a copy of the object, not to the object.
                     let v = self.value_of(loc, repr(self.sir(), ty));
+                    let v = self.copy_value(ty, v)?;
                     let slot = self.e.slot(8);
                     let a = self.slot_addr(slot);
                     self.store(a, 0, v);
@@ -720,10 +728,8 @@ impl<'c, 'a> Lower<'c, 'a> {
             };
             self.fill_local(b, v);
         }
-        if mode == MatchMode::Move {
-            if let Some(o) = obj {
-                self.e.op0(self.block, Op::Free(o));
-            }
+        if let (MatchMode::Move, Some(o)) = (mode, obj) {
+            self.e.op0(self.block, Op::Free(o));
         }
         self.frames.push(WFrame::Region {
             id: arm.body,

@@ -1,0 +1,33 @@
+# A local filled in one arm only is maybe-full after the match, so it is released once after it.
+# Cons(5, Nil) gives 5 and Nil gives 0, so main returns 5 + 0.
+data List = Nil | Cons(head: Int, tail: List)
+intrinsic add(a: Int, b: Int) -> Int
+
+fn pick(l: List) -> Int !{} {
+  let t: List;
+  match l by move {
+    Nil => {
+      _0 = 0;
+    }
+    Cons(h, rest) => {
+      t = move rest;
+      _0 = move h;
+    }
+  }
+  release t;
+}
+
+fn main() -> Int !{} {
+  let n: List;
+  let l: List;
+  let a: Int;
+  let b: Int;
+  n = construct Nil();
+  l = construct Cons(5, move n);
+  a = call pick(move l);
+  n = construct Nil();
+  b = call pick(move n);
+  _0 = call add(move a, move b);
+}
+# expect: 5
+# expect-leaks: 0

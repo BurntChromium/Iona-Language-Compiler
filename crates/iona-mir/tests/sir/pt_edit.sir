@@ -1,0 +1,24 @@
+# A reference into a record's field is edited through a function call, then read back.
+# bump sets x to 7 and returns the old x (3), so main returns 3 + 4.
+data Pt = Pt(x: Int, y: Int)
+intrinsic add(a: Int, b: Int) -> Int
+
+fn bump(p: ref[edit] Pt) -> Int !{} {
+  let old: Int;
+  replace *p.x, 7 -> old;
+  _0 = move old;
+  drop p;
+}
+
+fn main() -> Int !{} {
+  let p: Pt;
+  let r: ref[edit] Pt of p;
+  let s: Int;
+  p = construct Pt(3, 4);
+  r = borrow edit p;
+  s = call bump(move r);
+  _0 = call add(move s, copy p.y);
+  drop p;
+}
+# expect: 7
+# expect-leaks: 0
