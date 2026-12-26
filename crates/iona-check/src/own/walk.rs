@@ -239,7 +239,6 @@ impl<'a, 'e> Walker<'a, 'e> {
             Kind::LetIntro
             | Kind::ArmIntro
             | Kind::PVar
-            | Kind::PWild
             | Kind::PLit
             | Kind::PCtor => {}
             Kind::Let => self.scope_end(i - 1, body.payload[i]),

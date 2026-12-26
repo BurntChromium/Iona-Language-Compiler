@@ -43,10 +43,9 @@ pub enum Kind {
     Arm,
     /// A match. Payload: the number of arms. Children: the scrutinee, then the arms.
     Match,
-    /// A pattern binding one local. Payload: the local.
+    /// A pattern binding one local. Payload: the local. A `_` pattern is a `PVar` on an
+    /// anonymous local, so that Own sees the value it takes.
     PVar,
-    /// A pattern that matches anything and binds nothing.
-    PWild,
     /// A pattern for one integer. Payload: index into [`Body::literals`].
     PLit,
     /// A constructor pattern. Payload: the constructor. Children: the sub-patterns.

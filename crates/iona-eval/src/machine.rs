@@ -329,7 +329,7 @@ impl<'l, 'p> Machine<'l, 'p> {
                     node: scrutinee,
                 });
             }
-            Kind::Arm | Kind::PVar | Kind::PWild | Kind::PLit | Kind::PCtor => {
+            Kind::Arm | Kind::PVar | Kind::PLit | Kind::PCtor => {
                 return Err(self.bug(
                     def,
                     node,
@@ -757,7 +757,7 @@ impl<'l, 'p> Machine<'l, 'p> {
         let mut work: Vec<(u32, &'v Value)> = vec![(pattern, value)];
         while let Some((pat, value)) = work.pop() {
             let p = pat as usize;
-            if matches!(body.kind[p], Kind::PVar | Kind::PWild) {
+            if body.kind[p] == Kind::PVar {
                 continue;
             }
             let mut value = value;

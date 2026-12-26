@@ -45,7 +45,11 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         if !tree.nodes[sx as usize].is_list {
             let text = tree.atom(sx).expect("an atom");
             if text == "_" {
-                self.emit(Kind::PWild, 0, origin, expected, None, self.body.len());
+                // A wildcard binds a local that no name refers to, so Own sees the value it
+                // takes and drops it at the end of its scope.
+                let local = self.bind_anonymous("_", expected, origin);
+                self.undo.push((String::new(), local));
+                self.emit(Kind::PVar, local.raw(), origin, expected, None, self.body.len());
                 return Ok(());
             }
             if text.parse::<i64>().is_ok() {

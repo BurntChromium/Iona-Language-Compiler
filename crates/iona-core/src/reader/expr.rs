@@ -200,12 +200,20 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
 
     /// Adds a local with the given name and type, visible until its scope is closed.
     pub fn bind(&mut self, name: &str, ty: Option<TypeId>, span: Span) -> LocalId {
+        let id = self.bind_anonymous(name, ty, span);
+        self.locals.entry(name.to_string()).or_default().push(id);
+        self.undo.push((name.to_string(), id));
+        id
+    }
+
+    /// A local that no name refers to: the binder of a `_` pattern. The caller records it in the
+    /// undo log with an empty name, so it closes with its scope like any binder, and Own drops it
+    /// when its value is still owned there.
+    pub fn bind_anonymous(&mut self, name: &str, ty: Option<TypeId>, span: Span) -> LocalId {
         let id = LocalId::new(self.local_ty.len());
         self.local_ty.push(ty);
         self.local_span.push(span);
         self.body.local_names.push(name.to_string());
-        self.locals.entry(name.to_string()).or_default().push(id);
-        self.undo.push((name.to_string(), id));
         id
     }
 
@@ -214,7 +222,9 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         let mut bound = Vec::with_capacity(self.undo.len() - mark);
         while self.undo.len() > mark {
             let (name, id) = self.undo.pop().expect("undo entry");
-            if let Some(stack) = self.locals.get_mut(&name) {
+            if !name.is_empty()
+                && let Some(stack) = self.locals.get_mut(&name)
+            {
                 stack.pop();
             }
             bound.push(id.raw());
