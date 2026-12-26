@@ -161,7 +161,7 @@ pub fn drop_fn(cx: &mut Ctx<'_>, data: sir::DataId) -> Function {
         }
     }
     let _ = self_glue;
-    e.finish(&mut |t| cx.sym(t))
+    e.finish(&mut |t| cx.fresh(t))
 }
 
 fn field_glue(cx: &Ctx<'_>, ty: sir::TyId) -> crate::build::GlueOf {
@@ -233,7 +233,7 @@ pub fn copy_fn(cx: &mut Ctx<'_>, data: sir::DataId, copy_into: FuncId) -> Functi
         },
     );
     e.ret(entry, &[out]);
-    e.finish(&mut |t| cx.sym(t))
+    e.finish(&mut |t| cx.fresh(t))
 }
 
 /// `T.copy_into(p, hole)`: builds a copy of `p`, stores its pointer into `hole`, and loops along
@@ -392,5 +392,5 @@ pub fn copy_into_fn(cx: &mut Ctx<'_>, data: sir::DataId) -> Function {
         }
     }
     let _ = repr;
-    e.finish(&mut |t| cx.sym(t))
+    e.finish(&mut |t| cx.fresh(t))
 }

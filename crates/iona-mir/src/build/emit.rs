@@ -177,14 +177,14 @@ impl Emit {
     /// Finishes the function. Names are for printing only: a block is `bN`, a value `vN` and a
     /// slot `sN`, where N is its index, so every name in the function is distinct. `intern`
     /// gives each name its symbol.
-    pub fn finish(self, intern: &mut dyn FnMut(&str) -> Sym) -> Function {
+    pub fn finish(self, intern: &mut dyn FnMut(String) -> Sym) -> Function {
         let mut values = self.values;
         for (i, v) in values.iter_mut().enumerate() {
-            v.name = intern(&format!("v{i}"));
+            v.name = intern(format!("v{i}"));
         }
         let mut slots = self.slots;
         for (i, s) in slots.iter_mut().enumerate() {
-            s.name = intern(&format!("s{i}"));
+            s.name = intern(format!("s{i}"));
         }
         let mut insts = Vec::new();
         let mut blocks = Vec::with_capacity(self.blocks.len());
@@ -199,7 +199,7 @@ impl Emit {
                 len: buf.params.len() as u32,
             };
             blocks.push(Block {
-                name: intern(&format!("b{}", blocks.len())),
+                name: intern(format!("b{}", blocks.len())),
                 params,
                 insts: Range {
                     start,

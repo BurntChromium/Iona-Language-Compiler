@@ -92,6 +92,13 @@ pub struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
+    /// A symbol for a name that is unique by construction, such as a block's: no table lookup.
+    pub fn fresh(&mut self, text: String) -> Sym {
+        let s = Sym(self.symbols.len() as u32);
+        self.symbols.push(text);
+        s
+    }
+
     pub fn sym(&mut self, text: &str) -> Sym {
         if let Some(&s) = self.symbol_ids.get(text) {
             return s;

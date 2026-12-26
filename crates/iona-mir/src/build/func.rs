@@ -125,7 +125,7 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
     };
     lw.body()?;
     let Lower { cx, e, .. } = lw;
-    Ok(e.finish(&mut |t| cx.sym(t)))
+    Ok(e.finish(&mut |t| cx.fresh(t)))
 }
 
 /// The first pass: fills, borrows and releases per local, match destinations, and storage.
