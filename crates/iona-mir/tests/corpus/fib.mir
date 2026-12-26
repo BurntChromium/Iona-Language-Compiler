@@ -1,0 +1,25 @@
+module fib
+entry main main
+fn fib(%n: i64) -> (i64) {
+  ^entry():
+    %two = const i64 2;
+    %one = const i64 1;
+    %lt = lt %n, %two;
+    branch %lt, ^base(%n), ^rec(%n)
+  ^base(%r: i64):
+    return %r
+  ^rec(%m: i64):
+    %a1 = sub %m, %one;
+    %fa = call fib(%a1) !pure;
+    %b1 = sub %m, %two;
+    %fb = call fib(%b1) !pure;
+    %s = add %fa, %fb;
+    return %s
+}
+fn main(%n: i64) -> (i64) {
+  ^entry():
+    %r = call fib(%n) !pure;
+    return %r
+}
+# args: 10
+# expect: 55

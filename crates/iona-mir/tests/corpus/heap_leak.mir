@@ -1,0 +1,12 @@
+module heap_leak
+entry main main
+layout Cell 16 8
+fn main() -> (i64) {
+  ^entry():
+    %p = alloc Cell;
+    %v = const i64 5;
+    store 64 %p+8, %v;
+    return %v
+}
+# expect: 5
+# expect-leaks: 1

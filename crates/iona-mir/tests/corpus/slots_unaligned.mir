@@ -1,0 +1,13 @@
+module slots_unaligned
+entry main main
+# A 64-bit store at an offset that is not a multiple of 8 goes through a padded pointer.
+fn main() -> (i64) {
+  $buf: 16, 8;
+  ^entry():
+    %p = slot $buf;
+    %v = const i64 7;
+    store 64 %p+3, %v;
+    %r = load 64 %p+3;
+    return %r
+}
+# expect: 7

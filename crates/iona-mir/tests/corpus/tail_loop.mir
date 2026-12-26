@@ -1,0 +1,24 @@
+module tail_loop
+entry main main
+# A self tail call runs in constant frame space: 100000 iterations.
+fn count(%n: i64, %acc: i64) -> (i64) {
+  ^entry():
+    %zero = const i64 0;
+    %one = const i64 1;
+    %done = eq %n, %zero;
+    branch %done, ^out(%acc), ^step(%n, %acc)
+  ^out(%r: i64):
+    return %r
+  ^step(%m: i64, %a: i64):
+    %m2 = sub %m, %one;
+    %a2 = add %a, %m;
+    tail count(%m2, %a2)
+}
+fn main(%n: i64) -> (i64) {
+  ^entry():
+    %zero = const i64 0;
+    %r = call count(%n, %zero) !pure;
+    return %r
+}
+# args: 100000
+# expect: 5000050000

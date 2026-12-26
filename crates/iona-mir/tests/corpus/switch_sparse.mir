@@ -1,0 +1,20 @@
+module switch_sparse
+entry main main
+fn main(%x: i64) -> (i64) {
+  ^entry():
+    switch %x [0: ^a(), 1000: ^b(), -7: ^c()] default ^d()
+  ^a():
+    %ra = const i64 10;
+    return %ra
+  ^b():
+    %rb = const i64 20;
+    return %rb
+  ^c():
+    %rc = const i64 30;
+    return %rc
+  ^d():
+    %rd = const i64 -1;
+    return %rd
+}
+# args: -7
+# expect: 30

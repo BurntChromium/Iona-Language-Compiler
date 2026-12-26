@@ -1,0 +1,14 @@
+module heap_free
+entry main main
+layout Cell 16 8
+fn main() -> (i64) {
+  ^entry():
+    %p = alloc Cell;
+    %v = const i64 5;
+    store 64 %p+8, %v;
+    %r = load 64 %p+8;
+    free %p;
+    return %r
+}
+# expect: 5
+# expect-leaks: 0

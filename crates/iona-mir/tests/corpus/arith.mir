@@ -1,0 +1,10 @@
+module arith
+entry main main
+fn main() -> (i64) {
+  ^entry():
+    %a = const i64 40;
+    %b = const i64 2;
+    %c = add %a, %b;
+    return %c
+}
+# expect: 42

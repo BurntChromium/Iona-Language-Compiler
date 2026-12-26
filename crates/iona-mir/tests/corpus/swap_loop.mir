@@ -1,0 +1,21 @@
+module swap_loop
+entry main main
+# Swaps two values n times through block arguments: each iteration is a parallel move.
+fn main(%n: i64) -> (i64) {
+  ^entry():
+    %zero = const i64 0;
+    %one = const i64 1;
+    %x0 = const i64 1;
+    %y0 = const i64 2;
+    jump ^loop(%n, %x0, %y0)
+  ^loop(%k: i64, %x: i64, %y: i64):
+    %done = eq %k, %zero;
+    branch %done, ^out(%x), ^body(%k, %x, %y)
+  ^body(%j: i64, %p: i64, %q: i64):
+    %k2 = sub %j, %one;
+    jump ^loop(%k2, %q, %p)
+  ^out(%r: i64):
+    return %r
+}
+# args: 3
+# expect: 2

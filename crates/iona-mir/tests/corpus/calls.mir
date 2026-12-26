@@ -1,0 +1,15 @@
+module calls
+entry main main
+fn add(%a: i64, %b: i64) -> (i64) {
+  ^entry():
+    %c = add %a, %b;
+    return %c
+}
+fn main() -> (i64) {
+  ^entry():
+    %x = const i64 40;
+    %y = const i64 2;
+    %r = call add(%x, %y) !pure;
+    return %r
+}
+# expect: 42
