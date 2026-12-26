@@ -66,6 +66,9 @@ pub(super) enum Task {
         ty: TypeId,
         origin: Span,
     },
+    /// Drops the results of `count` checked subexpressions and yields the error type. Used for
+    /// a construction whose constructor is unknown: its arguments are still checked.
+    Abandon { count: usize },
     /// Emits a call after its arguments, which are on the stack.
     Call {
         start: usize,
@@ -368,6 +371,11 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                     origin,
                 } => {
                     self.emit(Kind::PCtor, ctor.raw(), origin, Some(ty), None, start);
+                }
+                Task::Abandon { count } => {
+                    let len = self.results.len();
+                    self.results.truncate(len - count);
+                    self.results.push(None);
                 }
                 Task::Call {
                     start,
@@ -914,6 +922,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                     )
                     .with_primary(tree.span(kids[1]), "this constructor is not declared"),
                 );
+                self.tasks.push(Task::Abandon { count: args.len() });
                 for &arg in args.iter().rev() {
                     self.tasks.push(Task::Check {
                         sx: arg,
@@ -922,7 +931,6 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                     });
                     self.tasks.push(Task::Expr(arg));
                 }
-                self.results.push(None);
                 return Ok(());
             }
         };

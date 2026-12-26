@@ -225,3 +225,15 @@ fn a_deeply_nested_pattern_is_read_without_recursion() {
     let out = read_text(&text);
     assert!(out.diagnostics.is_empty(), "{:?}", codes(&out));
 }
+
+#[test]
+fn an_unknown_constructor_is_reported_once_and_does_not_cascade() {
+    let out = read_text("(fn main () Int (call add (new Nope 1) 2))");
+    assert_eq!(codes(&out), ["unknown-name"]);
+}
+
+#[test]
+fn an_unknown_function_with_arguments_is_reported_once() {
+    let out = read_text("(fn main () Int (call nope (new True) 2))");
+    assert_eq!(codes(&out), ["unknown-name"]);
+}
