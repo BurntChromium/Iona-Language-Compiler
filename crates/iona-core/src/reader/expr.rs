@@ -874,14 +874,17 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                 ),
             );
         }
-        let def = callee.unwrap_or(DefId::new(0));
-        self.tasks.push(Task::Call {
-            start,
-            def,
-            count: args.len(),
-            origin: tree.span(sx),
-            ret: if arity_ok { ret } else { None },
-        });
+        // A callee that is not a function is not called: its arguments are only checked.
+        match callee {
+            Some(def) if known => self.tasks.push(Task::Call {
+                start,
+                def,
+                count: args.len(),
+                origin: tree.span(sx),
+                ret: if arity_ok { ret } else { None },
+            }),
+            _ => self.tasks.push(Task::Abandon { count: args.len() }),
+        }
         for (i, &arg) in args.iter().enumerate().rev() {
             let (expected, decl) = match params.get(i) {
                 Some(param) if arity_ok => (
