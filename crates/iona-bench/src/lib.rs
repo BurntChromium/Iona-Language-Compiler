@@ -7,6 +7,7 @@
 
 pub mod mir;
 pub mod programs;
+pub mod sir;
 pub mod vm;
 
 use iona_base::Severity;
