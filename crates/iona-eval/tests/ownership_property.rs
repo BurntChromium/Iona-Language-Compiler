@@ -132,7 +132,7 @@ impl Gen {
                 _ => self.literal(),
             };
         }
-        match self.rng.below(13) {
+        match self.rng.below(14) {
             0 | 1 => {
                 let a = self.int_expr(depth - 1);
                 let b = self.int_expr(depth - 1);
@@ -219,7 +219,11 @@ impl Gen {
                 };
                 let name = self.fresh();
                 let view = self.rng.chance(50);
-                let arm1 = {
+                let arm1 = if view && self.rng.chance(40) {
+                    // The option is overwritten while a view of its payload is live.
+                    self.features.insert("write under a live payload view");
+                    format!("(seq (call setopt (edit {opt})) (copy {name}))")
+                } else {
                     let kind = if view { Kind::ViewInt } else { Kind::Int };
                     self.scope.push((name.clone(), kind));
                     let e = self.int_expr(depth - 1);
@@ -341,6 +345,23 @@ impl Gen {
                         )
                     }
                 }
+            }
+            12 => {
+                // A match whose result is a reference to a local that one arm moves. The other
+                // arm's reference dies at the join, so a read of the result after it is rejected.
+                let points = self.names_of(&[Kind::Point]);
+                let (Some(x), Some(y)) = (self.pick(&points), self.pick(&points)) else {
+                    return self.literal();
+                };
+                if x == y {
+                    return self.literal();
+                }
+                let (r, t) = (self.fresh(), self.fresh());
+                self.features
+                    .insert("match result refers to a local another arm moves");
+                format!(
+                    "(let (bind {r} (ref view Int)) (match (new False) ((True) (let (bind {t} Point) (move {x}) (view {y}.x))) ((False) (view {x}.x))) (copy {r}))"
+                )
             }
             _ => match self.rng.below(3) {
                 0 => match self.pick(&self.names_of(&[Kind::Int])) {
@@ -515,6 +536,8 @@ fn every_accepted_program_runs_without_a_bug() {
         "callee write under a live view",
         "move under a live reference",
         "write in a later reference argument",
+        "write under a live payload view",
+        "match result refers to a local another arm moves",
     ] {
         assert!(
             tally.offered.get(feature).is_some_and(|&n| n > 0),
