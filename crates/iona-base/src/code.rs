@@ -96,6 +96,64 @@ codes! {
         "For example, `(new Pair x)` for a `Pair` declared with two fields is missing its second ",
         "field.\n",
     );
+    UseAfterMove => "use-after-move", Error, concat!(
+        "A value is used after it was moved. A move hands the value to its new place, and the ",
+        "name it came from no longer holds anything, so every later use of that name is an error.\n\n",
+        "For example, `(call add (move p) (copy p.x))` moves `p` into the first argument and then ",
+        "reads a field of it. Copy the value before the move, or use it before the move.\n",
+    );
+    UseAfterKill => "use-after-kill", Error, concat!(
+        "A reference is used after the place it points into was changed or given away. A write ",
+        "changes the value at a place, so references to parts of that value may no longer point at ",
+        "what they did. A move or the end of a scope gives the value away, and every reference into ",
+        "it ends with it.\n\n",
+        "For example, `head` borrows the field `xs.head`, then `xs` is moved, then `head` is read. ",
+        "Read the reference before the change, or borrow the place again after it.\n",
+    );
+    PartialMove => "partial-move", Error, concat!(
+        "A field of a value is moved out of it, leaving the rest of the value half gone. Only a ",
+        "whole value can be moved, because the rest of its fields would have no owner.\n\n",
+        "For example, `(move p.x)` on a record `p` is rejected. Copy the field with `copy`, or move ",
+        "the whole record.\n",
+    );
+    MoveOutOfReference => "move-out-of-reference", Error, concat!(
+        "A field is moved out through a reference. A reference does not own the value it points ",
+        "to, so it cannot give up a part of that value.\n\n",
+        "For example, `(move r.v)` where `r` is a reference to a record. Copy the field with `copy`, ",
+        "or borrow it with `view` or `edit`.\n",
+    );
+    EditThroughView => "edit-through-view", Error, concat!(
+        "A write, or an edit reference, is made through a view reference. A view reference lets ",
+        "its holder read the place and nothing else, so no write may go through it.\n\n",
+        "For example, `(assign r.v 1)` where `r` is `(ref view Box)`. Declare the parameter as ",
+        "`(ref edit Box)` if the function must write, or copy the value out to change it.\n",
+    );
+    ReferenceEscapes => "reference-escapes", Error, concat!(
+        "A reference outlives the value it points into. A value is dropped when its scope ends, ",
+        "so a reference into it cannot leave that scope, and a function can only return a reference ",
+        "into a reference it was given.\n\n",
+        "For example, a function that declares a local `n` and returns `(view n)` returns a reference ",
+        "to a value that is dropped when the function returns.\n",
+    );
+    StoredReference => "stored-reference", Error, concat!(
+        "A data declaration has a field whose type is a reference. References are second class: ",
+        "they can be passed to functions and returned, but they cannot be kept in data.\n\n",
+        "For example, `(data Holder (H (r (ref view Box))))` is rejected. Store the value, or pass ",
+        "the reference to the function that needs it.\n",
+    );
+    NotDisjoint => "not-disjoint", Error, concat!(
+        "Two arguments may refer to overlapping places, but the function declares its parameters ",
+        "disjoint. A function that declares `disjoint` relies on its two reference parameters ",
+        "never naming the same place, so the call must pass places that do not overlap.\n\n",
+        "For example, `(call swap (edit p.a) (edit p.a))` passes the same field twice to a function ",
+        "declared `(disjoint a b)`.\n",
+    );
+    NotCopyable => "not-copyable", Error, concat!(
+        "A value of a type with no copy is copied. Copying needs every part of a value to be ",
+        "copyable, and a type with a part that can only be moved cannot be copied.\n\n",
+        "Move the value instead, or use a copyable type. Every type in the current language is ",
+        "copyable, so this is reported only once such a type exists.\n",
+    );
 }
 
 impl fmt::Display for Code {

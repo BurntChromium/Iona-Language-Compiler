@@ -107,13 +107,13 @@ fn a_view_of_an_owned_value_is_a_reference_argument() {
 }
 
 #[test]
-fn a_move_out_of_a_reference_field_is_rejected() {
-    let out = read_text(
+fn a_move_out_of_a_reference_field_is_left_to_ownership() {
+    // The reader types the move as the field; the ownership checker rejects it.
+    assert_clean(
         "(data Box (B (v Int)))\n\
          (fn f ((r (ref view Box))) Int (move r.v))\n\
          (fn main () Int 0)",
     );
-    assert_eq!(codes(&out), ["type-mismatch"]);
 }
 
 #[test]
@@ -236,4 +236,31 @@ fn an_unknown_constructor_is_reported_once_and_does_not_cascade() {
 fn an_unknown_function_with_arguments_is_reported_once() {
     let out = read_text("(fn main () Int (call nope (new True) 2))");
     assert_eq!(codes(&out), ["unknown-name"]);
+}
+
+#[test]
+fn a_disjoint_clause_between_reference_parameters_is_read() {
+    let out = assert_clean(
+        "(data Box (B (v Int)))\n\
+         (fn both ((a (ref edit Box)) (b (ref edit Box))) Int (disjoint a b) 0)\n\
+         (fn main () Int 0)",
+    );
+    let def = out.program.defs.iter().find(|d| d.name == "both").unwrap();
+    match &def.kind {
+        iona_core::DefKind::Fn { disjoint, body, .. } => {
+            assert_eq!(disjoint.len(), 1);
+            assert_eq!((disjoint[0].first, disjoint[0].second), (0, 1));
+            assert!(body.is_some(), "the body is read after the clause");
+        }
+        _ => panic!("both is a function"),
+    }
+}
+
+#[test]
+fn a_disjoint_clause_naming_a_value_parameter_is_reported() {
+    let out = read_text(
+        "(fn both ((a (ref edit Int)) (n Int)) Int (disjoint a n) 0)\n\
+         (fn main () Int 0)",
+    );
+    assert_eq!(codes(&out), ["type-mismatch"]);
 }

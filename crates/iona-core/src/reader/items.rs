@@ -7,7 +7,7 @@ use iona_base::{Code, Diagnostic, Span};
 use super::expr::{self, Stop};
 use super::{Names, Read};
 use crate::ids::{DefId, TypeId};
-use crate::program::{Body, Def, DefKind, Named, Program};
+use crate::program::{Body, Def, DefKind, Disjoint, Named, Program};
 use crate::sexp::Tree;
 use crate::types::{RefMode, Ty};
 
@@ -239,8 +239,14 @@ fn declare<'a>(
         }
         "intrinsic" | "fn" => {
             let is_fn = head == "fn";
-            let want = if is_fn { 5 } else { 4 };
-            if kids.len() != want {
+            // A function is `(fn name (params) type (disjoint a b)* body)`; an intrinsic has no
+            // body and no disjoint clauses.
+            let shaped = if is_fn {
+                kids.len() >= 5
+            } else {
+                kids.len() == 4
+            };
+            if !shaped {
                 return Err(not_a_declaration(ctx, node));
             }
             let name = simple_name(ctx, kids[1])?;
@@ -253,6 +259,7 @@ fn declare<'a>(
                     params: Vec::new().into(),
                     ret: None,
                     ret_span: span,
+                    disjoint: Vec::new().into(),
                     body: None,
                 }
             } else {
@@ -354,10 +361,12 @@ fn signature<'a>(ctx: &mut Ctx<'_, 'a>, names: &Names<'a>, item: &Item) -> Resul
             let ret = resolve_type(ctx, names, ret_node)?;
             let ret_span = ctx.tree.span(ret_node);
             ctx.program.defs[item.def.index()].kind = if is_fn {
+                let disjoint = read_disjoint(ctx, &params, &kids[4..kids.len() - 1]);
                 DefKind::Fn {
                     params: params.into(),
                     ret,
                     ret_span,
+                    disjoint: disjoint.into(),
                     body: None,
                 }
             } else {
@@ -370,6 +379,63 @@ fn signature<'a>(ctx: &mut Ctx<'_, 'a>, names: &Names<'a>, item: &Item) -> Resul
         }
     }
     Ok(())
+}
+
+/// Reads the `(disjoint a b)` clauses of a function. Each names two reference parameters; a
+/// clause that names anything else is reported and dropped, so the function is still read.
+fn read_disjoint(ctx: &mut Ctx<'_, '_>, params: &[Named], clauses: &[u32]) -> Vec<Disjoint> {
+    let mut out = Vec::new();
+    for &clause in clauses {
+        let parts = ctx.tree.children(clause);
+        let shaped = ctx.tree.nodes[clause as usize].is_list
+            && parts.len() == 3
+            && ctx.tree.atom(parts[0]) == Some("disjoint");
+        if !shaped {
+            ctx.diags.push(
+                Diagnostic::new(Code::SyntaxError, "expected a `(disjoint a b)` clause")
+                    .with_primary(
+                        ctx.tree.span(clause),
+                        "a function's `disjoint` clauses come after its result type",
+                    ),
+            );
+            continue;
+        }
+        let first = disjoint_param(ctx, params, parts[1]);
+        let second = disjoint_param(ctx, params, parts[2]);
+        if let (Some(first), Some(second)) = (first, second) {
+            out.push(Disjoint {
+                first,
+                second,
+                span: ctx.tree.span(clause),
+            });
+        }
+    }
+    out
+}
+
+/// The index of a parameter named in a `disjoint` clause, which must be a reference.
+fn disjoint_param(ctx: &mut Ctx<'_, '_>, params: &[Named], node: u32) -> Option<u32> {
+    let name = ctx.tree.atom(node)?;
+    let index = params.iter().position(|p| p.name == name)?;
+    let is_ref = match params[index].ty {
+        Some(ty) => matches!(ctx.program.types.get(ty), Ty::Ref(..)),
+        None => return None,
+    };
+    if is_ref {
+        return Some(index as u32);
+    }
+    ctx.diags.push(
+        Diagnostic::new(
+            Code::TypeMismatch,
+            format!("`{name}` is not a reference parameter"),
+        )
+        .with_primary(
+            ctx.tree.span(node),
+            "`disjoint` names reference parameters only",
+        )
+        .with_help("declare the parameter with `(ref view T)` or `(ref edit T)`"),
+    );
+    None
 }
 
 /// What a declaration is, without borrowing the program while it is resolved.
@@ -385,7 +451,8 @@ fn body<'a>(ctx: &mut Ctx<'_, 'a>, names: &Names<'a>, item: &Item) -> Result<(),
         return Ok(());
     }
     let kids = ctx.tree.children(item.node);
-    let body: Option<Body> = expr::check_fn(ctx, names, item.def, kids[4])?;
+    let body_node = kids[kids.len() - 1];
+    let body: Option<Body> = expr::check_fn(ctx, names, item.def, body_node)?;
     if let DefKind::Fn { body: slot, .. } = &mut ctx.program.defs[item.def.index()].kind {
         *slot = body;
     }

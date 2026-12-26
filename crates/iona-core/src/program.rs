@@ -80,6 +80,8 @@ pub struct Body {
     /// Locals are numbered from zero: the parameters first, in order, then the others.
     pub local_count: u32,
     pub param_count: u32,
+    /// The source name of each local, for messages. Parallel to the locals.
+    pub local_names: Vec<String>,
 }
 
 impl Body {
@@ -124,6 +126,16 @@ impl Body {
     }
 }
 
+/// A declared `(disjoint a b)` of a function: the indices of two of its reference parameters,
+/// which callers must pass places that do not overlap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Disjoint {
+    pub first: u32,
+    pub second: u32,
+    /// The span of the declaration, which a diagnostic points at.
+    pub span: Span,
+}
+
 /// A named slot: a field of a constructor or a parameter of a function or intrinsic.
 #[derive(Clone, Debug)]
 pub struct Named {
@@ -152,11 +164,12 @@ pub enum DefKind {
         ret_span: Span,
     },
     /// A function. `body` is absent only when its body had an error, in which case the
-    /// program is not run.
+    /// program is not run. `disjoint` lists the declared pairs of reference parameters.
     Fn {
         params: Rc<[Named]>,
         ret: Option<TypeId>,
         ret_span: Span,
+        disjoint: Rc<[Disjoint]>,
         body: Option<Body>,
     },
 }

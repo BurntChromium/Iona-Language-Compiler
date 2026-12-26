@@ -203,6 +203,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         let id = LocalId::new(self.local_ty.len());
         self.local_ty.push(ty);
         self.local_span.push(span);
+        self.body.local_names.push(name.to_string());
         self.locals.entry(name.to_string()).or_default().push(id);
         self.undo.push((name.to_string(), id));
         id
@@ -756,7 +757,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                 return Ok(());
             }
         };
-        let result = self.occurrence_type(&chain, mode, kids[1]);
+        let result = self.occurrence_type(&chain, mode);
         let decl = chain.decl_ty;
         let has_fields = !chain.fields.is_empty();
         self.emit(
@@ -784,28 +785,16 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
     }
 
     /// The type an occurrence produces, from the mode and the place it names.
-    fn occurrence_type(&mut self, chain: &Chain, mode: UseMode, at: u32) -> Option<TypeId> {
+    fn occurrence_type(&mut self, chain: &Chain, mode: UseMode) -> Option<TypeId> {
         let has_fields = !chain.fields.is_empty();
         let place = match chain.fields.last() {
             Some(&(_, _, place)) => place,
             None => chain.root_place,
         }?;
         match (chain.ref_mode, has_fields) {
-            (Some(_), true) if mode == UseMode::Move => {
-                let span = self.ctx.tree.span(at);
-                let shown = self.show(place);
-                self.fail(
-                    Diagnostic::new(
-                        Code::TypeMismatch,
-                        format!("cannot move a field out of a reference, which yields `{shown}`"),
-                    )
-                    .with_primary(span, "this moves out of a reference")
-                    .with_help(
-                        "use `copy` to take a copy of the field, or `view` or `edit` to borrow it",
-                    ),
-                );
-                None
-            }
+            // A field moved out of a reference has the field's type. Ownership rejects the
+            // move, so that its one diagnostic comes from the ownership checker.
+            (Some(_), true) if mode == UseMode::Move => Some(place),
             (Some(_), false) if mode == UseMode::Move => chain.decl_ty,
             (Some(_), _) if mode == UseMode::Copy => Some(place),
             (None, _) if matches!(mode, UseMode::Move | UseMode::Copy) => Some(place),
