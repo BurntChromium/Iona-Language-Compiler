@@ -25,6 +25,18 @@ Lean model and the implementation reference, and merges accepted work to `main`.
 
 ## Waiting for the user
 
+- **Closures passed to functions (roadmap 10f).** When a function such as `map` calls a
+  closure it cannot see into, what may it assume about the closure's captured references?
+  - *Assume the worst*: they may alias its reference parameters. No annotations and nothing
+    new to prove beyond many parameters, but calling the closure ends the function's references
+    into its own arguments, so mapping over a list by reference is rejected.
+  - *Assume they are separate, and check that at each call site* (the specification's open
+    "inferred separateness"). Far more programs are accepted and users write nothing. It needs
+    a fixed point over recursive functions, a representation that is not quadratic, a proof,
+    and errors about a requirement the user never wrote.
+
+  The second fits "ownership should be invisible", and is the supervisor's suggestion. Closures
+  wait for this answer.
 - **Recursive types are owned.** A recursive data type such as a list cannot be copied
   implicitly. Allowing an automatic deep copy later would only accept more programs; it would
   make ownership less visible and hide an allocation.
