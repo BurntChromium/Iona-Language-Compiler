@@ -123,6 +123,7 @@ pub struct Loaded<'p> {
     pub ops: Vec<Option<Op>>,
     pub true_def: Option<DefId>,
     pub false_def: Option<DefId>,
+    pub unit_def: Option<DefId>,
 }
 
 impl<'p> Loaded<'p> {
@@ -131,6 +132,7 @@ impl<'p> Loaded<'p> {
         let mut ops = Vec::with_capacity(program.defs.len());
         let mut true_def = None;
         let mut false_def = None;
+        let mut unit_def = None;
         for (index, def) in program.defs.iter().enumerate() {
             let id = DefId::new(index);
             match &def.kind {
@@ -148,6 +150,7 @@ impl<'p> Loaded<'p> {
                     match def.name.as_str() {
                         "True" => true_def = Some(id),
                         "False" => false_def = Some(id),
+                        "Unit" => unit_def = Some(id),
                         _ => {}
                     }
                 }
@@ -163,6 +166,7 @@ impl<'p> Loaded<'p> {
             ops,
             true_def,
             false_def,
+            unit_def,
         }
     }
 }

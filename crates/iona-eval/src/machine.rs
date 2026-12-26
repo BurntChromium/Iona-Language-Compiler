@@ -545,6 +545,19 @@ impl<'l, 'p> Machine<'l, 'p> {
         let (local, steps) = self.decode_path(def, target)?;
         let place = self.place_of(local, &steps);
         *self.resolve_mut(def, node, &place)? = value;
+        // An assignment's result is `Unit`, so that a `seq` discards a value it owns.
+        let unit = match self.loaded.unit_def {
+            Some(id) => Value::ctor(id, Vec::new()),
+            None => {
+                return Err(self.bug(
+                    def,
+                    node,
+                    "missing-unit",
+                    "the prelude does not declare Unit",
+                ));
+            }
+        };
+        self.values.push(unit);
         Ok(())
     }
 
