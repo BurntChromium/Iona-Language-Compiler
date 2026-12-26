@@ -356,16 +356,16 @@ impl<'a> Parser<'a> {
 
     /// `{ item SEP ... }`: a block of `let`s and expressions, the last of which is its value.
     pub(crate) fn block(&mut self) -> Res {
-        self.nested(|p| {
-            let s = p.start();
-            let open = p.expect(K::LBrace, "`{`")?;
-            let saved = std::mem::replace(&mut p.no_brace, false);
-            let result = p.block_items();
-            p.no_brace = saved;
-            result?;
-            p.finish(N::Block, open, s);
-            Ok(())
-        })
+        // A block is not counted against the nesting limit itself: each of its items is an
+        // expression or a `let`, and those count, so a block counts once.
+        let s = self.start();
+        let open = self.expect(K::LBrace, "`{`")?;
+        let saved = std::mem::replace(&mut self.no_brace, false);
+        let result = self.block_items();
+        self.no_brace = saved;
+        result?;
+        self.finish(N::Block, open, s);
+        Ok(())
     }
 
     fn block_items(&mut self) -> Res {

@@ -216,6 +216,48 @@ fn a_hundred_thousand_nested_blocks_are_one_diagnostic() {
     assert!(checked.diagnostics()[0].starts_with("nesting-too-deep "));
 }
 
+/// Each construct at `levels` levels of nesting, with the body's own expression as the first
+/// level. Each construct counts once per level, so all of them share one boundary.
+fn at_levels(construct: &str, levels: usize) -> String {
+    match construct {
+        "parentheses" => format!(
+            "fn f () -> Int = {}1{}\n",
+            "(".repeat(levels - 1),
+            ")".repeat(levels - 1)
+        ),
+        "blocks" => format!(
+            "fn f () -> Int = {}1{}\n",
+            "{ ".repeat(levels - 1),
+            " }".repeat(levels - 1)
+        ),
+        "unary" => format!("fn f () -> Int = {}1\n", "- ".repeat(levels - 1)),
+        "type arguments" => format!(
+            "fn f (x : {}Int{}) -> Int = 1\n",
+            "List[".repeat(levels - 1),
+            "]".repeat(levels - 1)
+        ),
+        _ => unreachable!("a known construct"),
+    }
+}
+
+#[test]
+fn each_construct_counts_its_nesting_once() {
+    for construct in ["parentheses", "blocks", "unary", "type arguments"] {
+        let at_limit = check(&at_levels(construct, iona_base::limits::MAX_SYNTAX_NESTING));
+        assert_eq!(
+            at_limit.diagnostics(),
+            Vec::<String>::new(),
+            "{construct} at the limit"
+        );
+        let past = check(&at_levels(
+            construct,
+            iona_base::limits::MAX_SYNTAX_NESTING + 1,
+        ));
+        assert_eq!(past.diagnostics().len(), 1, "{construct} past the limit");
+        assert!(past.diagnostics()[0].starts_with("nesting-too-deep "));
+    }
+}
+
 #[test]
 fn nesting_just_inside_the_limit_parses() {
     let depth = 60;

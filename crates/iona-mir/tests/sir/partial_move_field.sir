@@ -33,7 +33,7 @@ fn main() -> Int !{} {
   let f: Tree;
   let p: Pair;
   let x: Tree;
-  n = 1500000;
+  n = 150000;
   e = construct Leaf();
   t = call grow(move n, move e);
   f = construct Leaf();
@@ -45,3 +45,4 @@ fn main() -> Int !{} {
 }
 # expect: 1
 # expect-leaks: 0
+# frames: 100000

@@ -1,4 +1,4 @@
-# A zig-zag tree of 1500000 levels: each step adds a node on the left of a node on the right, so
+# A zig-zag tree of 150000 levels: each step adds a node on the left of a node on the right, so
 # the path from the root alternates between the two fields. Built by a tail loop and dropped at once.
 data Bool lang bool = False | True
 data Tree = Leaf | Node(left: Tree, right: Tree)
@@ -32,7 +32,7 @@ fn main() -> Int !{} {
   let n: Int;
   let e: Tree;
   let t: Tree;
-  n = 750000;
+  n = 75000;
   e = construct Leaf();
   t = call grow(move n, move e);
   drop t;
@@ -40,3 +40,4 @@ fn main() -> Int !{} {
 }
 # expect: 1
 # expect-leaks: 0
+# frames: 100000

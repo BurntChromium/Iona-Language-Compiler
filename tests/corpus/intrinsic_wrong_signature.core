@@ -1,4 +1,0 @@
-; The runtime's `ne` takes two Ints and returns a Bool. Another result type is a user error at the
-; declaration, not a compiler bug.
-(intrinsic ne ((a Int) (b Int)) Int) ; expect-error: type-mismatch
-(fn main () Int 0)

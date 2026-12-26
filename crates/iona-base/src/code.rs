@@ -171,10 +171,12 @@ codes! {
          the whole value to a name and take its parts with field access.\n",
     );
     MatchTooComplex => "match-too-complex", Error, concat!(
-        "The exhaustiveness of a match is too deep to check within the compiler's budget. It \
-         nests several constructor patterns, so the number of combinations to check grows with \
-         each nesting level.\n\n",
-        "Add a catch-all `_` arm, which makes the match exhaustive without checking the nesting.\n",
+        "A match cannot be checked by the compiler. Either its exhaustiveness check runs over the \
+         compiler's budget, because it nests several constructor patterns, so the number of \
+         combinations grows with each level, or a pattern nests more than 256 constructors.\n\n",
+        "For the budget, add a catch-all `_` arm, which makes the match exhaustive without checking \
+         the nesting. A pattern nested past 256 levels needs splitting into smaller matches, since a \
+         catch-all arm does not change its depth.\n",
     );
     LangItem => "lang-item", Error, concat!(
         "A `lang` marker names a declaration that the compiler's rules depend on, such as the \

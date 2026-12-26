@@ -206,7 +206,7 @@ fn a_deeply_nested_type_is_read_without_recursion() {
 }
 
 #[test]
-fn a_deeply_nested_pattern_is_read_without_recursion() {
+fn a_deeply_nested_pattern_is_rejected_even_with_a_catch_all_arm() {
     let depth = 100_000;
     let mut pat = String::new();
     for _ in 0..depth {
@@ -222,7 +222,7 @@ fn a_deeply_nested_pattern_is_read_without_recursion() {
          (fn f ((o Option)) Int (match (move o) ({pat} 1) ((None) 0) (_ 2)))"
     );
     let out = read_text(&text);
-    assert!(out.diagnostics.is_empty(), "{:?}", codes(&out));
+    assert_eq!(codes(&out), ["match-too-complex"]);
 }
 
 #[test]
@@ -302,6 +302,60 @@ fn a_pattern_nested_too_deep_to_check_asks_for_a_catch_all() {
     );
     let out = read_text(&text);
     assert_eq!(codes(&out), ["match-too-complex"]);
+}
+
+/// The prelude declares every intrinsic of the table, so a declaration of one of them is a
+/// redeclaration, which is reported with the signature check. Each of these is wrong in one way.
+#[test]
+fn an_intrinsic_declaration_is_checked_against_the_table() {
+    let heap = read_text(
+        "(data Opt (N) (S (v Int)))\n\
+         (intrinsic eq ((a Opt) (b Opt)) Bool)\n\
+         (fn main () Int 0)",
+    );
+    assert!(
+        codes(&heap).contains(&"type-mismatch"),
+        "{:?}",
+        codes(&heap)
+    );
+    let arity = read_text("(intrinsic eq ((a Int)) Bool)\n(fn main () Int 0)");
+    assert!(
+        codes(&arity).contains(&"wrong-argument-count"),
+        "{:?}",
+        codes(&arity)
+    );
+    let result = read_text("(intrinsic eq ((a Int) (b Int)) Int)\n(fn main () Int 0)");
+    assert!(
+        codes(&result).contains(&"type-mismatch"),
+        "{:?}",
+        codes(&result)
+    );
+}
+
+/// A match whose first arm nests `levels` constructors, with a catch-all second arm.
+fn nested_some_match(levels: usize) -> String {
+    let mut pat = String::new();
+    for _ in 0..levels {
+        pat.push_str("(Some ");
+    }
+    pat.push('_');
+    for _ in 0..levels {
+        pat.push(')');
+    }
+    format!(
+        "(data Option (None) (Some (value Option)))\n\
+         (fn main () Int 0)\n\
+         (fn f ((o Option)) Int (match (move o) ({pat} 1) (_ 2)))"
+    )
+}
+
+#[test]
+fn a_pattern_nests_to_the_depth_limit_but_not_past_it() {
+    use iona_base::limits::MAX_PATTERN_DEPTH;
+    let at_limit = read_text(&nested_some_match(MAX_PATTERN_DEPTH));
+    assert!(at_limit.diagnostics.is_empty(), "{:?}", codes(&at_limit));
+    let past = read_text(&nested_some_match(MAX_PATTERN_DEPTH + 1));
+    assert_eq!(codes(&past), ["match-too-complex"]);
 }
 
 #[test]

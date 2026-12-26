@@ -400,8 +400,10 @@ judgment. Not proven: calls with more than two reference arguments.
   binders are bound after it is selected, in the match's mode. A `let` with a constructor pattern
   needs a type with one constructor; any other refutable `let` pattern is a user diagnostic. A
   match whose arms do not cover every value is the diagnostic `non-exhaustive-match`, decided once
-  when the body is read; a pattern nested past 256 levels, or a check over its budget, is
-  `match-too-complex`, and a catch-all arm fixes both.
+  when the body is read; ~~a pattern nested past 256 levels, or a check over its budget, is
+  `match-too-complex`, and a catch-all arm fixes both.~~ A pattern nested past 256 levels is
+  `match-too-complex` whether or not its match has a catch-all arm; a catch-all arm fixes only a
+  check over its budget.
 - [x] **10h. Build: finish the first-order back end.** What items 10 and 10g left open.
   - ~~*`Unit` is found by its name*~~ Done. `Unit` and `Bool`, which was also found by name, are
     marked `lang` in the prelude, and the reader resolves them once into a table on `Program`.

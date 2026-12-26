@@ -17,7 +17,6 @@
 //! roots are its result. It checks what lowering can break.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use iona_core::{Lang, Scalar};
@@ -133,11 +132,9 @@ struct MatchFrame {
 /// it ends, contributes the changes it made; the block's end joins them.
 struct BlockFrame {
     id: RegionId,
+    /// The log position when the block began. The changes of a path through the block are the
+    /// log entries since this position, so a block records nothing of its own while it is open.
     base: usize,
-    /// Every local changed since the block began, with its state when it was first changed. A
-    /// path's changes are the locals whose state now differs from that one, so a path costs the
-    /// locals the block changed, not every change in the log since its base.
-    touched: BTreeMap<LocalId, LState>,
     /// For each path that reaches the block's end: the locals it changed, with their states.
     diffs: Vec<(LocalId, LState)>,
     /// The number of paths that reach the block's end.
@@ -249,8 +246,6 @@ struct Checker<'a> {
     stamp: Vec<u32>,
     stamp_now: u32,
     frames: Vec<Frame>,
-    /// The index in `frames` of each open block, innermost last.
-    open_blocks: Vec<usize>,
     /// Set when an unreachable statement ends the function on every path.
     dead: bool,
     /// Whether each region is named by an `Exit`, so that its block needs a frame.
@@ -330,7 +325,6 @@ impl<'a> Checker<'a> {
             stamp: vec![0; f.locals.len()],
             flat: RefCell::new(vec![None; f.locals.len()]),
             stamp_now: 0,
-            open_blocks: Vec::new(),
             frames: Vec::new(),
             dead: false,
             targets: {
@@ -355,25 +349,17 @@ impl<'a> Checker<'a> {
 
     fn set(&mut self, l: LocalId, state: LState) {
         let old = std::mem::replace(&mut self.states[l.ix()], state);
-        for &index in &self.open_blocks {
-            if let Frame::Block(block) = &mut self.frames[index] {
-                block.touched.entry(l).or_insert_with(|| old.clone());
-            }
-        }
         self.log.push((l, old));
     }
 
-    /// The locals an open block has changed on the current path, with their current states.
-    fn block_changes(&self, index: usize) -> Vec<(LocalId, LState)> {
+    /// The locals an open block has changed on the current path, with their current states. The
+    /// cost is the log entries since the block began, not the number of open blocks.
+    fn block_changes(&mut self, index: usize) -> Vec<(LocalId, LState)> {
         let Frame::Block(block) = &self.frames[index] else {
             unreachable!("the frame is a block");
         };
-        block
-            .touched
-            .iter()
-            .filter(|(l, base)| self.states[l.ix()] != **base)
-            .map(|(&l, _)| (l, self.states[l.ix()].clone()))
-            .collect()
+        let base = block.base;
+        self.changes_since(base)
     }
 
     /// Restores the states the log recorded after `base`.
@@ -1008,11 +994,9 @@ impl<'a> Checker<'a> {
             }
             Stmt::Block(id) => {
                 if self.targets[id.ix()] {
-                    self.open_blocks.push(self.frames.len());
                     self.frames.push(Frame::Block(BlockFrame {
                         id,
                         base: self.log.len(),
-                        touched: BTreeMap::new(),
                         diffs: Vec::new(),
                         live: 0,
                     }));
@@ -1095,38 +1079,16 @@ impl<'a> Checker<'a> {
         let Some(Frame::Block(mut block)) = self.frames.pop() else {
             unreachable!("the frame is a block");
         };
-        self.open_blocks.pop();
         if fallthrough {
             block.diffs.extend(ends);
             block.live += 1;
         }
-        let touched = std::mem::take(&mut block.touched);
         self.undo_to(block.base);
         if block.live == 0 {
-            self.prune(touched.keys());
             return self.dead_path();
         }
         self.join_paths(block.diffs, block.live);
-        self.prune(touched.keys());
         Ok(())
-    }
-
-    /// Drops the enclosing blocks' records of locals that are back in the state they were
-    /// recorded with. Such a local is unchanged relative to that block, so its record is not
-    /// needed, and a later change records it afresh. Without this a block with many arms would
-    /// keep every local its arms had changed, and each exit would scan them all.
-    fn prune<'l>(&mut self, locals: impl Iterator<Item = &'l LocalId>) {
-        let locals: Vec<LocalId> = locals.copied().collect();
-        let states = &self.states;
-        for &index in &self.open_blocks {
-            if let Frame::Block(parent) = &mut self.frames[index] {
-                for &l in &locals {
-                    if parent.touched.get(&l) == Some(&states[l.ix()]) {
-                        parent.touched.remove(&l);
-                    }
-                }
-            }
-        }
     }
 
     /// The locals changed since the log position `base`, each once, with their current states.

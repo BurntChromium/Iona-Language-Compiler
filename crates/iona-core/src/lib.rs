@@ -2,11 +2,14 @@
 //! that turns the core's textual form into it.
 //!
 //! The crate has no dependencies beyond `iona-base`, and no `unsafe` code. Every structure is a
-//! set of arrays addressed by typed 32-bit ids. No phase recurses on the input: the S-expression
-//! parser, the reader and the type renderer all use explicit stacks or loops.
+//! set of arrays addressed by typed 32-bit ids. The S-expression parser and the body checker use
+//! explicit stacks, so the depth of the input does not reach the Rust stack. Constructor patterns
+//! are the one structure still walked recursively, and the reader bounds their depth by
+//! `iona_base::limits::MAX_PATTERN_DEPTH` before any walk.
 
 #![forbid(unsafe_code)]
 
+pub mod call;
 pub mod capability;
 mod ids;
 mod intrinsic;

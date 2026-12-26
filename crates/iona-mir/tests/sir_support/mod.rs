@@ -8,9 +8,14 @@ use iona_mir::build::build;
 use iona_mir::{emit, verify};
 use iona_vm::{Limits, Run, load, run};
 
-/// Runs SIR text through every stage: parse, SIR verify, build, MIR verify, emit, encode, decode,
-/// bytecode verify, load and run on the VM.
+/// Runs SIR text through every stage with the default limits: see [`run_sir_with`].
 pub fn run_sir(src: &str, entry: &str, args: &[u64]) -> Result<Run, String> {
+    run_sir_with(src, entry, args, &Limits::default())
+}
+
+/// Runs SIR text through every stage: parse, SIR verify, build, MIR verify, emit, encode, decode,
+/// bytecode verify, load and run on the VM, under `limits`.
+pub fn run_sir_with(src: &str, entry: &str, args: &[u64], limits: &Limits) -> Result<Run, String> {
     let module = iona_sir::parse(src).map_err(|e| format!("sir parse: {e}"))?;
     iona_sir::verify(&module).map_err(|e| format!("sir verify: {e}"))?;
     let mir = build(&module).map_err(|e| format!("build: {e}"))?;
@@ -20,7 +25,7 @@ pub fn run_sir(src: &str, entry: &str, args: &[u64]) -> Result<Run, String> {
     let unit = decode(&bytes).map_err(|e| format!("decode: {e:?}"))?;
     let verified_unit = verify_unit(unit).map_err(|e| format!("bytecode verify: {e}"))?;
     let program = load(verified_unit.unit).map_err(|e| format!("load: {e:?}"))?;
-    run(&program, entry, args, &Limits::default()).map_err(|e| format!("run: {e:?}"))
+    run(&program, entry, args, limits).map_err(|e| format!("run: {e:?}"))
 }
 
 /// What a corpus file states about its run.
@@ -32,6 +37,8 @@ pub struct Expect {
     pub fault: Option<String>,
     pub stop: Option<String>,
     pub leaks: Option<usize>,
+    /// The most frames the run may use, if the file gives a smaller limit than the default.
+    pub frames: Option<usize>,
 }
 
 fn word(text: &str) -> Result<u64, String> {
@@ -75,6 +82,9 @@ pub fn expectations(text: &str) -> Result<Expect, String> {
             "expect-stop" => expect.stop = Some(value.to_owned()),
             "expect-leaks" => {
                 expect.leaks = Some(value.parse().map_err(|e| format!("leaks: {e}"))?);
+            }
+            "frames" => {
+                expect.frames = Some(value.parse().map_err(|e| format!("frames: {e}"))?);
             }
             _ => {}
         }

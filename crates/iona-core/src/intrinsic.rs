@@ -32,11 +32,9 @@ pub enum Primitive {
     Shr,
     Sar,
     Eq,
-    Ne,
     Lt,
     Le,
     Ltu,
-    Leu,
 }
 
 /// One row of the table: an intrinsic's identity, name and signature.
@@ -140,12 +138,6 @@ pub const TABLE: &[Row] = &[
         ret: Bool,
     },
     Row {
-        prim: Primitive::Ne,
-        name: "ne",
-        params: INT2,
-        ret: Bool,
-    },
-    Row {
         prim: Primitive::Lt,
         name: "lt",
         params: INT2,
@@ -160,12 +152,6 @@ pub const TABLE: &[Row] = &[
     Row {
         prim: Primitive::Ltu,
         name: "ltu",
-        params: INT2,
-        ret: Bool,
-    },
-    Row {
-        prim: Primitive::Leu,
-        name: "leu",
         params: INT2,
         ret: Bool,
     },

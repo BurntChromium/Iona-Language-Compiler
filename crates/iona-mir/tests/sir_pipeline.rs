@@ -1,7 +1,8 @@
 //! SIR end to end, on the corpus files and on hand-written long lists. Each file under
 //! `tests/sir/` states its expectations as comments: `# expect: v...` for the entry's results,
 //! `# expect-fault: NAME` or `# expect-stop: NAME` for a run that faults or stops, and
-//! `# expect-leaks: N` for the objects live at exit (0 unless the file says otherwise).
+//! `# expect-leaks: N` for the objects live at exit (0 unless the file says otherwise), and
+//! `# frames: N` for a frame limit below the default, for a file whose depth is about that limit.
 
 mod sir_support;
 
@@ -9,15 +10,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use iona_mir::print;
-use iona_vm::Outcome;
-use sir_support::{expectations, run_sir};
+use iona_vm::{Limits, Outcome};
+use sir_support::{expectations, run_sir, run_sir_with};
 
 /// Checks one file: it must give the stated outcome, and leave no objects behind.
 fn check(path: &Path) -> Result<(), String> {
     let src = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let expect = expectations(&src)?;
     let entry = expect.entry.clone().unwrap_or_else(|| "main".to_owned());
-    let run = run_sir(&src, &entry, &expect.args)?;
+    // A file may give a smaller frame limit, so that a deep structure stays deeper than it at a
+    // size that is quick to run.
+    let limits = Limits {
+        frames: expect.frames.unwrap_or(Limits::default().frames),
+        ..Limits::default()
+    };
+    let run = run_sir_with(&src, &entry, &expect.args, &limits)?;
     match &run.outcome {
         Outcome::Returned(values) => {
             if expect.fault.is_some() || expect.stop.is_some() {

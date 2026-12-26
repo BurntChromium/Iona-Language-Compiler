@@ -66,7 +66,7 @@ pub const CASES: &[Case] = &[
     Case {
         name: "many-small-functions",
         generate: programs::many_small_functions,
-        base: 3_000,
+        base: 1000,
         phases: &[
             Phase::Read,
             Phase::Own,
@@ -78,7 +78,7 @@ pub const CASES: &[Case] = &[
     Case {
         name: "deep-nesting",
         generate: programs::deep_nesting,
-        base: 15_000,
+        base: 5000,
         phases: &[
             Phase::Read,
             Phase::Own,
@@ -90,13 +90,13 @@ pub const CASES: &[Case] = &[
     Case {
         name: "wide-declarations",
         generate: programs::wide_declarations,
-        base: 4_000,
+        base: 2000,
         phases: &[Phase::Read, Phase::Render],
     },
     Case {
         name: "long-line-errors",
         generate: programs::long_line_errors,
-        base: 10_000,
+        base: 5000,
         phases: &[Phase::Read, Phase::Render],
     },
     Case {
@@ -114,7 +114,7 @@ pub const CASES: &[Case] = &[
     Case {
         name: "wide-constructor-match",
         generate: programs::wide_constructor_match,
-        base: 4_000,
+        base: 2000,
         phases: &[Phase::Read, Phase::Own, Phase::Lower, Phase::Run],
     },
     Case {
@@ -126,7 +126,7 @@ pub const CASES: &[Case] = &[
     Case {
         name: "live-references",
         generate: programs::live_references,
-        base: 4_000,
+        base: 1500,
         phases: &[
             Phase::Read,
             Phase::Own,
@@ -138,7 +138,7 @@ pub const CASES: &[Case] = &[
     Case {
         name: "wide-match-each-arm-moves-one",
         generate: programs::wide_match_each_arm_moves_one,
-        base: 1_000,
+        base: 500,
         phases: &[
             Phase::Read,
             Phase::Own,
@@ -150,7 +150,19 @@ pub const CASES: &[Case] = &[
     Case {
         name: "nested-matches",
         generate: programs::nested_matches,
-        base: 2_000,
+        base: 1000,
+        phases: &[
+            Phase::Read,
+            Phase::Own,
+            Phase::Lower,
+            Phase::Run,
+            Phase::Pipeline,
+        ],
+    },
+    Case {
+        name: "deep-chain-matches",
+        generate: programs::deep_chain_matches,
+        base: 16,
         phases: &[
             Phase::Read,
             Phase::Own,
@@ -162,7 +174,7 @@ pub const CASES: &[Case] = &[
     Case {
         name: "wide-nested-arms",
         generate: programs::wide_nested_arms,
-        base: 1_000,
+        base: 500,
         phases: &[
             Phase::Read,
             Phase::Own,
@@ -174,7 +186,7 @@ pub const CASES: &[Case] = &[
     Case {
         name: "wide-nested-exhaustive",
         generate: programs::wide_nested_exhaustive,
-        base: 1_000,
+        base: 500,
         phases: &[Phase::Read, Phase::Own, Phase::Lower, Phase::Run],
     },
     Case {
@@ -192,7 +204,7 @@ pub const CASES: &[Case] = &[
     Case {
         name: "call-chain",
         generate: programs::call_chain,
-        base: 2_000,
+        base: 1000,
         phases: &[Phase::Read, Phase::Own, Phase::Lower],
     },
     Case {

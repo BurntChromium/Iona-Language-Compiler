@@ -422,13 +422,22 @@ impl<'r> Ds<'r> {
         core
     }
 
-    /// Literal integer value of a node, folded with an optional minus sign.
-    pub fn int_value(&self, node: usize, negative: bool) -> i64 {
+    /// Literal integer value of a node, folded with an optional minus sign. The parser reports
+    /// every literal past `Int`'s range, so a value that does not fit here is a compiler bug: it
+    /// is reported as one, and the literal is 0.
+    pub fn int_value(&mut self, node: usize, negative: bool) -> i64 {
         let value = iona_syntax::int_value(self.text(node));
-        if negative {
-            (-(value as i128)) as i64
-        } else {
-            i64::try_from(value).unwrap_or(i64::MAX)
+        let magnitude = i128::try_from(value).ok();
+        let signed = magnitude.map(|m| if negative { -m } else { m });
+        match signed.and_then(|v| i64::try_from(v).ok()) {
+            Some(value) => value,
+            None => {
+                self.bug(
+                    "an integer literal does not fit in Int",
+                    "the parser accepted a literal past the range of Int",
+                );
+                0
+            }
         }
     }
 

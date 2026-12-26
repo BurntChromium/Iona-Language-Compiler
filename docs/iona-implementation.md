@@ -559,7 +559,11 @@ Maranget's algorithm over `PVar`, `PLit` and `PCtor` (`crates/iona-core/src/read
 A match with a catch-all arm needs no check. A split buckets the rows by constructor in one pass,
 so it costs the rows, not the constructors times the rows. Wildcard rows are copied into each
 bucket, so the cost is the buckets times the wildcard rows, and the step budget bounds it. A
-pattern nested deeper than 256 levels is not read, and a check that runs out of budget reports
+~~pattern nested deeper than 256 levels is not read, and a check that runs out of budget reports
+`match-too-complex`.~~ A pattern nested deeper than `iona_base::limits::MAX_PATTERN_DEPTH` (256
+levels) is `match-too-complex` whether or not its match has a catch-all arm. The reader reports it
+once, replaces that subtree by a wildcard, and skips the exhaustiveness check of its body, so no
+later pass recurses past the limit. A check that runs out of budget also reports
 `match-too-complex`. Lowering and `Own` take the patterns as given.
 
 ### Textual form
@@ -1192,11 +1196,15 @@ comes before its first use. The verifier reports each check by a code: `type`, `
   own group, and nothing more: a finer partition only makes the glue recurse more.
 - **Joins are linear.** An arm records only the locals whose state it changed. A local a nested
   match released is back at its starting state, so it is not re-recorded at each enclosing
-  join; a deep nest of matches verifies in time linear in its size. A labelled block keeps the
+  join; a deep nest of matches verifies in time linear in its size. ~~A labelled block keeps the
   same bound: it records the locals it changed, each with its state when first changed, so an
   exit reads only those. A block end drops records that are back in their recorded state, and a
   join leaves out locals whose region has closed, so a chain of arms verifies in time linear in
-  its arms.
+  its arms.~~ A labelled block keeps no record of its own while it is open: an exit or a block end
+  reads the undo-log entries since the block began, so its cost is the changes on its paths, and
+  it does not depend on how many blocks are open. A join leaves out locals whose region has
+  closed, so a chain of arms verifies in time linear in its arms, and a deep nest of chain-form
+  matches in time linear in its size times its depth (`deep-chain-matches` in the scaling checks).
 
 ## MIR
 

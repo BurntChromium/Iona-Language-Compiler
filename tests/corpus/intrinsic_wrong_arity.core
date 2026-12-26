@@ -1,3 +1,0 @@
-; The runtime's `ne` takes two parameters, so a declaration with one is a user error.
-(intrinsic ne ((a Int)) Bool) ; expect-error: wrong-argument-count
-(fn main () Int 0)
