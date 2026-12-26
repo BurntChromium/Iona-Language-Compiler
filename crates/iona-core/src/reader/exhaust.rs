@@ -11,6 +11,8 @@
 //! than `MAX_NEST` is not read at all. Past either limit the match is reported as too complex, and
 //! the fix is a catch-all arm. A match with a catch-all arm is exhaustive without any check.
 
+use std::collections::BTreeMap;
+
 use iona_base::{Code, Diagnostic, Span};
 
 use crate::ids::DefId;
@@ -154,8 +156,9 @@ impl Check<'_> {
         Ok(!self.useful(&rows, 1)?)
     }
 
-    /// Whether some value vector of width `width` is matched by no row. Rows are the patterns of
-    /// the arms, one per column.
+    /// Whether some value vector of width `width` is matched by no row. Each column is split by
+    /// the constructors its rows name, in one pass over the rows, so a split costs the rows, not
+    /// the constructors times the rows.
     fn useful(&mut self, rows: &[Vec<Pat>], width: usize) -> Result<bool, Stop> {
         self.steps = self.steps.saturating_add(rows.len() as u32 + 1);
         if self.steps > BUDGET {
@@ -164,52 +167,44 @@ impl Check<'_> {
         if width == 0 {
             return Ok(rows.is_empty());
         }
-        let heads: Vec<&Pat> = rows.iter().map(|row| &row[0]).collect();
-        if width == 1 && heads.iter().any(|p| matches!(p, Pat::Wild)) {
-            // A catch-all row matches every value of the one column.
+        // A row of catch-alls matches every value vector.
+        if rows
+            .iter()
+            .any(|row| row.iter().all(|p| matches!(p, Pat::Wild)))
+        {
             return Ok(false);
         }
-        let first_ctor = heads.iter().find_map(|p| match p {
-            Pat::Ctor { ctor, .. } => Some(*ctor),
-            _ => None,
-        });
-        let Some(first) = first_ctor else {
-            // Only catch-alls and integers head the column: the rows with a catch-all decide.
-            return self.useful(&default_rows(rows), width - 1);
-        };
-        let data = self.data_of(first);
-        let all = self.ctors_of(data);
-        let complete = all.iter().all(|c| {
-            heads
-                .iter()
-                .any(|p| matches!(p, Pat::Ctor { ctor, .. } if ctor == c))
-        });
-        if !complete {
-            return self.useful(&default_rows(rows), width - 1);
-        }
-        if width == 1 {
-            // One column of constructors, each named: a constructor's arms are its sub-patterns.
-            for c in &all {
-                let group: Vec<Vec<Pat>> = rows
-                    .iter()
-                    .filter_map(|row| match &row[0] {
-                        Pat::Ctor { ctor, subs } if ctor == c => Some(subs.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                let arity = self.arity_of(*c);
-                if self.useful(&group, arity)? {
-                    return Ok(true);
+        let mut groups: BTreeMap<DefId, Vec<Vec<Pat>>> = BTreeMap::new();
+        let mut wild: Vec<Vec<Pat>> = Vec::new();
+        let mut data = None;
+        for row in rows {
+            match &row[0] {
+                Pat::Ctor { ctor, subs } => {
+                    data.get_or_insert_with(|| self.data_of(*ctor));
+                    let mut tail = subs.clone();
+                    tail.extend_from_slice(&row[1..]);
+                    groups.entry(*ctor).or_default().push(tail);
                 }
+                Pat::Wild => wild.push(row[1..].to_vec()),
+                // An integer names one value of a column that holds no constructors.
+                Pat::Lit => {}
             }
-            return Ok(false);
         }
-        for c in &all {
-            let arity = self.arity_of(*c);
-            let specialized: Vec<Vec<Pat>> = rows
-                .iter()
-                .filter_map(|row| specialize(row, *c, arity))
-                .collect();
+        let complete = match data {
+            Some(data) => groups.len() == self.ctor_count(data),
+            None => false,
+        };
+        if !complete {
+            // Some value is named by no constructor, so only the catch-all rows can match it.
+            return self.useful(&wild, width - 1);
+        }
+        for (ctor, mut specialized) in groups {
+            let arity = self.arity_of(ctor);
+            for tail in &wild {
+                let mut row = vec![Pat::Wild; arity];
+                row.extend_from_slice(tail);
+                specialized.push(row);
+            }
             if self.useful(&specialized, arity + width - 1)? {
                 return Ok(true);
             }
@@ -224,9 +219,9 @@ impl Check<'_> {
         }
     }
 
-    fn ctors_of(&self, data: DefId) -> Vec<DefId> {
+    fn ctor_count(&self, data: DefId) -> usize {
         match &self.program.defs[data.index()].kind {
-            DefKind::Data { ctors } => ctors.clone(),
+            DefKind::Data { ctors } => ctors.len(),
             _ => unreachable!("a constructor belongs to a data type"),
         }
     }
@@ -237,24 +232,4 @@ impl Check<'_> {
             _ => unreachable!("a pattern names a constructor"),
         }
     }
-}
-
-/// The rows whose first column is a catch-all, without that column.
-fn default_rows(rows: &[Vec<Pat>]) -> Vec<Vec<Pat>> {
-    rows.iter()
-        .filter(|row| matches!(row[0], Pat::Wild))
-        .map(|row| row[1..].to_vec())
-        .collect()
-}
-
-/// The row specialized to a constructor of the given arity: it matches when its first column is
-/// that constructor (its sub-patterns come first) or a catch-all (wildcards for the sub-patterns).
-fn specialize(row: &[Pat], ctor: DefId, arity: usize) -> Option<Vec<Pat>> {
-    let mut out = match &row[0] {
-        Pat::Ctor { ctor: c, subs } if *c == ctor => subs.clone(),
-        Pat::Wild => vec![Pat::Wild; arity],
-        _ => return None,
-    };
-    out.extend_from_slice(&row[1..]);
-    Some(out)
 }
