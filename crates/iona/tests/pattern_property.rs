@@ -262,8 +262,6 @@ fn check_case(case: &Case, tally: &mut Tally) {
         .add("generated.core".to_string(), &case.text)
         .expect("a generated file");
     let mut read = read(&mut map, &[file]);
-    read.diagnostics
-        .extend(pipeline::intrinsic_diagnostics(&read.program));
     let read_errors: Vec<Code> = read
         .diagnostics
         .iter()

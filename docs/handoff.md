@@ -43,6 +43,7 @@ Lean model and the implementation reference, and merges accepted work to `main`.
 
 ## Changes to the implementation reference
 
+- Intrinsics: the set the compiler implements is one closed table (`iona-core/src/intrinsic.rs`), checked by the reader. A wrong name, arity or type is a user diagnostic, not a compiler bug; the MIR builder selects each operation by its primitive id. This is the audit's finding 1 (`docs/audit.md`).
 - Branches and joins: a local one arm moved and another left owned is released once after the join, not dropped in each arm; the interpreter empties it when the match ends.
 - Branches and joins: kills are replayed at their original times, not at the join time, and the cause is the latest kill.
 - Branches and joins: a binding keeps the creation time of the reference it takes from its value.

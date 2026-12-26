@@ -7,6 +7,7 @@ use iona_base::{Code, Diagnostic, Span};
 use super::expr::{self, Stop};
 use super::{Names, Read};
 use crate::ids::{DefId, TypeId};
+use crate::intrinsic::{Primitive, Scalar, TABLE};
 use crate::program::{Body, Def, DefKind, Disjoint, Named, Program};
 use crate::sexp::Tree;
 use crate::types::{RefMode, Ty};
@@ -264,6 +265,7 @@ fn declare<'a>(
                 }
             } else {
                 DefKind::Intrinsic {
+                    prim: None,
                     params: Vec::new().into(),
                     ret: None,
                     ret_span: span,
@@ -370,7 +372,9 @@ fn signature<'a>(ctx: &mut Ctx<'_, 'a>, names: &Names<'a>, item: &Item) -> Resul
                     body: None,
                 }
             } else {
+                let prim = intrinsic_primitive(ctx, names, item.def, &params, ret);
                 DefKind::Intrinsic {
+                    prim,
                     params: params.into(),
                     ret,
                     ret_span,
@@ -379,6 +383,90 @@ fn signature<'a>(ctx: &mut Ctx<'_, 'a>, names: &Names<'a>, item: &Item) -> Resul
         }
     }
     Ok(())
+}
+
+/// Checks an intrinsic declaration against the closed table: its name, its arity, and the scalar
+/// type of each parameter and of the result. A declaration that passes is the primitive it names;
+/// any other is a user diagnostic at the declaration, and yields no primitive.
+fn intrinsic_primitive(
+    ctx: &mut Ctx<'_, '_>,
+    names: &Names<'_>,
+    def: DefId,
+    params: &[Named],
+    ret: Option<TypeId>,
+) -> Option<Primitive> {
+    let (name, span) = {
+        let d = &ctx.program.defs[def.index()];
+        (d.name.clone(), d.span)
+    };
+    let Some(row) = TABLE.iter().find(|row| row.name == name) else {
+        let known: Vec<&str> = TABLE.iter().map(|row| row.name).collect();
+        ctx.diags.push(
+            Diagnostic::new(Code::UnknownName, format!("no intrinsic named `{name}`"))
+                .with_primary(span, "this intrinsic is not in the runtime's set")
+                .with_note(format!("the intrinsics are: {}", known.join(", "))),
+        );
+        return None;
+    };
+    let expected = format!(
+        "({}) -> {}",
+        row.params
+            .iter()
+            .map(|s| scalar_name(*s))
+            .collect::<Vec<_>>()
+            .join(", "),
+        scalar_name(row.ret)
+    );
+    if params.len() != row.params.len() {
+        ctx.diags.push(
+            Diagnostic::new(
+                Code::WrongArgumentCount,
+                format!(
+                    "intrinsic `{name}` takes {} parameters, not {}",
+                    row.params.len(),
+                    params.len()
+                ),
+            )
+            .with_primary(span, "this declaration has the wrong number of parameters")
+            .with_note(format!("the signature of `{name}` is {expected}")),
+        );
+        return None;
+    }
+    let bool_def = names.types.get("Bool").copied();
+    let scalar_of = |ty: TypeId| match ctx.program.types.get(ty) {
+        Ty::Int => Some(Scalar::Int),
+        Ty::Data(d) if Some(d) == bool_def => Some(Scalar::Bool),
+        _ => None,
+    };
+    // A type with an error is already reported; checks against it are suppressed.
+    let ret = ret?;
+    let param_tys = params
+        .iter()
+        .map(|p| p.ty)
+        .collect::<Option<Vec<TypeId>>>()?;
+    let params_ok = param_tys
+        .iter()
+        .zip(row.params)
+        .all(|(&ty, want)| scalar_of(ty) == Some(*want));
+    if !(params_ok && scalar_of(ret) == Some(row.ret)) {
+        ctx.diags.push(
+            Diagnostic::new(
+                Code::TypeMismatch,
+                format!("intrinsic `{name}` has the wrong signature"),
+            )
+            .with_primary(span, "this declaration's types are not the runtime's")
+            .with_note(format!("the signature of `{name}` is {expected}")),
+        );
+        return None;
+    }
+    Some(row.prim)
+}
+
+fn scalar_name(scalar: Scalar) -> &'static str {
+    match scalar {
+        Scalar::Int => "Int",
+        Scalar::Bool => "Bool",
+    }
 }
 
 /// Reads the `(disjoint a b)` clauses of a function. Each names two reference parameters; a

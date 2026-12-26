@@ -466,8 +466,6 @@ fn check_one(text: &str, features: &BTreeSet<&'static str>, tally: &mut Tally) {
         .add("generated.core".to_string(), text)
         .expect("a generated file");
     let mut read = read(&mut map, &[file]);
-    read.diagnostics
-        .extend(pipeline::intrinsic_diagnostics(&read.program));
     if let Some(first) = read
         .diagnostics
         .iter()

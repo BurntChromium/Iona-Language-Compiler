@@ -4,12 +4,11 @@
 //! Every stage after the lowering is a compiler stage, so its failure is a compiler bug. A stop
 //! is the program's own outcome, and a fault of a checked program is a bug as well.
 
-use iona_base::{Code, Diagnostic, SourceMap, Span};
+use iona_base::{SourceMap, Span};
 use iona_bc::codec::{decode, encode};
 use iona_bc::verify::verify as verify_unit;
 use iona_core::Program;
 use iona_mir::build::build;
-use iona_mir::model::{BinOp, UnOp};
 use iona_mir::{emit, verify};
 use iona_sir::{Ctor, Module, Ty as SirTy, TyId};
 use iona_vm::{Heap, Limits, Outcome, Run, load, run_consuming};
@@ -32,12 +31,6 @@ pub enum Failure {
     Fault(String),
     /// A compiler stage failed or disagreed with another. The message names the stage.
     Bug(String),
-}
-
-/// The intrinsics the runtime implements, by name. A declared intrinsic outside this set is a
-/// user error, reported before the run.
-pub fn intrinsic_implemented(name: &str) -> bool {
-    BinOp::from_name(name).is_some() || UnOp::from_name(name).is_some()
 }
 
 /// Runs `main` of a checked program on the VM under `limits`.
@@ -178,33 +171,4 @@ fn read_word(bytes: &[u8], at: usize) -> u64 {
     let mut word = [0u8; 8];
     word.copy_from_slice(&bytes[at..at + 8]);
     u64::from_le_bytes(word)
-}
-
-/// The intrinsics a program declares that the runtime does not implement, as diagnostic texts.
-/// A diagnostic for each declared intrinsic the pipeline does not implement, to be added to the
-/// read's diagnostics before the program is checked.
-pub fn intrinsic_diagnostics(program: &Program) -> Vec<Diagnostic> {
-    unimplemented_intrinsics(program)
-        .into_iter()
-        .map(|(name, span)| {
-            Diagnostic::new(
-                Code::UnknownName,
-                format!("no implementation of the intrinsic `{name}`"),
-            )
-            .with_primary(span, "this intrinsic is declared but not implemented")
-            .with_note(
-                "intrinsics are implemented by the runtime, and the pipeline lowers only the ones it names",
-            )
-        })
-        .collect()
-}
-
-pub fn unimplemented_intrinsics(program: &Program) -> Vec<(String, Span)> {
-    program
-        .defs
-        .iter()
-        .filter(|def| matches!(def.kind, iona_core::DefKind::Intrinsic { .. }))
-        .filter(|def| !intrinsic_implemented(&def.name))
-        .map(|def| (def.name.clone(), def.span))
-        .collect()
 }

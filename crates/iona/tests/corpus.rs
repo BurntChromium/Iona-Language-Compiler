@@ -70,8 +70,6 @@ fn check(path: &Path, text: &str) -> Vec<String> {
         .add(path.display().to_string(), text)
         .expect("corpus file");
     let mut read = read(&mut map, &[file]);
-    read.diagnostics
-        .extend(pipeline::intrinsic_diagnostics(&read.program));
     // Ownership runs only on a program that read without errors.
     if !read
         .diagnostics

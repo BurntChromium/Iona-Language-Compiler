@@ -272,7 +272,12 @@ impl<'a> Lowering<'a> {
         }
         for (index, def) in program.defs.iter().enumerate() {
             match &def.kind {
-                DefKind::Intrinsic { params, ret, .. } => {
+                DefKind::Intrinsic {
+                    prim, params, ret, ..
+                } => {
+                    let Some(prim) = *prim else {
+                        return Err(bug("intrinsic", "a rejected intrinsic reached lowering"));
+                    };
                     let mut tys = Vec::with_capacity(params.len());
                     for named in params.iter() {
                         tys.push(self.field_ty(named)?);
@@ -281,7 +286,7 @@ impl<'a> Lowering<'a> {
                     let name = self.m.sym(&def.name);
                     let iid = self.m.intrinsics.len() as u32;
                     self.m.intrinsics.push(Intrinsic {
-                        name,
+                        prim,
                         params: tys,
                         ret,
                     });

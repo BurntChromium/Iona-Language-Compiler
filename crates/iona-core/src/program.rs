@@ -12,6 +12,7 @@ use std::rc::Rc;
 use iona_base::Span;
 
 use crate::ids::{DefId, TypeId};
+use crate::intrinsic::Primitive;
 use crate::types::{Ty, Types};
 
 /// What a node is. The kinds are the core's table, restricted to the forms the reader makes.
@@ -210,8 +211,10 @@ pub enum DefKind {
         fields: Rc<[Named]>,
         field_index: HashMap<String, u32>,
     },
-    /// A function with no body, implemented by the runtime.
+    /// A function with no body, implemented by the runtime. `prim` is the primitive the
+    /// declaration names; it is absent only when the reader rejected the declaration.
     Intrinsic {
+        prim: Option<Primitive>,
         params: Rc<[Named]>,
         ret: Option<TypeId>,
         ret_span: Span,

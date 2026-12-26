@@ -154,8 +154,6 @@ fn check(case: &Case, tally: &mut Tally) {
         .add("sweep.core".to_string(), &case.text)
         .expect("a generated file");
     let mut read = read(&mut map, &[file]);
-    read.diagnostics
-        .extend(pipeline::intrinsic_diagnostics(&read.program));
     if let Some(first) = read
         .diagnostics
         .iter()

@@ -1,0 +1,5 @@
+; An intrinsic takes Ints (and returns Bool for comparisons). A heap-typed parameter is a user error
+; at the declaration, not a compiler bug.
+(data Opt (N) (S (v Int)))
+(intrinsic ne ((a Opt) (b Opt)) Bool) ; expect-error: type-mismatch
+(fn main () Int 0)

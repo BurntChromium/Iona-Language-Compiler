@@ -20,7 +20,8 @@ use crate::model::{
 };
 use iona_sir as sir;
 use sir::{
-    Arm, ArmKey, LocalId, LocalKind, MatchMode, Operand, Place, Range, Rvalue, Stmt, Ty as STy,
+    Arm, ArmKey, LocalId, LocalKind, MatchMode, Operand, Place, Primitive, Range, Rvalue, Stmt,
+    Ty as STy,
 };
 
 /// Where a local lives.
@@ -81,6 +82,41 @@ struct Plan {
 
 /// Whether a statement only clears a frame flag: a release of a local that holds no heap value.
 /// Nothing observable follows a tail call, so such a release may come after one.
+/// The operation an intrinsic primitive lowers to, or `None` when the argument count is not the
+/// primitive's. This is the one place that decides what each intrinsic computes; the reader has
+/// already checked the names and signatures, and every later layer carries the primitive.
+fn intrinsic_op(prim: Primitive, args: &[ValueId]) -> Option<Op> {
+    let bin = |op: BinOp| match *args {
+        [a, b] => Some(Op::Bin { op, a, b }),
+        _ => None,
+    };
+    let un = |op: UnOp| match *args {
+        [a] => Some(Op::Un { op, a }),
+        _ => None,
+    };
+    match prim {
+        Primitive::Add => bin(BinOp::Add),
+        Primitive::Sub => bin(BinOp::Sub),
+        Primitive::Mul => bin(BinOp::Mul),
+        Primitive::Div => bin(BinOp::Div),
+        Primitive::Rem => bin(BinOp::Rem),
+        Primitive::Neg => un(UnOp::Neg),
+        Primitive::And => bin(BinOp::And),
+        Primitive::Or => bin(BinOp::Or),
+        Primitive::Xor => bin(BinOp::Xor),
+        Primitive::Not => un(UnOp::Not),
+        Primitive::Shl => bin(BinOp::Shl),
+        Primitive::Shr => bin(BinOp::Shr),
+        Primitive::Sar => bin(BinOp::Sar),
+        Primitive::Eq => bin(BinOp::Eq),
+        Primitive::Ne => bin(BinOp::Ne),
+        Primitive::Lt => bin(BinOp::Lt),
+        Primitive::Le => bin(BinOp::Le),
+        Primitive::Ltu => bin(BinOp::Ltu),
+        Primitive::Leu => bin(BinOp::Leu),
+    }
+}
+
 fn is_plain_release(m: &sir::Module, f: &sir::Function, stmt: Stmt) -> bool {
     match stmt {
         Stmt::Release(l) => !is_heap(m, f.locals[l.ix()].ty),
@@ -644,21 +680,13 @@ impl<'c, 'a> Lower<'c, 'a> {
                         Ok(out)
                     }
                     sir::GlobalDef::Intrinsic(i) => {
-                        let decl = &self.sir().intrinsics[i as usize];
-                        let name = self.sir().name(decl.name);
+                        let prim = self.sir().intrinsics[i as usize].prim;
                         let out = self.e.value(Ty::I64);
-                        let op = if let Some(op) = BinOp::from_name(name) {
-                            let [a, b] = vals[..] else {
-                                return self.err(format!("`{name}` takes two arguments"));
-                            };
-                            Op::Bin { op, a, b }
-                        } else if let Some(op) = UnOp::from_name(name) {
-                            let [a] = vals[..] else {
-                                return self.err(format!("`{name}` takes one argument"));
-                            };
-                            Op::Un { op, a }
-                        } else {
-                            return self.err(format!("intrinsic `{name}` is not lowered"));
+                        let Some(op) = intrinsic_op(prim, &vals) else {
+                            return self.err(format!(
+                                "`{}` is called with the wrong number of arguments",
+                                prim.name()
+                            ));
                         };
                         self.e.inst(self.block, op, &[out]);
                         Ok(out)

@@ -14,6 +14,8 @@
 
 use std::collections::HashMap;
 
+use iona_core::Primitive;
+
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
     Intrinsic, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode,
@@ -430,6 +432,12 @@ impl<'a> Parser<'a> {
         self.expect_word("intrinsic")?;
         let at = self.offset();
         let name = self.name()?;
+        let Some(prim) = Primitive::from_name(name) else {
+            return Err(ParseError {
+                offset: at,
+                message: format!("`{name}` is not an intrinsic of the runtime"),
+            });
+        };
         let gid = self.global_ref(name);
         if self.m.globals[gid.ix()].def != GlobalDef::Undefined {
             return Err(ParseError {
@@ -454,13 +462,8 @@ impl<'a> Parser<'a> {
         self.expect_sym(")")?;
         self.expect_sym("->")?;
         let ret = self.ty()?;
-        let sym = self.m.sym(name);
         let index = self.m.intrinsics.len() as u32;
-        self.m.intrinsics.push(Intrinsic {
-            name: sym,
-            params,
-            ret,
-        });
+        self.m.intrinsics.push(Intrinsic { prim, params, ret });
         self.m.globals[gid.ix()].def = GlobalDef::Intrinsic(index);
         Ok(())
     }

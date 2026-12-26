@@ -71,8 +71,6 @@ fn run_file(path: &str) -> ExitCode {
         ),
     };
     let mut read = read(&mut map, &[file]);
-    read.diagnostics
-        .extend(pipeline::intrinsic_diagnostics(&read.program));
     // Ownership runs only on a program that read without errors or compiler bugs.
     let read_clean = read.bugs.is_empty()
         && !read

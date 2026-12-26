@@ -214,7 +214,7 @@ impl<'m> Eval<'m> {
                 match m.globals[global.ix()].def {
                     GlobalDef::Fn(fid) => self.call(fid.ix(), vals)?,
                     GlobalDef::Intrinsic(i) => {
-                        intrinsic(m.name(m.intrinsics[i as usize].name), &vals)?
+                        intrinsic(m.intrinsics[i as usize].prim.name(), &vals)?
                     }
                     GlobalDef::Undefined => return Err("a call of an undefined global".to_owned()),
                 }

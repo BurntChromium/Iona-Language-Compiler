@@ -27,7 +27,7 @@ pub fn print(m: &Module) -> String {
     }
     for intrinsic in &m.intrinsics {
         out.push_str("intrinsic ");
-        out.push_str(m.name(intrinsic.name));
+        out.push_str(intrinsic.prim.name());
         out.push('(');
         for (i, &p) in intrinsic.params.iter().enumerate() {
             if i > 0 {

@@ -1579,6 +1579,14 @@ make ([specification roadmap](iona-semantics.md#roadmap), item 7a).
 All total. Allocation that can exceed a configured limit has an ordinary form that stops and a
 `try_` form that returns a result, since library code has no way to stop by itself.
 
+The set the compiler implements today is closed: the 19 primitives in one table
+(`crates/iona-core/src/intrinsic.rs`), with their names and signatures. The prelude declares 16 of
+them, and a program may declare the other two (`ne`, `leu`). The reader checks each `intrinsic`
+declaration against the table, so an unknown name, a wrong arity or a wrong parameter or result
+type is a user diagnostic at the declaration. Every later layer selects an operation by its
+primitive, not by name. The table below describes the planned library, which is not in that set
+yet.
+
 | Intrinsic | Signature (informal) | Event |
 | --- | --- | --- |
 | `buf_new`, `buf_try_new` | capacity → `Buf[T]` (or `Option`) | |

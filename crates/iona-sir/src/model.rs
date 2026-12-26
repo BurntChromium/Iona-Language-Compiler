@@ -11,6 +11,8 @@
 
 use std::collections::HashMap;
 
+use iona_core::Primitive;
+
 /// Defines an id type: a `u32` index into some array.
 macro_rules! index_id {
     ($(#[$meta:meta])* $name:ident) => {
@@ -141,10 +143,11 @@ pub struct Field {
     pub ty: TyId,
 }
 
-/// An intrinsic: a name with its parameter and result types.
+/// An intrinsic: the primitive it is, with its parameter and result types. The primitive is the
+/// reader's decision; its name is its display form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Intrinsic {
-    pub name: Sym,
+    pub prim: Primitive,
     pub params: Vec<TyId>,
     pub ret: TyId,
 }

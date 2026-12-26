@@ -20,6 +20,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use iona_core::Scalar;
+
 use crate::model::{
     Arm, ArmKey, CtorId, Function, GlobalDef, GlobalId, LocalId, LocalKind, MatchMode, Module,
     Operand, Place, Range, RefMode, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
@@ -150,6 +152,28 @@ enum Frame {
 
 /// Verifies every function of a module. Returns the first error.
 pub fn verify(m: &Module) -> Result<(), VerifyError> {
+    // Every intrinsic is one of the runtime's, with the signature the table gives it.
+    for decl in &m.intrinsics {
+        let row = decl.prim.row();
+        let scalar = |ty: TyId| match m.ty(ty) {
+            Ty::Int => Some(Scalar::Int),
+            Ty::Data(d) if m.name(m.datas[d.ix()].name) == "Bool" => Some(Scalar::Bool),
+            _ => None,
+        };
+        let params_ok = decl.params.len() == row.params.len()
+            && decl
+                .params
+                .iter()
+                .zip(row.params)
+                .all(|(&ty, &want)| scalar(ty) == Some(want));
+        if !params_ok || scalar(decl.ret) != Some(row.ret) {
+            return Err(VerifyError {
+                code: Code::Type,
+                function: row.name.to_owned(),
+                message: format!("the intrinsic `{}` has the wrong signature", row.name),
+            });
+        }
+    }
     // A data type is owned when one of its fields is: the core decides it, and this checks it.
     for (d, data) in m.datas.iter().enumerate() {
         if data.owned {

@@ -1,0 +1,4 @@
+; A floating-point add is not in the runtime's set (the surface has no floats), so the name is an
+; unknown name at the declaration.
+(intrinsic fadd ((a Int) (b Int)) Int) ; expect-error: unknown-name
+(fn main () Int (call fadd 1 2))
