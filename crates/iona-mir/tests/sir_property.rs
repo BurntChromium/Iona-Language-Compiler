@@ -528,11 +528,16 @@ fn generate(seed: u64) -> Program {
                 ));
             }
             1 => {
-                // A copy released without being read.
+                // A copy dropped or released without being read.
                 count(&mut cov, "copy");
-                count(&mut cov, "release");
                 decl(&mut decls, &mut temps, format!("c{i}"), "List");
-                body.push_str(&format!("  c{i} = copy lst;\n  release c{i};\n"));
+                if rng.below(2) == 0 {
+                    count(&mut cov, "release");
+                    body.push_str(&format!("  c{i} = copy lst;\n  release c{i};\n"));
+                } else {
+                    count(&mut cov, "drop heap");
+                    body.push_str(&format!("  c{i} = copy lst;\n  drop c{i};\n"));
+                }
             }
             2 => {
                 // A nested match over a copy, with an integer match in the innermost arm.
@@ -706,6 +711,7 @@ fn generated_programs_agree_with_the_evaluator() {
         "by-reference match",
         "integer match",
         "tail call",
+        "drop heap",
     ] {
         assert!(
             coverage.get(name).copied().unwrap_or(0) > 0,
