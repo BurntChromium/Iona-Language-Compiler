@@ -425,7 +425,7 @@ judgment. Not proven: calls with more than two reference arguments.
   [parse tree](iona-implementation.md#parse-tree) with its introducers, built in one pass with
   error recovery. Syntax errors are diagnostics with spans. Tests are programs with their
   expected diagnostics.
-- [ ] **12. Build: resolution and modules,** for one package. Each file is a module, imports
+- [x] **12. Build: resolution and modules,** for one package. Each file is a module, imports
   build the module graph, and every name becomes an id
   ([Resolution](iona-implementation.md#resolution)), including the members of a type's body,
   `Type.member` paths, aliases, `pub`, `opaque` and the private scope of `tests`. Lang items are
@@ -434,7 +434,13 @@ judgment. Not proven: calls with more than two reference arguments.
   and `let` patterns become core forms, each operand mentioned once
   ([rules](iona-implementation.md#rules-beyond-the-grammar)). Method calls and pipes into methods
   stay for item 14. The textual core form stays as the test language of the layers below.
-- [ ] **14. Build: type inference and use modes.** Types of the core
+  Two parts of this need types or a core change and move to item 14: `?` must leave the
+  function early, which the [core](iona-implementation.md#core) has no node for (without one,
+  the rest of the function would be copied into a branch), and `?` needs the generic `Result`.
+- [ ] **14. Build: type inference and use modes,** in slices. The first runs surface programs
+  end to end with functions, records, sums, `match` and `Int`, and no generics, methods or
+  closures; the benchmarks start with it. Then generics, methods and pipes, error unions and
+  `?`. Types of the core
   ([Type checking](iona-implementation.md#type-checking)): bidirectional, with kinds, distinct
   types and aliases, generic functions over types without bounds, method and pipe lookup,
   [error unions](#types-and-paths) and their widening. `Own` then infers each use's mode from its
