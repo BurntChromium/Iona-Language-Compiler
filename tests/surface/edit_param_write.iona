@@ -1,0 +1,9 @@
+// expect: 2
+fn bump (a : edit Int) -> Int = {
+  a := a + 1
+  a
+}
+fn main () -> Int = {
+  let n = 1
+  bump n
+}

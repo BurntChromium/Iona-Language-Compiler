@@ -1,0 +1,23 @@
+// expect: 31
+type P { x : Int, y : Int }
+
+fn mk (n : Int) = P { x = n, y = n * 2 }
+
+fn addp (a : Int) (p : view P) -> Int = a + p.x
+
+fn pick (b : Int) (p : view P) -> Int = if b == 0 {
+  addp 1 (P { x = 5, y = 0 })
+} else {
+  addp (b + 1) (mk b)
+}
+
+fn main () -> Int = {
+  let n = 3
+  let v = addp (n + 1) (P { x = n, y = 0 })
+  let w = pick n (P { x = 1, y = 1 })
+  let z = {
+    let q = addp 2 (mk v)
+    q
+  }
+  v + w + z + (mk 4).y
+}

@@ -1,0 +1,8 @@
+(data P (Pt (x Int) (y Int)))
+(fn bump ((p (ref edit P))) Int
+  (let (bind u Unit) (assign p.x (call add (copy p.x) 1))
+    (copy p.x)))
+(fn main () Int
+  (let (bind q P) (new Pt 1 2)
+    (let (bind r Int) (call bump (edit q))
+      (call add (copy r) (copy q.x)))))

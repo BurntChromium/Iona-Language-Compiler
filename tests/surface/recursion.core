@@ -1,0 +1,8 @@
+(data List (Nil) (Cons (head Int) (tail List)))
+(fn len ((l (ref view List))) Int
+  (match (view l)
+    ((Nil) 0)
+    ((Cons (bind h (ref view Int)) (bind t (ref view List))) (call add 1 (call len (move t))))))
+(fn main () Int
+  (let (bind l List) (new Cons 1 (new Cons 2 (new Cons 3 (new Nil))))
+    (call len (view l))))

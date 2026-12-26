@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use iona_base::{FileId, Severity, SourceMap, Span, sort_diagnostics};
+use iona_base::{Code, FileId, Severity, SourceMap, Span, sort_diagnostics};
 use iona_bc::codec::{decode, encode};
 use iona_bc::unit::StopCode;
 use iona_bc::verify::verify as verify_unit;
@@ -52,6 +52,10 @@ pub fn load_program(map: &mut SourceMap, path: &Path) -> Result<Read, String> {
     let mut read_file = |p: &Path| std::fs::read_to_string(p);
     let resolution = iona_resolve::resolve_entry(map, path, &mut read_file);
     let mut diagnostics = resolution.diagnostics.clone();
+    if diagnostics.iter().any(|d| d.code == Code::SyntaxError) {
+        // A syntax error leaves names out, so the resolution errors after it only repeat it.
+        diagnostics.retain(|d| d.code == Code::SyntaxError);
+    }
     let mut bugs = Vec::new();
     if resolution.has_errors() {
         sort_diagnostics(&mut diagnostics, map);

@@ -86,7 +86,8 @@ impl<'a, 'e> Walker<'a, 'e> {
                 let name = self.path_text(&chain);
                 let local = self.local_name(chain.root);
                 let diagnostic = if cause.kind == CauseKind::Moved {
-                    diag::use_after_move(&name, &local, chain.span, cause)
+                    let reason = self.move_reason_text(cause.time);
+                    diag::use_after_move(&name, &local, chain.span, cause, reason)
                 } else {
                     diag::use_after_kill(&quoted(&name), chain.span, cause, cause.span, false)
                 };
@@ -94,7 +95,10 @@ impl<'a, 'e> Walker<'a, 'e> {
                 self.store.set_local(chain.root, Entry::Dead(None));
                 self.vals.push(Val::Error);
             }
-            Some(Entry::Owned) => self.owned_use(&chain, mode, result),
+            Some(Entry::Owned) => {
+                let why = self.move_why(top);
+                self.owned_use(&chain, mode, result, why)
+            }
             Some(Entry::Ref {
                 mode: borrow_mode,
                 origins,
@@ -103,7 +107,13 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
     }
 
-    pub(super) fn owned_use(&mut self, chain: &Chain, mode: UseMode, result: TypeId) {
+    pub(super) fn owned_use(
+        &mut self,
+        chain: &Chain,
+        mode: UseMode,
+        result: TypeId,
+        why: Option<MoveWhy>,
+    ) {
         let name = self.path_text(chain);
         match mode {
             UseMode::Move if !chain.fields.is_empty() => {
@@ -113,6 +123,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             }
             UseMode::Move => {
                 let time = self.store.tick();
+                self.note_move(time, why, result);
                 let node = self.root_origin(chain.root, time).node;
                 self.store.apply(Event::Consume {
                     node,
@@ -296,7 +307,10 @@ impl<'a, 'e> Walker<'a, 'e> {
             None | Some(Entry::Dead(None)) => {}
             Some(Entry::Dead(Some(cause))) => {
                 let local = self.local_name(chain.root);
-                self.error(diag::use_after_move(&name, &local, chain.span, cause));
+                let reason = self.move_reason_text(cause.time);
+                self.error(diag::use_after_move(
+                    &name, &local, chain.span, cause, reason,
+                ));
                 self.store.set_local(chain.root, Entry::Dead(None));
             }
             Some(Entry::Owned) => {

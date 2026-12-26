@@ -1,0 +1,7 @@
+(data List (Nil) (Cons (head Int) (tail List)))
+(fn total ((l List)) Int
+  (match (move l)
+    ((Nil) 0)
+    ((Cons (bind h Int) (bind t List)) (call add (move h) (call total (move t))))))
+(fn main () Int
+  (call total (new Cons 1 (new Cons 2 (new Cons 3 (new Nil))))))
