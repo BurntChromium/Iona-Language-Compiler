@@ -1,0 +1,2 @@
+(data Opt (N) (S (v Int)))
+(fn main () Int (let (S (bind x Int)) (new S 1) (copy x))) ; expect-error: refutable-let
