@@ -92,3 +92,6 @@ Lean model and the implementation reference, and merges accepted work to `main`.
   faults outside the offset range, which only a compiler bug can reach.
 - **Tasks stage, reclamation.** Reclaiming a stopped task tree by marking through layout pointer
   maps is not implemented. The pointer maps are carried in the unit and are unused by the VM.
+- **Precision, recursive types.** A write through a reference summarized at a recursion point
+  ends that reference too: Own cannot tell it from a deeper one at the same node. It is sound
+  and rejects some programs that would be safe.
