@@ -88,35 +88,48 @@ fn is_plain_release(m: &sir::Module, f: &sir::Function, stmt: Stmt) -> bool {
     }
 }
 
-/// The statements in tail position: the last statement that does anything, of the body, of a
-/// block or an arm that is itself in tail position. A tail call's result is the function's, so
-/// nothing that matters may follow it.
+/// The statements in tail position: those after which, on their path, nothing that matters runs
+/// before the function returns. A tail call's result is the function's, so nothing that matters
+/// may follow it. A region's paths continue into what follows it, and an exit continues at the
+/// end of its block, so a statement before an exit to a block that ends the function is in tail
+/// position too.
 fn tail_statements(m: &sir::Module, f: &sir::Function) -> Vec<bool> {
     let mut tail = vec![false; f.stmts.len()];
+    // Whether the end of each block is in tail position, once its `Block` statement is seen. An
+    // exit reaches the end of its block, which is seen before any exit to it.
+    let mut block_end = vec![false; f.regions.len()];
     let mut work = vec![(sir::RegionId(0), true)];
-    while let Some((id, is_tail)) = work.pop() {
+    while let Some((id, cont)) = work.pop() {
         let stmts = f.regions[id.ix()].stmts;
         let start = stmts.ix().start;
-        let count = stmts.count();
-        let significant = (0..count)
-            .rev()
-            .find(|&k| !is_plain_release(m, f, f.stmts[start + k]));
-        for k in 0..count {
+        // What runs after the statement being visited, walking the region backwards.
+        let mut after = cont;
+        for k in (0..stmts.count()).rev() {
             let g = start + k;
-            let last = is_tail && significant == Some(k);
             match f.stmts[g] {
-                Stmt::Assign { .. } => tail[g] = last,
-                Stmt::Block(b) => work.push((b, last)),
+                Stmt::Assign { .. } => {
+                    tail[g] = after;
+                    after = false;
+                }
+                Stmt::Block(b) => {
+                    block_end[b.ix()] = after;
+                    work.push((b, after));
+                    after = false;
+                }
                 Stmt::Match { arms, .. } => {
                     for arm in f.arms_of(arms) {
-                        work.push((arm.body, last));
+                        work.push((arm.body, after));
+                    }
+                    after = false;
+                }
+                Stmt::Exit(target) => after = block_end[target.ix()],
+                Stmt::Unreachable => {}
+                Stmt::Replace { .. } | Stmt::Drop(_) => after = false,
+                Stmt::Release(_) => {
+                    if !is_plain_release(m, f, f.stmts[g]) {
+                        after = false;
                     }
                 }
-                Stmt::Replace { .. }
-                | Stmt::Drop(_)
-                | Stmt::Release(_)
-                | Stmt::Unreachable
-                | Stmt::Exit(_) => {}
             }
         }
     }
