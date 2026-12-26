@@ -1125,16 +1125,22 @@ by a debugger or moved to a worker thread.
 
 ### Heap
 
-- A pointer is a 64-bit word: a 32-bit object handle and a 32-bit byte offset. Every load and
+- ~~A pointer is a 64-bit word: a 32-bit object handle and a 32-bit byte offset. Every load and
   store checks that the handle is live and the access lies inside the object. That is the
-  VM's memory safety, and it costs one compare on each access.
+  VM's memory safety, and it costs one compare on each access.~~
+- A pointer is a 64-bit word: a 28-bit table index, an 8-bit generation and a 28-bit byte
+  offset. Every load and store checks that the index's generation matches its live object and
+  that the access lies inside the object. That is the VM's memory safety, and it costs one
+  compare on each access.
 - ~~Objects are kept in a slab with a free list. Counted objects carry a count; constants are
   immortal.~~
-- Objects are kept in a slab, and a slab slot is reused once its object is freed, but a handle
-  is never reused. A table maps each handle to its object's slot, or to *freed*, so a stale
-  pointer faults instead of reaching the next object given that slot. The table costs four
-  bytes per allocation ever made, and the handle space is 2^32 - 2, past which allocation is a
-  stop. Counted objects carry a count.
+- Objects are kept in a slab, and a slab slot is reused once its object is freed. A table maps
+  each index to its object's slot, or to *freed*, and holds the index's generation. Freeing an
+  object bumps its index's generation, so a pointer made for it faults as stale. Freed indices
+  are reused first in, first out, so the table grows to the peak number of live objects, not to
+  the number of allocations. A stale pointer is detected until its index has been reused 256
+  times, when the generation wraps. Objects over 2^28 - 1 bytes, and more than 2^28 - 2 live
+  objects, are stops. Counted objects carry a count.
 - A `release` that reaches zero calls its drop function with the object's pointer, in a frame
   above the caller. The drop function releases the object's parts and returns. It must not
   `free` the object: the VM frees the storage when the drop function returns, and a drop that

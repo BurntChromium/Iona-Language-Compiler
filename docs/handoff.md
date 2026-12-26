@@ -32,9 +32,22 @@ Lean model and the implementation reference, and merges accepted work to `main`.
 - Residue: the drops are a list of releases per match and per scope, not per arm.
 - Speculation: a value consumed in only one arm is released when the match ends, not dropped in the other arm.
 - Own table: `drops` is per match and per scope, not per arm.
-- Interpreter, heap: handles are never reused; a slab slot is. Reusing a handle would let a stale pointer reach a new object, which defeats the use-after-free check. (Struck: "Objects are kept in a slab with a free list".)
+- Interpreter, heap: pointers are generation-tagged: a 28-bit table index, an 8-bit generation and a 28-bit offset, defined in `pointer.rs`. Freeing bumps the index's generation, so a stale pointer faults; freed indices are reused first in, first out. Memory is bounded by peak live objects, not allocations. Objects over 2^28 - 1 bytes and more than 2^28 - 2 live objects are stops. A stale pointer is detected until its index has been reused 256 times. (The pointer and slab bullets are struck in the Heap section of `iona-implementation.md`.)
 - Interpreter, drops: a drop function does not `free`; the VM frees the storage when it returns, and a drop that keeps a reference faults.
 - Bytecode: `EXT` widens the `x` operand as `payload << width | low`, with sign extension for signed operands; one `EXT` at most, and only before an extensible operand.
 - Bytecode: `FREE`, `RETAIN` and `RELEASE` name an object by its start; `FREE` needs a count of one.
 - Stops: until hosts exist, a step budget is spent at calls, tail calls and backward jumps, and running out stops the run with `interrupted`.
 - Bytecode: the assembly syntax is specified in a new subsection of "## Bytecode".
+
+## Notes for later stages
+
+- **10c, dangling slots.** A call that passes a reference to a local (or to anything in the
+  caller's frame) must not be a tail call, and must not become a loop back-edge that reuses that
+  slot. The VM does not detect every dangling slot pointer: it checks a slot pointer against the
+  current top of the slot stack, so a pointer whose frame has returned is caught only while the
+  slot area has not been reused.
+- **10c, byte offsets and element width.** MIR memory offsets are bytes; bytecode indexes by
+  element width. The emitter uses `PADD` when an offset is not a multiple of the width. `PADD`
+  faults outside the offset range, which only a compiler bug can reach.
+- **Tasks stage, reclamation.** Reclaiming a stopped task tree by marking through layout pointer
+  maps is not implemented. The pointer maps are carried in the unit and are unused by the VM.
