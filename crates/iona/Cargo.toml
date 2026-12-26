@@ -6,5 +6,6 @@ publish.workspace = true
 
 [dependencies]
 iona-base = { path = "../iona-base" }
+iona-check = { path = "../iona-check" }
 iona-core = { path = "../iona-core" }
 iona-eval = { path = "../iona-eval" }

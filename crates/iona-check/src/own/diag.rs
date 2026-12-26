@@ -5,11 +5,11 @@ use iona_base::{Code, Diagnostic, Span};
 
 use super::store::{Cause, CauseKind};
 
-/// Used after it was moved.
-pub fn use_after_move(name: &str, use_span: Span, moved: Cause) -> Diagnostic {
+/// A path used after the local it starts from was moved.
+pub fn use_after_move(used: &str, moved_local: &str, use_span: Span, moved: Cause) -> Diagnostic {
     Diagnostic::new(
         Code::UseAfterMove,
-        format!("`{name}` was moved and cannot be used again"),
+        format!("`{used}` is used after `{moved_local}` was moved"),
     )
     .with_primary(use_span, "used here, after the move")
     .with_secondary(moved.span, "moved here")
@@ -69,10 +69,10 @@ pub fn move_out_of_reference(path: &str, span: Span, borrow: Span) -> Diagnostic
 }
 
 /// A change through a reference that only views its value.
-pub fn edit_through_view(name: &str, span: Span, borrow: Span) -> Diagnostic {
+pub fn edit_through_view(path: &str, view: &str, span: Span, borrow: Span) -> Diagnostic {
     Diagnostic::new(
         Code::EditThroughView,
-        format!("`{name}` is a view, so the value it refers to cannot be changed through it"),
+        format!("`{path}` cannot be changed through `{view}`, which is a view"),
     )
     .with_primary(span, "changed here")
     .with_secondary(borrow, "viewed here")

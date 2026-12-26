@@ -72,6 +72,15 @@ fn run_file(path: &str) -> ExitCode {
     let mut read = read(&mut map, &[file]);
     let unimplemented = iona_eval::check_intrinsics(&read.program);
     read.diagnostics.extend(unimplemented);
+    // Ownership runs only on a program that read without errors or compiler bugs.
+    let read_clean = read.bugs.is_empty()
+        && !read
+            .diagnostics
+            .iter()
+            .any(|d| d.severity() == Severity::Error);
+    if read_clean {
+        read.diagnostics.extend(iona_check::check(&read.program));
+    }
     sort_diagnostics(&mut read.diagnostics, &map);
     let mut stderr = String::new();
     for diagnostic in &read.diagnostics {

@@ -362,8 +362,9 @@ impl<'a, 'e> Walker<'a, 'e> {
             None | Some(Entry::Dead(None)) => self.vals.push(Val::Error),
             Some(Entry::Dead(Some(cause))) => {
                 let name = self.path_text(&chain);
+                let local = self.local_name(chain.root);
                 let diagnostic = if cause.kind == CauseKind::Moved {
-                    diag::use_after_move(&name, chain.span, cause)
+                    diag::use_after_move(&name, &local, chain.span, cause)
                 } else {
                     diag::use_after_kill(&name, chain.span, cause, cause.span, false)
                 };
@@ -497,7 +498,8 @@ impl<'a, 'e> Walker<'a, 'e> {
             }
             UseMode::View | UseMode::Edit => {
                 if mode == UseMode::Edit && borrow_mode == RefMode::View {
-                    self.error(diag::edit_through_view(&name, chain.span, borrow));
+                    let view = self.local_name(chain.root);
+                    self.error(diag::edit_through_view(&name, &view, chain.span, borrow));
                     self.store.set_local(chain.root, Entry::Dead(None));
                     self.vals.push(Val::Error);
                     return;
@@ -570,7 +572,8 @@ impl<'a, 'e> Walker<'a, 'e> {
         match self.store.locals[chain.root as usize].clone() {
             None | Some(Entry::Dead(None)) => {}
             Some(Entry::Dead(Some(cause))) => {
-                self.error(diag::use_after_move(&name, chain.span, cause));
+                let local = self.local_name(chain.root);
+                self.error(diag::use_after_move(&name, &local, chain.span, cause));
                 self.store.set_local(chain.root, Entry::Dead(None));
             }
             Some(Entry::Owned) => {
@@ -584,7 +587,8 @@ impl<'a, 'e> Walker<'a, 'e> {
                 span: borrow,
             }) => {
                 if mode == RefMode::View {
-                    self.error(diag::edit_through_view(&name, chain.span, borrow));
+                    let view = self.local_name(chain.root);
+                    self.error(diag::edit_through_view(&name, &view, chain.span, borrow));
                     self.store.set_local(chain.root, Entry::Dead(None));
                 } else if let Some((_, cause)) = origins
                     .iter()
