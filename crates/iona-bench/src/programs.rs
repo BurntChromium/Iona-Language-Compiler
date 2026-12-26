@@ -136,6 +136,40 @@ pub fn nested_matches(n: usize) -> String {
     out
 }
 
+/// A match with `n` arms, each a constructor nested with a literal, and a catch-all last. The
+/// scrutinee selects the last constructor arm, so the lowering walks every arm's pattern and the
+/// cost must be linear in the number of arms.
+pub fn wide_nested_arms(n: usize) -> String {
+    let n = n.max(1);
+    let mut out = format!(
+        "(data Opt (None) (Some (v Int)))\n(data Pr (Pa (l Opt) (r Opt)))\n\
+         (fn main () Int\n  (let (bind p Pr) (new Pa (new Some {}) (new None))\n    (match (move p)\n",
+        n - 1
+    );
+    for i in 0..n {
+        writeln!(out, "      ((Pa (Some {i}) (None)) {i})").unwrap();
+    }
+    out.push_str("      (_ 0))))\n");
+    out
+}
+
+/// A match of `n` nested arms with no catch-all: each arm names one left payload, and a final
+/// arm takes the rest. The match is exhaustive, so the check must read every arm, and its cost
+/// must be linear in the number of arms.
+pub fn wide_nested_exhaustive(n: usize) -> String {
+    let n = n.max(1);
+    let mut out = format!(
+        "(data Opt (None) (Some (v Int)))\n(data Pr (Pa (l Opt) (r Opt)))\n\
+         (fn main () Int\n  (let (bind p Pr) (new Pa (new Some {}) (new None))\n    (match (move p)\n",
+        n - 1
+    );
+    for i in 0..n {
+        writeln!(out, "      ((Pa (Some {i}) _) {i})").unwrap();
+    }
+    out.push_str("      ((Pa _ _) 0))))\n");
+    out
+}
+
 /// A match with `n` arms, where arm `i` moves local `i` and leaves the others owned. Each join
 /// releases the `n - 1` locals that the taken arm did not move.
 pub fn wide_match_each_arm_moves_one(n: usize) -> String {

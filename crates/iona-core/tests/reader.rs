@@ -220,7 +220,7 @@ fn a_deeply_nested_pattern_is_read_without_recursion() {
     let text = format!(
         "(data Option (None) (Some (value Option)))\n\
          (fn main () Int 0)\n\
-         (fn f ((o Option)) Int (match (move o) ({pat} 1) ((None) 0)))"
+         (fn f ((o Option)) Int (match (move o) ({pat} 1) ((None) 0) (_ 2)))"
     );
     let out = read_text(&text);
     assert!(out.diagnostics.is_empty(), "{:?}", codes(&out));
@@ -263,4 +263,54 @@ fn a_disjoint_clause_naming_a_value_parameter_is_reported() {
          (fn main () Int 0)",
     );
     assert_eq!(codes(&out), ["type-mismatch"]);
+}
+
+#[test]
+fn a_nested_match_that_covers_every_value_is_accepted() {
+    let out = read_text(
+        "(data Opt (None) (Some (v Opt)))\n\
+         (fn main () Int 0)\n\
+         (fn f ((o Opt)) Int (match (move o) ((Some (None)) 1) ((Some (Some (bind x Opt))) 2) ((None) 0)))",
+    );
+    assert!(out.diagnostics.is_empty(), "{:?}", codes(&out));
+}
+
+#[test]
+fn a_nested_gap_is_reported_as_a_non_exhaustive_match() {
+    let out = read_text(
+        "(data Opt (None) (Some (v Opt)))\n\
+         (fn main () Int 0)\n\
+         (fn f ((o Opt)) Int (match (move o) ((Some (None)) 1) ((None) 0)))",
+    );
+    assert_eq!(codes(&out), ["non-exhaustive-match"]);
+}
+
+#[test]
+fn a_pattern_nested_too_deep_to_check_asks_for_a_catch_all() {
+    let depth = 1000;
+    let mut pat = String::new();
+    for _ in 0..depth {
+        pat.push_str("(Some ");
+    }
+    pat.push('_');
+    for _ in 0..depth {
+        pat.push(')');
+    }
+    let text = format!(
+        "(data Option (None) (Some (value Option)))\n\
+         (fn main () Int 0)\n\
+         (fn f ((o Option)) Int (match (move o) ({pat} 1) ((None) 0)))"
+    );
+    let out = read_text(&text);
+    assert_eq!(codes(&out), ["match-too-complex"]);
+}
+
+#[test]
+fn a_let_with_a_refutable_pattern_is_reported() {
+    let out = read_text(
+        "(data Opt (None) (Some (v Int)))\n\
+         (fn main () Int 0)\n\
+         (fn f () Int (let (Some (bind x Int)) (new Some 1) (copy x)))",
+    );
+    assert_eq!(codes(&out), ["refutable-let"]);
 }

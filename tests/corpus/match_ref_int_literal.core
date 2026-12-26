@@ -1,0 +1,4 @@
+; an integer matched through a reference, as a literal arm and then a catch-all
+(fn main () Int
+  (let (bind n Int) 3
+    (match (view n) (3 1) (_ 0)))) ; expect: 1

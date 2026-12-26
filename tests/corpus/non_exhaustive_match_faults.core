@@ -1,1 +1,0 @@
-(fn main () Int (match (new True) ((False) 0))) ; expect-fault

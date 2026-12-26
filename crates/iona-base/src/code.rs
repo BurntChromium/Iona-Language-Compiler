@@ -154,6 +154,28 @@ codes! {
         "Move the value instead, or use a copyable type. Every type in the current language is ",
         "copyable, so this is reported only once such a type exists.\n",
     );
+    NonExhaustiveMatch => "non-exhaustive-match", Error, concat!(
+        "A match does not cover every value of the matched type. Each arm names a constructor or a \
+         literal, and some value of the type matches none of them: a constructor with no arm, an \
+         integer other than the literals, or a nested pattern that leaves a combination of its \
+         parts unmatched.\n\n",
+        "Add an arm for the missing case, or a catch-all `_` arm, which matches every value no \
+         earlier arm matches.\n",
+    );
+    RefutableLet => "refutable-let", Error, concat!(
+        "A `let` binds a pattern that some values of the type do not match. A `let` can only \
+         destructure a value whose type has one constructor, with patterns that match every value \
+         of their parts: a literal, or a constructor of a type with several, cannot be bound by a \
+         `let`.\n\n",
+        "Match the value with a `match` instead, which says what happens for each case, or bind \
+         the whole value to a name and take its parts with field access.\n",
+    );
+    MatchTooComplex => "match-too-complex", Error, concat!(
+        "The exhaustiveness of a match is too deep to check within the compiler's budget. It \
+         nests several constructor patterns, so the number of combinations to check grows with \
+         each nesting level.\n\n",
+        "Add a catch-all `_` arm, which makes the match exhaustive without checking the nesting.\n",
+    );
 }
 
 impl fmt::Display for Code {

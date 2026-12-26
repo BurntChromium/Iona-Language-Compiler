@@ -1,0 +1,9 @@
+; a literal arm before a binder arm, nested: the binder arm takes ownership only when the literal test fails
+(data Box (B (v Int)))
+(data Opt (None) (Some (v Int)))
+(fn main () Int
+  (let (bind o Opt) (new Some 3)
+    (match (move o)
+      ((Some 3) 1)
+      ((Some (bind x Int)) (move x))
+      ((None) 0)))) ; expect: 1

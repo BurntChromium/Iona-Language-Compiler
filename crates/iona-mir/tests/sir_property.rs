@@ -242,15 +242,19 @@ impl<'m> Eval<'m> {
         Ok(result)
     }
 
-    fn region(&mut self, f: usize, m: &'m Module, fid: usize, r: RegionId) -> Result<(), String> {
+    /// Runs a region. An exit leaves the regions up to the labelled block it names, which then
+    /// ends normally; any other exit goes on to its own block.
+    fn region(&mut self, f: usize, m: &'m Module, fid: usize, r: RegionId) -> Result<Flow, String> {
         let func = &m.fns[fid];
         for stmt in func.region_stmts(r).to_vec() {
-            self.stmt(f, m, fid, &stmt)?;
+            if let Flow::Exit(target) = self.stmt(f, m, fid, &stmt)? {
+                return Ok(Flow::Exit(target));
+            }
         }
-        Ok(())
+        Ok(Flow::Normal)
     }
 
-    fn stmt(&mut self, f: usize, m: &'m Module, fid: usize, s: &Stmt) -> Result<(), String> {
+    fn stmt(&mut self, f: usize, m: &'m Module, fid: usize, s: &Stmt) -> Result<Flow, String> {
         self.spend()?;
         match s {
             Stmt::Assign { dst, rv } => {
@@ -274,11 +278,19 @@ impl<'m> Eval<'m> {
                 let v = self.take(Cell::Local(f, *l));
                 self.drop_val(v);
             }
-            Stmt::Block(r) => self.region(f, m, fid, *r)?,
-            Stmt::Match { scrut, mode, arms } => self.matched(f, m, fid, *scrut, *mode, *arms)?,
+            Stmt::Block(r) => {
+                return Ok(match self.region(f, m, fid, *r)? {
+                    Flow::Exit(target) if target == *r => Flow::Normal,
+                    flow => flow,
+                });
+            }
+            Stmt::Exit(target) => return Ok(Flow::Exit(*target)),
+            Stmt::Match { scrut, mode, arms } => {
+                return self.matched(f, m, fid, *scrut, *mode, *arms);
+            }
             Stmt::Unreachable => return Err("an unreachable statement was reached".to_owned()),
         }
-        Ok(())
+        Ok(Flow::Normal)
     }
 
     fn selects(&self, key: ArmKey, v: &Val) -> bool {
@@ -301,7 +313,7 @@ impl<'m> Eval<'m> {
         scrut: Place,
         mode: MatchMode,
         arms: Range,
-    ) -> Result<(), String> {
+    ) -> Result<Flow, String> {
         let c = self.cell(f, scrut);
         let sv = match mode {
             MatchMode::Move => self.take(c),
@@ -331,6 +343,13 @@ impl<'m> Eval<'m> {
         }
         self.region(f, m, fid, arm.body)
     }
+}
+
+/// How a statement ends: on to the next statement, or leaving to a labelled block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flow {
+    Normal,
+    Exit(RegionId),
 }
 
 /// Runs `entry` on the evaluator. Returns its value and the objects still live at its end.

@@ -220,7 +220,8 @@ pub struct Arm {
 }
 
 /// What an arm matches: a constructor of a data type, an integer literal of an `Int` match, or
-/// the default arm of an integer match, which must come last.
+/// the default arm of a match, which must come last. The default arm of a data match takes every
+/// constructor no other arm names, and binds nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArmKey {
     Ctor(CtorId),
@@ -281,8 +282,15 @@ pub enum Stmt {
     /// Drops the value of a local if it still holds one. It is the only statement that may act on
     /// a maybe-full local.
     Release(LocalId),
-    /// A nested region, which scopes its locals.
+    /// A nested region, which scopes its locals. A region that some `Exit` names is a labelled
+    /// block: the path continues after this statement when the block ends or is exited.
     Block(RegionId),
+    /// Leaves the enclosing labelled block: the path ends here and contributes its state to the
+    /// block's end, and the statements after the block run with the join of those states. The
+    /// regions it leaves may hold references but no owned value. It is the way a match tries its
+    /// arms in turn: a failed test exits to the next arm's block. A block may be exited only from
+    /// inside it.
+    Exit(RegionId),
     /// A match. Its arms are a run of [`Function::arms`].
     Match {
         scrut: Place,

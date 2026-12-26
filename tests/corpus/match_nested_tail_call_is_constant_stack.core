@@ -1,0 +1,12 @@
+(data Opt (None) (Some (v Int)))
+(data Pr (Pa (l Opt) (r Opt)))
+(fn go ((n Int) (acc Int)) Int
+  (match (call eq (copy n) 0)
+    ((True) (copy acc))
+    ((False)
+      (let (bind p Pr) (new Pa (new Some (copy n)) (new None))
+        (match (move p)
+          ((Pa (Some (bind v Int)) (None)) (call go (call sub (copy n) 1) (call add (copy acc) (copy v))))
+          (_ (copy acc)))))))
+(fn main () Int (call go 100000 0)) ; expect: 5000050000
+; stack-limit: 1000

@@ -49,6 +49,7 @@ const KEYWORDS: &[&str] = &[
     "drop",
     "release",
     "block",
+    "exit",
     "match",
     "by",
     "borrow",
@@ -150,8 +151,9 @@ fn lex(src: &str) -> Res<Vec<Tok>> {
 enum RegionKind {
     /// The body of a function. It has no enclosing frame.
     Body,
-    /// A nested region of a `block` statement. Its close adds a `Block` statement.
-    Block,
+    /// A nested region of a `block` statement, with its label if it has one. Its close adds a
+    /// `Block` statement.
+    Block(Option<String>),
     /// The body of a match arm, with what it matches and its binders.
     Arm(ArmKey, Vec<LocalId>),
 }
@@ -662,7 +664,7 @@ impl<'a> Parser<'a> {
         };
         match kind {
             RegionKind::Body => {}
-            RegionKind::Block => {
+            RegionKind::Block(_) => {
                 if let Some(Frame::Region { stmts, .. }) = st.frames.last_mut() {
                     stmts.push(Stmt::Block(id));
                 }
@@ -956,9 +958,35 @@ impl<'a> Parser<'a> {
         }
         if self.is_word("block") {
             self.pos += 1;
+            let label = if self.is_sym("{") {
+                None
+            } else {
+                Some(self.name()?.to_owned())
+            };
             self.expect_sym("{")?;
-            self.open_region(st, RegionKind::Block, Vec::new());
+            self.open_region(st, RegionKind::Block(label), Vec::new());
             return Ok(());
+        }
+        if self.is_word("exit") {
+            self.pos += 1;
+            let at = self.offset();
+            let label = self.name()?;
+            self.expect_sym(";")?;
+            let target = st.frames.iter().rev().find_map(|f| match f {
+                Frame::Region {
+                    id,
+                    kind: RegionKind::Block(Some(name)),
+                    ..
+                } if name == label => Some(*id),
+                _ => None,
+            });
+            let Some(target) = target else {
+                return Err(ParseError {
+                    offset: at,
+                    message: format!("`exit {label}` names no enclosing block"),
+                });
+            };
+            return self.push(st, Stmt::Exit(target));
         }
         if self.is_word("match") {
             self.pos += 1;
@@ -1023,6 +1051,10 @@ impl<'a> Parser<'a> {
         };
         let at = self.offset();
         let (key, fields, name) = match data {
+            Some(_) if self.is_word("_") => {
+                self.pos += 1;
+                (ArmKey::Default, Vec::new(), "_")
+            }
             Some(data) => {
                 let name = self.name()?;
                 let Some(&ctor) = self.ctor_ids.get(name) else {

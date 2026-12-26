@@ -1,0 +1,4 @@
+; an integer matched through a reference: the catch-all binder borrows the referent
+(fn main () Int
+  (let (bind n Int) 3
+    (match (view n) (3 1) ((bind b (ref view Int)) (copy b))))) ; expect: 1

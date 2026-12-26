@@ -1,0 +1,6 @@
+; a binder catch-all takes a view of the whole value; moving the value kills the view
+(data Box (B (v Int)))
+(fn main () Int
+  (let (bind o Box) (new B 5)
+    (match (view o)
+      ((bind x (ref view Box)) (let _ (move o) (copy x.v)))))) ; expect-error: use-after-kill

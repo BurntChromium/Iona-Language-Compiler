@@ -1,0 +1,9 @@
+; a binder catch-all moves the whole value into the arm
+(data Box (B (v Int)))
+(data Opt (None) (Some (v Box)))
+(fn main () Int
+  (let (bind o Opt) (new Some (new B 5))
+    (match (move o)
+      ((None) 0)
+      ((bind x Opt) (match (move x) ((Some (bind b Box)) (copy b.v)) ((None) 1))))))
+ ; expect: 5

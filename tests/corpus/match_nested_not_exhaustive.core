@@ -1,0 +1,7 @@
+(data Box (B (v Int)))
+(data Opt (None) (Some (v Box)))
+(data Pair (P (a Opt) (b Box)))
+(fn main () Int
+  (let (bind p Pair) (new P (new Some (new B 5)) (new B 7))
+    (match (move p) ; expect-error: non-exhaustive-match
+      ((P (Some (bind x Box)) (bind y Box)) 0))))

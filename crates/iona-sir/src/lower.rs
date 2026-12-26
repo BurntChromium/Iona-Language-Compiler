@@ -19,6 +19,10 @@ use iona_core::{
     Ty as CoreTy, TypeId as CoreTypeId, UseMode,
 };
 
+mod chain;
+
+use chain::{ChainArm, deref_of, is_flat};
+
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
     Intrinsic, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode,
@@ -108,12 +112,24 @@ struct MatchFrame {
     int_temp: Option<LocalId>,
     /// The reference a by-reference match consumes by moving it, released after the match.
     consumed: Option<LocalId>,
+    /// The temporary that holds a reference scrutinee which is not a place, released after the match.
+    scrut_ref: Option<LocalId>,
     arms: Vec<ArmDef>,
+    /// Whether the match is a chain: its arms are tried in turn, in the done block.
+    chain: bool,
+    /// The done block of a chain, once its first arm has started.
+    done: Option<usize>,
 }
 
 enum Frame {
     Let {
         dst: LocalId,
+        /// The levels a destructuring `let` opens for its pattern, which stay open for its body.
+        levels: Vec<chain::Level>,
+        /// The roots of the value, when it is a reference.
+        value_roots: Option<Roots>,
+        /// The temporary that holds a reference value a destructuring `let` matches through.
+        value_ref: Option<LocalId>,
     },
     Match(MatchFrame),
     Arm {
@@ -121,6 +137,7 @@ enum Frame {
         key: ArmKey,
         binders: Vec<LocalId>,
     },
+    ChainArm(ChainArm),
 }
 
 struct Lowering<'a> {
@@ -568,7 +585,14 @@ impl<'a> Lowering<'a> {
                     self.temp(ty, roots)
                 };
                 self.open_region();
-                self.frames.push(Frame::Let { dst });
+                let value_ty = self.ty(body.ty[value])?;
+                let value_roots = self.roots_of(value, value_ty)?;
+                self.frames.push(Frame::Let {
+                    dst,
+                    levels: Vec::new(),
+                    value_roots,
+                    value_ref: None,
+                });
                 self.tasks.push(Task::Finish(i));
                 self.tasks.push(Task::Visit(body_node));
                 self.tasks.push(Task::BindLet(pattern));
@@ -638,12 +662,22 @@ impl<'a> Lowering<'a> {
             }
             Kind::Assign => self.finish_assign(i)?,
             Kind::Let => {
-                let Some(Frame::Let { dst, .. }) = self.frames.pop() else {
+                let Some(Frame::Let {
+                    dst,
+                    levels,
+                    value_ref,
+                    ..
+                }) = self.frames.pop()
+                else {
                     return Err(bug("a let ends without its frame", String::new()));
                 };
                 let val = self.pop_val()?;
                 self.assign_result(dst, val.op, i);
                 self.release_scope(i as u32, i)?;
+                self.finish_levels(levels, i)?;
+                if let Some(r) = value_ref {
+                    self.emit(Stmt::Release(r), i);
+                }
                 let region = self.close_region();
                 self.emit(Stmt::Block(RegionId(region as u32)), i);
                 self.vals.push(Val {
@@ -658,15 +692,58 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// Binds a `let`'s pattern. Only a variable is bound; other patterns are not lowered yet.
+    /// Binds a `let`'s pattern. A variable is assigned the value. Any other pattern is walked over
+    /// a temporary that holds the value, which the pattern moves its parts out of; the reader has
+    /// already checked that such a `let` matches every value of its type.
     fn bind_let(&mut self, p: usize) -> Result<(), LowerError> {
         let body = self.body();
         let val = self.pop_val()?;
         if body.kind[p] != Kind::PVar {
-            return Err(LowerError::Unsupported {
-                what: "a let with a constructor or literal pattern",
-                span: body.origin[p],
-            });
+            // A reference value is matched through, from a temporary that holds it; any other
+            // value is moved into a temporary the pattern takes its parts from.
+            let (place, mode, value_ref) = match self.m.ty(val.ty) {
+                Ty::Ref(ref_mode_of, _) => {
+                    let Some(Frame::Let { value_roots, .. }) = self.frames.last() else {
+                        return Err(bug("a let pattern has no let", String::new()));
+                    };
+                    let roots = *value_roots;
+                    let r = self.temp(val.ty, roots);
+                    self.emit(
+                        Stmt::Assign {
+                            dst: whole(r),
+                            rv: Rvalue::Use(val.op),
+                        },
+                        p,
+                    );
+                    (deref_of(r), MatchMode::Ref(ref_mode_of), Some(r))
+                }
+                _ => {
+                    let scrut = self.temp(val.ty, None);
+                    self.emit(
+                        Stmt::Assign {
+                            dst: whole(scrut),
+                            rv: Rvalue::Use(val.op),
+                        },
+                        p,
+                    );
+                    (whole(scrut), MatchMode::Move, None)
+                }
+            };
+            let Some(Frame::Let {
+                levels,
+                value_ref: slot,
+                ..
+            }) = self.frames.last_mut()
+            else {
+                return Err(bug("a let pattern has no let", String::new()));
+            };
+            *slot = value_ref;
+            let mut levels = std::mem::take(levels);
+            let walked = self.bind_destructure(p, place, mode, &mut levels);
+            if let Some(Frame::Let { levels: slot, .. }) = self.frames.last_mut() {
+                *slot = levels;
+            }
+            return walked;
         }
         let core = body.payload[p];
         let ty = self.ty(body.ty[p])?;
@@ -758,29 +835,31 @@ impl<'a> Lowering<'a> {
         let mut consumed = None;
         let (data, mode, placed) = match self.program.types.get(scrut_ty) {
             CoreTy::Ref(ref_mode_of, inner) => {
-                // A reference is matched through: its referent is matched by reference.
-                if !matches!(body.kind[scrut], Kind::Local | Kind::Field) {
-                    return Err(LowerError::Unsupported {
-                        what: "a match on a reference that is not a place",
-                        span: body.origin[scrut],
-                    });
+                // A reference is matched through. A data referent is matched by reference, from
+                // the reference's own value (match_scrut); an integer referent is copied out of it.
+                match self.program.types.get(inner) {
+                    CoreTy::Data(def) => {
+                        let data = self.data_of[def.index()]
+                            .ok_or_else(|| bug("a reference to a non-data type", String::new()))?;
+                        let mode = MatchMode::Ref(ref_mode(ref_mode_of));
+                        let placed = if matches!(body.kind[scrut], Kind::Local | Kind::Field) {
+                            let (place, _) = self.place_of(scrut, true)?;
+                            // Matching a moved reference through it consumes the reference: its
+                            // local is released once the match is done, when the arms' references
+                            // are out of scope.
+                            if body.mode[scrut] == Some(UseMode::Move) && place.path.len == 0 {
+                                consumed = Some(place.local);
+                            }
+                            Some(place)
+                        } else {
+                            // Any other reference is held in a temporary (match_scrut).
+                            None
+                        };
+                        (Some(data), mode, placed)
+                    }
+                    CoreTy::Int => (None, MatchMode::Move, None),
+                    _ => return Err(bug("a reference to a reference is matched", String::new())),
                 }
-                let data = match self.program.types.get(inner) {
-                    CoreTy::Data(def) => self.data_of[def.index()],
-                    _ => None,
-                }
-                .ok_or_else(|| bug("a reference match on a non-data type", String::new()))?;
-                let (place, _) = self.place_of(scrut, true)?;
-                // Matching a moved reference through it consumes the reference: its local is
-                // released once the match is done, when the arms' references are out of scope.
-                if body.mode[scrut] == Some(UseMode::Move) && place.path.len == 0 {
-                    consumed = Some(place.local);
-                }
-                (
-                    Some(data),
-                    MatchMode::Ref(ref_mode(ref_mode_of)),
-                    Some(place),
-                )
             }
             CoreTy::Data(def) => {
                 let data = self.data_of[def.index()]
@@ -795,6 +874,7 @@ impl<'a> Lowering<'a> {
             }
             CoreTy::Int => (None, MatchMode::Move, None),
         };
+        let chain = !is_flat(body, kids);
         self.frames.push(Frame::Match(MatchFrame {
             node: i,
             dst,
@@ -803,7 +883,10 @@ impl<'a> Lowering<'a> {
             scrut: placed,
             int_temp: None,
             consumed,
+            scrut_ref: None,
             arms: Vec::new(),
+            chain,
+            done: None,
         }));
         self.tasks.push(Task::Finish(i));
         for &arm in kids[1..].iter().rev() {
@@ -825,22 +908,60 @@ impl<'a> Lowering<'a> {
         };
         debug_assert_eq!(frame.node, i);
         let data = frame.data;
+        // A reference scrutinee is held in a temporary that carries its roots; the match reads
+        // its referent, and the temporary is released after the match.
+        let through_ref = self.is_ref(val.ty);
+        let roots = if through_ref {
+            let scrut_node = children(self.body(), i)[0];
+            self.roots_of(scrut_node, val.ty)?
+        } else {
+            None
+        };
         if data.is_some() {
-            let t = self.temp(val.ty, None);
+            let t = self.temp(val.ty, roots);
             self.emit_here(Stmt::Assign {
                 dst: whole(t),
                 rv: Rvalue::Use(val.op),
             });
+            let place = if through_ref { deref_of(t) } else { whole(t) };
             if let Some(Frame::Match(frame)) = self.frames.last_mut() {
-                frame.scrut = Some(whole(t));
+                frame.scrut = Some(place);
+                frame.scrut_ref = through_ref.then_some(t);
             }
         } else {
-            let s = self.temp(val.ty, None);
+            // An integer matched through a reference is copied out of its referent.
+            // A chain's place is the referent itself: its tests copy from it, and a catch-all
+            // binder borrows it, from the reference's roots.
+            let (op, value_ty, referent) = if through_ref {
+                let r = self.temp(val.ty, roots);
+                self.emit_here(Stmt::Assign {
+                    dst: whole(r),
+                    rv: Rvalue::Use(val.op),
+                });
+                if let Some(Frame::Match(frame)) = self.frames.last_mut() {
+                    frame.scrut_ref = Some(r);
+                }
+                (Operand::Copy(deref_of(r)), self.int_ty, Some(deref_of(r)))
+            } else {
+                (val.op, val.ty, None)
+            };
+            let s = self.temp(value_ty, None);
             self.emit_here(Stmt::Assign {
                 dst: whole(s),
-                rv: Rvalue::Use(val.op),
+                rv: Rvalue::Use(op),
             });
-            let m = self.temp(val.ty, None);
+            if let Some(Frame::Match(frame)) = self.frames.last()
+                && frame.chain
+            {
+                // A chain copies the integer for each test, so the temporary itself is the place.
+                let Some(Frame::Match(frame)) = self.frames.last_mut() else {
+                    unreachable!("the match frame is on top");
+                };
+                frame.scrut = Some(referent.unwrap_or(whole(s)));
+                frame.int_temp = Some(s);
+                return Ok(());
+            }
+            let m = self.temp(value_ty, None);
             self.emit_here(Stmt::Assign {
                 dst: whole(m),
                 rv: Rvalue::Use(Operand::Copy(whole(s))),
@@ -857,16 +978,37 @@ impl<'a> Lowering<'a> {
         let body = self.body();
         let pattern = kids[1];
         let body_node = kids[2];
-        let (data, scrut_place, mode, int_temp, dst) = match self.frames.last() {
+        let (data, scrut_place, mode, int_temp, dst, chain, done) = match self.frames.last() {
             Some(Frame::Match(frame)) => (
                 frame.data,
                 frame.scrut,
                 frame.mode,
                 frame.int_temp,
                 frame.dst,
+                frame.chain,
+                frame.done,
             ),
             _ => return Err(bug("an arm is outside its match", String::new())),
         };
+        if chain {
+            let done = match done {
+                Some(done) => done,
+                None => {
+                    let done = self.open_done(i);
+                    if let Some(Frame::Match(frame)) = self.frames.last_mut() {
+                        frame.done = Some(done);
+                    }
+                    done
+                }
+            };
+            let scrut =
+                scrut_place.ok_or_else(|| bug("a chain has no scrutinee", String::new()))?;
+            let arm = self.start_chain_arm(i, pattern, done, scrut, mode, dst)?;
+            self.frames.push(Frame::ChainArm(arm));
+            self.tasks.push(Task::Finish(i));
+            self.tasks.push(Task::Visit(body_node));
+            return Ok(());
+        }
         self.open_region();
         let (key, binders) = match body.kind[pattern] {
             Kind::PCtor => {
@@ -947,6 +1089,12 @@ impl<'a> Lowering<'a> {
     }
 
     fn finish_arm(&mut self, i: usize) -> Result<(), LowerError> {
+        if let Some(Frame::ChainArm(_)) = self.frames.last() {
+            let Some(Frame::ChainArm(arm)) = self.frames.pop() else {
+                unreachable!("the frame is a chain arm");
+            };
+            return self.finish_chain_arm(i, arm);
+        }
         let Some(Frame::Arm {
             dst, key, binders, ..
         }) = self.frames.pop()
@@ -973,7 +1121,10 @@ impl<'a> Lowering<'a> {
         let Some(Frame::Match(mut frame)) = self.frames.pop() else {
             return Err(bug("a match ends without its frame", String::new()));
         };
-        let body = self.body();
+        if frame.chain {
+            self.finish_chain_done(i, frame.done);
+            return self.finish_match_releases(i, frame);
+        }
         // An arm the match lacks is unreachable: a value nothing matches is a fault.
         let mut arms = std::mem::take(&mut frame.arms);
         if let Some(data) = frame.data {
@@ -1049,6 +1200,13 @@ impl<'a> Lowering<'a> {
             },
             i,
         );
+        self.finish_match_releases(i, frame)
+    }
+
+    /// The end of a match, after its statements: the locals Own releases after it, the integer
+    /// temporary and the reference a by-reference match consumed. Its value is pushed.
+    fn finish_match_releases(&mut self, i: usize, frame: MatchFrame) -> Result<(), LowerError> {
+        let body = self.body();
         // The released locals of Own's residue, and the integer temporary.
         let drops = &body.drops;
         let mut k = drops.partition_point(|d| (d.matched as usize) < i);
@@ -1062,6 +1220,9 @@ impl<'a> Lowering<'a> {
             self.emit(Stmt::Release(s), i);
         }
         if let Some(local) = frame.consumed {
+            self.emit(Stmt::Release(local), i);
+        }
+        if let Some(local) = frame.scrut_ref {
             self.emit(Stmt::Release(local), i);
         }
         let ty = self.locals[frame.dst.0 as usize].ty;

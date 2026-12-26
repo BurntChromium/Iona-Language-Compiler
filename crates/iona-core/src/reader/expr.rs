@@ -166,6 +166,9 @@ pub(super) fn check_fn<'a>(
     });
     checker.tasks.push(Task::Expr(body_sx));
     checker.run()?;
+    for diagnostic in super::exhaust::check_body(checker.ctx.program, &checker.body) {
+        checker.fail(diagnostic);
+    }
     if checker.failed {
         return Ok(None);
     }

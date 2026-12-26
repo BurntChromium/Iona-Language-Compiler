@@ -10,6 +10,7 @@
 //! body. A syntax error stops the reader for its file, and an error in one function does not
 //! stop the others.
 
+mod exhaust;
 mod expr;
 mod items;
 mod pat;
