@@ -44,6 +44,7 @@ Lean model and the implementation reference, and merges accepted work to `main`.
 ## Changes to the implementation reference
 
 - Frame size: the front end decides it. A function's parameters and the widest argument list of its calls must fit beside four scratch registers in 256 registers; the reader reports the overflow as the `frame` diagnostic at the function or the call. The verifier used to count the parameters twice, so 126 parameters were rejected as a bug; it now uses the same rule. A zero-argument tail call named a base register outside its frame, now fixed. The limits are defined once, in `iona-base/src/limits.rs` (audit 2).
+- SIR data types carry their tag flag as a column, sealed once when the type is defined (`Module::seal_data`); `is_tag_type` reads it and the verifier checks it. Match distinctness in `is_flat` uses hash sets, so a match of N arms costs N, not N squared (audit 3, 4).
 - Reference types nest without recursion in SIR lowering, so a type of any depth lowers (audit 2).
 - Intrinsics: the set the compiler implements is one closed table (`iona-core/src/intrinsic.rs`), checked by the reader. A wrong name, arity or type is a user diagnostic, not a compiler bug; the MIR builder selects each operation by its primitive id. This is the audit's finding 1 (`docs/audit.md`).
 - Branches and joins: a local one arm moved and another left owned is released once after the join, not dropped in each arm; the interpreter empties it when the match ends.

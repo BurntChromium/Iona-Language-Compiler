@@ -106,6 +106,24 @@ pub const CASES: &[Case] = &[
         phases: &[Phase::Own, Phase::Lower, Phase::Run, Phase::Pipeline],
     },
     Case {
+        name: "wide-literal-match",
+        generate: programs::wide_literal_match,
+        base: 4_000,
+        phases: &[Phase::Read, Phase::Own, Phase::Lower, Phase::Run],
+    },
+    Case {
+        name: "wide-constructor-match",
+        generate: programs::wide_constructor_match,
+        base: 4_000,
+        phases: &[Phase::Read, Phase::Own, Phase::Lower, Phase::Run],
+    },
+    Case {
+        name: "product-types",
+        generate: programs::product_types,
+        base: 1_000,
+        phases: &[Phase::Read, Phase::Own, Phase::Lower, Phase::Run],
+    },
+    Case {
         name: "live-references",
         generate: programs::live_references,
         base: 4_000,

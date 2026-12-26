@@ -10,6 +10,8 @@
 //! innermost region. Nothing is copied: a body is placed once, and each test is one match with
 //! its selected constructor and a default arm, so the code is linear in the patterns' size.
 
+use std::collections::HashSet;
+
 use super::*;
 
 /// Which walk of an arm's pattern is running.
@@ -65,7 +67,7 @@ pub(super) fn is_flat(body: &Body, kids: &[usize]) -> bool {
     let kind_of = |arm: usize| body.kind[children(body, arm)[1]];
     match kind_of(first) {
         Kind::PCtor => {
-            let mut seen: Vec<u32> = Vec::with_capacity(arms.len());
+            let mut seen: HashSet<u32> = HashSet::with_capacity(arms.len());
             for &arm in arms {
                 let pattern = children(body, arm)[1];
                 if body.kind[pattern] != Kind::PCtor {
@@ -76,24 +78,22 @@ pub(super) fn is_flat(body: &Body, kids: &[usize]) -> bool {
                     return false;
                 }
                 let c = body.payload[pattern];
-                if seen.contains(&c) {
+                if !seen.insert(c) {
                     return false;
                 }
-                seen.push(c);
             }
             true
         }
         Kind::PLit => {
-            let mut seen: Vec<i64> = Vec::with_capacity(arms.len());
+            let mut seen: HashSet<i64> = HashSet::with_capacity(arms.len());
             for (k, &arm) in arms.iter().enumerate() {
                 let pattern = children(body, arm)[1];
                 match body.kind[pattern] {
                     Kind::PLit => {
                         let v = body.literals[body.payload[pattern] as usize];
-                        if seen.contains(&v) {
+                        if !seen.insert(v) {
                             return false;
                         }
-                        seen.push(v);
                     }
                     Kind::PVar if k + 1 == arms.len() => {}
                     _ => return false,

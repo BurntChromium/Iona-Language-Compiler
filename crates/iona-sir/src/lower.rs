@@ -225,6 +225,7 @@ impl<'a> Lowering<'a> {
                 self.m.datas.push(Data {
                     name,
                     owned: program.owned.get(index).copied().unwrap_or(false),
+                    tag: false,
                     ctors: Range { start: 0, len: 0 },
                 });
                 self.data_of[index] = Some(id);
@@ -269,6 +270,7 @@ impl<'a> Lowering<'a> {
                 start,
                 len: self.m.ctors.len() as u32 - start,
             };
+            self.m.seal_data(data);
         }
         for (index, def) in program.defs.iter().enumerate() {
             match &def.kind {

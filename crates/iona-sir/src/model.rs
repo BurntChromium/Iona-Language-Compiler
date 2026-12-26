@@ -123,6 +123,9 @@ pub struct Data {
     /// The capability: whether the type is owned (it has no copy). Decided by the core, once, and
     /// given to the module; the verifier checks it is consistent with the fields.
     pub owned: bool,
+    /// Whether every constructor is nullary, so a value is one word: its constructor's tag. Set
+    /// once, from the constructors, by [`Module::seal_data`]; the verifier checks it.
+    pub tag: bool,
     pub ctors: Range,
 }
 
@@ -460,6 +463,13 @@ impl Module {
 
     /// Whether a data type has no field in any constructor, so that its values are tags.
     pub fn is_tag_type(&self, data: DataId) -> bool {
-        self.ctors_of(data).iter().all(|c| c.fields.len == 0)
+        self.datas[data.ix()].tag
+    }
+
+    /// Decides the data type's tag flag from its constructors. Called once each time a data type
+    /// is defined, after its constructors are known.
+    pub fn seal_data(&mut self, data: DataId) {
+        let tag = self.ctors_of(data).iter().all(|c| c.fields.len == 0);
+        self.datas[data.ix()].tag = tag;
     }
 }

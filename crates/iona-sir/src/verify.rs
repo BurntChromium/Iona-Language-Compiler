@@ -23,8 +23,8 @@ use std::rc::Rc;
 use iona_core::Scalar;
 
 use crate::model::{
-    Arm, ArmKey, CtorId, Function, GlobalDef, GlobalId, LocalId, LocalKind, MatchMode, Module,
-    Operand, Place, Range, RefMode, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
+    Arm, ArmKey, CtorId, DataId, Function, GlobalDef, GlobalId, LocalId, LocalKind, MatchMode,
+    Module, Operand, Place, Range, RefMode, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
 };
 
 /// The class of a verification error. Each has a short name for tests and reports.
@@ -171,6 +171,21 @@ pub fn verify(m: &Module) -> Result<(), VerifyError> {
                 code: Code::Type,
                 function: row.name.to_owned(),
                 message: format!("the intrinsic `{}` has the wrong signature", row.name),
+            });
+        }
+    }
+    // A data type is a tag type exactly when its constructors are all nullary: the lowering or
+    // the parser sealed the flag from them, and this checks it.
+    for (d, data) in m.datas.iter().enumerate() {
+        let nullary = m
+            .ctors_of(DataId(d as u32))
+            .iter()
+            .all(|c| c.fields.len == 0);
+        if data.tag != nullary {
+            return Err(VerifyError {
+                code: Code::Type,
+                function: m.name(data.name).to_owned(),
+                message: format!("data type {d} disagrees with its constructors about being a tag"),
             });
         }
     }

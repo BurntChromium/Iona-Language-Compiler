@@ -286,6 +286,7 @@ impl<'a> Parser<'a> {
         self.m.datas.push(Data {
             name: sym,
             owned: false,
+            tag: false,
             ctors: Range::default(),
         });
         self.data_defined.push(false);
@@ -425,6 +426,7 @@ impl<'a> Parser<'a> {
             start: first,
             len: self.m.ctors.len() as u32 - first,
         };
+        self.m.seal_data(id);
         Ok(())
     }
 

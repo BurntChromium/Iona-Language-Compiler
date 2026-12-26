@@ -268,3 +268,55 @@ pub fn wide_reference_join(n: usize) -> String {
     out.push('\n');
     out
 }
+
+/// A match on an `Int` with `n` distinct literal arms, and a catch-all last. Each arm is compared
+/// once per call, so the lowering must find the literals distinct in linear time.
+pub fn wide_literal_match(n: usize) -> String {
+    let n = n.max(1);
+    let mut out = String::from("(fn pick ((x Int)) Int\n  (match (copy x)\n");
+    for i in 0..n {
+        writeln!(out, "    ({} {i})", i * 3).unwrap();
+    }
+    out.push_str("    (_ 0)))\n");
+    writeln!(out, "(fn main () Int (call pick {}))", (n - 1) * 3).unwrap();
+    out
+}
+
+/// A data type of `n` nullary constructors, and a match with one arm for each. The match is
+/// exhaustive and flat, so the lowering must check that each constructor is named once in linear
+/// time.
+pub fn wide_constructor_match(n: usize) -> String {
+    let n = n.max(1);
+    let mut out = String::from("(data E");
+    for i in 0..n {
+        write!(out, " (C{i})").unwrap();
+    }
+    out.push_str(")\n(fn pick ((x E)) Int\n  (match (move x)\n");
+    for i in 0..n {
+        writeln!(out, "    ((C{i}) {i})").unwrap();
+    }
+    out.push_str("))\n");
+    writeln!(out, "(fn main () Int (call pick (new C{})))", n - 1).unwrap();
+    out
+}
+
+/// A data type of `n` nullary constructors, and a second type with `n` fields of the first. The
+/// second type is built and dropped, so its glue visits every field: each field's word-or-heap
+/// decision must cost a constant, not a scan of the first type's constructors.
+pub fn product_types(n: usize) -> String {
+    let n = n.max(1);
+    let mut out = String::from("(data Big");
+    for i in 0..n {
+        write!(out, " (C{i})").unwrap();
+    }
+    out.push_str(")\n(data H (H");
+    for i in 0..n {
+        write!(out, " (f{i} Big)").unwrap();
+    }
+    out.push_str("))\n(fn main () Int (let (bind h H) (new H");
+    for _ in 0..n {
+        out.push_str(" (new C0)");
+    }
+    out.push_str(") 0))\n");
+    out
+}
