@@ -13,12 +13,12 @@
 use std::collections::HashMap;
 
 use crate::unit::{
-    DebugEntry, Entry, Function, FunctionImport, Intrinsic, JumpTable, Layout, Slot, Span,
-    TypeDesc, Unit,
+    CtorDesc, DebugEntry, DescTy, Entry, FieldDesc, Function, FunctionImport, Intrinsic, JumpTable,
+    Layout, Slot, Span, TypeDesc, Unit,
 };
 
 const MAGIC: &[u8; 4] = b"IONU";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// Tag 1. `module: u32 (string)`, `interface_hash: u64`. Required.
 const HEADER: u8 = 1;
@@ -41,9 +41,15 @@ const FUNCTION_IMPORTS: u8 = 8;
 const INTRINSICS: u8 = 9;
 /// Tag 10. `count: u32`, then `count` times `name: u32`.
 const ATOMS: u8 = 10;
-/// Tag 11. `count: u32`, then per entry `name: u32, function: u32, n: u32, n × atom: u32`.
+/// Tag 11. `count: u32`, then per entry `name: u32, function: u32, n: u32, n × atom: u32`, then
+/// the result: a flag byte, and if it is 1, a [`DESC_TY`].
 const ENTRIES: u8 = 11;
-/// Tag 12. `count: u32`, then per descriptor `layout: u32, constructor: u32, n: u32, n × field: u32`.
+/// Tag 12. `count: u32`, then per type `name: u32, n: u32`, then its `n` constructors. A
+/// constructor is `name: u32`, a layout (a flag byte, and if it is 1, `layout: u32`), `n: u32`, and
+/// `n` fields, each `name: u32` and a [`DESC_TY`].
+///
+/// A [`DESC_TY`] is a kind byte, 0 for `Int`, 1 for `Data`, 2 for `Ref`, and for `Data` a `u32`
+/// index into this table.
 const TYPES: u8 = 12;
 /// Tag 13. `count: u32`, then per entry `function: u32, offset: u32, file: u32, start: u32, end: u32`.
 const DEBUG: u8 = 13;
@@ -95,8 +101,30 @@ impl Writer<'_> {
     fn u32(&mut self, value: u32) {
         self.out.extend_from_slice(&value.to_le_bytes());
     }
+    fn u8(&mut self, value: u8) {
+        self.out.push(value);
+    }
     fn u64(&mut self, value: u64) {
         self.out.extend_from_slice(&value.to_le_bytes());
+    }
+    fn desc_ty(&mut self, ty: DescTy) {
+        match ty {
+            DescTy::Int => self.u8(0),
+            DescTy::Data(index) => {
+                self.u8(1);
+                self.u32(index);
+            }
+            DescTy::Ref => self.u8(2),
+        }
+    }
+    fn opt_desc(&mut self, ty: Option<DescTy>) {
+        match ty {
+            Some(ty) => {
+                self.u8(1);
+                self.desc_ty(ty);
+            }
+            None => self.u8(0),
+        }
     }
     fn string(&mut self, text: &str) {
         let id = self.strings.intern(text);
@@ -234,6 +262,7 @@ pub fn encode(unit: &Unit) -> Vec<u8> {
                 for &atom in &entry.atoms {
                     w.u32(atom);
                 }
+                w.opt_desc(entry.result);
             }
         }),
     ));
@@ -242,11 +271,22 @@ pub fn encode(unit: &Unit) -> Vec<u8> {
         section(&mut strings, |w| {
             w.count(unit.types.len());
             for desc in &unit.types {
-                w.u32(desc.layout);
-                w.string(&desc.constructor);
-                w.count(desc.fields.len());
-                for field in &desc.fields {
-                    w.string(field);
+                w.string(&desc.name);
+                w.count(desc.constructors.len());
+                for ctor in &desc.constructors {
+                    w.string(&ctor.name);
+                    match ctor.layout {
+                        Some(layout) => {
+                            w.u8(1);
+                            w.u32(layout);
+                        }
+                        None => w.u8(0),
+                    }
+                    w.count(ctor.fields.len());
+                    for field in &ctor.fields {
+                        w.string(&field.name);
+                        w.desc_ty(field.ty);
+                    }
                 }
             }
         }),
@@ -307,6 +347,32 @@ impl Reader<'_> {
         let slice = &self.bytes[self.pos..self.pos + len];
         self.pos += len;
         Ok(slice)
+    }
+    fn u8(&mut self) -> Result<u8, DecodeError> {
+        let b = self.take(1)?;
+        Ok(b[0])
+    }
+    fn flag(&mut self) -> Result<bool, DecodeError> {
+        match self.u8()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => self.fail("a flag is neither 0 nor 1"),
+        }
+    }
+    fn desc_ty(&mut self) -> Result<DescTy, DecodeError> {
+        match self.u8()? {
+            0 => Ok(DescTy::Int),
+            1 => Ok(DescTy::Data(self.u32()?)),
+            2 => Ok(DescTy::Ref),
+            _ => self.fail("a type kind is not known"),
+        }
+    }
+    fn opt_desc(&mut self) -> Result<Option<DescTy>, DecodeError> {
+        if self.flag()? {
+            Ok(Some(self.desc_ty()?))
+        } else {
+            Ok(None)
+        }
     }
     fn u16(&mut self) -> Result<u16, DecodeError> {
         let b = self.take(2)?;
@@ -565,10 +631,12 @@ pub fn decode(bytes: &[u8]) -> Result<Unit, DecodeError> {
             for _ in 0..r.count()? {
                 atoms.push(r.u32()?);
             }
+            let result = r.opt_desc()?;
             unit.entries.push(Entry {
                 name: entry_name,
                 function,
                 atoms,
+                result,
             });
         }
         r.end()?;
@@ -576,17 +644,27 @@ pub fn decode(bytes: &[u8]) -> Result<Unit, DecodeError> {
 
     if let Some(mut r) = reader_for(TYPES) {
         for _ in 0..r.count()? {
-            let layout = r.u32()?;
-            let constructor = string_at(&strings, r.u32()?, &r)?;
-            let mut fields = Vec::new();
+            let name = string_at(&strings, r.u32()?, &r)?;
+            let mut constructors = Vec::new();
             for _ in 0..r.count()? {
-                fields.push(string_at(&strings, r.u32()?, &r)?);
+                let ctor_name = string_at(&strings, r.u32()?, &r)?;
+                let layout = if r.flag()? { Some(r.u32()?) } else { None };
+                let mut fields = Vec::new();
+                for _ in 0..r.count()? {
+                    let field_name = string_at(&strings, r.u32()?, &r)?;
+                    let ty = r.desc_ty()?;
+                    fields.push(FieldDesc {
+                        name: field_name,
+                        ty,
+                    });
+                }
+                constructors.push(CtorDesc {
+                    name: ctor_name,
+                    layout,
+                    fields,
+                });
             }
-            unit.types.push(TypeDesc {
-                layout,
-                constructor,
-                fields,
-            });
+            unit.types.push(TypeDesc { name, constructors });
         }
         r.end()?;
     }

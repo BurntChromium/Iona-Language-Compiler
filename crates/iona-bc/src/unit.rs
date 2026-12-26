@@ -108,15 +108,56 @@ pub struct Entry {
     pub function: u32,
     /// Indices into the unit's atom table.
     pub atoms: Vec<u32>,
+    /// The type of the entry's result, for printing it. `None` when the result is not printed.
+    /// When it is given, the function returns exactly one word.
+    pub result: Option<DescTy>,
 }
 
-/// The constructor and field names of a layout, for printing values.
+/// The offset of a heap object's tag word, which holds its constructor's tag.
+pub const TAG_OFFSET: u32 = 0;
+
+/// The byte offset of field `index` in a heap object: the word after the tag word, and then one
+/// word per field.
+pub fn field_offset(index: usize) -> u32 {
+    8 * (index as u32 + 1)
+}
+
+/// The type of a value, as the printer needs it. A word of type `Int` is a signed integer, a
+/// `Ref` is opaque, and a `Data` value is an index into the unit's type table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DescTy {
+    #[default]
+    Int,
+    /// The index of the data type in [`Unit::types`].
+    Data(u32),
+    Ref,
+}
+
+/// A field of a constructor: its name and its type.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FieldDesc {
+    pub name: String,
+    pub ty: DescTy,
+}
+
+/// A constructor of a data type. Its position in the type's constructors is its tag.
+///
+/// A data type is either all-nullary, so that a value is the tag word and every `layout` is
+/// `None`, or a heap type, so that every `layout` is `Some` and a value is a pointer to an object
+/// whose word 0 is the tag and whose field `i` is at [`field_offset`]`(i)`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CtorDesc {
+    pub name: String,
+    /// The index of the constructor's layout in [`Unit::layouts`], for a heap type.
+    pub layout: Option<u32>,
+    pub fields: Vec<FieldDesc>,
+}
+
+/// A data type's description: its name and its constructors.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TypeDesc {
-    /// The index of the layout the names describe.
-    pub layout: u32,
-    pub constructor: String,
-    pub fields: Vec<String>,
+    pub name: String,
+    pub constructors: Vec<CtorDesc>,
 }
 
 /// A source span of one instruction: the function, the word offset of the instruction from the
@@ -145,6 +186,7 @@ pub struct Unit {
     pub intrinsics: Vec<Intrinsic>,
     pub atoms: Vec<String>,
     pub entries: Vec<Entry>,
+    /// The data types, for printing values. A type's index is the `Data` index of its values.
     pub types: Vec<TypeDesc>,
     pub debug: Vec<DebugEntry>,
 }

@@ -1220,10 +1220,12 @@ unop     = "neg" | "not" | "fneg" | "i2f" | "f2i" | "fbits" | "bitsf" ;   (* fbi
 eclass   = "pure" | "reads" "(" ALIAS { "," ALIAS } ")"
          | "writes" "(" ALIAS { "," ALIAS } ")" | "host" ;
 
-module   = "module" NAME { layout | intrinsic | entry | fn } ;
+module   = "module" NAME { layout | type | intrinsic | entry | fn } ;
 layout   = "layout" LAYOUT SIZE ALIGN [ "ptrs" OFFSET { OFFSET } ] ;
+type     = "type" TYPE "{" { CTOR ( LAYOUT | "none" ) [ "(" FIELD ":" dty { "," FIELD ":" dty } ")" ] } "}" ;   (* a data type, its constructors in tag order; "none" for a tag type's constructors *)
+dty      = "int" | "ref" | TYPE ;   (* a printed type: an integer, an opaque reference, or a data type of the module *)
 intrinsic = "intrinsic" INTRINSIC "(" [ mty { "," mty } ] ")" "->" "(" [ mty { "," mty } ] ")" ;
-entry    = "entry" NAME GLOBAL ;   (* a function the host may invoke *)
+entry    = "entry" NAME GLOBAL [ "->" dty ] ;   (* a function the host may invoke, and the type its result is printed at *)
 
 term     = "jump" target
          | "branch" VALUE "," target "," target
@@ -1468,8 +1470,8 @@ load time. Sections, each optional except the header:
 | Imports | functions from other units, by module, name and signature hash |
 | Intrinsic imports | intrinsics by name and signature hash |
 | Effects | the ROI atoms the unit's host intrinsics may request, and the entry row of each entry point |
-| Entry points | `main`, tests, REPL cells |
-| Type descriptors | constructor and field names per layout, for printing values in the REPL and in stop reports |
+| Entry points | `main`, tests, REPL cells, each with the type its result is printed at |
+| Type descriptors | per data type: its name and constructors in tag order. A constructor has its layout (none for a tag type) and its fields with their types, for printing values in the REPL and in stop reports |
 | Debug | per function, a table from code offsets to source spans |
 
 Linking by name and signature hash means a unit runs against any build of its dependencies
@@ -1491,8 +1493,9 @@ a parameter's name is an alias for its register.
 | `const NAME VALUE` | a constant: an integer (a `0x` literal is a bit pattern), or a float, which is stored as its bits |
 | `atom NAME` | an effect atom |
 | `intrinsic NAME HASH` | an intrinsic import |
-| `type LAYOUT CONSTRUCTOR [FIELD ...]` | the constructor and field names of a layout |
-| `entry NAME FUNCTION [ATOM ...]` | an entry point |
+| `type NAME` | a data type; its constructors follow in `ctor` lines |
+| `ctor TYPE CONSTRUCTOR LAYOUT [FIELD : TYPE ...]` | a constructor, in tag order, with its layout (`-` for a tag type) and its fields; a type is `int`, `ref` or a declared type |
+| `entry NAME FUNCTION [-> TYPE] [ATOM ...]` | an entry point, and the type its result is printed at |
 | `fn NAME(PARAM, ...) -> RESULTS regs COUNT` ... `end` | a function: its parameters, result count and register count |
 | `local NAME SIZE ALIGN` | a stack slot of the function |
 | `LABEL:` | a jump target, in the function |

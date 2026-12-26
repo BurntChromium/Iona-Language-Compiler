@@ -11,13 +11,20 @@ use iona_bc::verify::verify;
 const SUM: &str = r#"
 module demo
 interface 0x2a
-layout pair 16 8 ptrs 8
+layout pair 24 8 ptrs 8 16
+layout box 16 8
 const big 0x123456789
 const pi 3.5
 atom io
 intrinsic print 0xbeef
-type pair Pair fst snd
-entry main sum io
+type Pair
+type Flag
+type Box
+ctor Pair Pair pair fst : Pair snd : Pair
+ctor Flag Off -
+ctor Flag On -
+ctor Box Box box v : int
+entry main sum -> int io
 fn sum(n) -> 1 regs 6
   local buf 16 8
   loadi r1, 0

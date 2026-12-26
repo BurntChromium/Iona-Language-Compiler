@@ -47,6 +47,7 @@ pub enum Code {
     Switch,
     SlotEscape,
     Irreducible,
+    Descriptor,
 }
 
 impl Code {
@@ -68,6 +69,7 @@ impl Code {
             Code::Switch => "switch",
             Code::SlotEscape => "slot-escape",
             Code::Irreducible => "irreducible",
+            Code::Descriptor => "descriptor",
         }
     }
 }
@@ -166,6 +168,7 @@ pub fn verify(mut module: Module) -> Result<Verified, VerifyError> {
 
 fn check_module(module: &mut Module) -> Result<Vec<Cfg>, VerifyError> {
     check_layouts(module)?;
+    check_descriptors(module)?;
     let (sigs, intrinsics) = signatures(module);
     for f in 0..module.functions.len() {
         fix_results(module, f, &sigs, &intrinsics)?;
@@ -198,6 +201,45 @@ fn check_layouts(module: &Module) -> Result<(), VerifyError> {
                 offset: None,
                 message: format!("layout `{}`: {problem}", module.name(layout.name)),
             });
+        }
+    }
+    Ok(())
+}
+
+/// Checks that every layout, data type and type named by the type table or an entry exists.
+fn check_descriptors(module: &Module) -> Result<(), VerifyError> {
+    let fail = |message: String| VerifyError {
+        code: Code::Descriptor,
+        function: None,
+        span: None,
+        offset: None,
+        message,
+    };
+    let check_ty = |ty: crate::model::DescTy| match ty {
+        crate::model::DescTy::Data(id) if id.ix() >= module.types.len() => {
+            Err(fail(format!("type {} is not in the module", id.0)))
+        }
+        _ => Ok(()),
+    };
+    for ty in &module.types {
+        for ctor in &ty.constructors {
+            if let Some(layout) = ctor.layout
+                && layout.ix() >= module.layouts.len()
+            {
+                return Err(fail(format!(
+                    "constructor `{}` names layout {}, which is not in the module",
+                    module.name(ctor.name),
+                    layout.0
+                )));
+            }
+            for field in &ctor.fields {
+                check_ty(field.ty)?;
+            }
+        }
+    }
+    for entry in &module.entries {
+        if let Some(result) = entry.result {
+            check_ty(result)?;
         }
     }
     Ok(())

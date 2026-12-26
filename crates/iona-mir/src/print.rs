@@ -6,7 +6,7 @@
 
 use std::fmt::Write;
 
-use crate::model::{Callee, Effect, Function, Module, Op, Target, Term, Ty, ValueId};
+use crate::model::{Callee, DescTy, Effect, Function, Module, Op, Target, Term, Ty, ValueId};
 
 /// The textual form of a module.
 pub fn print(module: &Module) -> String {
@@ -39,20 +39,61 @@ pub fn print(module: &Module) -> String {
         )
         .unwrap();
     }
+    for ty in &module.types {
+        writeln!(out, "type {} {{", module.name(ty.name)).unwrap();
+        for ctor in &ty.constructors {
+            let layout = match ctor.layout {
+                Some(layout) => module.name(module.layouts[layout.ix()].name),
+                None => "none",
+            };
+            write!(out, "  {} {layout}", module.name(ctor.name)).unwrap();
+            if !ctor.fields.is_empty() {
+                out.push_str(" (");
+                for (k, field) in ctor.fields.iter().enumerate() {
+                    if k > 0 {
+                        out.push_str(", ");
+                    }
+                    write!(
+                        out,
+                        "{}: {}",
+                        module.name(field.name),
+                        desc_ty_name(module, field.ty)
+                    )
+                    .unwrap();
+                }
+                out.push(')');
+            }
+            out.push('\n');
+        }
+        out.push_str("}\n");
+    }
     for entry in &module.entries {
-        writeln!(
+        write!(
             out,
             "entry {} {}",
             module.name(entry.name),
             module.name(module.functions[entry.function.ix()].name)
         )
         .unwrap();
+        if let Some(result) = entry.result {
+            write!(out, " -> {}", desc_ty_name(module, result)).unwrap();
+        }
+        out.push('\n');
     }
     for function in &module.functions {
         out.push('\n');
         print_function(module, function, &mut out);
     }
     out
+}
+
+/// The name a type is written with: `int`, `ref`, or the name of a data type.
+fn desc_ty_name(module: &Module, ty: DescTy) -> &str {
+    match ty {
+        DescTy::Int => "int",
+        DescTy::Ref => "ref",
+        DescTy::Data(id) => module.name(module.types[id.ix()].name),
+    }
 }
 
 fn tys(list: &[Ty]) -> String {

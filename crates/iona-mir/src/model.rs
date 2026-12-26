@@ -60,6 +60,10 @@ index_id!(
     /// A source span, by its position in [`Module::spans`].
     SpanId
 );
+index_id!(
+    /// A data type of the module, by its position in [`Module::types`].
+    TypeDescId
+);
 
 /// A run of entries of an array: `start` and `len`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -615,11 +619,45 @@ pub struct Span {
     pub end: u32,
 }
 
-/// An entry point: a function the host may call, by name.
+/// The type of a value, as the printer needs it. It mirrors [`iona_bc::unit::DescTy`], and the
+/// emitter copies it into the unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DescTy {
+    Int,
+    Data(TypeDescId),
+    Ref,
+}
+
+/// A field of a constructor: its name and its type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldDesc {
+    pub name: Sym,
+    pub ty: DescTy,
+}
+
+/// A constructor of a data type. Its position among the type's constructors is its tag. Its
+/// layout is `None` exactly when the data type is a tag type, whose values are the tag word.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CtorDesc {
+    pub name: Sym,
+    pub layout: Option<LayoutId>,
+    pub fields: Vec<FieldDesc>,
+}
+
+/// A data type, for printing its values: its name and its constructors.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeDesc {
+    pub name: Sym,
+    pub constructors: Vec<CtorDesc>,
+}
+
+/// An entry point: a function the host may call, by name. `result` is the type its single
+/// result is printed at, or `None` when the result is not printed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub name: Sym,
     pub function: FuncId,
+    pub result: Option<DescTy>,
 }
 
 /// A MIR module.
@@ -629,6 +667,8 @@ pub struct Module {
     pub symbols: Vec<String>,
     pub spans: Vec<Span>,
     pub layouts: Vec<Layout>,
+    /// The data types, by [`TypeDescId`]. The printer reads them, so a unit carries them too.
+    pub types: Vec<TypeDesc>,
     pub intrinsics: Vec<IntrinsicDecl>,
     pub functions: Vec<Function>,
     pub entries: Vec<Entry>,

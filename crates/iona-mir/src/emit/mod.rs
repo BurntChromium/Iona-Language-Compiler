@@ -9,10 +9,12 @@ pub mod alloc;
 pub mod code;
 pub mod layout;
 
-use iona_bc::unit::{self, DebugEntry, Entry, Intrinsic, JumpTable, Unit};
+use iona_bc::unit::{
+    self, CtorDesc, DebugEntry, DescTy, Entry, FieldDesc, Intrinsic, JumpTable, Unit,
+};
 
 use crate::emit::code::{ConstPool, select};
-use crate::model::Ty;
+use crate::model::{self as mir, Ty};
 use crate::verify::Verified;
 
 /// An error in emission. It is a compiler bug when it happens for a verified module.
@@ -43,6 +45,15 @@ fn ty_list(tys: &[Ty]) -> String {
     tys.iter().map(|t| t.name()).collect::<Vec<_>>().join(",")
 }
 
+/// A type of the module's table, as the unit's form of it.
+fn desc_ty(ty: mir::DescTy) -> DescTy {
+    match ty {
+        mir::DescTy::Int => DescTy::Int,
+        mir::DescTy::Data(id) => DescTy::Data(id.0),
+        mir::DescTy::Ref => DescTy::Ref,
+    }
+}
+
 /// Emits a verified module as a unit.
 pub fn emit(verified: Verified) -> Result<Unit, EmitError> {
     let Verified { module, cfgs } = verified;
@@ -59,6 +70,27 @@ pub fn emit(verified: Verified) -> Result<Unit, EmitError> {
             size: layout.size,
             align: layout.align,
             pointers: layout.pointers.clone(),
+        });
+    }
+    for ty in &module.types {
+        out.types.push(unit::TypeDesc {
+            name: module.name(ty.name).to_owned(),
+            constructors: ty
+                .constructors
+                .iter()
+                .map(|ctor| CtorDesc {
+                    name: module.name(ctor.name).to_owned(),
+                    layout: ctor.layout.map(|layout| layout.0),
+                    fields: ctor
+                        .fields
+                        .iter()
+                        .map(|field| FieldDesc {
+                            name: module.name(field.name).to_owned(),
+                            ty: desc_ty(field.ty),
+                        })
+                        .collect(),
+                })
+                .collect(),
         });
     }
     for decl in &module.intrinsics {
@@ -137,6 +169,7 @@ pub fn emit(verified: Verified) -> Result<Unit, EmitError> {
             name: module.name(entry.name).to_owned(),
             function: entry.function.0,
             atoms: Vec::new(),
+            result: entry.result.map(desc_ty),
         });
     }
     // Spans sort by function and then offset, as the unit's debug table requires. A word

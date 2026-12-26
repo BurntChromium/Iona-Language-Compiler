@@ -22,7 +22,8 @@ mod glue;
 use std::collections::HashMap;
 
 use crate::model::{
-    Entry, FuncId, Function, Layout, LayoutId, Module as Mir, Span, SpanId, Sym, Ty,
+    CtorDesc, DescTy, Entry, FieldDesc, FuncId, Function, Layout, LayoutId, Module as Mir, Span,
+    SpanId, Sym, Ty, TypeDesc, TypeDescId,
 };
 use iona_sir as sir;
 
@@ -130,6 +131,15 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// The type of a SIR type, as the printer needs it.
+fn desc_ty(m: &sir::Module, ty: sir::TyId) -> DescTy {
+    match m.ty(ty) {
+        sir::Ty::Int => DescTy::Int,
+        sir::Ty::Ref(..) => DescTy::Ref,
+        sir::Ty::Data(d) => DescTy::Data(TypeDescId(d.0)),
+    }
+}
+
 /// Builds a verified SIR module into MIR.
 pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
     let mut cx = Ctx {
@@ -170,6 +180,31 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         }
     }
 
+    // The type table: each data type in SIR order, with its constructors in tag order. A
+    // constructor's layout is the one decided above, so a tag type has none.
+    let mut types = Vec::with_capacity(src.datas.len());
+    for data in &src.datas {
+        let mut constructors = Vec::with_capacity(data.ctors.count());
+        for ci in data.ctors.ix() {
+            let ctor = src.ctors[ci];
+            let fields = src
+                .fields_of(sir::CtorId(ci as u32))
+                .iter()
+                .map(|field| FieldDesc {
+                    name: cx.sym(src.name(field.name)),
+                    ty: desc_ty(src, field.ty),
+                })
+                .collect();
+            constructors.push(CtorDesc {
+                name: cx.sym(src.name(ctor.name)),
+                layout: cx.ctor_layout[ci],
+                fields,
+            });
+        }
+        let name = cx.sym(src.name(data.name));
+        types.push(TypeDesc { name, constructors });
+    }
+
     // Function ids: the SIR functions first, then three glue functions per heap type.
     let n = src.fns.len() as u32;
     let mut next = n;
@@ -206,6 +241,7 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         entries.push(Entry {
             name,
             function: FuncId(i as u32),
+            result: Some(desc_ty(src, func.ret)),
         });
     }
     Ok(Mir {
@@ -213,6 +249,7 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         symbols: cx.symbols,
         spans: cx.spans,
         layouts: cx.layouts,
+        types,
         intrinsics: Vec::new(),
         functions,
         entries,

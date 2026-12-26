@@ -15,9 +15,10 @@
 use std::collections::HashMap;
 
 use crate::model::{
-    BinOp, Block, BlockId, Callee, Case, Effect, Entry, FuncId, Function, Inst, IntrinsicDecl,
-    IntrinsicId, Layout, LayoutId, Module, Op, OvfOp, Range, SigId, Signature, SlotDef, SlotId,
-    Span, SpanId, Sym, Target, Term, Ty, UnOp, ValueDef, ValueId, Width,
+    BinOp, Block, BlockId, Callee, Case, CtorDesc, DescTy, Effect, Entry, FieldDesc, FuncId,
+    Function, Inst, IntrinsicDecl, IntrinsicId, Layout, LayoutId, Module, Op, OvfOp, Range, SigId,
+    Signature, SlotDef, SlotId, Span, SpanId, Sym, Target, Term, Ty, TypeDesc, TypeDescId, UnOp,
+    ValueDef, ValueId, Width,
 };
 
 /// A syntax or name error, at a byte offset of the source.
@@ -168,8 +169,29 @@ struct Parser<'a> {
     layouts: HashMap<Sym, LayoutId>,
     intrinsics: HashMap<Sym, IntrinsicId>,
     functions: HashMap<Sym, FuncId>,
-    /// Entries as written, resolved after the first pass.
-    entries: Vec<(usize, Sym, Sym)>,
+    types: HashMap<Sym, TypeDescId>,
+    /// Constructors as written, with their layout and field type names, resolved after the first
+    /// pass, since a type may name a type declared after it.
+    constructors: Vec<(TypeDescId, PendingCtor)>,
+    /// Entries as written, with their result type's name, resolved after the first pass.
+    entries: Vec<PendingEntry>,
+}
+
+/// An entry as written: its position for errors, its name and function, and its result type's
+/// name with the byte offset of that name.
+struct PendingEntry {
+    offset: usize,
+    name: Sym,
+    function: Sym,
+    result: Option<(Sym, usize)>,
+}
+
+/// A constructor as written: its name, its layout name (`None` for `none`), and its fields as
+/// (name, type name, byte offset of the type name, for errors).
+struct PendingCtor {
+    name: Sym,
+    layout: Option<(Sym, usize)>,
+    fields: Vec<(Sym, Sym, usize)>,
 }
 
 type Res<T> = Result<T, ParseError>;
@@ -190,6 +212,8 @@ pub fn parse(file: &str, src: &str) -> Res<Module> {
         layouts: HashMap::new(),
         intrinsics: HashMap::new(),
         functions: HashMap::new(),
+        types: HashMap::new(),
+        constructors: Vec::new(),
         entries: Vec::new(),
     };
     parser.file = parser.intern(file);
@@ -199,6 +223,7 @@ pub fn parse(file: &str, src: &str) -> Res<Module> {
         let parsed = parser.function(function.id)?;
         parser.module.functions.push(parsed);
     }
+    parser.finish_types()?;
     parser.finish_entries()?;
     Ok(parser.module)
 }
@@ -360,6 +385,8 @@ impl<'a> Parser<'a> {
                 self.module.name = self.text(name).to_owned();
             } else if self.is_keyword(tok, "layout") {
                 self.layout_decl()?;
+            } else if self.is_keyword(tok, "type") {
+                self.type_decl()?;
             } else if self.is_keyword(tok, "intrinsic") {
                 self.intrinsic_decl()?;
             } else if self.is_keyword(tok, "entry") {
@@ -368,7 +395,19 @@ impl<'a> Parser<'a> {
                 let func = self.expect_kind(Kind::Ident, "a function name")?;
                 let name_sym = self.intern(self.text(name));
                 let func_sym = self.intern(self.text(func));
-                self.entries.push((name.start, name_sym, func_sym));
+                let result = if self.peek().kind == Kind::Arrow {
+                    self.bump();
+                    let ty = self.expect_kind(Kind::Ident, "a result type")?;
+                    Some((self.intern(self.text(ty)), ty.start))
+                } else {
+                    None
+                };
+                self.entries.push(PendingEntry {
+                    offset: name.start,
+                    name: name_sym,
+                    function: func_sym,
+                    result,
+                });
             } else if self.is_keyword(tok, "fn") {
                 self.pos = self.body_end(self.pos)? + 1;
             } else {
@@ -445,6 +484,62 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// `type NAME { CTOR LAYOUT [(FIELD: TYPE, ...)] ... }`, where LAYOUT is a layout name or
+    /// `none`, for a tag type's constructors. The constructors are resolved by `finish_types`.
+    fn type_decl(&mut self) -> Res<()> {
+        self.bump();
+        let name_tok = self.expect_kind(Kind::Ident, "a type name")?;
+        let name = self.intern(self.text(name_tok));
+        if matches!(self.text(name_tok), "int" | "ref") {
+            return self.error(name_tok.start, "a type keyword is not a type name");
+        }
+        if self.types.contains_key(&name) {
+            return self.error(name_tok.start, "a type is declared twice");
+        }
+        let id = TypeDescId(self.module.types.len() as u32);
+        self.types.insert(name, id);
+        self.module.types.push(TypeDesc {
+            name,
+            constructors: Vec::new(),
+        });
+        self.expect_punct(b'{')?;
+        while !self.eat_punct(b'}') {
+            let ctor_tok = self.expect_kind(Kind::Ident, "a constructor name")?;
+            let ctor_name = self.intern(self.text(ctor_tok));
+            let layout_tok = self.expect_kind(Kind::Ident, "a layout name, or `none`")?;
+            let layout = if self.text(layout_tok) == "none" {
+                None
+            } else {
+                Some((self.intern(self.text(layout_tok)), layout_tok.start))
+            };
+            let mut fields = Vec::new();
+            if self.eat_punct(b'(') {
+                while !self.eat_punct(b')') {
+                    if !fields.is_empty() {
+                        self.expect_punct(b',')?;
+                    }
+                    let field_tok = self.expect_kind(Kind::Ident, "a field name")?;
+                    self.expect_punct(b':')?;
+                    let ty_tok = self.expect_kind(Kind::Ident, "a field type")?;
+                    fields.push((
+                        self.intern(self.text(field_tok)),
+                        self.intern(self.text(ty_tok)),
+                        ty_tok.start,
+                    ));
+                }
+            }
+            self.constructors.push((
+                id,
+                PendingCtor {
+                    name: ctor_name,
+                    layout,
+                    fields,
+                },
+            ));
+        }
+        Ok(())
+    }
+
     fn intrinsic_decl(&mut self) -> Res<()> {
         self.bump();
         let name_tok = self.expect_kind(Kind::Ident, "an intrinsic name")?;
@@ -469,12 +564,65 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn finish_entries(&mut self) -> Res<()> {
-        for (offset, name, func) in std::mem::take(&mut self.entries) {
-            let Some(&function) = self.functions.get(&func) else {
-                return self.error(offset, "an entry names no function");
+    /// The type a name stands for: `int`, `ref`, or a data type of the module.
+    fn desc_ty_named(&self, name: Sym, offset: usize) -> Res<DescTy> {
+        let text = self.module.name(name);
+        match text {
+            "int" => Ok(DescTy::Int),
+            "ref" => Ok(DescTy::Ref),
+            _ => match self.types.get(&name) {
+                Some(&id) => Ok(DescTy::Data(id)),
+                None => self.error(offset, format!("`{text}` is not a type")),
+            },
+        }
+    }
+
+    /// Resolves the constructors of each type, and checks their layouts and field types.
+    fn finish_types(&mut self) -> Res<()> {
+        for (id, ctor) in std::mem::take(&mut self.constructors) {
+            let layout = match ctor.layout {
+                None => None,
+                Some((name, offset)) => match self.layouts.get(&name) {
+                    Some(&layout) => Some(layout),
+                    None => {
+                        return self.error(
+                            offset,
+                            format!("`{}` is not a layout", self.module.name(name)),
+                        );
+                    }
+                },
             };
-            self.module.entries.push(Entry { name, function });
+            let mut fields = Vec::with_capacity(ctor.fields.len());
+            for (name, ty, offset) in ctor.fields {
+                fields.push(FieldDesc {
+                    name,
+                    ty: self.desc_ty_named(ty, offset)?,
+                });
+            }
+            self.module.types[id.ix()].constructors.push(CtorDesc {
+                name: ctor.name,
+                layout,
+                fields,
+            });
+        }
+        Ok(())
+    }
+
+    fn finish_entries(&mut self) -> Res<()> {
+        for entry in std::mem::take(&mut self.entries) {
+            let Some(&function) = self.functions.get(&entry.function) else {
+                return self.error(entry.offset, "an entry names no function");
+            };
+            let (name, result) = (entry.name, entry.result);
+            let result = match result {
+                Some((ty, at)) => Some(self.desc_ty_named(ty, at)?),
+                None => None,
+            };
+            self.module.entries.push(Entry {
+                name,
+                function,
+                result,
+            });
         }
         Ok(())
     }

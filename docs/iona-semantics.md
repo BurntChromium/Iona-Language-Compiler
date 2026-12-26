@@ -410,8 +410,8 @@ may alias, and a *view* closure's call is shown to kill nothing (item 4: reads d
   - ~~*A stale slot pointer can go unnoticed.*~~ Done. A slot pointer carries its frame's
     serial, as a heap pointer carries its generation, and the serial changes on each frame
     entry and tail call ([Heap](iona-implementation.md#heap)).
-  - *Results are rendered from the SIR module's types.* Fix: the driver renders from the unit's
-    type descriptors, as the [REPL](iona-implementation.md#grants-and-printing) does, so
+  - ~~*Results are rendered from the SIR module's types.*~~ Done. The driver prints from the
+    unit's type descriptors, as the [REPL](iona-implementation.md#grants-and-printing) does, so
     running a unit needs no SIR.
 - [ ] **11. Build: lexer and parser** for the [surface syntax](iona-implementation.md#surface-syntax).
   Tokens and separators, positional doc comments, and the postorder

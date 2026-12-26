@@ -14,7 +14,8 @@ use std::collections::HashMap;
 use crate::insn::{Insn, encode_insn, words_needed};
 use crate::op::{Kind, Op};
 use crate::unit::{
-    DebugEntry, Entry, Function, Intrinsic, JumpTable, Layout, Slot, Span, TypeDesc, Unit,
+    CtorDesc, DebugEntry, DescTy, Entry, FieldDesc, Function, Intrinsic, JumpTable, Layout, Slot,
+    Span, TypeDesc, Unit,
 };
 
 /// An assembly error, at a line of the source.
@@ -139,7 +140,31 @@ struct TableDraft {
 /// A declaration whose names are resolved after the whole file is read.
 struct Pending {
     line: usize,
-    fields: Vec<String>,
+}
+
+/// A data type declared by a `type` line. Its constructors come from `ctor` lines.
+struct TypeDraft {
+    name: String,
+}
+
+/// A constructor declared by a `ctor` line, with its names unresolved.
+struct CtorDraft {
+    line: usize,
+    type_name: String,
+    name: String,
+    /// A layout name, or `-` for a nullary constructor of a tag type.
+    layout: String,
+    /// Each field's name and type name.
+    fields: Vec<(String, String)>,
+}
+
+/// An entry declared by an `entry` line, with its result type's name unresolved.
+struct EntryDraft {
+    pending: Pending,
+    name: String,
+    function: String,
+    result: Option<String>,
+    atoms: Vec<String>,
 }
 
 #[derive(Default)]
@@ -154,8 +179,10 @@ struct Reader {
     tables: Vec<TableDraft>,
     current: Option<usize>,
     pending_span: Option<Span>,
-    entries: Vec<(Pending, String, String, Vec<String>)>,
-    types: Vec<(Pending, String, String)>,
+    entries: Vec<EntryDraft>,
+    types: Vec<TypeDraft>,
+    type_names: HashMap<String, u32>,
+    ctors: Vec<CtorDraft>,
 }
 
 /// Parses assembly text into a unit. Syntax and names are checked here; meaning is checked by
@@ -259,37 +286,53 @@ impl Reader {
                 self.unit.intrinsics.push(Intrinsic { name, hash });
             }
             "type" => {
-                let layout = c.word("a layout name")?.to_owned();
-                let constructor = c.word("a constructor name")?.to_owned();
+                let name = c.word("a type name")?.to_owned();
+                c.end()?;
+                if name == "int" || name == "ref" {
+                    return Err(format!("`{name}` is a type keyword, not a type name"));
+                }
+                define(&mut self.type_names, &name, self.types.len())?;
+                self.types.push(TypeDraft { name });
+            }
+            "ctor" => {
+                let type_name = c.word("a type name")?.to_owned();
+                let name = c.word("a constructor name")?.to_owned();
+                let layout = c.word("a layout name, or `-`")?.to_owned();
                 let mut fields = Vec::new();
                 while !c.at_end() {
-                    fields.push(c.word("a field name")?.to_owned());
+                    let field = c.word("a field name")?.to_owned();
+                    c.expect(":")?;
+                    let ty = c.word("a field type")?.to_owned();
+                    fields.push((field, ty));
                 }
-                self.types.push((
-                    Pending {
-                        line: number,
-                        fields,
-                    },
+                self.ctors.push(CtorDraft {
+                    line: number,
+                    type_name,
+                    name,
                     layout,
-                    constructor,
-                ));
+                    fields,
+                });
             }
             "entry" => {
                 let name = c.word("an entry name")?.to_owned();
                 let function = c.word("a function name")?.to_owned();
+                let result = if c.peek_is("->") {
+                    c.expect("->")?;
+                    Some(c.word("a result type")?.to_owned())
+                } else {
+                    None
+                };
                 let mut atoms = Vec::new();
                 while !c.at_end() {
                     atoms.push(c.word("an atom name")?.to_owned());
                 }
-                self.entries.push((
-                    Pending {
-                        line: number,
-                        fields: Vec::new(),
-                    },
+                self.entries.push(EntryDraft {
+                    pending: Pending { line: number },
                     name,
                     function,
+                    result,
                     atoms,
-                ));
+                });
             }
             "fn" => self.function(&mut c, number)?,
             "end" => {
@@ -540,6 +583,21 @@ impl Reader {
     }
 }
 
+/// The type a name stands for: `int`, `ref`, or a data type declared in the file.
+fn desc_ty(name: &str, types: &HashMap<String, u32>, line: usize) -> Result<DescTy, AsmError> {
+    match name {
+        "int" => Ok(DescTy::Int),
+        "ref" => Ok(DescTy::Ref),
+        _ => types
+            .get(name)
+            .map(|&index| DescTy::Data(index))
+            .ok_or_else(|| AsmError {
+                line,
+                message: format!("the type `{name}` is not declared"),
+            }),
+    }
+}
+
 fn define(map: &mut HashMap<String, u32>, name: &str, index: usize) -> Res<()> {
     if map.insert(name.to_owned(), index as u32).is_some() {
         return Err(format!("`{name}` is declared twice"));
@@ -771,32 +829,64 @@ impl Reader {
             })
         };
         let entries = std::mem::take(&mut self.entries);
-        for (pending, name, function, atoms) in entries {
-            let function = function_index(&function, pending.line)?;
+        for draft in entries {
+            let line = draft.pending.line;
+            let function = function_index(&draft.function, line)?;
             let mut atom_indices = Vec::new();
-            for atom in &atoms {
+            for atom in &draft.atoms {
                 let index = self.atoms.get(atom).copied().ok_or_else(|| AsmError {
-                    line: pending.line,
+                    line,
                     message: format!("the atom `{atom}` is not declared"),
                 })?;
                 atom_indices.push(index);
             }
+            let result = match &draft.result {
+                Some(text) => Some(desc_ty(text, &self.type_names, line)?),
+                None => None,
+            };
             self.unit.entries.push(Entry {
-                name,
+                name: draft.name,
                 function,
                 atoms: atom_indices,
+                result,
             });
         }
-        let types = std::mem::take(&mut self.types);
-        for (pending, layout, constructor) in types {
-            let layout = self.layouts.get(&layout).copied().ok_or_else(|| AsmError {
-                line: pending.line,
-                message: format!("the layout `{layout}` is not defined"),
-            })?;
+
+        for draft in &self.types {
             self.unit.types.push(TypeDesc {
+                name: draft.name.clone(),
+                constructors: Vec::new(),
+            });
+        }
+        let ctors = std::mem::take(&mut self.ctors);
+        for ctor in ctors {
+            let line = ctor.line;
+            let at = |message: String| AsmError { line, message };
+            let index = self
+                .type_names
+                .get(&ctor.type_name)
+                .copied()
+                .ok_or_else(|| at(format!("the type `{}` is not declared", ctor.type_name)))?;
+            let layout = match ctor.layout.as_str() {
+                "-" => None,
+                name => Some(
+                    self.layouts
+                        .get(name)
+                        .copied()
+                        .ok_or_else(|| at(format!("the layout `{name}` is not defined")))?,
+                ),
+            };
+            let mut fields = Vec::with_capacity(ctor.fields.len());
+            for (name, ty) in &ctor.fields {
+                fields.push(FieldDesc {
+                    name: name.clone(),
+                    ty: desc_ty(ty, &self.type_names, line)?,
+                });
+            }
+            self.unit.types[index as usize].constructors.push(CtorDesc {
+                name: ctor.name,
                 layout,
-                constructor,
-                fields: pending.fields,
+                fields,
             });
         }
         Ok(self.unit)

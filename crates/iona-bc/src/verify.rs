@@ -12,7 +12,7 @@ use std::fmt;
 
 use crate::insn::{Insn, WordError, decode_at};
 use crate::op::{Kind, Op};
-use crate::unit::{Function, Unit};
+use crate::unit::{DescTy, Function, Unit, field_offset};
 
 /// Marks a word that does not start an instruction.
 const NOT_AN_INSTRUCTION: u32 = u32::MAX;
@@ -119,6 +119,9 @@ pub enum Problem {
         index: u32,
         count: usize,
     },
+    /// A data type's descriptors break a rule: its constructors are all nullary or all heap, a
+    /// layout fits its fields, and its pointer map is its heap fields.
+    Descriptor(&'static str),
 }
 
 /// A verification failure: where, and what.
@@ -517,6 +520,7 @@ fn check_declarations(unit: &Unit) -> Result<(), VerifyError> {
 }
 
 fn check_entries_and_types(unit: &Unit) -> Result<(), VerifyError> {
+    check_types(unit)?;
     for (ei, entry) in unit.entries.iter().enumerate() {
         let at = Location::Entry(ei as u32);
         if entry.function as usize >= unit.functions.len() {
@@ -541,17 +545,119 @@ fn check_entries_and_types(unit: &Unit) -> Result<(), VerifyError> {
                 );
             }
         }
+        if let Some(result) = entry.result {
+            check_desc_ty(unit, at, result)?;
+            // The printer reads one word, so a printed result is a single word.
+            let results = unit.functions[entry.function as usize].results;
+            if results != 1 {
+                return fail(
+                    at,
+                    Problem::Arity {
+                        what: "entry result",
+                        expected: 1,
+                        found: results,
+                    },
+                );
+            }
+        }
     }
+    Ok(())
+}
+
+/// Checks that a type named by a descriptor is in the type table.
+fn check_desc_ty(unit: &Unit, at: Location, ty: DescTy) -> Result<(), VerifyError> {
+    if let DescTy::Data(index) = ty
+        && index as usize >= unit.types.len()
+    {
+        return fail(
+            at,
+            Problem::Reference {
+                what: "type",
+                index,
+                count: unit.types.len(),
+            },
+        );
+    }
+    Ok(())
+}
+
+/// Checks the type table. A data type is all-nullary, so every constructor has no layout and no
+/// fields, or a heap type, so every constructor has a layout that fits its fields and a pointer
+/// map of exactly its heap fields. A field is a heap field when its type is a heap type.
+fn check_types(unit: &Unit) -> Result<(), VerifyError> {
     for (ti, desc) in unit.types.iter().enumerate() {
-        if desc.layout as usize >= unit.layouts.len() {
-            return fail(
-                Location::Descriptor(ti as u32),
-                Problem::Reference {
-                    what: "layout",
-                    index: desc.layout,
-                    count: unit.layouts.len(),
-                },
-            );
+        let at = Location::Descriptor(ti as u32);
+        for ctor in &desc.constructors {
+            if let Some(layout) = ctor.layout
+                && layout as usize >= unit.layouts.len()
+            {
+                return fail(
+                    at,
+                    Problem::Reference {
+                        what: "layout",
+                        index: layout,
+                        count: unit.layouts.len(),
+                    },
+                );
+            }
+            for field in &ctor.fields {
+                check_desc_ty(unit, at, field.ty)?;
+            }
+        }
+    }
+    // A type is a heap type when its first constructor has a layout, and the check below makes
+    // every constructor agree with it.
+    let is_heap = |index: usize| {
+        unit.types[index]
+            .constructors
+            .first()
+            .is_some_and(|ctor| ctor.layout.is_some())
+    };
+    for (ti, desc) in unit.types.iter().enumerate() {
+        let at = Location::Descriptor(ti as u32);
+        let heap = is_heap(ti);
+        for ctor in &desc.constructors {
+            let Some(layout) = ctor.layout else {
+                if !ctor.fields.is_empty() {
+                    return fail(at, Problem::Descriptor("a nullary constructor has fields"));
+                }
+                if heap {
+                    return fail(
+                        at,
+                        Problem::Descriptor("a heap type has a constructor with no layout"),
+                    );
+                }
+                continue;
+            };
+            if !heap {
+                return fail(
+                    at,
+                    Problem::Descriptor("a nullary type has a constructor with a layout"),
+                );
+            }
+            let layout = &unit.layouts[layout as usize];
+            let words = 1 + ctor.fields.len() as u64;
+            if u64::from(layout.size) < 8 * words {
+                return fail(
+                    at,
+                    Problem::Descriptor("the layout is too small for the constructor's fields"),
+                );
+            }
+            let heap_fields: Vec<u32> = ctor
+                .fields
+                .iter()
+                .enumerate()
+                .filter(|(_, field)| matches!(field.ty, DescTy::Data(j) if is_heap(j as usize)))
+                .map(|(k, _)| field_offset(k))
+                .collect();
+            if layout.pointers != heap_fields {
+                return fail(
+                    at,
+                    Problem::Descriptor(
+                        "the pointer map is not the heap fields of the constructor",
+                    ),
+                );
+            }
         }
     }
     Ok(())

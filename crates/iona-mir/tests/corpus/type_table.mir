@@ -1,0 +1,21 @@
+# A module with a type table: a tag type, a heap type with a tag field, and a result typed by a
+# data type. The round trip through the printer checks the table's text form.
+module type_table
+layout empty 8 8
+layout full 24 8
+type Color {
+  Red none
+  Blue none
+}
+type Box {
+  Empty empty
+  Full full (v: int, c: Color)
+}
+entry main main -> int
+fn main() -> (i64) {
+  ^entry():
+    %v = const i64 7;
+    return %v
+}
+# expect: 7
+# expect-leaks: 0

@@ -13,10 +13,12 @@
 mod heap;
 mod machine;
 mod pointer;
+pub mod print;
 pub mod program;
 pub mod report;
 
 pub use heap::{Heap, Object};
 pub use machine::{RunError, run, run_consuming};
+pub use print::render;
 pub use program::{LoadError, Program, load};
 pub use report::{Access, Fault, Leak, Limits, Outcome, Run, Stop, TraceFrame};

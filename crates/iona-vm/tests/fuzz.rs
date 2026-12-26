@@ -119,6 +119,7 @@ fn random_unit(rng: &mut Rng) -> Unit {
         name: "main".into(),
         function: 0,
         atoms: Vec::new(),
+        result: None,
     });
     unit
 }
@@ -170,6 +171,7 @@ fn random_instruction_words_never_panic_the_loader_or_the_vm() {
                 name: "main".into(),
                 function: 0,
                 atoms: Vec::new(),
+                result: None,
             }],
             ..Unit::default()
         };

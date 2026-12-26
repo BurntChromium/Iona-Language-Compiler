@@ -10,7 +10,7 @@ use std::fmt::Write;
 
 use crate::insn::{Insn, decode_at};
 use crate::op::{Kind, Op};
-use crate::unit::Unit;
+use crate::unit::{DescTy, Unit};
 
 /// Why a unit cannot be printed: its code is malformed, or a jump does not reach an instruction.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,15 +64,23 @@ pub fn disassemble(unit: &Unit) -> Result<String, DisasmError> {
         let _ = writeln!(out, "intrinsic {} {:#x}", intrinsic.name, intrinsic.hash);
     }
     for desc in &unit.types {
-        let layout = &unit
-            .layouts
-            .get(desc.layout as usize)
-            .map_or("?", |l| l.name.as_str());
-        let _ = write!(out, "type {layout} {}", desc.constructor);
-        for field in &desc.fields {
-            let _ = write!(out, " {field}");
+        let _ = writeln!(out, "type {}", desc.name);
+    }
+    for desc in &unit.types {
+        for ctor in &desc.constructors {
+            let layout = match ctor.layout {
+                Some(index) => unit
+                    .layouts
+                    .get(index as usize)
+                    .map_or("?", |l| l.name.as_str()),
+                None => "-",
+            };
+            let _ = write!(out, "ctor {} {} {layout}", desc.name, ctor.name);
+            for field in &ctor.fields {
+                let _ = write!(out, " {} : {}", field.name, desc_ty_name(unit, field.ty));
+            }
+            out.push('\n');
         }
-        out.push('\n');
     }
     for entry in &unit.entries {
         let function = unit
@@ -80,6 +88,9 @@ pub fn disassemble(unit: &Unit) -> Result<String, DisasmError> {
             .get(entry.function as usize)
             .map_or("?", |f| f.name.as_str());
         let _ = write!(out, "entry {} {function}", entry.name);
+        if let Some(result) = entry.result {
+            let _ = write!(out, " -> {}", desc_ty_name(unit, result));
+        }
         for &atom in &entry.atoms {
             let name = unit.atoms.get(atom as usize).map_or("?", String::as_str);
             let _ = write!(out, " {name}");
@@ -91,6 +102,18 @@ pub fn disassemble(unit: &Unit) -> Result<String, DisasmError> {
         function_text(unit, index, &mut out)?;
     }
     Ok(out)
+}
+
+/// The name a type is written with: `int`, `ref`, or the name of a data type.
+fn desc_ty_name(unit: &Unit, ty: DescTy) -> &str {
+    match ty {
+        DescTy::Int => "int",
+        DescTy::Ref => "ref",
+        DescTy::Data(index) => unit
+            .types
+            .get(index as usize)
+            .map_or("?", |desc| desc.name.as_str()),
+    }
 }
 
 fn reg(value: u8) -> String {
