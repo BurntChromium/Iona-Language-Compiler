@@ -1,0 +1,12 @@
+// A complete binary tree built from a depth and a value, then folded into a sum.
+type Tree { | Leaf | Node Tree Int Tree }
+
+fn build (depth : Int) (value : Int) -> Tree =
+  if depth == 0 { Leaf } else { Node (build (depth - 1) (value * 2)) value (build (depth - 1) (value * 2 + 1)) }
+
+fn total (t : Tree) -> Int = match t {
+  | Leaf -> 0
+  | Node l v r -> total l + v + total r
+}
+
+fn main () -> Int = total (build 19 1)

@@ -8,6 +8,7 @@
 pub mod mir;
 pub mod programs;
 pub mod sir;
+pub mod surface;
 pub mod vm;
 
 use iona::pipeline::{Failure, Ran, run_main};

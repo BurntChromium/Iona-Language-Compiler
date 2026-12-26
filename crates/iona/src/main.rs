@@ -10,7 +10,7 @@ use iona_base::{
 };
 use iona_vm::Limits;
 
-const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona resolve <file>\n       iona desugar <file>\n       iona check <file>\n       iona run <file>";
+const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona resolve <file>\n       iona desugar <file>\n       iona check <file>\n       iona run [--stats] <file>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -21,7 +21,8 @@ fn main() -> ExitCode {
         ["resolve", path] => resolve_file(path),
         ["desugar", path] => desugar_file(path),
         ["check", path] => check_file(path),
-        ["run", path] => run_file(path),
+        ["run", path] => run_file(path, false),
+        ["run", "--stats", path] => run_file(path, true),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(1)
@@ -140,11 +141,12 @@ fn check_file(path: &str) -> ExitCode {
     ExitCode::from(exit_status(&read.diagnostics, !read.bugs.is_empty()))
 }
 
-/// Loads a program from its entry file, reports its diagnostics, and runs its `main`.
+/// Loads a program from its entry file, reports its diagnostics, and runs its `main`. With
+/// `stats`, the heap's counters of the run go to standard error after the result.
 ///
 /// Exit status: 0 when `main` returns, 1 when the program has errors, 2 when the run stops,
 /// and 101 for a compiler bug, as [`iona_base::exit_status`] gives.
-fn run_file(path: &str) -> ExitCode {
+fn run_file(path: &str, stats: bool) -> ExitCode {
     let mut map = SourceMap::new();
     let read = match pipeline::load_program(&mut map, std::path::Path::new(path)) {
         Ok(read) => read,
@@ -163,11 +165,17 @@ fn run_file(path: &str) -> ExitCode {
     }
 
     match pipeline::run_main(&read.program, &map, &Limits::default()) {
-        Ok(Ran::Value { text, .. }) => {
+        Ok(Ran::Value { text, run }) => {
             println!("{text}");
+            if stats {
+                print_stats(&run.heap);
+            }
             ExitCode::SUCCESS
         }
-        Ok(Ran::Stop { name, .. }) => {
+        Ok(Ran::Stop { name, run }) => {
+            if stats {
+                print_stats(&run.heap);
+            }
             eprintln!("iona: the run stopped: {name}");
             ExitCode::from(2)
         }
@@ -188,4 +196,12 @@ fn run_file(path: &str) -> ExitCode {
             ExitCode::from(101)
         }
     }
+}
+
+/// Writes the heap's counters of a run to standard error, one line.
+fn print_stats(heap: &iona_vm::HeapStats) {
+    eprintln!(
+        "stats: allocations {} ({} bytes allocated); peak live objects {}, peak live bytes {}",
+        heap.allocations, heap.allocated_bytes, heap.peak_objects, heap.peak_bytes
+    );
 }

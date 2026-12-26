@@ -57,6 +57,20 @@ pub struct Object {
     pub bytes: Vec<u8>,
 }
 
+/// The counters of a heap over one run. They are kept as the heap works, a few integer operations
+/// per allocation and per free, and the driver reports them only when asked (`iona run --stats`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HeapStats {
+    /// The objects allocated over the run.
+    pub allocations: u64,
+    /// The bytes allocated over the run, summed over every allocation.
+    pub allocated_bytes: u64,
+    /// The most objects live at once.
+    pub peak_objects: usize,
+    /// The most bytes of live objects at once.
+    pub peak_bytes: u64,
+}
+
 /// The heap of one run.
 pub struct Heap {
     table: Vec<Entry>,
@@ -65,8 +79,10 @@ pub struct Heap {
     slab: Vec<Object>,
     free_slots: Vec<u32>,
     live_bytes: u64,
+    live_objects: usize,
     byte_limit: u64,
     object_limit: usize,
+    stats: HeapStats,
 }
 
 impl Heap {
@@ -84,8 +100,10 @@ impl Heap {
             slab: Vec::new(),
             free_slots: Vec::new(),
             live_bytes: 0,
+            live_objects: 0,
             byte_limit,
             object_limit,
+            stats: HeapStats::default(),
         }
     }
 
@@ -136,8 +154,14 @@ impl Heap {
         };
         let entry = &mut self.table[index as usize];
         entry.slot = slot;
+        let generation = entry.generation;
         self.live_bytes += u64::from(size);
-        Ok(pointer::make(index, entry.generation, 0))
+        self.live_objects += 1;
+        self.stats.allocations += 1;
+        self.stats.allocated_bytes += u64::from(size);
+        self.stats.peak_bytes = self.stats.peak_bytes.max(self.live_bytes);
+        self.stats.peak_objects = self.stats.peak_objects.max(self.live_objects);
+        Ok(pointer::make(index, generation, 0))
     }
 
     /// Looks up the object a pointer's index and generation name.
@@ -185,7 +209,13 @@ impl Heap {
         entry.generation = entry.generation.wrapping_add(1);
         self.free.push_back(index);
         self.live_bytes -= size;
+        self.live_objects -= 1;
         self.free_slots.push(slot as u32);
+    }
+
+    /// The counters of the heap so far.
+    pub fn stats(&self) -> HeapStats {
+        self.stats
     }
 
     /// The objects still live, in index order, with their layouts' names.

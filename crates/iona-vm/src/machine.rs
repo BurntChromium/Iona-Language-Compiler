@@ -160,6 +160,7 @@ pub fn run_consuming<T>(
         trace,
         elided,
         leaks,
+        heap: machine.heap.stats(),
     };
     Ok((run, consumed))
 }

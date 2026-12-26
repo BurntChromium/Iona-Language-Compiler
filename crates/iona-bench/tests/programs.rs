@@ -70,3 +70,27 @@ fn wide_reference_join_takes_the_last_arm() {
         Ok(Ran::Value { ref text, .. }) if text == "19"
     ));
 }
+
+/// The surface generator's program checks cleanly, and runs to the value of its one chain of calls.
+/// Each call checks its branch and passes the value on, so the value depends on every function.
+#[test]
+fn the_surface_mixed_program_checks_and_runs() {
+    for n in [1usize, 3, 40] {
+        let dir = std::env::temp_dir().join(format!("iona-mixed-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a writable temporary directory");
+        let path = dir.join("mixed.iona");
+        std::fs::write(&path, iona_bench::surface::mixed(n)).expect("the program is written");
+        let mut map = iona_base::SourceMap::new();
+        let read = iona::pipeline::load_program(&mut map, &path).expect("the file reads");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            read.diagnostics.is_empty() && read.bugs.is_empty(),
+            "size {n}: {:?}",
+            codes(&read)
+        );
+        assert!(matches!(
+            iona::pipeline::run_main(&read.program, &map, &iona_vm::Limits::default()),
+            Ok(Ran::Value { .. })
+        ));
+    }
+}
