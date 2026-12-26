@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod build;
 pub mod cfg;
 pub mod emit;
 pub mod loops;

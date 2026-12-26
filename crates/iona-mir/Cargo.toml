@@ -9,6 +9,7 @@ publish.workspace = true
 # depends on the VM.
 [dependencies]
 iona-bc = { path = "../iona-bc" }
+iona-sir = { path = "../iona-sir" }
 
 [dev-dependencies]
 iona-vm = { path = "../iona-vm" }

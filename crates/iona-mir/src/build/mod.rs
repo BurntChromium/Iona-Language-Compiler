@@ -1,0 +1,213 @@
+//! Building MIR from SIR: the representation of each type, the layouts of heap objects, the
+//! generated glue (copy and drop per heap type), and the lowering of each function.
+//!
+//! The representation is decided here, once per type. An integer, a reference and a data type
+//! whose constructors all have no fields are words (`i64`, with a reference a `ptr`). Every other
+//! data value is a heap object of one word per field, with the constructor's tag in word 0, and it
+//! is moved as a pointer. Flattening small values is a later optimization.
+//!
+//! Copy and drop are generated per heap type. A drop frees the object after dropping its fields,
+//! and a copy builds the object and fills its fields. The last field of a constructor that has the
+//! type itself (the spine of a list) is iterated in a loop, not recursed into, so a long list
+//! takes constant frame space. The frames of the glue are therefore bounded by the nesting of
+//! fields that are not spine, not by the length of a list.
+//!
+//! The builder takes SIR that has been verified. It assumes the verifier's rules and reports only
+//! what it cannot lower, such as an intrinsic that is not in the prelude.
+
+mod emit;
+mod func;
+mod glue;
+
+use std::collections::HashMap;
+
+use crate::model::{Entry, FuncId, Function, Layout, LayoutId, Module as Mir, Sym, Ty};
+use iona_sir as sir;
+
+/// Faults that the tests inject, to check that the tests catch them. The default has none, and
+/// the compiler always uses the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Faults {
+    /// A drop of a heap value emits no call to its drop function.
+    pub lost_drop: bool,
+    /// A release emits no call to the drop function of the value it releases.
+    pub lost_release: bool,
+    /// A field is addressed one word past its place.
+    pub field_shift: bool,
+    /// A borrow yields the address of a copy of its place, so writes through it do not reach the
+    /// place.
+    pub borrow_copies: bool,
+}
+
+/// An error in building: the SIR uses something the builder does not lower.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildError {
+    pub message: String,
+}
+
+impl std::fmt::Display for BuildError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "build: {}", self.message)
+    }
+}
+
+impl std::error::Error for BuildError {}
+
+/// The representation of a type: a word, or a pointer.
+pub fn repr(m: &sir::Module, ty: sir::TyId) -> Ty {
+    match m.ty(ty) {
+        sir::Ty::Int => Ty::I64,
+        sir::Ty::Ref(..) => Ty::Ptr,
+        sir::Ty::Data(d) => {
+            if m.is_tag_type(d) {
+                Ty::I64
+            } else {
+                Ty::Ptr
+            }
+        }
+    }
+}
+
+/// Whether a type is a heap object: a data type with a field in some constructor.
+pub fn is_heap(m: &sir::Module, ty: sir::TyId) -> bool {
+    matches!(m.ty(ty), sir::Ty::Data(d) if !m.is_tag_type(d))
+}
+
+/// The byte offset of field `index` in a heap object: word 0 is the tag.
+pub fn field_offset(index: usize) -> u32 {
+    8 * (index as u32 + 1)
+}
+
+/// The index of a constructor's spine field: its last field of the data type itself, if any.
+pub fn spine(m: &sir::Module, ctor: sir::CtorId) -> Option<usize> {
+    let data = m.ctors[ctor.ix()].data;
+    m.fields_of(ctor)
+        .iter()
+        .rposition(|f| m.ty(f.ty) == sir::Ty::Data(data))
+}
+
+/// The glue of one heap type: its functions and the layouts of its constructors.
+#[derive(Clone, Copy, Debug)]
+pub struct GlueOf {
+    pub drop: FuncId,
+    pub copy: FuncId,
+    pub copy_into: FuncId,
+}
+
+/// What every function's lowering reads: the SIR module, the symbols, the layouts and the glue.
+pub struct Ctx<'a> {
+    pub sir: &'a sir::Module,
+    pub faults: Faults,
+    pub symbols: Vec<String>,
+    symbol_ids: HashMap<String, Sym>,
+    pub layouts: Vec<Layout>,
+    /// The layout of each constructor of a heap type, by constructor id.
+    pub ctor_layout: Vec<Option<LayoutId>>,
+    /// The glue of each heap type, by data type id.
+    pub glue: Vec<Option<GlueOf>>,
+}
+
+impl<'a> Ctx<'a> {
+    pub fn sym(&mut self, text: &str) -> Sym {
+        if let Some(&s) = self.symbol_ids.get(text) {
+            return s;
+        }
+        let s = Sym(self.symbols.len() as u32);
+        self.symbols.push(text.to_owned());
+        self.symbol_ids.insert(text.to_owned(), s);
+        s
+    }
+}
+
+/// Builds a verified SIR module into MIR, with no injected faults.
+pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
+    build_with(src, Faults::default())
+}
+
+/// Builds MIR, with the given faults. Only the mutation tests pass faults.
+pub fn build_with(src: &sir::Module, faults: Faults) -> Result<Mir, BuildError> {
+    let mut cx = Ctx {
+        sir: src,
+        faults,
+        symbols: vec![String::new()],
+        symbol_ids: HashMap::new(),
+        layouts: Vec::new(),
+        ctor_layout: vec![None; src.ctors.len()],
+        glue: vec![None; src.datas.len()],
+    };
+    cx.symbol_ids.insert(String::new(), Sym(0));
+
+    // Layouts: one per constructor of a heap type. The pointer words are the heap fields.
+    for (d, data) in src.datas.iter().enumerate() {
+        if src.is_tag_type(sir::DataId(d as u32)) {
+            continue;
+        }
+        for ci in data.ctors.ix() {
+            let ctor = src.ctors[ci];
+            let mut pointers = Vec::new();
+            for (k, field) in src.fields_of(sir::CtorId(ci as u32)).iter().enumerate() {
+                if is_heap(src, field.ty) {
+                    pointers.push(field_offset(k));
+                }
+            }
+            let name = format!("{}.{}", src.name(data.name), src.name(ctor.name));
+            let name = cx.sym(&name);
+            let size = 8 * (ctor.fields.len + 1);
+            cx.layouts.push(Layout {
+                name,
+                size,
+                align: 8,
+                pointers,
+            });
+            cx.ctor_layout[ci] = Some(LayoutId(cx.layouts.len() as u32 - 1));
+        }
+    }
+
+    // Function ids: the SIR functions first, then three glue functions per heap type.
+    let n = src.fns.len() as u32;
+    let mut next = n;
+    for (d, data) in src.datas.iter().enumerate() {
+        let _ = data;
+        if src.is_tag_type(sir::DataId(d as u32)) {
+            continue;
+        }
+        cx.glue[d] = Some(GlueOf {
+            drop: FuncId(next),
+            copy: FuncId(next + 1),
+            copy_into: FuncId(next + 2),
+        });
+        next += 3;
+    }
+
+    let mut functions: Vec<Function> = Vec::with_capacity(next as usize);
+    for func in &src.fns {
+        functions.push(func::lower(&mut cx, func)?);
+    }
+    for (d, glue_ids) in cx.glue.clone().iter().enumerate() {
+        if let Some(g) = glue_ids {
+            let data = sir::DataId(d as u32);
+            functions.push(glue::drop_fn(&mut cx, data));
+            functions.push(glue::copy_fn(&mut cx, data, g.copy_into));
+            functions.push(glue::copy_into_fn(&mut cx, data));
+        }
+    }
+    debug_assert_eq!(functions.len() as u32, next);
+
+    let mut entries = Vec::new();
+    for (i, func) in src.fns.iter().enumerate() {
+        let name = cx.sym(src.name(func.name));
+        entries.push(Entry {
+            name,
+            function: FuncId(i as u32),
+        });
+    }
+    Ok(Mir {
+        name: "sir".to_owned(),
+        symbols: cx.symbols,
+        spans: Vec::new(),
+        layouts: cx.layouts,
+        intrinsics: Vec::new(),
+        functions,
+        entries,
+    })
+}

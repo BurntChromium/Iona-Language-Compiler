@@ -11,6 +11,7 @@ default-members = [
     "crates/iona-core",
     "crates/iona-eval",
     "crates/iona-mir",
+    "crates/iona-sir",
 ]
 
 [workspace.package]

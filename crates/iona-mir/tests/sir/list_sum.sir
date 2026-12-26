@@ -1,0 +1,26 @@
+# A recursive sum over an owned list, consumed by a move match.
+data List = Nil | Cons(head: Int, tail: List)
+intrinsic add(a: Int, b: Int) -> Int
+
+fn sum(l: List) -> Int !{} {
+  match l by move {
+    Nil => {
+      _0 = 0;
+    }
+    Cons(h, t) => {
+      let r: Int;
+      r = call sum(move t);
+      _0 = call add(move h, move r);
+    }
+  }
+}
+
+fn main() -> Int !{} {
+  let l: List;
+  let tail: List;
+  tail = construct Nil();
+  l = construct Cons(1, move tail);
+  _0 = call sum(move l);
+}
+# expect: 1
+# expect-leaks: 0
