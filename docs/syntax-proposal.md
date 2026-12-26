@@ -42,13 +42,13 @@ the mode its arms need.
 
 ## The language in one page
 
-**Declarations: nine forms.**
+**Declarations: nine forms.** (`type` covers both data and distinct types.)
 
 | Form | Example |
 | --- | --- |
 | `fn` | `fn area (s : view Shape) -> Int = …` |
-| `type` | `type Point { x : Int, y : Int }` or `type Opt[A] { \| None \| Some A }` |
-| `alias` | `alias Money = Int derives Eq, Ord, Add, Sub` |
+| `type` | `type Point { x : Int, y : Int }`, `type Opt[A] { \| None \| Some A }`, or `type Money = Int` |
+| `alias` | `alias Row = Map[String, Value]` |
 | `session` | `session Counter = offer Op { … }` |
 | `trait` | `trait Show { fn show (self : view Self) -> String }` |
 | `impl` | `impl Show for Point { … }` |
@@ -78,7 +78,7 @@ only where they apply: `send recv choose offer end then dual` in a session, `fro
 | --- | --- | --- |
 | `module a.b` header | none: the file's path is the module | It could only repeat the path. |
 | `fn f : (a : A) -> (b : B) -> R` and `fn f (a : A, b : B) -> R` | `fn f (a : A) (b : B) -> R`, with type `fn (A) (B) -> R` | One form, mirrored by the call `f x y` and the function type. |
-| `struct`, `enum`, `opaque enum`, `type` alias | `type { … }` for data, `alias` for a distinct type over an existing one | A record and a sum differ only in their members: fields or `\|` constructors. |
+| `struct`, `enum`, `opaque enum`, `type` alias | `type X { … }` for data, `type X = T` for a distinct type over `T`, `alias X = T` for another name for `T` | A record and a sum differ only in their members: fields or `\|` constructors. |
 | `extend` | dropped | A type's functions live in its body, and trait methods in `impl`. |
 | `uses [x : observes]`, `returns from x / owned / fresh` | `view` or `edit` on the parameter type | Use modes are inferred. Only the parameter's kind is written. |
 | `match e with { … }` | `match e { … }` | `with` was only there to end the scrutinee. The `\|` of the first arm already does that. |
@@ -107,9 +107,9 @@ fn main () -> Int = hypot2 3 4
 
 - Parameters are written as `(name : Type)` side by side, and calls pass arguments side by side.
   The function's type drops the names: `fn (Int) (Int) -> Int`. A function takes all its
-  arguments: there is no partial application, so `map (add 5)` is written
-  `map (fn x -> add 5 x)`. `()` is the single `Unit` parameter.
-- A private function may leave out its result type, which is then inferred.
+  arguments ([Closures](#closures)). `()` is the single `Unit` parameter.
+- Every parameter's type is written, in private functions too, so a call site shows what happens
+  to each argument. A private function may leave out its result type, which is then inferred.
 - A function without `= body` is an intrinsic, and only the standard library may declare one.
 
 ### Types and their functions
@@ -149,7 +149,7 @@ fn demo () -> Int = {
 ```
 
 - A type's body holds its fields (a record) or its `|` constructors (a sum), then its
-  functions. An alias's body holds only functions, and may be left out. A constructor's fields are positional (`Cons A List[A]`) or named
+  functions. A constructor's fields are positional (`Cons A List[A]`) or named
   (`{ radius : Int }`), and construction and patterns mirror the declaration.
 - A function whose first parameter is `self` is a method. `p.norm2` calls it with `p` as
   `self`, so typing `p.` lists what is valid for `p`. Any other function in the body is called
@@ -159,30 +159,38 @@ fn demo () -> Int = {
   `f x.y` is `f (x.y)`.
 - A constructor may be qualified: `Shape.Circle { radius = 1 }`.
 
-### Aliases
+### Distinct types and aliases
 
 ```
 // An amount of money in cents.
-alias Money = Int derives Eq, Ord, Add, Sub {
+type Money = Int derives Eq, Ord, Add, Sub {
   pub fn dollars (self : view Self) -> Int = self.value / 100
 }
 
 // A string that is known to be an email address.
-pub opaque alias Email = String {
+pub opaque type Email = String {
   pub fn parse (text : String) -> Result[Email, InvalidEmail] =
     if text.contains "@" { Ok (Email text) } else { Err InvalidEmail }
 
   pub fn domain (self : view Self) -> String = self.value.after "@"
 }
+
+// Another name for the same type.
+alias Row = Map[String, Value]
+alias Io = {file.read, file.write, console.write}
 ```
 
-- An alias is a distinct type with another type's representation and no cost at run time.
+- `type X = T` is a distinct type with `T`'s representation and no cost at run time.
   `Money 250` makes one and `m.value` reads it. An `Int` is not a `Money` and the reverse is
   not true either, so a `Money` method applies to `Money` alone.
 - `opaque` hides the constructor and `.value` outside the module. That is "parse, don't
   validate": the only way to get an `Email` is `Email.parse`.
-- `derives` gives the alias the traits of its representation (`Add` on `Money` adds the
-  integers). On a `type`, it derives structurally ([Deriving](#deriving)).
+- Its body holds only functions, and may be left out.
+- `derives` gives it the traits of its representation (`Add` on `Money` adds the integers). On a
+  data type, it derives structurally ([Deriving](#deriving)).
+- `alias X = T` is only another name: `Row` and `Map[String, Value]` are the same type,
+  interchangeable everywhere. An alias has no body, no `derives` and no constructor. It may
+  also name an effect row, used as `! Io`.
 
 ### Deriving
 
@@ -198,7 +206,8 @@ data type: a sum of constructors, each a product of fields. The compiler gives e
 its shape by one rule from the declaration, as it already generates copy and drop. So
 `derives Eq` uses the library's `Eq` definition over that shape, and monomorphization turns it
 into code specific to `Player`. Nothing in the compiler knows `Eq`. A user's own trait can be
-derivable the same way. On an alias, `derives` reuses the represented type's implementation.
+derivable the same way. On a distinct type (`type Money = Int`), `derives` reuses the represented
+type's implementation.
 
 ### Match and if
 
@@ -362,7 +371,7 @@ resource net {
 }
 
 // Paths are ordered by prefix: "./target" covers "./target/out.bin".
-pub opaque alias Path = String
+pub opaque type Path = String
 
 impl Index for Path {
   fn parse (text : view String) -> Option[Path] = …
@@ -410,7 +419,13 @@ fn scale (xs : view List[Int]) (k : Int) -> List[Int] = xs.map (fn x -> x * k)
   mentions, with no capture list.
 - In a type, `fn (A) -> B` is reusable and `once fn (A) -> B` may be called once. The kind is
   inferred where the lambda is created.
-- The capture kind (none, view or edit) still needs a spelling in types: open question 1.
+- A function type's captures are *view* unless it says `edit fn (A) -> B`. So a closure that
+  captures nothing or only reads is accepted by an unmarked `fn`, and calling it kills nothing. A
+  closure that writes what it captured needs a parameter of type `edit fn`. A word for "captures
+  no references" (what an in-place update that calls a closure needs) can be added later without
+  changing any existing program.
+- There is no partial application. `map (add 5)` is written `map (fn x -> add 5 x)`. An explicit
+  placeholder (`add 5 _`) could be added later.
 
 ### Traits, associated types and generics
 
@@ -572,18 +587,3 @@ every mode.
 | Desugaring never copies | `?`, `if`, `and`/`or` and `\|>` each mention their operand once. |
 | One forward pass, introduced constructs | Every construct whose children read differently starts with a token: `fn`, `let`, `match`, `\|`, `if`, `speculate`, `type`, `session`. A `{` is classified by the token after it. |
 | Data before functions | Methods and both pipe forms put the data first. |
-
-## Open questions for you
-
-1. **Capture kind in function types.** The default should be *view*, which accepts closures that
-   capture nothing or only read, and calling one kills nothing. Writing closures could be
-   `edit fn (A) -> B`. For closures that capture no references (what an in-place update needs),
-   the candidates are `bare fn` or leaving it out of the first version.
-2. **Write operator.** `:=` (proposed), `<-`, or `=`. Plain `=` collides visually with `let x =`.
-3. **Private parameter types.** Required everywhere (proposed: predictable, and use modes follow
-   from them), or optional in private functions, with reference-ness inferred from the body.
-4. **Records.** `Point { x = 1 }` (IsoRev, proposed) or `Point { x: 1 }`.
-5. **Partial application.** None (proposed), or an explicit placeholder, so that `add 5 _`
-   means `fn x -> add 5 x`.
-6. **Transparent aliases.** `alias` above makes a distinct type. If you also want a pure
-   abbreviation (`Row` for `Map[String, Value]`), it needs its own form.
