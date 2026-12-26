@@ -91,11 +91,12 @@ A parameter's contract summarizes the modes of its uses in the body.
 
 ```
 τ ::= Int | Bool | D[τ̄] | Buf[τ] | Ref[m, π, τ] | (τ̄) →ε τ | Chan[S]     m ∈ {view, edit}
-π ::= x | π.f | π.C.i | π[*]
+π ::= x | π.f | π.C.i | π[*] | π⟨L⟩ | π⟨R⟩
 ```
 
 A path names a location by its route from an owner: a variable, then field and
-variant steps. `[*]` stands for every element of a buffer; recursive types
+variant steps. `[*]` stands for every element of a buffer, and `⟨L⟩`, `⟨R⟩` for the two
+parts of a split of one; recursive types
 summarize at recursion points the same way. `≤` is the prefix order, and two paths
 are comparable when one is a prefix of the other.
 
@@ -146,7 +147,11 @@ consumed and invalidated.
   into them; a type that contains `Ref` is not sendable.
 
 References are second class: they can be returned (rooted at a parameter) and
-captured by closures that do not escape, but they cannot be stored in data.
+captured by closures that do not escape, but they cannot be stored in data. One form of data
+may hold them: a sum or tuple returned by a call, which the caller must match at once. The
+match binds the references, scoped to its arms, as a by-reference match does; the value is
+never bound to a variable, stored, passed or captured. This is how a total access returns a
+reference that may not exist (`Option[ref[view] T]`).
 
 ## Soundness
 
@@ -166,8 +171,10 @@ and keeps the store well typed.
 An effect row lists host labels (`fs.read`, `net.send["host"]`), path effects
 (`Reads(φ)`, `Writes(φ)`, `Consumes(φ)`) and row variables for effect polymorphism. The checker
 infers rows. Public functions and published interfaces declare theirs, and the
-inferred row must be contained in the declared one. Host labels reach `main` only
-through a grant manifest. Unsafe and internal operations are labels too, so a
+inferred row must be contained in the declared one. Rows state what code needs; only
+the project manifest grants anything, separately for building, testing, running and
+auditing, and no source or command line can add a grant. Grants are authority, distinct
+from a type's capability. Unsafe and internal operations are labels too, so a
 library's escape hatches appear in its row.
 
 ## Concurrency and sessions
@@ -288,6 +295,10 @@ One item is worked on at a time, in this order.
 - [ ] **7. Design: IR forms.** Settle the typed core, the SIR and the MIR as a written
   specification, starting from [what the proofs require them to carry](iona-ir-requirements.md). In progress
   in the [implementation reference](iona-implementation.md); the build stages work from it.
+- [ ] **7a. Proof: buffers in the core.** Buffer paths (`π[*]`, the parts `π⟨L⟩` and
+  `π⟨R⟩`), a split that kills the earlier parts of the same place, writes through parts that
+  reach the parent's elements, and returned sums of references matched at once. This connects
+  the split theorem to core paths, which no theorem does yet.
 - [ ] **8. Build: typed core and reference interpreter.** The core representation and
   interning of the [architecture](iona-architecture.md), a plain textual form of the
   typed core for tests (not the language's syntax), and an interpreter that runs it.

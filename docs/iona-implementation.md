@@ -35,6 +35,8 @@ is revised in place as decisions change; it is not a log.
 | 18 | The standard library in Iona source | [Intrinsics](#intrinsics-and-the-standard-library) | Proposed |
 | — | Termination (totality) | [Termination](#termination) | Proposed |
 | — | Compile-time evaluation, build scripts | [Compile-time evaluation](#compile-time-evaluation) | Proposed |
+| — | Manifest and grants per phase | [Manifest and grants](#manifest-and-grants) | Proposed |
+| — | Buffers: occupancy, element references, intrinsics | [Buffers](#buffers) | Proposed |
 
 ## Principles
 
@@ -649,7 +651,7 @@ type      = TVAR | GLOBAL [ targs ] | "ref" "[" ( "view" | "edit" ) "]" type
           | "(" [ type { "," type } ] ")" "->" type "!" row ;
 targs     = "[" type { "," type } "]" ;
 row       = "{" [ label { "," label } ] [ "|" RVAR ] "}" ;
-path      = LOCAL { "." FIELD | "[*]" } ;
+path      = LOCAL { "." FIELD | "[*]" | "<L>" | "<R>" } ;   (* "<L>", "<R>": the parts of a split *)
 ```
 
 `_0` is the result place, as in Rust; a function fills it on every path. A match or block
@@ -812,14 +814,15 @@ the function size.
 ### Data representation
 
 The VM has no string, array or vector type. It has words, and heap objects reached through
-`ptr`. Strings and arrays are library types built from two primitive buffer types
+`ptr`. Strings and arrays are library types built from the primitive buffer types
 ([Intrinsics](#intrinsics-and-the-standard-library)):
 
 | Type | Defined in | Machine representation |
 | --- | --- | --- |
-| `Buf[T]` | primitive | one `ptr` to a heap object: a small header, then the elements inline at `T`'s layout (`Byte` packed one per byte, a flattened record as its words) |
+| `Buf[T]` | primitive | `(ptr, i64)`: the fill mark beside a pointer to a heap object holding the capacity, then the elements inline at `T`'s memory layout (`Byte` one per byte, a flattened record as its words) |
+| `ref[m] Slice[T]` | primitive | `(ptr, i64, i64)`: buffer, start, length |
 | `Frozen[T]` | primitive | one `ptr` to a counted object of the same shape |
-| `Vec[T]` | library: `{ buf : Buf[T], len : Int }` | `(ptr, i64)`, flattened |
+| `Vec[T]` | library: a `Buf[T]` with a growth policy | `(ptr, i64)` |
 | `Bytes` | library: `{ data : Frozen[Byte], start : Int, len : Int }` | `(ptr, i64, i64)`; a slice is O(1) |
 | `String` | library: `Bytes` that is valid UTF-8 | `(ptr, i64, i64)` |
 | `List[T]` | library: a recursive enum | `ptr` to one heap cell per `Cons` |
@@ -972,7 +975,8 @@ by a debugger or moved to a worker thread.
 2. Resolve imports against the units already loaded, by name and signature hash, and fail
    with the missing or mismatched symbol.
 3. Rewrite unit-local function indices to global ones, so a call is one indexed load.
-4. Check the entry row's ROI atoms against the grant manifest before running anything.
+4. Check the entry row's ROI atoms against the run grants of the supplied manifest before
+   running anything ([Manifest and grants](#manifest-and-grants)).
 
 ### Heap
 
@@ -1061,8 +1065,9 @@ the driver owns.
 
 ### Grants and printing
 
-The REPL starts with a grant manifest, extended by `:grant` (for example
-`:grant fs.read["/tmp/**"]`); a cell whose row exceeds the grants is rejected before it runs.
+Cells run under the run grants of the project's manifest ([Manifest and grants](#manifest-and-grants)),
+and a cell whose row exceeds them is rejected before it runs. To change grants, edit the
+manifest and reload it; the REPL has no command that grants anything.
 Results are printed by the VM from the unit's type descriptors, so a type needs no display
 implementation to be shown.
 
@@ -1077,14 +1082,15 @@ or path.
 
 Four things, each a closed list. Adding to any of them needs an entry here with its reason.
 
-**1. Primitive types.** Six, each the origin of a capability:
+**1. Primitive types.** Seven, each the origin of a capability or of a representation:
 
 | Type | Capability | Why it cannot be library code |
 | --- | --- | --- |
 | `Int` | plain | the machine's word, and its arithmetic |
 | `Byte` | plain | a packed buffer needs a type the compiler knows fits in 8 bits |
 | `Float` | plain | IEEE arithmetic |
-| `Buf[T]` | owned | contiguous memory of a size chosen at run time |
+| `Buf[T]` | owned | contiguous memory of a size chosen at run time ([Buffers](#buffers)) |
+| `Slice[T]` | none: only behind a reference | a range of a buffer, the unit that splits |
 | `Frozen[T]` | counted | the only source of reference counting: an immutable buffer of plain elements |
 | `Chan[S]` | strict | a session endpoint, served by the scheduler |
 
@@ -1100,13 +1106,13 @@ a call to a function whose body it cannot see. Each is total:
 | `Int` (20) | `add sub mul div rem neg and or xor not shl shr sar eq lt le ltu add_ov sub_ov mul_ov` | one MIR operator each |
 | `Float` (10) | `fadd fsub fmul fdiv fneg feq flt fle float_bits float_of_bits` | one MIR operator each |
 | Conversions (4) | `int_of_byte byte_of_int` (truncating) `float_of_int int_of_float` (saturating) | one MIR operator each, or none |
-| Buffers (about 12) | allocate; capacity; read, write, take and put an element; split; resize; copy and compare a range; freeze into `Frozen`; read a frozen element | VM calls, or loads and stores |
+| Buffers (18) | listed in [Buffers](#the-intrinsics), with `replace` | VM calls, or loads and stores |
 | Tasks and sessions (6, plus `cancel` and the remote forms) | `spawn send receive select offer close` | VM calls |
 | Host (1 mechanism) | below | VM calls to providers |
 
 Most of the count is arithmetic that maps to one MIR operator each, which is the machine, not
-library magic. The irreducible runtime surface is the buffers, the six session operations and
-the host mechanism: about twenty entry points.
+library magic. The irreducible runtime surface is the buffers, the session operations and the
+host mechanism: about thirty entry points.
 
 **Host operations are a mechanism, not a list.** A `resource` declaration in source declares
 its operations, their signatures and their index domains (ROI, as in IsoRev). The compiler
@@ -1138,16 +1144,105 @@ APIs over resource declarations, and the resource declarations themselves.
 
 ### Does this meet the goal
 
-Yes in structure: no data structure, string operation or host API is compiler magic, and the
-compiler's knowledge of the library is the short lang-item list. Two things still need work:
+Yes: no data structure, string operation or host API is compiler magic, and the compiler's
+knowledge of the library is the short lang-item list. The buffer intrinsics are the largest
+part of the runtime surface, and each is either an allocation, an O(1) operation at the fill
+mark, or a bulk operation (copy, compare) that must run at memory speed.
 
-- **The buffer intrinsics are not settled.** Their exact list depends on how element
-  occupancy is tracked ([queue](#queue)), and the buffer model in `Iona/Buffer` covers only
-  splitting.
-- **Element references.** A total element read returns `Option[view T]`, but references are
-  second class and may not sit inside data. Either the rule admits a returned sum of
-  references that the caller must match at once (as a by-reference match does), or element
-  access takes a different form ([queue](#queue)).
+## Buffers
+
+**Proposed.** The primitive memory of the language, from which the library builds `Vec`,
+`Bytes`, `String`, hash tables and the rest. The design follows from totality (no access can
+fail at run time except by returning a value), linearity (every owned element is consumed
+exactly once), and the split theorem (`Iona/Buffer`).
+
+### Three types
+
+| Type | Capability | What it is | Representation |
+| --- | --- | --- | --- |
+| `Buf[T]` | owned, or strict when `T` is | an owned buffer with a fixed capacity and a **fill mark**: slots below the mark are full, slots above it empty | `(ptr, len)`: the object holds the capacity and the elements |
+| `Slice[T]` | none: it appears only behind a reference | a range of full slots of a buffer | `ref[m] Slice[T]` is `(ptr, start, len)` |
+| `Frozen[T]` | counted | an immutable buffer of plain elements | `ptr` to a counted object |
+
+**Occupancy is a fill mark, not a bitmap.** A buffer's full slots are always a prefix, so its
+whole occupancy state is one integer, and every operation checks it in O(1). Elements are
+added and removed only at the mark, which is exactly what `Vec` needs, so `Vec` is a `Buf`
+plus a growth policy. A structure with holes (a hash table) uses `Buf[Option[T]]`, so its
+occupancy is ordinary library data. IsoRev tracked occupancy per slot at run time, which cost
+a check on every operation and several checked machine operations.
+
+Elements are stored at their memory layout: `Byte` takes one byte, and an enum with only
+nullary constructors and at most 256 of them takes one byte in memory (its register form is
+still a word).
+
+### Element references
+
+A reference into a buffer comes from a total access that returns `Option[ref[m] T]`. That is a
+sum holding a reference, which the specification allows only in one place: as the result of a
+call, matched immediately by the caller ([specification](iona-semantics.md#typing-judgment)).
+The arm binds the reference, scoped to the arm, exactly as a by-reference match does. The
+same rule lets a library function such as `Vec.get` return `Option[ref[view] T]`, and lets
+`split` return a pair of slices.
+
+### Paths into buffers
+
+Own sees buffers through paths with three steps beyond fields and variants:
+
+- `π[*]` is any element of the buffer or slice at π;
+- `π⟨L⟩` and `π⟨R⟩` are the two parts of a split of π.
+
+The operations act on them as follows:
+
+| Operation | Event |
+| --- | --- |
+| push | `Write(π.len)`: no existing reference is affected, since the new slot was empty |
+| pop, grow, delete | `Write(π)`: every part and element reference dies (resizing moves the elements) |
+| assign through an element reference, swap | `Write(π[*])`: references into element interiors die; element references stay valid, since an element's shape is its type |
+| split of π | kills the parts of any earlier split of π, then yields `π⟨L⟩` and `π⟨R⟩` |
+
+- **Parts of one split are disjoint**, by the split theorem, so `π⟨L⟩` and `π⟨R⟩` are
+  incomparable paths and a write through one leaves the other's references alive.
+- **Parts of two splits may overlap**, so a split first kills the parts of any earlier split of
+  the same place. At most one split per place is alive at a time, and two live parts of the
+  same place are always disjoint.
+- **An element write through a part also writes the parent's elements.** A write at `π⟨L⟩[*]`
+  also raises the `below` time of `π[*]`, and of each enclosing part's elements, along the
+  part chain. A liveness check passing up through a part step also consults the parent's
+  `π[*]`, so a write through the whole buffer reaches references made through its parts. Both
+  cost the depth of the part chain ([Kills are timestamps](#kills-are-timestamps)).
+
+This is the connection between the buffer model and core paths that the proofs do not yet
+make ([specification roadmap](iona-semantics.md#roadmap), item 7a).
+
+### The intrinsics
+
+All total. Allocation that can exceed a configured limit has an ordinary form that stops and a
+`try_` form that returns a result, since library code has no way to stop by itself.
+
+| Intrinsic | Signature (informal) | Event |
+| --- | --- | --- |
+| `buf_new`, `buf_try_new` | capacity → `Buf[T]` (or `Option`) | |
+| `buf_capacity`, `buf_len` | `ref[view] Buf[T]` → `Int` | read |
+| `buf_push` | `ref[edit] Buf[T]`, `T` → `Result[(), T]`; a full buffer gives the value back | `Write(π.len)` |
+| `buf_pop` | `ref[edit] Buf[T]` → `Option[T]` | `Write(π)` |
+| `buf_grow`, `buf_try_grow` | `ref[edit] Buf[T]`, capacity → `()` (or `Bool`); never below the fill mark | `Write(π)` |
+| `buf_delete` | `Buf[T]` → `Result[(), Buf[T]]`; only an empty buffer, for strict `T` | consume |
+| `buf_slice` | `ref[m] Buf[T]` → `ref[m] Slice[T]` | borrow at π |
+| `slice_len` | `ref[view] Slice[T]` → `Int` | read |
+| `slice_at` | `ref[m] Slice[T]`, `Int` → `Option[ref[m] T]` | borrow at `π[*]` |
+| `slice_split` | `ref[m] Slice[T]`, `Int` → `Option[(ref[m] Slice[T], ref[m] Slice[T])]` | split |
+| `slice_swap` | `ref[edit] Slice[T]`, `Int`, `Int` → `Bool` | `Write(π[*])` |
+| `slice_copy` | `ref[view] Slice[T]`, `ref[edit] Slice[T]` → `Bool`; plain `T`, equal lengths | `Write(π[*])` of the target |
+| `bytes_compare` | two `ref[view] Slice[Byte]` → `Int` | read |
+| `freeze` | `Buf[T]` → `Frozen[T]`; plain `T` | consume |
+| `frozen_slice` | `ref[view] Frozen[T]` → `ref[view] Slice[T]` | borrow |
+| `replace` | `ref[edit] T`, `T` → `T` | `Write`; generic, not buffer-specific: SIR's `replace` |
+
+A `Buf[T]` of droppable elements is dropped by generated code that drops its full slots and
+frees it; for strict elements the library pops and consumes them and then calls `buf_delete`.
+`replace` takes an owned value out of any place by putting another in, which linear code
+needs for fields as much as for elements. Everything else (`Vec`'s growth, sorting, searching,
+UTF-8 validation, hashing) is library code over these.
 
 ## Sessions and tasks
 
@@ -1257,6 +1352,51 @@ since a total language has no exceptions:
   states which of its operations commute, for example reads with reads, or any operations on
   disjoint indices when its index domain supplies a disjointness test. With no such
   statement, host operations keep their order.
+
+## Manifest and grants
+
+**Proposed.** Source code states what it *needs*: effect rows on functions, and requests in a
+package's manifest. Only the project manifest says what code *gets*. The authority the
+manifest hands out is called a **grant**, to keep it apart from a type's capability (plain,
+counted, owned, strict).
+
+### One place for grants
+
+- **Grants are declared only in the project manifest,** never inline. Source has no syntax
+  that grants anything. The REPL has no grant command, and command-line flags can narrow
+  grants but never widen them. A grant is therefore found by reading one file, and code
+  cannot hide one.
+- **The grants are literal data.** The manifest may also hold build logic (the build script),
+  but its grants section is read without running anything: it contains ROI atoms written out,
+  with no computation. Neither the build logic nor any other code can compute, extend or
+  forward a grant.
+- **A dependency's manifest requests; the root grants.** A dependency's manifest lists the
+  grants it asks for, per phase. They take effect only when the root project's manifest
+  grants them to that dependency. The lock file records what was granted to each dependency
+  (see [Build scripts and the supply chain](#build-scripts-and-the-supply-chain)).
+- **A unit carries requirements, never grants.** A deployed unit runs under a manifest that
+  whoever runs it supplies (`iona-run app.ionb --manifest deploy.toml`, with only a run
+  section). The developer's grants do not travel with the program.
+
+### Four phases
+
+Grants are declared separately for each phase, and each phase's code runs under its own:
+
+| Phase | Code that runs | Checked |
+| --- | --- | --- |
+| Build | build scripts and compile-time code, per package | each build script's and each compile-time use's inferred row, before it runs |
+| Test | test entry points | each test's row, before the suite runs it |
+| Run | `main`, the REPL's cells | the entry row, before the program starts; each cell's row, before it runs |
+| Audit | policy checks written in Iona, run by `iona audit` (licence rules, banned dependencies, effect budgets) | each check's row, before it runs |
+
+- The phases do not inherit from each other. Tests needing a scratch directory do not give
+  `main` one, and a build script's process grant does not reach the program.
+- `iona build` also compares `main`'s inferred row with the run grants and reports what is
+  missing, so a program that cannot run under its manifest fails at build time rather than at
+  start-up.
+- At run time, the VM checks the entry row against the run grants when loading
+  ([Loading](#loading)), and each provider checks every request's index against the granted
+  bound ([Tasks and host calls](#tasks-and-host-calls)).
 
 ## Handoffs
 
@@ -1370,9 +1510,10 @@ scripts written in Iona. It fits the task graph as follows:
 - **It always terminates,** because the language is total. A step and memory budget still
   bounds it, since terminating is not the same as finishing quickly. Exceeding the budget is
   a stop, reported as a compile error at the use.
-- **Effects are explicit.** Compile-time code runs under the build's grant manifest. Build
-  scripts are granted what they need (reading and writing files, running processes);
-  ordinary compile-time expressions get no grants unless the build gives them.
+- **Effects are explicit.** Compile-time code runs under the build grants of its package's
+  manifest entry ([Manifest and grants](#manifest-and-grants)). Build scripts are granted what
+  they need (reading and writing files, running processes); ordinary compile-time expressions
+  get no grants unless the manifest gives them.
 - **Caching and determinism.** Every host operation at compile time goes through a recording
   provider, which logs the operation, its index and the hash of its result. The log joins
   the cache entry's validation list, as a back-end entry's inputs do. An operation whose
@@ -1400,9 +1541,9 @@ build code inside the effect system:
   reach the host only through providers, and every provider call is checked against grants,
   so there is no native code path around the checks.
 - **Grants are per package and denied by default.** A dependency's build script receives only
-  what the root project grants it, as ROI bounds: typically reading its own sources and
-  writing to its own output directory. A dependency's manifest can request grants; it cannot
-  give them to itself.
+  the build grants the root manifest gives it, as ROI bounds: typically reading its own
+  sources and writing to its own output directory. A dependency's manifest can request
+  grants; it cannot give them to itself ([Manifest and grants](#manifest-and-grants)).
 - **Narrow indices.** `fs.write` is bounded to the package's output directory. Running an
   external process is the strongest grant, since the process is outside the effect system,
   so its index names the exact programs allowed, and the audit report lists it prominently.
@@ -1410,9 +1551,9 @@ build code inside the effect system:
 - **Locked.** The lock file records each dependency's granted atoms. A new version that asks
   for more fails the build until the root project approves the difference, as a changed
   checksum would.
-- **Audited.** `iona audit` lists, per package, the effects its build script and its
-  compile-time code inferred and the grants they received, next to the effect rows of the
-  program itself.
+- **Audited.** `iona audit` lists, per package and phase, the effects its code inferred and
+  the grants it received, next to the effect rows of the program itself, and runs the
+  project's audit checks under their own grants.
 
 ### Determinism
 
@@ -1617,12 +1758,6 @@ section when it is settled.
 - **Recursion through higher-order functions.** Sized parameters (a contract that `map`
   applies its function only to parts of its argument) would admit `map size t.children`
   in a recursive `size`. Until then such recursion is rejected.
-- **Buffer occupancy.** Whether a `Buf[T]` of non-plain elements tracks which slots are full
-  at run time (an occupancy bitmap or fill mark, so `take` returns `Option`, as in IsoRev), or
-  whether only library types such as `Vec` keep that invariant and `Buf` itself holds plain
-  elements. This fixes the buffer intrinsics.
-- **Element references.** How a total element access yields a reference, given that
-  references cannot be stored in data ([Intrinsics](#does-this-meet-the-goal)).
 - **Choosing arithmetic.** How a program selects the checked operators instead of the
   wrapping default.
 - **Speculation.** Undoing a `Consumes` path whose value was destroyed needs a snapshot,
