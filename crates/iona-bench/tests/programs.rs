@@ -1,32 +1,36 @@
 //! The generators produce the programs they describe: each one reads, runs or fails as its
 //! case says, at a small size.
 
-use iona_bench::{programs, read_text, run_program};
-use iona_eval::Outcome;
+use iona::pipeline::Ran;
+use iona_bench::{check_ownership, programs, read_text, run_program};
 
 fn codes(read: &iona_core::Read) -> Vec<&'static str> {
     read.diagnostics.iter().map(|d| d.code.name()).collect()
 }
 
+/// Runs a program's `main` on the VM, after the ownership check it needs.
+fn run_checked(text: &str) -> Result<Ran, iona::pipeline::Failure> {
+    let (map, mut read) = read_text(text);
+    assert!(read.diagnostics.is_empty(), "{:?}", codes(&read));
+    assert!(check_ownership(&mut read.program).is_empty());
+    run_program(&map, &read.program)
+}
+
 #[test]
 fn many_small_functions_sum_their_results() {
-    let (_, read) = read_text(&programs::many_small_functions(50));
-    assert!(read.diagnostics.is_empty(), "{:?}", codes(&read));
     // f_i(i) = 2i, summed over i in 0..50.
     let expected: i64 = (0..50).map(|i| 2 * i).sum();
     assert!(matches!(
-        run_program(&read.program),
-        Outcome::Value(ref v) if *v == expected.to_string()
+        run_checked(&programs::many_small_functions(50)),
+        Ok(Ran::Value { ref text, .. }) if *text == expected.to_string()
     ));
 }
 
 #[test]
 fn deep_nesting_adds_one_per_call() {
-    let (_, read) = read_text(&programs::deep_nesting(500));
-    assert!(read.diagnostics.is_empty(), "{:?}", codes(&read));
     assert!(matches!(
-        run_program(&read.program),
-        Outcome::Value(ref v) if v == "500"
+        run_checked(&programs::deep_nesting(500)),
+        Ok(Ran::Value { ref text, .. }) if text == "500"
     ));
 }
 
@@ -51,11 +55,18 @@ fn long_line_errors_are_all_on_one_line() {
 
 #[test]
 fn owned_list_sums_its_cells() {
-    let (_, read) = read_text(&programs::owned_list(300));
-    assert!(read.diagnostics.is_empty(), "{:?}", codes(&read));
     // The list holds 300, 299, ..., 1.
     assert!(matches!(
-        run_program(&read.program),
-        Outcome::Value(ref v) if v == "45150"
+        run_checked(&programs::owned_list(300)),
+        Ok(Ran::Value { ref text, .. }) if text == "45150"
+    ));
+}
+
+#[test]
+fn wide_reference_join_takes_the_last_arm() {
+    // Past the origin cap the join's origins merge; the value is still the last arm's local.
+    assert!(matches!(
+        run_checked(&programs::wide_reference_join(20)),
+        Ok(Ran::Value { ref text, .. }) if text == "19"
     ));
 }

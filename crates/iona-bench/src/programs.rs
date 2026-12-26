@@ -213,3 +213,24 @@ pub fn recursive_component(n: usize) -> String {
     );
     out
 }
+
+/// A match with `n` arms, where arm `i` borrows local `i`, and the result is a reference joined
+/// from all of them. Past the origin cap the join merges the origins, so the cost of the join
+/// must stay linear in the number of arms. The last arm is taken, so the result is `n - 1`.
+pub fn wide_reference_join(n: usize) -> String {
+    let n = n.max(1);
+    let ctors: String = (0..n).map(|i| format!(" (C{i})")).collect();
+    let mut out = format!("(data Pick{ctors})\n(fn main () Int\n");
+    for i in 0..n {
+        writeln!(out, "  (let (bind a{i} Int) {i}").unwrap();
+    }
+    out.push_str("  (let (bind r (ref view Int)) (match (new C");
+    writeln!(out, "{})", n - 1).unwrap();
+    for i in 0..n {
+        writeln!(out, "    ((C{i}) (view a{i}))").unwrap();
+    }
+    out.push_str("  ) (copy r)))");
+    out.push_str(&")".repeat(n));
+    out.push('\n');
+    out
+}

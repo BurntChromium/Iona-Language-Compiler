@@ -12,11 +12,11 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
+use iona::pipeline::Ran;
 use iona_bench::{
-    CASES, Case, Phase, check_ownership, has_error, read_text, render_all, run_program,
-    sort_for_render,
+    CASES, Case, Phase, check_ownership, has_error, lower_program, pipeline_text, read_text,
+    render_all, run_program, sort_for_render,
 };
-use iona_eval::Outcome;
 
 /// The largest ratio of time at `8N` to time at `N` that passes.
 const RATIO_LIMIT: f64 = 20.0;
@@ -36,6 +36,14 @@ fn measure(case: &Case, n: usize, phase: Phase) -> Duration {
     let (map, read) = &read_result;
     // The ownership check writes its residue into the program, so it gets a read of its own.
     let mut owned = read_text(&text);
+    if matches!(phase, Phase::Lower | Phase::Run) {
+        // The lowering and the run read the residue, so the check runs once beforehand.
+        assert!(
+            !has_error(&check_ownership(&mut owned.1.program)),
+            "{}: the program must pass the ownership check at size {n}",
+            case.name
+        );
+    }
     let mut best = Duration::MAX;
     for _ in 0..RUNS {
         let start = Instant::now();
@@ -47,10 +55,36 @@ fn measure(case: &Case, n: usize, phase: Phase) -> Duration {
                 black_box(render_all(black_box(map), black_box(&read.diagnostics)));
             }
             Phase::Run => {
-                let outcome = black_box(run_program(black_box(&read.program)));
+                let outcome = black_box(run_program(
+                    black_box(&owned.0),
+                    black_box(&owned.1.program),
+                ));
                 assert!(
-                    matches!(outcome, Outcome::Value(_)),
-                    "{}: the program must run to a value at size {n}",
+                    matches!(outcome, Ok(Ran::Value { .. })),
+                    "{}: the program must run to a value at size {n}, got {:?}",
+                    case.name,
+                    outcome.as_ref().map(|r| match r {
+                        Ran::Value { text, .. } => text.clone(),
+                        Ran::Stop { name, .. } => format!("stop {name}"),
+                    })
+                );
+            }
+            Phase::Lower => {
+                let module = black_box(lower_program(
+                    black_box(&owned.0),
+                    black_box(&owned.1.program),
+                ));
+                assert!(
+                    module.is_ok(),
+                    "{}: the program must lower at size {n}",
+                    case.name
+                );
+            }
+            Phase::Pipeline => {
+                let outcome = black_box(pipeline_text(black_box(&text)));
+                assert!(
+                    matches!(outcome, Ok(Ran::Value { .. })),
+                    "{}: the whole pipeline must run to a value at size {n}",
                     case.name
                 );
             }

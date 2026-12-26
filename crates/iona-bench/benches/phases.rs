@@ -9,7 +9,10 @@
 use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use iona_bench::{CASES, Case, Phase, read_text, render_all, run_program, sort_for_render};
+use iona_bench::{
+    CASES, Case, Phase, check_ownership, lower_program, pipeline_text, read_text, render_all,
+    run_program, sort_for_render,
+};
 
 /// The sizes measured for a case: its base size, and eight times it.
 fn sizes(case: &Case) -> [usize; 2] {
@@ -51,6 +54,30 @@ fn render_phase(c: &mut Criterion) {
     group.finish();
 }
 
+/// A read program that has passed the ownership check, as the phases after the check need it.
+fn checked(text: &str) -> (iona_base::SourceMap, iona_core::Read) {
+    let (map, mut read) = read_text(text);
+    assert!(!iona_bench::has_error(&check_ownership(&mut read.program)));
+    (map, read)
+}
+
+fn lower_phase(c: &mut Criterion) {
+    let mut group = c.benchmark_group("lower");
+    for case in CASES
+        .iter()
+        .filter(|case| case.phases.contains(&Phase::Lower))
+    {
+        for n in sizes(case) {
+            let (map, read) = checked(&(case.generate)(n));
+            group.throughput(Throughput::Elements(n as u64));
+            group.bench_with_input(BenchmarkId::new(case.name, n), &n, |b, _| {
+                b.iter(|| black_box(lower_program(black_box(&map), black_box(&read.program))));
+            });
+        }
+    }
+    group.finish();
+}
+
 fn run_phase(c: &mut Criterion) {
     let mut group = c.benchmark_group("run");
     for case in CASES
@@ -58,13 +85,13 @@ fn run_phase(c: &mut Criterion) {
         .filter(|case| case.phases.contains(&Phase::Run))
     {
         for n in sizes(case) {
-            let (_, read) = read_text(&(case.generate)(n));
+            let (map, read) = checked(&(case.generate)(n));
             group.throughput(Throughput::Elements(n as u64));
             group.bench_with_input(
                 BenchmarkId::new(case.name, n),
                 &read.program,
                 |b, program| {
-                    b.iter(|| black_box(run_program(black_box(program))));
+                    b.iter(|| black_box(run_program(black_box(&map), black_box(program))));
                 },
             );
         }
@@ -72,5 +99,29 @@ fn run_phase(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, read_phase, render_phase, run_phase);
+fn pipeline_phase(c: &mut Criterion) {
+    let mut group = c.benchmark_group("pipeline");
+    for case in CASES
+        .iter()
+        .filter(|case| case.phases.contains(&Phase::Pipeline))
+    {
+        for n in sizes(case) {
+            let text = (case.generate)(n);
+            group.throughput(Throughput::Bytes(text.len() as u64));
+            group.bench_with_input(BenchmarkId::new(case.name, n), &text, |b, text| {
+                b.iter(|| black_box(pipeline_text(black_box(text))));
+            });
+        }
+    }
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    read_phase,
+    render_phase,
+    lower_phase,
+    run_phase,
+    pipeline_phase
+);
 criterion_main!(benches);

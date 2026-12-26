@@ -10,10 +10,12 @@ pub mod programs;
 pub mod sir;
 pub mod vm;
 
+use iona::pipeline::{Failure, Ran, run_main};
 use iona_base::Severity;
 use iona_base::{Diagnostic, Options as RenderOptions, SourceMap, render, sort_diagnostics};
 use iona_core::{Program, Read, read};
-use iona_eval::{Options as RunOptions, Outcome, run};
+use iona_sir::{LowerError, Module, lower};
+use iona_vm::Limits;
 
 /// A phase of the compiler that a case exercises.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,10 +24,14 @@ pub enum Phase {
     Read,
     /// Rendering every diagnostic the read produced.
     Render,
-    /// Running `main` of the read program.
+    /// Running `main` of a checked program on the VM.
     Run,
     /// The ownership check of a read program that has no errors.
     Own,
+    /// Lowering a checked program to SIR.
+    Lower,
+    /// The whole pipeline, from the source text to a run.
+    Pipeline,
 }
 
 impl Phase {
@@ -36,6 +42,8 @@ impl Phase {
             Phase::Render => "render",
             Phase::Run => "run",
             Phase::Own => "own",
+            Phase::Lower => "lower",
+            Phase::Pipeline => "pipeline",
         }
     }
 }
@@ -47,9 +55,9 @@ pub struct Case {
     pub generate: fn(usize) -> String,
     /// A size at which the smallest run takes several milliseconds in release.
     pub base: usize,
-    /// The phases that apply. `Render` needs a program with errors, and `Run` and `Own` a
-    /// program without them. A case whose program does not grow with `n` has no `Read` phase,
-    /// because its read would not scale and the check would say nothing.
+    /// The phases that apply. `Render` needs a program with errors, and `Own`, `Lower`, `Run` and
+    /// `Pipeline` a program without them. A case whose program does not grow with `n` has no
+    /// `Read` phase, because its read would not scale and the check would say nothing.
     pub phases: &'static [Phase],
 }
 
@@ -59,13 +67,25 @@ pub const CASES: &[Case] = &[
         name: "many-small-functions",
         generate: programs::many_small_functions,
         base: 12_000,
-        phases: &[Phase::Read, Phase::Own, Phase::Run],
+        phases: &[
+            Phase::Read,
+            Phase::Own,
+            Phase::Lower,
+            Phase::Run,
+            Phase::Pipeline,
+        ],
     },
     Case {
         name: "deep-nesting",
         generate: programs::deep_nesting,
         base: 60_000,
-        phases: &[Phase::Read, Phase::Own, Phase::Run],
+        phases: &[
+            Phase::Read,
+            Phase::Own,
+            Phase::Lower,
+            Phase::Run,
+            Phase::Pipeline,
+        ],
     },
     Case {
         name: "wide-declarations",
@@ -83,37 +103,67 @@ pub const CASES: &[Case] = &[
         name: "owned-list",
         generate: programs::owned_list,
         base: 5_000,
-        phases: &[Phase::Own, Phase::Run],
+        phases: &[Phase::Own, Phase::Lower, Phase::Run, Phase::Pipeline],
     },
     Case {
         name: "live-references",
         generate: programs::live_references,
         base: 4_000,
-        phases: &[Phase::Read, Phase::Own, Phase::Run],
+        phases: &[
+            Phase::Read,
+            Phase::Own,
+            Phase::Lower,
+            Phase::Run,
+            Phase::Pipeline,
+        ],
     },
     Case {
         name: "wide-match-each-arm-moves-one",
         generate: programs::wide_match_each_arm_moves_one,
         base: 1_000,
-        phases: &[Phase::Read, Phase::Own, Phase::Run],
+        phases: &[
+            Phase::Read,
+            Phase::Own,
+            Phase::Lower,
+            Phase::Run,
+            Phase::Pipeline,
+        ],
     },
     Case {
         name: "nested-matches",
         generate: programs::nested_matches,
         base: 2_000,
-        phases: &[Phase::Read, Phase::Own, Phase::Run],
+        phases: &[
+            Phase::Read,
+            Phase::Own,
+            Phase::Lower,
+            Phase::Run,
+            Phase::Pipeline,
+        ],
+    },
+    Case {
+        name: "wide-reference-join",
+        generate: programs::wide_reference_join,
+        base: 1_000,
+        phases: &[
+            Phase::Read,
+            Phase::Own,
+            Phase::Lower,
+            Phase::Run,
+            Phase::Pipeline,
+        ],
     },
     Case {
         name: "call-chain",
         generate: programs::call_chain,
         base: 2_000,
-        phases: &[Phase::Read, Phase::Own],
+        phases: &[Phase::Read, Phase::Own, Phase::Lower],
     },
     Case {
         name: "recursive-component",
         generate: programs::recursive_component,
         base: 1_000,
-        phases: &[Phase::Read, Phase::Own],
+        phases: &[Phase::Read, Phase::Own, Phase::Lower],
     },
 ];
 
@@ -151,7 +201,25 @@ pub fn has_error(diagnostics: &[Diagnostic]) -> bool {
     diagnostics.iter().any(|d| d.severity() == Severity::Error)
 }
 
-/// The run phase: runs `main` of a program with the default options.
-pub fn run_program(program: &Program) -> Outcome {
-    run(program, RunOptions::default())
+/// The lower phase: lowers a checked program to SIR.
+pub fn lower_program(map: &SourceMap, program: &Program) -> Result<Module, LowerError> {
+    lower(program, map)
+}
+
+/// The run phase: runs `main` of a checked program on the VM, with the default limits.
+pub fn run_program(map: &SourceMap, program: &Program) -> Result<Ran, Failure> {
+    run_main(program, map, &Limits::default())
+}
+
+/// The whole pipeline: reads, checks and runs a program from its text. Errors in the read or
+/// the check are returned as the failure they are, not run.
+pub fn pipeline_text(text: &str) -> Result<Ran, Failure> {
+    let (map, mut read) = read_text(text);
+    if has_error(&read.diagnostics) {
+        return Err(Failure::Bug("the program has read errors".to_owned()));
+    }
+    if has_error(&check_ownership(&mut read.program)) {
+        return Err(Failure::Bug("the program has ownership errors".to_owned()));
+    }
+    run_program(&map, &read.program)
 }

@@ -5,10 +5,10 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+iona = { path = "../iona" }
 iona-base = { path = "../iona-base" }
 iona-check = { path = "../iona-check" }
 iona-core = { path = "../iona-core" }
-iona-eval = { path = "../iona-eval" }
 iona-bc = { path = "../iona-bc" }
 iona-vm = { path = "../iona-vm" }
 iona-sir = { path = "../iona-sir" }
