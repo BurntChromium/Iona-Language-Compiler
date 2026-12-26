@@ -156,3 +156,9 @@ fn a_bad_item_does_not_hide_the_good_ones_after_it() {
     // The second item is parsed as a declaration, so its own errors would show; it has none.
     expect("fn a () = 1 )\nfn b () = 2\n", &["syntax-error 1:13"]);
 }
+
+#[test]
+fn a_choice_needs_an_arm() {
+    expect("session S = choose Ops { }\n", &["syntax-error 1:26"]);
+    expect("session S = offer Ops {\n}\n", &["syntax-error 2:1"]);
+}

@@ -279,6 +279,10 @@ impl<'a> Parser<'a> {
             self.leaf(N::Kw, t);
             self.path(PathMode::Type)?;
             self.expect(K::LBrace, "`{`")?;
+            self.skip_separators();
+            if self.at(K::RBrace) {
+                return self.expected("at least one arm, `| Label -> ...`");
+            }
             loop {
                 self.skip_separators();
                 if matches!(self.kind(), K::RBrace | K::Eof) {
