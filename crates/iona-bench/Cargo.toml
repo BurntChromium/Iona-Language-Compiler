@@ -13,6 +13,7 @@ iona-bc = { path = "../iona-bc" }
 iona-vm = { path = "../iona-vm" }
 
 [dev-dependencies]
+iona-mir = { path = "../iona-mir" }
 # Criterion's default features add plotting and rayon, which the benches here do not use. Only
 # `cargo_bench_support` is needed, so that `cargo bench` runs the bench files as harness-less
 # binaries that report through Criterion.

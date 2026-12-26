@@ -5,6 +5,7 @@
 //! (`tests/scaling.rs`) and the Criterion benches (`benches/phases.rs`) both use them, so they
 //! measure the same work.
 
+pub mod mir;
 pub mod programs;
 pub mod vm;
 
