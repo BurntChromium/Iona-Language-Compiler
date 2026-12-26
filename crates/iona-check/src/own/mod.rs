@@ -9,7 +9,7 @@ mod walk;
 use std::collections::VecDeque;
 
 use iona_base::Diagnostic;
-use iona_core::{ArmDrop, DefKind, Kind, Program, Ty};
+use iona_core::{DefKind, Kind, MatchDrop, Program, Ty};
 
 use env::Env;
 use walk::{Contract, check_body};
@@ -29,7 +29,7 @@ pub fn check(program: &mut Program) -> Vec<Diagnostic> {
 }
 
 /// The diagnostics of the program, and for each function with a body, its drops.
-fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Vec<ArmDrop>)>) {
+fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Vec<MatchDrop>)>) {
     let env = Env::new(program);
     let mut diags = Vec::new();
     for def in &program.defs {
@@ -119,7 +119,7 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Vec<ArmDrop>)>) {
 struct Checked {
     contract: Contract,
     diags: Vec<Diagnostic>,
-    drops: Vec<ArmDrop>,
+    drops: Vec<MatchDrop>,
 }
 
 fn check_function(

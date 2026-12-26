@@ -25,4 +25,10 @@ Lean model and the implementation reference, and merges accepted work to `main`.
 
 ## Changes to the implementation reference
 
-None yet.
+- Branches and joins: a local one arm moved and another left owned is released once after the join, not dropped in each arm; the interpreter empties it when the match ends.
+- Branches and joins: kills are replayed at their original times, not at the join time, and the cause is the latest kill.
+- Branches and joins: a binding keeps the creation time of the reference it takes from its value.
+- Provenance: a gone entry and each kill keep their span and kind (moved, dropped or written).
+- Residue: the drops are a list of releases per match and per scope, not per arm.
+- Speculation: a value consumed in only one arm is released when the match ends, not dropped in the other arm.
+- Own table: `drops` is per match and per scope, not per arm.

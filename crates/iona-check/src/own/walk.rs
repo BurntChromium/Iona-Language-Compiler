@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use iona_base::{Diagnostic, Span};
 use iona_core::{
-    ArmDrop, Body, DefId, DefKind, Disjoint, Kind, Named, RefMode, Ty, TypeId, UseMode,
+    Body, DefId, DefKind, Disjoint, Kind, MatchDrop, Named, RefMode, Ty, TypeId, UseMode,
 };
 
 use super::diag;
@@ -76,10 +76,6 @@ enum Val {
 }
 
 struct ArmOutcome {
-    /// The arm's node, its end time and its span: where a drop the join adds is recorded.
-    node: usize,
-    end: u32,
-    span: Span,
     deltas: Vec<(u32, Option<Entry>)>,
     events: Vec<Event>,
     result: Val,
@@ -112,7 +108,7 @@ pub struct Walker<'a, 'e> {
     contract: Contract,
     diags: Vec<Diagnostic>,
     /// The drops at the ends of arms, which the interpreter executes.
-    drops: Vec<ArmDrop>,
+    drops: Vec<MatchDrop>,
     report: bool,
     frames: Vec<MatchFrame>,
     vals: Vec<Val>,
@@ -127,11 +123,11 @@ pub fn check_body(
     body: &Body,
     contracts: &[Contract],
     report: bool,
-) -> (Contract, Vec<Diagnostic>, Vec<ArmDrop>) {
+) -> (Contract, Vec<Diagnostic>, Vec<MatchDrop>) {
     let mut walker = Walker::new(env, params, disjoint, body, contracts, report);
     walker.run();
     let mut drops = walker.drops;
-    drops.sort_unstable_by_key(|d| (d.arm, d.local));
+    drops.sort_unstable_by_key(|d| (d.matched, d.local));
     (walker.contract, walker.diags, drops)
 }
 
@@ -254,7 +250,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 self.vals.push(second);
             }
             Kind::Arm => self.arm_end(i),
-            Kind::Match => self.match_end(),
+            Kind::Match => self.match_end(i),
         }
     }
 
@@ -855,8 +851,6 @@ impl<'a, 'e> Walker<'a, 'e> {
         };
         let mark = frame.mark;
         let events_start = frame.events_start;
-        let end = self.store.tick();
-        let span = self.body.origin[i];
         let touched = self.store.touched_since(mark);
         let deltas = touched
             .into_iter()
@@ -866,9 +860,6 @@ impl<'a, 'e> Walker<'a, 'e> {
         self.store.rollback(mark);
         if let Some(frame) = self.frames.last_mut() {
             frame.arms.push(ArmOutcome {
-                node: i,
-                end,
-                span,
                 deltas,
                 events,
                 result,
@@ -876,56 +867,43 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
     }
 
-    fn match_end(&mut self) {
-        let Some(mut frame) = self.frames.pop() else {
+    fn match_end(&mut self, node: usize) {
+        let Some(frame) = self.frames.pop() else {
             self.vals.push(Val::Error);
             return;
         };
         self.store.logging = !self.frames.is_empty();
-        let mut ids: Vec<u32> = frame
+        // Every (local, entry) an arm touched, grouped by local. A local's join then costs the
+        // arms that touched it; an arm that did not touch it holds the entry from before the match.
+        let arms = frame.arms.len();
+        let mut rows: Vec<(u32, Option<Entry>)> = frame
             .arms
             .iter()
-            .flat_map(|a| a.deltas.iter().map(|(id, _)| *id))
+            .flat_map(|a| a.deltas.iter().map(|(id, e)| (*id, e.clone())))
             .collect();
-        ids.sort_unstable();
-        ids.dedup();
-        for id in ids {
+        rows.sort_unstable_by_key(|r| r.0);
+        let mut released = Vec::new();
+        let mut start = 0;
+        while start < rows.len() {
+            let id = rows[start].0;
+            let end = start + rows[start..].iter().take_while(|r| r.0 == id).count();
+            let mut entries: Vec<Option<Entry>> =
+                rows[start..end].iter().map(|r| r.1.clone()).collect();
             let pre = self.store.locals[id as usize].clone();
-            let entries: Vec<Option<Entry>> = frame
-                .arms
-                .iter()
-                .map(|a| {
-                    a.deltas
-                        .iter()
-                        .find(|(i, _)| *i == id)
-                        .map_or_else(|| pre.clone(), |(_, e)| e.clone())
-                })
-                .collect();
-            // A local that one arm moved or dropped is dropped in each arm that left it owned,
-            // at the end of that arm. The drop kills what refers into it there, so a result
-            // that refers to it is dead after the join.
-            if entries.iter().any(|e| matches!(e, Some(Entry::Dead(_)))) {
-                let ty = self.local_ty[id as usize].expect("a bound local has a type");
-                let node = self.store.root_node(id, ty);
-                for (k, entry) in entries.iter().enumerate() {
-                    if matches!(entry, Some(Entry::Owned)) {
-                        self.drops.push(ArmDrop {
-                            arm: frame.arms[k].node as u32,
-                            local: id,
-                        });
-                        let arm = &mut frame.arms[k];
-                        arm.events.push(Event::Consume {
-                            node,
-                            time: arm.end,
-                            span: arm.span,
-                            kind: CauseKind::Dropped,
-                        });
-                    }
-                }
+            if end - start < arms {
+                entries.push(pre);
+            }
+            // A local that one arm moved or dropped and another left owned is dropped after the
+            // join: that drop kills what refers into it, so a result that refers to it is dead.
+            let gone = entries.iter().any(|e| matches!(e, Some(Entry::Dead(_))));
+            let owned = entries.iter().any(|e| matches!(e, Some(Entry::Owned)));
+            if gone && owned {
+                released.push(id);
             }
             if let Some(merged) = merge_entries(entries) {
                 self.store.set_local(id, merged);
             }
+            start = end;
         }
         self.store.events.truncate(frame.events_start);
         // Kill slots are maxima, so an event repeated on one target with one payload set adds
@@ -963,6 +941,24 @@ impl<'a, 'e> Walker<'a, 'e> {
         for event in applied {
             self.store.apply(event);
         }
+        // One drop per released local, after the arms' kills: each is an event at the end of
+        // the match, so it kills every reference into the local, including the arms' results.
+        let time = self.store.tick();
+        let span = self.body.origin[node];
+        for id in released {
+            let ty = self.local_ty[id as usize].expect("a bound local has a type");
+            let root = self.store.root_node(id, ty);
+            self.store.apply(Event::Consume {
+                node: root,
+                time,
+                span,
+                kind: CauseKind::Dropped,
+            });
+            self.drops.push(MatchDrop {
+                matched: node as u32,
+                local: id,
+            });
+        }
         let result = merge_vals(
             frame.arms.iter().map(|a| a.result.clone()).collect(),
             &mut self.store,
@@ -980,6 +976,8 @@ impl<'a, 'e> Walker<'a, 'e> {
 
     /// Ends the locals a scope bound. Owned ones are dropped, which kills the references into
     /// them; references simply end.
+    // Escape checking makes this kill unobservable: no reference outlives its local's scope.
+    // It is kept because the Lean rule has it.
     fn end_locals(&mut self, bound: Vec<u32>, body_top: usize) {
         for id in bound {
             let Some(ty) = self.local_ty[id as usize] else {

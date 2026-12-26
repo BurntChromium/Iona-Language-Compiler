@@ -148,10 +148,11 @@ enum Task {
         arm: u32,
         scrut: Scrut,
     },
-    /// Empties the locals an arm bound.
+    /// Empties the locals an arm bound, and the locals its match releases.
     ArmEnd {
         def: DefId,
         arm: u32,
+        matched: u32,
     },
     /// Pops a value and writes it to the place the assignment names.
     Assign {
@@ -249,7 +250,10 @@ impl<'l, 'p> Machine<'l, 'p> {
                     let pattern = info.kids(arm)[1];
                     self.bind(def, pattern, scrut)?;
                 }
-                Task::ArmEnd { def, arm } => self.clear_scope(def, arm)?,
+                Task::ArmEnd { def, arm, matched } => {
+                    self.clear_scope(def, arm)?;
+                    self.release(def, matched)?;
+                }
                 Task::Assign { def, node } => self.assign(def, node)?,
             }
         }
@@ -713,7 +717,11 @@ impl<'l, 'p> Machine<'l, 'p> {
                 "no arm of this match matches the value",
             ));
         };
-        self.tasks.push(Task::ArmEnd { def, arm });
+        self.tasks.push(Task::ArmEnd {
+            def,
+            arm,
+            matched: node,
+        });
         self.tasks.push(Task::Eval {
             def,
             node: info.kids(arm)[2],
@@ -877,10 +885,17 @@ impl<'l, 'p> Machine<'l, 'p> {
         for &local in info.body.list(offset) {
             self.frames[frame].slots[local as usize] = Value::Hole;
         }
-        // The drops Own recorded at this arm: locals the arm did not consume, but another arm did.
+        Ok(())
+    }
+
+    /// Empties the locals Own releases after a match: those an arm moved or dropped and another
+    /// arm left owned. The match has ended by the time its chosen arm does.
+    fn release(&mut self, def: DefId, matched: u32) -> Result<(), Halt> {
+        let info = self.info(def)?;
+        let frame = self.frames.len() - 1;
         let drops = &info.body.drops;
-        let first = drops.partition_point(|d| d.arm < node);
-        for drop in drops[first..].iter().take_while(|d| d.arm == node) {
+        let first = drops.partition_point(|d| d.matched < matched);
+        for drop in drops[first..].iter().take_while(|d| d.matched == matched) {
             self.frames[frame].slots[drop.local as usize] = Value::Hole;
         }
         Ok(())

@@ -89,6 +89,12 @@ pub const CASES: &[Case] = &[
         phases: &[Phase::Read, Phase::Own, Phase::Run],
     },
     Case {
+        name: "wide-match-each-arm-moves-one",
+        generate: programs::wide_match_each_arm_moves_one,
+        base: 1_000,
+        phases: &[Phase::Read, Phase::Own, Phase::Run],
+    },
+    Case {
         name: "nested-matches",
         generate: programs::nested_matches,
         base: 2_000,

@@ -136,6 +136,25 @@ pub fn nested_matches(n: usize) -> String {
     out
 }
 
+/// A match with `n` arms, where arm `i` moves local `i` and leaves the others owned. Each join
+/// releases the `n - 1` locals that the taken arm did not move.
+pub fn wide_match_each_arm_moves_one(n: usize) -> String {
+    let n = n.max(1);
+    let ctors: String = (0..n).map(|i| format!(" (C{i})")).collect();
+    let mut out = format!("(data Pick{ctors})\n(fn main () Int\n");
+    for i in 0..n {
+        writeln!(out, "  (let (bind x{i} Int) {i}").unwrap();
+    }
+    out.push_str("  (match (new C0)\n");
+    for i in 0..n {
+        writeln!(out, "    ((C{i}) (let (bind t Int) (move x{i}) (copy t)))").unwrap();
+    }
+    out.push_str("  ))");
+    out.push_str(&")".repeat(n));
+    out.push('\n');
+    out
+}
+
 /// `n` functions, each passing a reference to the next and returning it: a chain of contracts,
 /// each one built from the next.
 pub fn call_chain(n: usize) -> String {

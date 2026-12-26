@@ -509,31 +509,55 @@ to the number of live references. Rolling an event back restores the pairs it ov
 
 ### Branches and joins
 
+
+- ~~At a match, Own records the time *t*ₘ on entry; all arms share it. Each `ArmIntro` records~~
+  ~~the undo-log position.~~
+- ~~Each arm's end rolls the log back to that position, and keeps what it rolled back as the~~
+  ~~arm's diff.~~
+- ~~At the `Match` node, Own joins:~~
+  - ~~each local some diff changed, by the join rule: owned entries must agree; a droppable~~
+    ~~value consumed in some arm gets a drop recorded in each arm that did not consume it; a~~
+    ~~strict one is an error; references of one mode and type join to the union of their~~
+    ~~origins, and any other disagreement is gone;~~
+  - ~~each kill time some diff raised, re-applied as `(max(current, tₘ), n)`, where `n` is the~~
+    ~~cause that arm recorded. If several arms raised the same kill time, `n` is the cause~~
+    ~~from the first such arm in source order, so the result is deterministic. Re-applying~~
+    ~~only the time would lose which event killed the reference. A reference created before the match is then dead if any arm killed it.~~
+    ~~A reference created inside an arm has a time greater than *t*ₘ, survives only through~~
+    ~~the joined value, and is judged only by the kills of its own arm, which it already~~
+    ~~outlived.~~
+- ~~The cost of a join is the size of the diffs. A kill re-applied at a join enters the~~
+  ~~enclosing arm's diff, so the walk's total cost is linear times the nesting depth of~~
+  ~~matches.~~
+
 - At a match, Own records the time *t*ₘ on entry and the undo-log position. Each `ArmIntro`
-  records the position, and each arm's end takes the arm's diff, which is the changes made
-  since that position, and rolls the log back. Each arm's kills are kept as events with the
-  times they happened.
+  records the position, and each arm's end takes the arm's diff, the changes made since that
+  position, and rolls the log back. Each arm's kills are kept as events with the times they
+  happened.
 - At the `Match` node, Own joins:
-  - each local some diff changed, by the join rule: owned entries must agree. A local that
-    one arm moved or dropped and another left owned gets a drop at the end of each arm that
-    left it owned. That drop is a kill like any other, and it is recorded as residue for the
-    interpreter. A strict local is an error. References of one mode and type join to the
-    union of their origins, and any other disagreement is gone;
+  - each local some diff changed, by the join rule: owned entries must agree. A local that one
+    arm moved or dropped and another left owned is released once, after the join: Own records
+    it as residue, and the interpreter empties it when the match ends. A strict local is an
+    error. References of one mode and type join to the union of their origins, and any other
+    disagreement is gone;
   - each kill some diff raised, replayed at its original time, not at *t*ₘ, with the cause it
     recorded. A kill replayed twice on the same place keeps the later time and its cause, so
     the cause is always the latest kill. A reference created before the match is dead if any
-    arm killed it after its creation. A reference created inside an arm is judged by the
-    kills of its own arm that follow it, the same way.
+    arm killed it after its creation. A reference created inside an arm is judged by the kills
+    of its own arm that follow it, the same way;
+  - each released local gets one `Dropped` kill at the end of the match, after the replayed
+    kills. It kills every reference into the local, including those the arms return.
 - Binding a reference to a local, or to a pattern variable, creates no borrow, so the binder
   keeps the creation time of the reference it takes from the value. A binding that comes after
   a join therefore still sees the kills the join replays.
-- The cost of a join is the size of the diffs. A kill replayed at a join enters the
-  enclosing arm's diff, so the walk's total cost is linear times the nesting depth of
-  matches.
+- The cost of a join is the size of the diffs. The join groups the diffs by local, so a local
+  costs the arms that touched it, and each released local costs one kill. A kill replayed at a
+  join enters the enclosing arm's diff, so the walk's total cost is linear times the nesting
+  depth of matches.
 
 The join is sound because a reference is dead exactly when a kill after its creation touched
-its place on some path, and replaying each arm's kills at their own times keeps that
-relation; keeping the earliest creation time only ever adds kills.
+its place on some path, and replaying each arm's kills at their own times keeps that relation;
+keeping the earliest creation time only ever adds kills.
 
 ### The origin cap
 
@@ -564,9 +588,11 @@ reference, and every cost above depends on that bound.
 
 ### Residue
 
-The `mode` column; the drops at the ends of arms, as a list sorted by arm, which the
-interpreter executes by emptying each local (scope ends empty the locals a scope binds, which
-the interpreter does already); for each reference local, its **roots** (the root locals
+The `mode` column; ~~the `drops` CSR;~~ ~~the drops at the ends of arms, as a list sorted by
+arm, which the interpreter executes by emptying each local (scope ends empty the locals a scope
+binds, which the interpreter does already);~~ the releases, as a list sorted by match, which
+the interpreter executes by emptying each local when the match ends (scope ends empty the
+locals a scope binds, which the interpreter does already); for each reference local, its **roots** (the root locals
 of its origins, at most eight), which the SIR verifier checks; the function's contract; and
 its call matrices. Γ, the trie, the buckets, the undo log and all origins are forgotten.
 
@@ -1355,8 +1381,8 @@ references is ([Element references](#element-references)):
 - the `Err` arm starts from the state on entry, which Own obtains by rolling its undo log back
   to the position recorded when the speculation opened, with no other machinery;
 - the arms join by the ordinary rule ([Branches and joins](#branches-and-joins)): a droppable
-  value consumed in only one arm is dropped in the other, and a strict one that the arms
-  disagree on is an error, so a restored strict value always has an owner.
+  value consumed in only one arm is ~~dropped in the other~~ released when the match ends, and a
+  strict one that the arms disagree on is an error, so a restored strict value always has an owner.
 
 The `Err` arm can therefore use the restored values, for example to try another way.
 
@@ -1655,7 +1681,7 @@ is a sealed value only its phase can construct.
 | Resolve | scope stack | `res` column; module graph |
 | Desugar | | core arrays and `origin` |
 | Infer | union-find of metavariables, pending goals, the group's goal cache | `ty`, `inst` and `evidence` columns; each function's generalized signature, bounds and effect row; one provenance step per atom of the row, for [audit](#audit) |
-| Own | Γ and its undo log, the origin trie and its kill times, origin sets | `mode` column; `roots` (per reference local, the locals it borrows from); `drops` (per node, the places dropped there, including scope ends and the arm that did not consume a value); the function's contract (reads, writes, consumes with types, `disjoint` pairs, returned origins, closure contracts, size contracts); call matrices for calls within the SCC, each with its call node |
+| Own | Γ and its undo log, the origin trie and its kill times, origin sets | `mode` column; `roots` (per reference local, the locals it borrows from); ~~`drops` (per node, the places dropped there, including scope ends and the arm that did not consume a value);~~ `drops` (per match, the locals it releases, and per scope, the locals it binds); the function's contract (reads, writes, consumes with types, `disjoint` pairs, returned origins, closure contracts, size contracts); call matrices for calls within the SCC, each with its call node |
 | Terminate | call matrices, the size-change closure | nothing: a check |
 | Lower | core arrays (kept only for diagnostics while the module is open) | SIR functions; requested instances |
 | Interface | | the module's [check and code interfaces](#the-interface-in-two-halves), and the audit provenance beside them |
@@ -1773,9 +1799,15 @@ Solve, check, forget drops the solver state. A message still has to point at its
 each cause is kept in that state while checking. Causes never affect a judgment and are not
 in the Lean model. Each costs O(1) per event:
 
-- **Own.** A gone entry in Γ records what ended it: the span, the time and whether it was
-  moved, dropped or written. A reference carries the span that borrowed it. Each kill time
-  is stored with its span and kind. A join replays each kill with the cause it recorded
+- ~~**Own.** A gone entry in Γ carries the node that consumed it. A reference carries the node~~
+  ~~that borrowed it. Each kill time is stored as (time, causing node). A join that re-applies~~
+  ~~a kill keeps the cause ([Branches and joins](#branches-and-joins)); when several arms~~
+  ~~raised the same kill time, the cause is the one from the first such arm in source order.~~
+  ~~A summarized origin is marked, so a rejection it causes carries the note described in~~
+  ~~[The origin cap](#the-origin-cap).~~
+- **Own.** A gone entry in Γ records what ended it: the span, the time, and whether it was
+  moved, dropped or written. A reference carries the span that borrowed it. Each kill time is
+  stored with its span and kind. A join replays each kill with the cause it recorded
   ([Branches and joins](#branches-and-joins)), and when a place is killed more than once the
   latest kill is the cause. A summarized origin is marked, so a rejection it causes carries
   the note described in [The origin cap](#the-origin-cap).
