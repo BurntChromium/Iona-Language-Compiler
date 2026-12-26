@@ -179,6 +179,7 @@ name = "iona"
 version = "0.1.0"
 dependencies = [
  "iona-base",
+ "iona-check",
  "iona-core",
  "iona-eval",
 ]
@@ -193,6 +194,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "iona-base",
+ "iona-check",
  "iona-core",
  "iona-eval",
 ]
