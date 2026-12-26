@@ -1,0 +1,11 @@
+(data Point (P (x Int) (y Int)))
+(data Opt (None) (Some (v Int)))
+(fn main () Int
+  (let (bind p Point) (new P 1 2)
+    (let (bind o Opt) (new Some 3)
+      (let (bind r (ref view Int))
+        (match (view o)
+          ((Some (bind v (ref view Int))) (view v))
+          ((None) (view p.x)))
+        (let (bind u Unit) (assign p (new P 0 0))
+          (copy r)))))) ; expect-error: use-after-kill

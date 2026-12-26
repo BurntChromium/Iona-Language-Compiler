@@ -1,0 +1,4 @@
+(data Point (P (x Int) (y Int)))
+(fn main () Int
+  (let (bind p Point) (new P 1 2)
+    (seq (assign p.x 5) (copy p.x)))) ; expect: 5

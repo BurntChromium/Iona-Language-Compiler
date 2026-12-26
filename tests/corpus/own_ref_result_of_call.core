@@ -1,0 +1,6 @@
+(data Point (P (x Int) (y Int)))
+(fn first ((r (ref view Point))) (ref view Int) (view r.x))
+(fn main () Int
+  (let (bind p Point) (new P 1 2)
+    (let (bind q (ref view Int)) (call first (view p))
+      (copy q)))) ; expect: 1

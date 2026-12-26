@@ -1,0 +1,6 @@
+(data Point (P (x Int) (y Int)))
+(fn main () Int
+  (let (bind p Point) (new P 1 2)
+    (let (bind r (ref view Point)) (view p)
+      (let (bind s (ref view Point)) (move r)
+        (copy r.x))))) ; expect-error: use-after-move

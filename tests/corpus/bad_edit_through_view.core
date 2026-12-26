@@ -1,0 +1,4 @@
+(data Point (P (x Int) (y Int)))
+(fn set ((r (ref view Point))) Int
+  (seq (assign r.x 1) (copy r.x))) ; expect-error: edit-through-view
+(fn main () Int 0)

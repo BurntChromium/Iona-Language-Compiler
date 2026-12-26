@@ -1,0 +1,9 @@
+(data Point (P (x Int) (y Int)))
+(fn main () Int
+  (let (bind t Int) 1
+    (let (bind q Point) (new P 1 2)
+      (let (bind w Int)
+        (match (copy t)
+          (1 (let (bind r Point) (move q) (copy r.x)))
+          (_ (copy q.x)))
+        (copy q.x))))) ; expect-error: use-after-move
