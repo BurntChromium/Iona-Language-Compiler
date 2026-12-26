@@ -145,7 +145,8 @@ impl<'a> Lexer<'a> {
                     && last + 1 == line_no
                     && self.raw.len() > first
                 {
-                    self.doc_blocks.push((self.raw[first].span.start, self.span(start, stop)));
+                    self.doc_blocks
+                        .push((self.raw[first].span.start, self.span(start, stop)));
                 }
                 if self.raw.len() > first {
                     seen_token = true;
@@ -442,7 +443,10 @@ impl<'a> Lexer<'a> {
             if token.kind == TokenKind::Sep {
                 // An explicit `;` is a separator. It collapses with a newline before or after it.
                 if !tokens.is_empty() && tokens.last().map(|t| t.kind) != Some(TokenKind::Sep) {
-                    tokens.push(Token { kind: TokenKind::Sep, span: token.span });
+                    tokens.push(Token {
+                        kind: TokenKind::Sep,
+                        span: token.span,
+                    });
                 }
                 continue;
             }
@@ -450,7 +454,10 @@ impl<'a> Lexer<'a> {
                 && prev.line < token.line
                 && !tokens.is_empty()
                 && tokens.last().map(|t| t.kind) != Some(TokenKind::Sep)
-                && !matches!(brackets.innermost(), Some(TokenKind::LParen | TokenKind::LBracket))
+                && !matches!(
+                    brackets.innermost(),
+                    Some(TokenKind::LParen | TokenKind::LBracket)
+                )
                 && !ends_open(prev.kind)
                 && !starts_continuation(token.kind)
             {
@@ -463,10 +470,16 @@ impl<'a> Lexer<'a> {
             if let Some(&(start, span)) = self.doc_blocks.get(next_doc)
                 && start == token.span.start
             {
-                docs.push(Doc { token: tokens.len() as TokenId, span });
+                docs.push(Doc {
+                    token: tokens.len() as TokenId,
+                    span,
+                });
                 next_doc += 1;
             }
-            tokens.push(Token { kind: token.kind, span: token.span });
+            tokens.push(Token {
+                kind: token.kind,
+                span: token.span,
+            });
             brackets.track(token.kind);
             previous = Some(token);
         }

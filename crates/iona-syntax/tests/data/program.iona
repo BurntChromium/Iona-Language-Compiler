@@ -1,0 +1,45 @@
+// A singly linked list.
+type List[A] {
+  | Nil
+  | Cons A List[A]
+
+  // The number of elements. Reads the list and leaves it in place.
+  pub fn len (self : view Self) -> Int =
+    match self {
+      | Nil -> 0
+      | Cons _ rest -> 1 + rest.len
+    }
+
+  pub fn map[B] (self : view Self) (f : fn (view A) -> B) -> List[B] =
+    match self {
+      | Nil -> Nil
+      | Cons x rest -> Cons (f x) (rest.map f)
+    }
+}
+
+type Account {
+  owner : String
+  balance : Money
+
+  pub fn deposit (self : edit Self) (amount : Money) -> () =
+    self.balance := self.balance + amount
+}
+
+// An amount of money in cents: a distinct type over Int.
+type Money = Int derives Eq, Ord, Add, Sub
+
+fn load (p : Path) -> Result[Config, IoError | ParseError] !! = {
+  let bytes = file.read p?
+  Config.parse bytes?
+}
+
+fn top_totals (orders : view Vec[Order]) -> List[Money] =
+  orders.iter
+    |> filter (fn o -> o.paid)
+    |> map (fn o -> o.total)
+    |> take 3
+    |> collect
+
+tests {
+  test "an empty list has no elements" { Nil.len == 0 }
+}

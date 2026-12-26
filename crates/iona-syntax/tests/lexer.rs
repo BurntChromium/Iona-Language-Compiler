@@ -25,7 +25,11 @@ fn lexed_codes(text: &str) -> Vec<String> {
     out.diagnostics
         .iter()
         .map(|d| {
-            let at = d.primary.as_ref().map(|l| map.line_col(l.span.file, l.span.start)).unwrap();
+            let at = d
+                .primary
+                .as_ref()
+                .map(|l| map.line_col(l.span.file, l.span.start))
+                .unwrap();
             format!("{} {}:{}", d.code.name(), at.line, at.column)
         })
         .collect()
@@ -35,15 +39,33 @@ fn lexed_codes(text: &str) -> Vec<String> {
 fn names_keywords_and_wildcards() {
     assert_eq!(
         kinds("fn Foo _ _x x1 then"),
-        [K::Fn, K::Upper, K::Underscore, K::Lower, K::Lower, K::Lower, K::Sep, K::Eof]
+        [
+            K::Fn,
+            K::Upper,
+            K::Underscore,
+            K::Lower,
+            K::Lower,
+            K::Lower,
+            K::Sep,
+            K::Eof
+        ]
     );
-    assert_eq!(kinds("view edit once dual"), [K::View, K::Edit, K::Once, K::Lower, K::Sep, K::Eof]);
+    assert_eq!(
+        kinds("view edit once dual"),
+        [K::View, K::Edit, K::Once, K::Lower, K::Sep, K::Eof]
+    );
 }
 
 #[test]
 fn integers_and_floats() {
-    assert_eq!(kinds("0 42 1_000 0xff 0xFF_00"), [K::Int, K::Int, K::Int, K::Int, K::Int, K::Sep, K::Eof]);
-    assert_eq!(kinds("1.5 1.5e10 2.0e-3"), [K::Float, K::Float, K::Float, K::Sep, K::Eof]);
+    assert_eq!(
+        kinds("0 42 1_000 0xff 0xFF_00"),
+        [K::Int, K::Int, K::Int, K::Int, K::Int, K::Sep, K::Eof]
+    );
+    assert_eq!(
+        kinds("1.5 1.5e10 2.0e-3"),
+        [K::Float, K::Float, K::Float, K::Sep, K::Eof]
+    );
     // A point without a digit after it is not part of the number.
     assert_eq!(kinds("1.x"), [K::Int, K::Dot, K::Lower, K::Sep, K::Eof]);
     assert_eq!(lexed_codes("9223372036854775807"), Vec::<String>::new());
@@ -71,7 +93,10 @@ fn strings_and_their_escapes() {
     assert_eq!(lexed_codes(r#""\u{1234567}""#), ["bad-escape 1:2"]);
     assert_eq!(lexed_codes(r#""\u41""#), ["bad-escape 1:2"]);
     assert_eq!(lexed_codes(r#""\u{D800}""#), ["invalid-unicode-scalar 1:2"]);
-    assert_eq!(lexed_codes(r#""\u{110000}""#), ["invalid-unicode-scalar 1:2"]);
+    assert_eq!(
+        lexed_codes(r#""\u{110000}""#),
+        ["invalid-unicode-scalar 1:2"]
+    );
     assert_eq!(lexed_codes(r#""abc"#), ["unterminated-string 1:1"]);
     assert_eq!(lexed_codes("\"abc\nx"), ["unterminated-string 1:1"]);
 }
@@ -93,62 +118,165 @@ fn operators_and_punctuation() {
     assert_eq!(
         kinds("-> => := |> != == <= >= !! ! ? ; | || ="),
         [
-            K::Arrow, K::FatArrow, K::ColonEq, K::PipeGt, K::NotEq, K::EqEq, K::Le, K::Ge, K::BangBang,
-            K::Bang, K::Question, K::Sep, K::Pipe, K::Pipe, K::Pipe, K::Assign, K::Sep, K::Eof
+            K::Arrow,
+            K::FatArrow,
+            K::ColonEq,
+            K::PipeGt,
+            K::NotEq,
+            K::EqEq,
+            K::Le,
+            K::Ge,
+            K::BangBang,
+            K::Bang,
+            K::Question,
+            K::Sep,
+            K::Pipe,
+            K::Pipe,
+            K::Pipe,
+            K::Assign,
+            K::Sep,
+            K::Eof
         ]
     );
 }
 
 #[test]
 fn comments_end_at_the_line() {
-    assert_eq!(kinds("a // note\nb"), [K::Lower, K::Sep, K::Lower, K::Sep, K::Eof]);
+    assert_eq!(
+        kinds("a // note\nb"),
+        [K::Lower, K::Sep, K::Lower, K::Sep, K::Eof]
+    );
     assert_eq!(kinds("// only a comment"), [K::Sep, K::Eof]);
 }
 
 #[test]
 fn a_newline_ends_an_item() {
     assert_eq!(kinds("a\nb"), [K::Lower, K::Sep, K::Lower, K::Sep, K::Eof]);
-    assert_eq!(kinds("a\r\nb"), [K::Lower, K::Sep, K::Lower, K::Sep, K::Eof]);
-    assert_eq!(kinds("a;;\n\n\nb"), [K::Lower, K::Sep, K::Lower, K::Sep, K::Eof]);
+    assert_eq!(
+        kinds("a\r\nb"),
+        [K::Lower, K::Sep, K::Lower, K::Sep, K::Eof]
+    );
+    assert_eq!(
+        kinds("a;;\n\n\nb"),
+        [K::Lower, K::Sep, K::Lower, K::Sep, K::Eof]
+    );
     assert_eq!(kinds(""), [K::Sep, K::Eof]);
 }
 
 #[test]
 fn a_newline_after_a_continuing_token_is_not_a_separator() {
-    assert_eq!(kinds("a +\n  b"), [K::Lower, K::Plus, K::Lower, K::Sep, K::Eof]);
-    assert_eq!(kinds("f =\n  b"), [K::Lower, K::Assign, K::Lower, K::Sep, K::Eof]);
-    assert_eq!(kinds("x :=\n  b"), [K::Lower, K::ColonEq, K::Lower, K::Sep, K::Eof]);
-    assert_eq!(kinds("f(a,\n  b)"), [K::Lower, K::LParen, K::Lower, K::Comma, K::Lower, K::RParen, K::Sep, K::Eof]);
+    assert_eq!(
+        kinds("a +\n  b"),
+        [K::Lower, K::Plus, K::Lower, K::Sep, K::Eof]
+    );
+    assert_eq!(
+        kinds("f =\n  b"),
+        [K::Lower, K::Assign, K::Lower, K::Sep, K::Eof]
+    );
+    assert_eq!(
+        kinds("x :=\n  b"),
+        [K::Lower, K::ColonEq, K::Lower, K::Sep, K::Eof]
+    );
+    assert_eq!(
+        kinds("f(a,\n  b)"),
+        [
+            K::Lower,
+            K::LParen,
+            K::Lower,
+            K::Comma,
+            K::Lower,
+            K::RParen,
+            K::Sep,
+            K::Eof
+        ]
+    );
 }
 
 #[test]
 fn a_newline_before_a_continuing_token_is_not_a_separator() {
-    assert_eq!(kinds("a\n  |> f"), [K::Lower, K::PipeGt, K::Lower, K::Sep, K::Eof]);
-    assert_eq!(kinds("a\n  * b"), [K::Lower, K::Star, K::Lower, K::Sep, K::Eof]);
+    assert_eq!(
+        kinds("a\n  |> f"),
+        [K::Lower, K::PipeGt, K::Lower, K::Sep, K::Eof]
+    );
+    assert_eq!(
+        kinds("a\n  * b"),
+        [K::Lower, K::Star, K::Lower, K::Sep, K::Eof]
+    );
     // After `{` and before `}` a newline is not a separator, and `} else` may break before `else`.
-    assert_eq!(kinds("if c {\n a\n} \n else {\n b\n}"), [
-        K::If, K::Lower, K::LBrace, K::Lower, K::RBrace, K::Else, K::LBrace, K::Lower, K::RBrace,
-        K::Sep, K::Eof
-    ]);
+    assert_eq!(
+        kinds("if c {\n a\n} \n else {\n b\n}"),
+        [
+            K::If,
+            K::Lower,
+            K::LBrace,
+            K::Lower,
+            K::RBrace,
+            K::Else,
+            K::LBrace,
+            K::Lower,
+            K::RBrace,
+            K::Sep,
+            K::Eof
+        ]
+    );
     // A line that starts with `-` is a new item: `-` can start one.
-    assert_eq!(kinds("a\n- b"), [K::Lower, K::Sep, K::Minus, K::Lower, K::Sep, K::Eof]);
+    assert_eq!(
+        kinds("a\n- b"),
+        [K::Lower, K::Sep, K::Minus, K::Lower, K::Sep, K::Eof]
+    );
 }
 
 #[test]
 fn inside_parentheses_a_newline_is_not_a_separator_but_inside_braces_it_is() {
-    assert_eq!(kinds("(a\n b)"), [K::LParen, K::Lower, K::Lower, K::RParen, K::Sep, K::Eof]);
+    assert_eq!(
+        kinds("(a\n b)"),
+        [K::LParen, K::Lower, K::Lower, K::RParen, K::Sep, K::Eof]
+    );
     assert_eq!(
         kinds("(f {\n a\n b\n})"),
-        [K::LParen, K::Lower, K::LBrace, K::Lower, K::Sep, K::Lower, K::RBrace, K::RParen, K::Sep, K::Eof]
+        [
+            K::LParen,
+            K::Lower,
+            K::LBrace,
+            K::Lower,
+            K::Sep,
+            K::Lower,
+            K::RBrace,
+            K::RParen,
+            K::Sep,
+            K::Eof
+        ]
     );
     // A separator inside brackets is a `;`, which always separates.
-    assert_eq!(kinds("(a; b)"), [K::LParen, K::Lower, K::Sep, K::Lower, K::RParen, K::Sep, K::Eof]);
+    assert_eq!(
+        kinds("(a; b)"),
+        [
+            K::LParen,
+            K::Lower,
+            K::Sep,
+            K::Lower,
+            K::RParen,
+            K::Sep,
+            K::Eof
+        ]
+    );
 }
 
 #[test]
 fn an_unmatched_closer_does_not_change_the_brackets() {
     // The `)` has no opener, so the newline after `a` still ends the item at the top level.
-    assert_eq!(kinds(")\na\nb"), [K::RParen, K::Sep, K::Lower, K::Sep, K::Lower, K::Sep, K::Eof]);
+    assert_eq!(
+        kinds(")\na\nb"),
+        [
+            K::RParen,
+            K::Sep,
+            K::Lower,
+            K::Sep,
+            K::Lower,
+            K::Sep,
+            K::Eof
+        ]
+    );
 }
 
 #[test]

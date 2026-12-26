@@ -134,7 +134,10 @@ pub fn int_value(text: &str) -> u128 {
     let mut value: u128 = 0;
     for c in digits.chars().filter(|&c| c != '_') {
         let digit = c.to_digit(radix).unwrap_or(0) as u128;
-        value = value.checked_mul(radix as u128).and_then(|v| v.checked_add(digit)).unwrap_or(u128::MAX);
+        value = value
+            .checked_mul(radix as u128)
+            .and_then(|v| v.checked_add(digit))
+            .unwrap_or(u128::MAX);
     }
     value
 }
