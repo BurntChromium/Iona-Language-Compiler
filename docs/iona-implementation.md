@@ -824,11 +824,13 @@ input.
 fn       = "fn" GLOBAL "(" [ vdecl { "," vdecl } ] ")" "->" "(" [ mty { "," mty } ] ")"
            "{" { slot } block { block } "}" ;
 slot     = SLOT ":" SIZE "," ALIGN ";" ;
-block    = BLOCK "(" [ vdecl { "," vdecl } ] ")" ":" { inst } term ;
+~~block    = BLOCK "(" [ vdecl { "," vdecl } ] ")" ":" { inst } term ;~~
+block    = BLOCK "(" [ vdecl { "," vdecl } ] ")" ":" { inst } term ;   (* the entry block takes no parameters: the function's header declares them *)
 vdecl    = VALUE ":" mty ;
 mty      = "i64" | "f64" | "ptr" ;
 
-inst     = [ VALUE { "," VALUE } "=" ] op ";" ;
+~~inst     = [ VALUE { "," VALUE } "=" ] op ";" ;~~
+inst     = [ VALUE [ ":" mty ] { "," VALUE [ ":" mty ] } "=" ] op ";" ;   (* a result may be annotated with its type; one is required where the op does not give it (an indirect call, a call through an unknown callee, an intrinsic it does not type); a load with no annotation is i64 *)
 op       = "const" mty LITERAL
          | "func" GLOBAL                          (* a function's code, as i64 *)
          | binop VALUE "," VALUE
@@ -855,6 +857,11 @@ binop    = "add" | "sub" | "mul" | "div" | "rem"
 unop     = "neg" | "not" | "fneg" | "i2f" | "f2i" | "fbits" | "bitsf" ;   (* fbits, bitsf: reinterpret f64 as i64 and back *)
 eclass   = "pure" | "reads" "(" ALIAS { "," ALIAS } ")"
          | "writes" "(" ALIAS { "," ALIAS } ")" | "host" ;
+
+module   = "module" NAME { layout | intrinsic | entry | fn } ;
+layout   = "layout" LAYOUT SIZE ALIGN [ "ptrs" OFFSET { OFFSET } ] ;
+intrinsic = "intrinsic" INTRINSIC "(" [ mty { "," mty } ] ")" "->" "(" [ mty { "," mty } ] ")" ;
+entry    = "entry" NAME GLOBAL ;   (* a function the host may invoke *)
 
 term     = "jump" target
          | "branch" VALUE "," target "," target

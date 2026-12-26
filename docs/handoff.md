@@ -38,6 +38,10 @@ Lean model and the implementation reference, and merges accepted work to `main`.
 - Bytecode: `FREE`, `RETAIN` and `RELEASE` name an object by its start; `FREE` needs a count of one.
 - Stops: until hosts exist, a step budget is spent at calls, tail calls and backward jumps, and running out stops the run with `interrupted`.
 - Bytecode: the assembly syntax is specified in a new subsection of "## Bytecode".
+- MIR: the textual form has module-level declarations (`module`, `layout`, `intrinsic`, `entry`) and annotated results, and the entry block takes no parameters. These are struck and restated in the MIR grammar of `iona-implementation.md`.
+- MIR: blocks have no span of their own, so an error about a block (unreachable, entry predecessor) points at the block's terminator.
+- MIR: the verifier also rejects a slot-derived pointer that a function returns, not only one that a tail call or loop back-edge passes. The handoff note did not state it; it follows from the frame being gone after return.
+- MIR: the bytecode unit's `interface_hash` is 0 and entries carry no atoms until linking and effect rows exist; intrinsic hashes are FNV-1a of the name and signature.
 
 ## Notes for later stages
 
