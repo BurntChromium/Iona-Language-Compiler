@@ -2130,16 +2130,22 @@ compiler itself builds incrementally and each layer can be tested from its textu
 
 | Crate | Contents | Depends on |
 | --- | --- | --- |
-| `iona-base` | typed ids, arenas, CSR columns, the sharded interners, SipHash, diagnostic codes, the executor | nothing |
-| `iona-syntax` | lexer, parse tree, parser, Resolve | `iona-base` |
-| `iona-core` | the core arrays, Desugar, interned types and kinds, the core's textual form | `iona-base` until `iona-syntax` exists, then `iona-syntax` |
-| `iona-check` | Infer (unification, rows, the trait solver), Own, Terminate, containment | `iona-core` |
-| `iona-sir` | SIR, its textual form and verifier, Lower, Monomorphize | `iona-check` |
-| `iona-mir` | MIR, its textual form and verifier, Build MIR, the optimizer, Emit | `iona-sir`, `iona-bc` |
+| ~~`iona-base`~~ | ~~typed ids, arenas, CSR columns, the sharded interners, SipHash, diagnostic codes, the executor~~ | ~~nothing~~ |
+| `iona-base` | typed ids, CSR columns, the limits of the back end, diagnostic codes, the source map, rendering and JSON output. It has no interner module: each crate interns its own names. | nothing |
+| ~~`iona-syntax`~~ | ~~lexer, parse tree, parser, Resolve~~ | ~~`iona-base`~~ |
+| `iona-core` | the reader (lexing, parsing, name resolution and desugaring in one pass over the source), the core arrays, exhaustiveness, the intrinsic table | `iona-base` |
+| ~~`iona-check`~~ | ~~Infer (unification, rows, the trait solver), Own, Terminate, containment~~ | ~~`iona-core`~~ |
+| `iona-check` | Own (the ownership check) only. Inference, rows, the trait solver and termination are not implemented yet. | `iona-base`, `iona-core` |
+| ~~`iona-sir`~~ | ~~SIR, its textual form and verifier, Lower, Monomorphize~~ | ~~`iona-check`~~ |
+| `iona-sir` | SIR, its textual form and verifier, Lower, tail positions. Monomorphization is not implemented yet. | `iona-base`, `iona-core` |
+| ~~`iona-mir`~~ | ~~MIR, its textual form and verifier, Build MIR, the optimizer, Emit~~ | ~~`iona-sir`, `iona-bc`~~ |
+| `iona-mir` | MIR, its textual form and verifier, Build MIR, Emit. No optimizer yet. | `iona-base`, `iona-bc`, `iona-sir`, `iona-vm` |
 | ~~ `iona-eval`~~ | ~~the temporary reference interpreter, deleted once the VM runs the tests ([Interpreter](#interpreter))~~ | ~~`iona-core` ~~ |
-| `iona-bc`, `iona-vm`, `iona-run` | the unit format, the VM and the standalone runner ([Crates](#crates)) | |
-| `iona-driver` | the task graph, the cache store, manifests and grants, audit, build scripts, the REPL | all of the above |
-| `iona` | the command-line tool | `iona-driver` |
+| `iona-bc`, `iona-vm` | the unit format and its verifier, the VM ([Crates](#crates)) | `iona-base` (`iona-bc`), `iona-bc` (`iona-vm`) |
+| ~~`iona-run`~~ | ~~the standalone runner~~ | |
+| ~~`iona-driver`~~ | ~~the task graph, the cache store, manifests and grants, audit, build scripts, the REPL~~ | ~~all of the above~~ |
+| `iona-bench` | the scaling cases and their generators; the bench drives the driver's own read and check | the compiler crates and `iona` |
+| `iona` | the command-line tool and the driver's pipeline (`pipeline`: read and check, then run) | the compiler crates |
 
 - Crates are added as their layers are built; until a layer exists, its crate does not.
 - `iona-eval`, the temporary reference interpreter, was deleted once the VM ran the corpus and
@@ -2147,7 +2153,7 @@ compiler itself builds incrementally and each layer can be tested from its textu
   to a run; `iona run`, the corpus harness and the property test all use it.
 - The compiler and VM use only the standard library. Test-only dependencies are allowed when
   they save real work, and each needs a stated reason in its `Cargo.toml`.
-- Only `iona-base`'s interner module contains `unsafe` code ([Safety rules](#safety-rules)).
+- ~~Only `iona-base`'s interner module contains `unsafe` code~~ No crate contains `unsafe` code; each one denies it ([Safety rules](#safety-rules)).
 
 ## Parallel compilation
 
@@ -2303,10 +2309,12 @@ is safe by construction:
    written once and never changed. Two threads that compute the same entry compute equal
    values, and the first write wins. A reader sees an entry as absent or final, never in
    between.
-4. **Interners are sharded and append only.** A shard is chosen by hash and guarded by its
+4. ~~**Interners are sharded and append only.** A shard is chosen by hash and guarded by its
    own lock for insertion; values live in chunked arenas that never move, so reading by id
    takes no lock. This is the one module with `unsafe` code. It is kept small, tested under
-   Miri, and every other crate forbids `unsafe`.
+   Miri, and every other crate forbids `unsafe`.~~ Not implemented. The compiler has no shared
+   interner: each crate interns its own names (`iona-core/src/types.rs`, `iona-sir/src/model.rs`),
+   and no crate contains `unsafe` code. The design above is what a parallel build would need.
 5. **Nothing waits inside a task.** Requesting an instance interns its key and enqueues a task
    if the key is new, and never blocks for the result, so recursive instances cannot deadlock.
    A recursive SCC's fixed point runs inside its own task.

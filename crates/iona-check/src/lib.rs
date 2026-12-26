@@ -11,8 +11,9 @@
 //! contract (what it writes through its parameters and what its result refers to) is inferred
 //! from its body, and a recursive component is iterated until its contracts stop growing.
 //!
-//! Out of scope, by design: the check does not free anything, so it keeps no drop or root
-//! residue, and it does not check termination. A function that does not terminate is not an
+//! Out of scope, by design: the check does not free anything. The drops, roots and returns it
+//! decides are written back to each body as residue for the back end to carry out, and nothing
+//! else is kept. It does not check termination: a function that does not terminate is not an
 //! ownership error.
 
 #![forbid(unsafe_code)]
