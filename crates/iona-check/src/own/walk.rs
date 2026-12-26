@@ -681,6 +681,8 @@ impl<'a, 'e> Walker<'a, 'e> {
         let now = self.store.tick();
         let steps = self.chain_steps(&chain);
         match self.store.locals[chain.root as usize].clone() {
+            // `Dead(None)` is only set after a diagnostic has been reported for this local (the
+            // error paths set it to stop cascades), so the program is already rejected here.
             None | Some(Entry::Dead(None)) => {}
             Some(Entry::Dead(Some(cause))) => {
                 let local = self.local_name(chain.root);

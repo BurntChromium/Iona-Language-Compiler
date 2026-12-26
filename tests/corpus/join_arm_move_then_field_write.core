@@ -1,0 +1,4 @@
+; A local moved in one arm of a match is still moved after the match, so a write into one of its fields is rejected.
+(data Pair (P (a Int) (b Int)))
+(data Pick (Q0) (Q1))
+(fn main () Int (let (bind p Pair) (new P 1 2) (let (bind x Int) (match (new Q0) ((Q0) (let _ (move p) 1)) ((Q1) 2)) (seq (assign p.a 5) (copy x))))) ; expect-error: use-after-move

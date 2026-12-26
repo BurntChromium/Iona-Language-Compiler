@@ -568,6 +568,14 @@ The join is sound because a reference is dead exactly when a kill after its crea
 its place on some path, and replaying each arm's kills at their own times keeps that relation;
 keeping the earliest creation time only ever adds kills.
 
+### Recursive types in the trie
+
+A step whose type already occurs on the path to its parent (a list's tail, a tree's child) is
+still a node, and that node is a **summary origin**: it stands for the place and every place
+below it. Nothing is extended past a summary, so the depth under one root is bounded by the
+number of types, and the summary's siblings stay precise. A list's tail therefore kills its own
+writes and their descendants, but not its head.
+
 ### The origin cap
 
 ~~A reference keeps at most eight origins. A join that would exceed eight replaces the origins
