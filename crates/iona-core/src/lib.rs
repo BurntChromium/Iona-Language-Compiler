@@ -11,6 +11,7 @@
 
 pub mod call;
 pub mod capability;
+pub mod exhaust;
 mod ids;
 mod intrinsic;
 mod lang;

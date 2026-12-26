@@ -303,6 +303,23 @@ codes! {
         "fields.\n\n",
         "For example, `lang \"bool\"` on a type with three constructors is rejected.\n",
     );
+    AmbiguousConstructor => "ambiguous-constructor", Error, concat!(
+        "A constructor name is shared by several sum types, and the place it is used does not say \
+         which one is meant. A use of the bare name takes the constructor of the type expected \
+         there, and a use with no expected type, or with one none of the candidates belongs to, \
+         cannot be resolved.\n\n",
+        "For example, `Other` is a constructor of both `A` and `B`, and `(f Other)` where `f` takes \
+         a `B` picks `B.Other`. Write `Type.Ctor`, such as `A.Other`, to name a constructor \
+         without an expected type.\n",
+    );
+    TypeAnnotationNeeded => "type-annotation-needed", Error, concat!(
+        "A type cannot be inferred from the program, so the compiler asks for an annotation. A \
+         private function may leave out its result type, and the type is then taken from its \
+         body; this is reported when the body does not settle the type, such as a function that \
+         only calls itself.\n\n",
+        "For example, `fn f () = f ()` has no value to take its result type from. Write the result \
+         type, such as `-> Int`.\n",
+    );
     NotSupportedYet => "not-supported-yet", Error, concat!(
         "The program uses a language feature that the compiler does not implement yet. The message ",
         "names the roadmap item that adds it, and the rest of the program is still checked.\n\n",

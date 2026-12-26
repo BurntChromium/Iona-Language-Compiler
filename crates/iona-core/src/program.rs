@@ -305,6 +305,9 @@ pub struct Program {
     pub defs: Vec<Def>,
     /// The `main` function, when there is one.
     pub main: Option<DefId>,
+    /// The entry module's `main` declaration, whatever it is, when desugaring found one. Inference
+    /// checks its signature; [`Program::main`] is set only when it is a function with no parameters.
+    pub entry_main: Option<DefId>,
     /// Each definition's capability, by index: whether it is an owned data type. Set once by
     /// [`crate::capability::compute`] after reading; false for every other definition.
     pub owned: Vec<bool>,

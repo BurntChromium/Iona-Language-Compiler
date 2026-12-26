@@ -329,12 +329,6 @@ fn a_call_with_the_wrong_number_of_arguments_is_reported_at_the_call() {
 }
 
 #[test]
-fn a_refutable_let_is_reported_at_its_pattern() {
-    let text = format!("{SHAPES}fn f (s : Shape) -> Int = {{\n  let Circle r = s\n  r\n}}\n");
-    assert_eq!(diagnostics(&text), vec!["refutable-let 3:7"]);
-}
-
-#[test]
 fn a_lambda_is_not_supported_yet() {
     let text = "fn f (a : Int) -> Int = (fn x -> x) a\n";
     let found = diagnostics(text);

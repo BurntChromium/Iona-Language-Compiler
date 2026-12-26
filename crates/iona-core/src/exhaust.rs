@@ -1,5 +1,6 @@
 //! Exhaustiveness of matches and irrefutability of `let` patterns. Both are decided once, here,
-//! when the body is read; no later layer checks them again.
+//! on a body whose patterns are final: the textual reader calls it, and so does inference. No
+//! other layer checks them.
 //!
 //! A match is exhaustive when no value escapes every arm. That is the usefulness of a wildcard row
 //! against the arms (Maranget's algorithm): a column whose constructors are all named is split by
@@ -45,7 +46,7 @@ struct Check<'p> {
 }
 
 /// Checks every match and `let` of a body. Each failure is reported once, at its node's span.
-pub(super) fn check_body(program: &Program, body: &Body) -> Vec<Diagnostic> {
+pub fn check_body(program: &Program, body: &Body) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     let mut check = Check { program, steps: 0 };
     for node in 0..body.len() {

@@ -178,7 +178,7 @@ pub(super) fn check_fn<'a>(
     checker.tasks.push(Task::Expr(body_sx));
     checker.run()?;
     if !checker.too_deep {
-        for diagnostic in super::exhaust::check_body(checker.ctx.program, &checker.body) {
+        for diagnostic in crate::exhaust::check_body(checker.ctx.program, &checker.body) {
             checker.fail(diagnostic);
         }
     }

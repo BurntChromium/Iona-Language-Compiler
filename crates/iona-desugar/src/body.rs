@@ -1244,17 +1244,8 @@ fn let_head(ds: &mut Ds<'_>, item: usize) -> Vec<Task> {
     let (Some(&pattern), Some(&value)) = (kids.get(1), kids.last()) else {
         return Vec::new();
     };
-    if refutable(ds, pattern) {
-        let at = ds.span(pattern);
-        ds.diags.push(
-            Diagnostic::new(
-                Code::RefutableLet,
-                "this `let` pattern does not match every value of its type",
-            )
-            .with_primary(at, "some values do not match this pattern")
-            .with_help("match on the value with a `match`, which handles each case"),
-        );
-    }
+    // Whether the pattern can fail is decided by inference's exhaustiveness check, which has the
+    // types of the constructors it names.
     let mut ann = None;
     if kids.len() == 4 {
         let annotation = kids[2];
@@ -1279,72 +1270,6 @@ fn let_head(ds: &mut Ds<'_>, item: usize) -> Vec<Task> {
         Task::Expr(value),
         Task::Pat(pattern, ann),
     ]
-}
-
-/// Whether a pattern can fail to match a value of its type, decided from the constructors it
-/// names: a constructor of a type with several, or an integer literal. Iterative, so the depth of
-/// the pattern costs heap.
-fn refutable(ds: &Ds<'_>, pattern: usize) -> bool {
-    let mut stack = vec![pattern];
-    while let Some(node) = stack.pop() {
-        match ds.kind(node) {
-            NodeKind::Int | NodeKind::Neg => return true,
-            NodeKind::PatCtor => {
-                let kids = ds.kids(node);
-                let Some(&path) = kids.first() else { continue };
-                if let Some(ctor) = pattern_ctor(ds, path)
-                    && ctor_siblings(ds, ctor) > 1
-                {
-                    return true;
-                }
-                stack.extend(kids[1..].iter().copied());
-            }
-            NodeKind::PatRecord => {
-                let kids = ds.kids(node);
-                let Some(&path) = kids.first() else { continue };
-                if let Some(ctor) = pattern_ctor(ds, path)
-                    && ctor_siblings(ds, ctor) > 1
-                {
-                    return true;
-                }
-                for &field in &kids[1..] {
-                    if let Some(&p) = ds.kids(field).last() {
-                        stack.push(p);
-                    }
-                }
-            }
-            NodeKind::PatTuple => stack.extend(ds.kids(node)),
-            _ => {}
-        }
-    }
-    false
-}
-
-/// The number of constructors of the data type a constructor belongs to.
-fn ctor_siblings(ds: &Ds<'_>, ctor: DefId) -> usize {
-    match &ds.program.defs[ctor.index()].kind {
-        DefKind::Ctor { data, .. } => match &ds.program.defs[data.index()].kind {
-            DefKind::Data { ctors } => ctors.len(),
-            _ => 0,
-        },
-        _ => 0,
-    }
-}
-
-/// A constructor that a pattern path names, reporting what is not one.
-fn pattern_ctor(ds: &Ds<'_>, path: usize) -> Option<DefId> {
-    let last = ds
-        .kids(path)
-        .into_iter()
-        .rev()
-        .find(|&k| ds.kind(k) == NodeKind::Name)?;
-    match ds.res_of(last) {
-        Res::Def(def) => {
-            let core = ds.core_of(def)?;
-            matches!(ds.program.defs[core.index()].kind, DefKind::Ctor { .. }).then_some(core)
-        }
-        _ => None,
-    }
 }
 
 /// A `match` expression: the scrutinee, then each arm over its pattern and body.

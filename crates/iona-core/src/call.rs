@@ -85,3 +85,18 @@ pub fn frame_overflow(caller_params: usize, given: usize, call: Span) -> Option<
         ),
     )
 }
+
+/// The diagnostic for an entry `main` that takes parameters: `main` is run with none. Shared by the
+/// textual reader and inference, so both report the rule the same way.
+pub fn main_takes_parameters(span: Span) -> Diagnostic {
+    Diagnostic::new(Code::WrongArgumentCount, "`main` takes no parameters")
+        .with_primary(span, "`main` is declared with parameters here")
+        .with_help("remove the parameters: `main` is run with none")
+}
+
+/// The diagnostic for an entry `main` that is not a function.
+pub fn main_not_function(span: Span) -> Diagnostic {
+    Diagnostic::new(Code::UnknownName, "`main` is not a function")
+        .with_primary(span, "`main` is declared here, without a body")
+        .with_help("declare `main` with `fn`")
+}

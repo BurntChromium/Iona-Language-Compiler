@@ -269,11 +269,13 @@ impl<'r> Ds<'r> {
         else {
             return;
         };
-        if let Some(def) = self.core_of(bound.def)
-            && let DefKind::Fn { params, .. } = &self.program.defs[def.index()].kind
-            && params.is_empty()
-        {
-            self.program.main = Some(def);
+        if let Some(def) = self.core_of(bound.def) {
+            self.program.entry_main = Some(def);
+            if let DefKind::Fn { params, .. } = &self.program.defs[def.index()].kind
+                && params.is_empty()
+            {
+                self.program.main = Some(def);
+            }
         }
     }
 

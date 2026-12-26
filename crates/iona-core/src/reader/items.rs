@@ -111,16 +111,8 @@ pub(super) fn read_all(trees: &[Tree<'_>], all_parsed: bool, out: &mut Read) {
             let def = &program.defs[main.index()];
             match &def.kind {
                 DefKind::Fn { params, .. } if params.is_empty() => program.main = Some(main),
-                DefKind::Fn { .. } => diags.push(
-                    Diagnostic::new(Code::WrongArgumentCount, "`main` takes no parameters")
-                        .with_primary(def.span, "`main` is declared with parameters here")
-                        .with_help("remove the parameters: `main` is run with none"),
-                ),
-                _ => diags.push(
-                    Diagnostic::new(Code::UnknownName, "`main` is not a function")
-                        .with_primary(def.span, "`main` is declared here, without a body")
-                        .with_help("declare `main` with `fn`"),
-                ),
+                DefKind::Fn { .. } => diags.push(crate::call::main_takes_parameters(def.span)),
+                _ => diags.push(crate::call::main_not_function(def.span)),
             }
         }
     }
