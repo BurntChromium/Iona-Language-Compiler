@@ -460,6 +460,10 @@ judgment. Not proven: calls with more than two reference arguments.
     peak live bytes and allocations) over a few programs, each with a Python program of the same
     behavior written as idiomatic Python, not as a transliteration. Both sets grow as features
     land.
+  - *One type checker.* The textual core reader only parses and resolves; its output is typed by
+    the same pass as surface programs, since annotated code is the easy case of inference. This
+    is done before generics, together with splitting the large files of the ownership, inference
+    and desugaring passes along their concerns.
 - [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
   bounds and `where` clauses, associated types,
   [higher-kinded types and GATs](iona-implementation.md#higher-kinded-types-and-gats), trait

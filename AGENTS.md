@@ -33,6 +33,8 @@ Every change is held to these.
 After every two or three roadmap items, audit the compiler against these criteria and the
 [architecture rules](docs/iona-architecture.md#rules): logic or facts duplicated across layers,
 names used where ids belong, super-linear algorithms, tests that pin internals, and slow tests.
+A file over 3,000 lines is a soft finding: look into whether it should be split. Keeping it whole
+is fine when that is the better design; say why.
 Record the findings, and fix them or add them to the roadmap.
 
 ## Version control
