@@ -286,8 +286,7 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         let rep = src.datas[d].group.ix();
         let tname = glue::glue_name(&cx, data, "drop");
         let cname = glue::glue_name(&cx, data, "copy_into");
-        let members = cx.members[rep].clone();
-        if members.len() > 1 {
+        if cx.members[rep].len() > 1 {
             let shared = cx.shared[rep].expect("a group of several types has shared loops");
             bodies[g.drop.0 as usize] = Some(glue::drop_wrap(&mut cx, data, shared.drop, &tname));
             bodies[g.copy_into.0 as usize] = Some(glue::copy_into_wrap(
@@ -297,8 +296,8 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
                 &cname,
             ));
         } else {
-            bodies[g.drop.0 as usize] = Some(glue::drop_loop(&mut cx, &members, &tname));
-            bodies[g.copy_into.0 as usize] = Some(glue::copy_loop(&mut cx, &members, &cname));
+            bodies[g.drop.0 as usize] = Some(glue::drop_loop(&mut cx, &[data], &tname));
+            bodies[g.copy_into.0 as usize] = Some(glue::copy_loop(&mut cx, &[data], &cname));
         }
         let copy_name = glue::glue_name(&cx, data, "copy");
         bodies[g.copy.0 as usize] = Some(glue::copy_fn(&mut cx, g.copy_into, &copy_name));
