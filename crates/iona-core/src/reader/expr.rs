@@ -117,8 +117,6 @@ pub(super) struct Chain {
     pub root_span: Span,
     /// The declared type of the root local, with any reference.
     pub decl_ty: Option<TypeId>,
-    /// The mode of the root reference, if the root is one.
-    pub ref_mode: Option<RefMode>,
     /// The type of the root's place: the declared type, or what the reference points at.
     pub root_place: Option<TypeId>,
     /// Each field: its index in the record, the span of its name, and the place it reaches.
@@ -666,12 +664,12 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
             }
         };
         let decl_ty = self.local_ty[local.index()];
-        let (ref_mode, root_place) = match decl_ty {
+        let root_place = match decl_ty {
             Some(ty) => {
-                let (mode, inner) = self.deref_once(ty);
-                (mode, Some(inner))
+                let (_, inner) = self.deref_once(ty);
+                Some(inner)
             }
-            None => (None, None),
+            None => None,
         };
         let mut fields = Vec::with_capacity(segments.len() - 1);
         let mut place = root_place;
@@ -704,7 +702,6 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
             local,
             root_span,
             decl_ty,
-            ref_mode,
             root_place,
             fields,
         }))
@@ -826,21 +823,14 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
             Some(&(_, _, place)) => place,
             None => chain.root_place,
         }?;
-        match (chain.ref_mode, has_fields) {
-            // A field moved out of a reference has the field's type. Ownership rejects the
-            // move, so that its one diagnostic comes from the ownership checker.
-            (Some(_), true) if mode == UseMode::Move => Some(place),
-            (Some(_), false) if mode == UseMode::Move => chain.decl_ty,
-            (Some(_), _) if mode == UseMode::Copy => Some(place),
-            (None, _) if matches!(mode, UseMode::Move | UseMode::Copy) => Some(place),
-            _ => {
-                let rm = match mode {
-                    UseMode::View => RefMode::View,
-                    _ => RefMode::Edit,
-                };
-                Some(self.intern_ref(rm, place))
-            }
-        }
+        let root = chain.decl_ty?;
+        Some(crate::occurrence_result(
+            &mut self.ctx.program.types,
+            mode,
+            root,
+            place,
+            has_fields,
+        ))
     }
 
     /// `(call name arg*)`.

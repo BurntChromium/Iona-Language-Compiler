@@ -130,3 +130,13 @@ pub fn not_copyable(name: &str, span: Span) -> Diagnostic {
     Diagnostic::new(Code::NotCopyable, format!("`{name}` cannot be copied"))
         .with_primary(span, "copied here")
 }
+
+/// A construct the compiler does not lower yet, at the span that uses it.
+pub fn not_supported(span: Span, what: &str, item: &str) -> Diagnostic {
+    Diagnostic::new(
+        Code::NotSupportedYet,
+        format!("{what} is not supported yet (roadmap item {item})"),
+    )
+    .with_primary(span, "not supported yet")
+    .with_help(format!("it arrives with roadmap item {item}"))
+}

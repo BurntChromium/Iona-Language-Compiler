@@ -4,12 +4,13 @@
 //! Every stage after the lowering is a compiler stage, so its failure is a compiler bug. A stop
 //! is the program's own outcome, and a fault of a checked program is a bug as well.
 
+use std::path::Path;
+
 use iona_base::{FileId, Severity, SourceMap, Span, sort_diagnostics};
 use iona_bc::codec::{decode, encode};
 use iona_bc::unit::StopCode;
 use iona_bc::verify::verify as verify_unit;
-use iona_core::Program;
-use iona_core::Read;
+use iona_core::{Program, Read};
 use iona_mir::build::build;
 use iona_mir::{emit, verify};
 use iona_sir::Module;
@@ -35,15 +36,64 @@ pub enum Failure {
     Bug(String),
 }
 
-/// Reads a file and checks it, as the driver does. The ownership check runs only on a program that
-/// read without errors or compiler bugs, and the diagnostics come back sorted for output.
+/// Loads a program from its entry file and checks it. A `.core` file is read in its textual form.
+/// Any other file is a surface program: it is resolved, desugared and inferred, and then checked
+/// for ownership, which runs only on a program with no error or compiler bug before it. The
+/// diagnostics come back sorted for output. Returns an error when the file cannot be read.
+pub fn load_program(map: &mut SourceMap, path: &Path) -> Result<Read, String> {
+    if path.extension().is_some_and(|ext| ext == "core") {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("cannot read `{}`: {error}", path.display()))?;
+        let file = map
+            .add(path.display().to_string(), text)
+            .map_err(|error| error.to_string())?;
+        return Ok(read_and_check(map, file));
+    }
+    let mut read_file = |p: &Path| std::fs::read_to_string(p);
+    let resolution = iona_resolve::resolve_entry(map, path, &mut read_file);
+    let mut diagnostics = resolution.diagnostics.clone();
+    let mut bugs = Vec::new();
+    if resolution.has_errors() {
+        sort_diagnostics(&mut diagnostics, map);
+        return Ok(Read {
+            program: Program::default(),
+            diagnostics,
+            bugs,
+        });
+    }
+    let mut desugared = iona_desugar::desugar(map, &resolution);
+    diagnostics.extend(desugared.diagnostics);
+    bugs.extend(desugared.bugs);
+    if has_errors(&diagnostics) || !bugs.is_empty() {
+        sort_diagnostics(&mut diagnostics, map);
+        return Ok(Read {
+            program: desugared.program,
+            diagnostics,
+            bugs,
+        });
+    }
+    diagnostics.extend(iona_infer::infer(&mut desugared.program));
+    if !has_errors(&diagnostics) {
+        diagnostics.extend(iona_check::check(&mut desugared.program));
+    }
+    sort_diagnostics(&mut diagnostics, map);
+    Ok(Read {
+        program: desugared.program,
+        diagnostics,
+        bugs,
+    })
+}
+
+/// Whether a list of diagnostics has an error.
+pub fn has_errors(diagnostics: &[iona_base::Diagnostic]) -> bool {
+    diagnostics.iter().any(|d| d.severity() == Severity::Error)
+}
+
+/// Reads a textual `.core` file and checks it. The ownership check runs only on a program that read
+/// without errors or compiler bugs, and the diagnostics come back sorted for output.
 pub fn read_and_check(map: &mut SourceMap, file: FileId) -> Read {
     let mut read = iona_core::read(map, &[file]);
-    let read_clean = read.bugs.is_empty()
-        && !read
-            .diagnostics
-            .iter()
-            .any(|d| d.severity() == Severity::Error);
+    let read_clean = read.bugs.is_empty() && !has_errors(&read.diagnostics);
     if read_clean {
         read.diagnostics
             .extend(iona_check::check(&mut read.program));

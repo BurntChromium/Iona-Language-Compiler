@@ -1,0 +1,260 @@
+//! The use modes, decided bottom-up in postorder: each path occurrence from its context, each match
+//! from the uses its arms make of their binders, and the binders of a match by reference retyped.
+//!
+//! A match's binders are the only locals whose type is not known when their uses are seen: their
+//! match decides it after its arms. Each use records what it does to a binder (a move of a value that
+//! is not copyable, an edit), and the match reads those records, so no arm is scanned twice. A use's
+//! mode never depends on a binder's type, only the type of the place it names, which the match does
+//! not change; so only the uses of a binder with fields, whose root carries its declared type, are
+//! revisited when the match decides.
+
+use iona_core::{Kind, MoveWhy, RefMode, Ty, TypeId, UseMode, occurrence_result};
+
+use super::super::diag;
+use super::Cx;
+use super::tree::{Ctx, Tree};
+
+/// What the bottom-up pass knows of each local so far.
+struct Facts {
+    /// Whether the local is a binder of an arm whose match has not decided yet.
+    pending: Vec<bool>,
+    /// Whether an arm moves the binder, or writes through it.
+    moved: Vec<bool>,
+    written: Vec<bool>,
+    /// The occurrences of a pending binder that have fields, whose root's type the match sets.
+    fielded: Vec<Vec<u32>>,
+}
+
+/// Decides every node's use mode and the types of the binders a match makes references.
+pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
+    let post = tree.postorder();
+    // A textual body writes every mode, so it has nothing to decide.
+    let surface = post.iter().any(|&node| {
+        let entry = &tree.nodes[node as usize];
+        matches!(entry.kind, Kind::Local | Kind::Field)
+            && entry.mode.is_none()
+            && entry.ctx != Ctx::Chain
+            && entry.ctx != Ctx::Target
+    });
+    if !surface {
+        return false;
+    }
+    let locals = tree.local_count as usize;
+    let mut facts = Facts {
+        pending: vec![false; locals],
+        moved: vec![false; locals],
+        written: vec![false; locals],
+        fielded: vec![Vec::new(); locals],
+    };
+    // Every binder of an arm is pending until its match decides, before any of its uses is seen.
+    for &node in &post {
+        if tree.nodes[node as usize].kind == Kind::Arm {
+            let offset = tree.nodes[node as usize].payload;
+            for &local in tree.list(offset) {
+                facts.pending[local as usize] = true;
+            }
+        }
+    }
+    for &node in &post {
+        let entry = &tree.nodes[node as usize];
+        match (entry.kind, entry.ctx) {
+            (Kind::Local | Kind::Field, Ctx::Value(why)) => {
+                let mode = value_mode(tree, cx, node);
+                set_path(tree, cx, &mut facts, node, mode, Some(why));
+            }
+            (Kind::Local | Kind::Field, Ctx::Ref(mode)) => {
+                let mode = match mode {
+                    RefMode::View => UseMode::View,
+                    RefMode::Edit => UseMode::Edit,
+                };
+                set_path(tree, cx, &mut facts, node, mode, None);
+            }
+            (Kind::Local | Kind::Field, Ctx::Target) => {
+                // An assignment writes its target, and the target's own mode is not written.
+                let root = root_of(tree, node);
+                let local = tree.nodes[root as usize].payload as usize;
+                if facts.pending[local] {
+                    facts.written[local] = true;
+                }
+                if tree.nodes[node as usize].kind == Kind::Field {
+                    settle_root_type(tree, &mut facts, node, root);
+                }
+            }
+            (Kind::Match, _) => match_decide(tree, cx, &mut facts, node),
+            _ => {}
+        }
+    }
+    true
+}
+
+/// The mode of a path used as a value: a copy of a copyable place, and a move otherwise.
+fn value_mode(tree: &Tree, cx: &Cx<'_>, node: u32) -> UseMode {
+    if copyable(cx, place_type(tree, cx, node)) {
+        UseMode::Copy
+    } else {
+        UseMode::Move
+    }
+}
+
+/// Whether a type can be copied: every type that is not owned.
+fn copyable(cx: &Cx<'_>, ty: TypeId) -> bool {
+    !iona_core::is_owned_in(cx.types, cx.owned, ty)
+}
+
+/// The root local's node of a path, which is the leftmost node of its chain.
+fn root_of(tree: &Tree, node: u32) -> u32 {
+    let mut at = node;
+    while tree.nodes[at as usize].kind == Kind::Field {
+        at = tree.nodes[at as usize].kids[0];
+    }
+    at
+}
+
+/// The type of the place a path names: the type of its last field, or of its root local without the
+/// reference that binds it.
+fn place_type(tree: &Tree, cx: &Cx<'_>, node: u32) -> TypeId {
+    if tree.nodes[node as usize].kind == Kind::Field {
+        return tree.nodes[node as usize].ty;
+    }
+    let local = tree.nodes[node as usize].payload as usize;
+    let declared = tree.local_ty[local].unwrap_or(tree.nodes[node as usize].ty);
+    match cx.types.get(declared) {
+        Ty::Ref(_, inner) => inner,
+        _ => declared,
+    }
+}
+
+/// Sets a path's mode and the type its top node produces, and records what the use does to the
+/// root local: a move of a value that is not copyable, and an edit, are what a match reads.
+fn set_path(
+    tree: &mut Tree,
+    cx: &mut Cx<'_>,
+    facts: &mut Facts,
+    node: u32,
+    mode: UseMode,
+    why: Option<MoveWhy>,
+) {
+    let root = root_of(tree, node);
+    let local = tree.nodes[root as usize].payload as usize;
+    let has_fields = tree.nodes[node as usize].kind == Kind::Field;
+    let place = place_type(tree, cx, node);
+    let declared = tree.local_ty[local].unwrap_or(place);
+    let root_is_ref = matches!(cx.types.get(declared), Ty::Ref(..));
+    if mode == UseMode::Move && !has_fields && root_is_ref && !facts.pending[local] {
+        // A move of a reference that names no field would move out of the reference's target.
+        let name = tree.local_names[local].clone();
+        let span = tree.nodes[node as usize].origin;
+        let borrow = tree.local_span[local].unwrap_or(span);
+        cx.diags
+            .push(diag::move_out_of_reference(&name, span, borrow));
+    }
+    if facts.pending[local] {
+        match mode {
+            UseMode::Move => facts.moved[local] = true,
+            UseMode::Edit => facts.written[local] = true,
+            _ => {}
+        }
+        if has_fields {
+            facts.fielded[local].push(node);
+        }
+    }
+    if mode == UseMode::Move
+        && let Some(why) = why
+    {
+        tree.moves.push((node, why));
+    }
+    let result = occurrence_result(cx.types, mode, declared, place, has_fields);
+    tree.nodes[node as usize].mode = Some(mode);
+    tree.nodes[node as usize].ty = result;
+    if has_fields {
+        // The root carries its declared type, which a match may change to a reference.
+        tree.nodes[root as usize].ty = declared;
+    }
+}
+
+/// Sets the root of a path's type to its local's declared type, after a match changed the type.
+fn settle_root_type(tree: &mut Tree, facts: &mut Facts, node: u32, root: u32) {
+    let local = tree.nodes[root as usize].payload as usize;
+    if facts.pending[local] {
+        facts.fielded[local].push(node);
+    }
+    if let Some(declared) = tree.local_ty[local] {
+        tree.nodes[root as usize].ty = declared;
+    }
+}
+
+/// Decides a match on a place: the mode of the place, from the uses its arms make of the binders,
+/// and the binders' types when the match is by reference.
+fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) {
+    let kids = tree.nodes[node as usize].kids.clone();
+    let scrutinee = kids[0];
+    let is_place = matches!(
+        tree.nodes[scrutinee as usize].kind,
+        Kind::Local | Kind::Field
+    );
+    let arms = &kids[1..];
+    let mut binders: Vec<u32> = Vec::new();
+    for &arm in arms {
+        let offset = tree.nodes[arm as usize].payload;
+        binders.extend_from_slice(tree.list(offset));
+    }
+    if !is_place {
+        // A match on any other expression moves it, and its binders are owned.
+        return;
+    }
+    let moved = binders.iter().any(|&b| facts.moved[b as usize]);
+    let written = binders.iter().any(|&b| facts.written[b as usize]);
+    let mode = if moved {
+        UseMode::Move
+    } else if written {
+        UseMode::Edit
+    } else {
+        UseMode::View
+    };
+    set_path(tree, cx, facts, scrutinee, mode, Some(MoveWhy::Scrutinee));
+    // Each binder of the arms' patterns has the type of its field under the match's mode: owned by
+    // a move, and a reference of the mode otherwise. Inference may have typed a binder of a
+    // reference as a reference already, so the owned part is taken first.
+    let reference = match mode {
+        UseMode::Move => None,
+        UseMode::Edit => Some(RefMode::Edit),
+        UseMode::View | UseMode::Copy => Some(RefMode::View),
+    };
+    for &arm in arms {
+        let pattern = tree.nodes[arm as usize].kids[1];
+        let mut work = vec![pattern];
+        while let Some(at) = work.pop() {
+            let entry = &tree.nodes[at as usize];
+            if entry.kind == Kind::PVar {
+                let local = entry.payload as usize;
+                let base = owned_part(cx, entry.ty);
+                let ty = match reference {
+                    Some(r) => cx.types.intern(Ty::Ref(r, base)),
+                    None => base,
+                };
+                tree.nodes[at as usize].ty = ty;
+                tree.local_ty[local] = Some(ty);
+            }
+            work.extend(tree.nodes[at as usize].kids.iter().copied());
+        }
+    }
+    for &b in &binders {
+        let local = b as usize;
+        facts.pending[local] = false;
+        let fielded = std::mem::take(&mut facts.fielded[local]);
+        for path in fielded {
+            let root = root_of(tree, path);
+            if let Some(declared) = tree.local_ty[local] {
+                tree.nodes[root as usize].ty = declared;
+            }
+        }
+    }
+}
+
+/// The type without a reference on it: the field's own type.
+fn owned_part(cx: &Cx<'_>, ty: TypeId) -> TypeId {
+    match cx.types.get(ty) {
+        Ty::Ref(_, inner) => inner,
+        _ => ty,
+    }
+}

@@ -14,7 +14,7 @@ use iona_base::Span;
 use crate::ids::{DefId, TypeId};
 use crate::intrinsic::Primitive;
 use crate::lang::LangItems;
-use crate::types::{Ty, Types};
+use crate::types::{RefMode, Ty, Types};
 
 /// What a node is. The kinds are the core's table, restricted to the forms the reader makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +83,26 @@ pub enum UseMode {
     Copy,
     View,
     Edit,
+}
+
+/// Why a path occurrence in a checked surface body moves its value. Decided with the use modes,
+/// and read by Own to say why a moved value was moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveWhy {
+    /// Passed by value to a parameter of this function or intrinsic.
+    Argument { callee: DefId },
+    /// Stored in a field of this constructor.
+    Field { ctor: DefId },
+    /// The value of a `let`.
+    LetValue,
+    /// The result of the function.
+    Result,
+    /// The value assigned to a place.
+    Assigned,
+    /// The value of a sequence's first part, which is then dropped.
+    Discarded,
+    /// The scrutinee of a match, moved because an arm moves a binder.
+    Scrutinee,
 }
 
 /// A local that Own releases after a match, because some arm moved or dropped it and another
@@ -165,6 +185,9 @@ pub struct Body {
     /// For each match node: whether it lowers as one switch (`true`) or as a chain of tests. Decided
     /// once, by [`Body::decide_routes`], after the body is checked; the lowering reads it.
     pub flat: Vec<bool>,
+    /// For each path occurrence whose inferred use mode is a move: why it moves. Sorted by node.
+    /// Written with the modes of a surface body; empty for a textual body, whose modes are written.
+    pub move_why: Vec<(u32, MoveWhy)>,
 }
 
 impl Body {
@@ -330,10 +353,37 @@ impl Program {
 
     /// Whether a type is owned: a data type that is owned. Every other type is plain.
     pub fn is_owned(&self, ty: crate::TypeId) -> bool {
-        match self.types.get(ty) {
-            Ty::Data(def) => self.owned.get(def.index()).copied().unwrap_or(false),
-            Ty::Int | Ty::Ref(..) | Ty::Unknown => false,
-        }
+        is_owned_in(&self.types, &self.owned, ty)
+    }
+}
+
+/// Whether a type is owned, given the type table and the owned flag of each definition. The
+/// same rule as [`Program::is_owned`], for a caller that holds the table apart from the program.
+pub fn is_owned_in(types: &Types, owned: &[bool], ty: crate::TypeId) -> bool {
+    match types.get(ty) {
+        Ty::Data(def) => owned.get(def.index()).copied().unwrap_or(false),
+        Ty::Int | Ty::Ref(..) | Ty::Unknown => false,
+    }
+}
+
+/// The type a path occurrence produces, from its mode. `root` is the declared type of the root
+/// local, `place` the type of the place the occurrence names, and `has_fields` whether the path has
+/// fields. A value moved or copied out of an owned place has the place's type; a reference has the
+/// reference type of the place; a move of a reference itself, which names no field, has the
+/// reference's own type.
+pub fn occurrence_result(
+    types: &mut Types,
+    mode: UseMode,
+    root: TypeId,
+    place: TypeId,
+    has_fields: bool,
+) -> TypeId {
+    let root_is_ref = matches!(types.get(root), Ty::Ref(..));
+    match (root_is_ref, mode) {
+        (true, UseMode::Move) if !has_fields => root,
+        (_, UseMode::Move | UseMode::Copy) => place,
+        (_, UseMode::View) => types.intern(Ty::Ref(RefMode::View, place)),
+        (_, UseMode::Edit) => types.intern(Ty::Ref(RefMode::Edit, place)),
     }
 }
 
