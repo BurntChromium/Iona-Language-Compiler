@@ -21,8 +21,11 @@ fn assert_clean(source: &str) {
 #[test]
 fn imports() {
     assert_clean(
-        "import std.io\nimport std.io as io\nimport std.list (List, map, Nil)\nimport a.b.c (x)\n",
+        "import std.io\nimport std.io as io\nimport std.list with List, map, Nil\nimport a.b.c with x as y\n",
     );
+    assert_clean("pub import a.b with x, T as U, Some\n");
+    assert_clean("pub import a.b as q with x\n");
+    assert_clean("import a.b with x as y, T as Z\nfn f () -> Int = 1\n");
 }
 
 #[test]

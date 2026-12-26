@@ -43,6 +43,7 @@ const PIECES: &[&str] = &[
     "where",
     "for",
     "derives",
+    "with",
     "and",
     "or",
     "not",

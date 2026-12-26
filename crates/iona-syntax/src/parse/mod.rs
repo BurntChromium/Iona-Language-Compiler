@@ -354,11 +354,13 @@ impl<'a> Parser<'a> {
             if self.at(TokenKind::Eof) {
                 break;
             }
-            if self.at(TokenKind::Import) {
+            if self.at(TokenKind::Import)
+                || (self.at(TokenKind::Pub) && self.kind_at(1) == TokenKind::Import)
+            {
                 if in_imports {
-                    self.guarded(Stops::ITEMS, |p| p.import());
+                    self.guarded(Stops::NONE, |p| p.import());
                 } else {
-                    self.guarded(Stops::ITEMS, |p| {
+                    self.guarded(Stops::NONE, |p| {
                         p.fail(
                             "an import must come before the declarations",
                             Some("move the `import` line to the top of the file"),

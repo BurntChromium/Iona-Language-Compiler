@@ -39,13 +39,15 @@ pub enum NodeKind {
     // Module and items.
     /// The file. Children: `Import`, then items (`Item`), in order. Token: the first token.
     Module,
-    /// `import mpath [as LOWER] [( name, ... )]`. Children: `Kw` (import), `Path`, `ImportAs`?,
-    /// `ImportList`?.
+    /// `[pub] import mpath [as LOWER] [with renamed, ...]`. Token: the `pub` or the `import`.
+    /// Children: `Kw` (pub)?, `Kw` (import), `Path`, `ImportAs`?, `ImportWith`?.
     Import,
     /// Children: `Kw` (as), `Name`.
     ImportAs,
-    /// Token: the `(`. Children: `Name`s.
-    ImportList,
+    /// Token: the `with`. Children: `Kw` (with), `Renamed`s.
+    ImportWith,
+    /// `name [as name]`. Children: `Name`, then `Kw` (as) and `Name` when renamed.
+    Renamed,
     /// One top-level item, a test body item or a member. Children: `LangItem`?, `Kw` (pub)?,
     /// `Kw` (opaque)?, then the declaration (`Fn`, `TypeDecl`, `Newtype`, `Alias`, `Session`,
     /// `Trait`, `Impl`, `Resource` or `Tests`).
