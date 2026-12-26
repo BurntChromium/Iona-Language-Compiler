@@ -114,7 +114,7 @@ fn function_text(unit: &Unit, index: usize, out: &mut String) -> Result<(), Disa
         function.regs
     );
     for slot in &function.slots {
-        let _ = writeln!(out, "  slot {} {} {}", slot.name, slot.size, slot.align);
+        let _ = writeln!(out, "  local {} {} {}", slot.name, slot.size, slot.align);
     }
 
     // Decode first: the jump targets and the instruction starts decide where labels go.

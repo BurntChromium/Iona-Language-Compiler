@@ -275,6 +275,13 @@ fn check_insn(
                     found: count,
                 });
             }
+            if a + u32::from(insn.b) > u32::from(sig.regs) {
+                return Err(Problem::Window {
+                    what: "a return's values",
+                    end: a + u32::from(insn.b),
+                    regs: sig.regs,
+                });
+            }
         }
         _ => {}
     }

@@ -19,7 +19,7 @@ intrinsic print 0xbeef
 type pair Pair fst snd
 entry main sum io
 fn sum(n) -> 1 regs 6
-  slot buf 16 8
+  local buf 16 8
   loadi r1, 0
   loop:
   eq r2, n, r1
@@ -179,4 +179,14 @@ fn random_instruction_words_never_panic_the_verifier() {
         unit.constants.push(7);
         let _ = verify(unit);
     }
+}
+
+#[test]
+fn a_return_window_past_the_frame_is_rejected() {
+    // Returning two values from `r1` needs registers 1 and 2; the frame has two.
+    let unit = assemble("fn f() -> 2 regs 2\n  ret r1, 2\nend\n").expect("assembles");
+    let error = verify(unit).expect_err("the window is past the frame");
+    assert!(matches!(error.problem, Problem::Window { .. }));
+    let unit = assemble("fn f() -> 2 regs 3\n  ret r1, 2\nend\n").expect("assembles");
+    verify(unit).expect("the same return fits a frame of three");
 }

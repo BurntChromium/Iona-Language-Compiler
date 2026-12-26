@@ -74,16 +74,23 @@ fn parse_int(text: &str) -> Option<i64> {
         Some(rest) => (true, rest),
         None => (false, text),
     };
-    let magnitude: i64 = match digits.strip_prefix("0x") {
-        // Hexadecimal literals use the full 64-bit range, as bit patterns.
-        Some(hex) => u64::from_str_radix(hex, 16).ok()? as i64,
-        None => digits.parse().ok()?,
+    // Hexadecimal literals are bit patterns over the full 64-bit range. Decimal literals are
+    // magnitudes, and a negative one may reach the minimum integer.
+    let (magnitude, limit) = match digits.strip_prefix("0x") {
+        Some(hex) => (u64::from_str_radix(hex, 16).ok()?, u64::MAX),
+        None => (
+            digits.parse::<u64>().ok()?,
+            if negative { 1 << 63 } else { i64::MAX as u64 },
+        ),
     };
-    if negative {
-        magnitude.checked_neg()
-    } else {
-        Some(magnitude)
+    if magnitude > limit {
+        return None;
     }
+    Some(if negative {
+        (magnitude as i64).wrapping_neg()
+    } else {
+        magnitude as i64
+    })
 }
 
 fn parse_hash(text: &str) -> Option<u64> {
@@ -291,7 +298,7 @@ impl Reader {
                     return Err("`end` without a function".to_owned());
                 }
             }
-            "slot" => {
+            "local" => {
                 let index = self.open()?;
                 let name = c.word("a slot name")?.to_owned();
                 let size = c.int("a slot size")?;
