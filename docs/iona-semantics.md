@@ -229,9 +229,12 @@ One item is worked on at a time, in this order.
   most two references.
 - [ ] **4. Proof: reads.** A body reads only what its row declares, and its result
   depends on nothing else. Commutation needs both.
-- [ ] **5. Proof: commutation (P4).** Terms commute when neither writes or consumes a
-  path comparable with one the other reads, writes or consumes, and their host labels
-  commute. Disjoint write sets are not enough (`order_write_then_read`).
+- [x] **5. Proof: commutation (P4).** Two terms whose runs are independent (neither
+  writes a path comparable with one the other reads or writes) give the same state in
+  either order. A move, consume or binding counts as a write. Disjoint write sets are
+  not enough (`order_write_then_read`). Deciding independence from rows needs item 4.
+  Host labels are not modelled, and calls with inline bodies conflict when they share
+  callee names.
 - [ ] **6. Proof: splitting buffers (P2).** `[*]` abstraction of element indices,
   resize as a write, and a split into disjoint parts, without which two parts of one
   buffer are never incomparable.

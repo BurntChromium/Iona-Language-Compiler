@@ -39,3 +39,13 @@ import Iona.Examples.Return
 import Iona.Examples.Join
 import Iona.Examples.ReturnPayload
 import Iona.Examples.Origins
+import Iona.Core.Trace
+import Iona.Core.TraceSound
+import Iona.Store.Swap
+import Iona.Core.Upd
+import Iona.Core.Effects
+import Iona.Core.EffectsTraced
+import Iona.Store.WriteResolve
+import Iona.Core.Locality
+import Iona.Core.Commute
+import Iona.Examples.Commute
