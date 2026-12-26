@@ -1482,8 +1482,6 @@ Grants are declared separately for each phase:
 | Run | `main`, the REPL's cells | the entry row, before the program starts; each cell's row, before it runs |
 | Audit | computing the effect bill of materials of the whole dependency graph ([Audit](#audit)) | audit's own file access, against the audit grants; every package's effects, against the grants of every phase |
 
-- A project created by `iona new` has no build, test or run grants, and the audit grants
-  described in [Audit](#audit).
 - The phases do not inherit from each other. Tests needing a scratch directory do not give
   `main` one, and a build script's process grant does not reach the program.
 - **Gap reports.** Build, test and run each report a gap between what their code needs and
@@ -1494,6 +1492,29 @@ Grants are declared separately for each phase:
 - At run time, the VM checks the entry row against the run grants when loading
   ([Loading](#loading)), and each provider checks every request's index against the granted
   bound ([Tasks and host calls](#tasks-and-host-calls)).
+
+### Initial grants
+
+`iona new` writes each phase's starting grants into the manifest as ordinary literal lines,
+so the defaults are visible and editable like any other grant, never implicit. Paths are
+relative to the package that holds the grant, so a dependency granted "its sources" can read
+only its own.
+
+| Phase | Starting grants |
+| --- | --- |
+| Build | read `src/`, `deps/`, the manifest and the lock file; write under `target/build/`; write stdout and stderr |
+| Test | read `src/`, `deps/` and `tests/`; write under `target/test/`; write stdout and stderr |
+| Run | read stdin; write stdout and stderr |
+| Audit | read `src/`, `deps/`, the manifest and the lock file; write under `target/audit/`; write stdout |
+
+- No phase starts with network access, process execution, the clock, randomness or the
+  environment. Each must be added to the phase that needs it.
+- A program starts with only console access: a new program can print, but cannot read or write
+  files until its manifest says so. Test and build start wider, since they work on the project
+  itself.
+- A dependency's build script gets the build row's grants, interpreted in its own package:
+  its own sources and its own output directory. Anything more must be requested in its
+  manifest and granted by the root ([Build scripts and the supply chain](#build-scripts-and-the-supply-chain)).
 
 ### Audit
 
@@ -1521,9 +1542,7 @@ graph, transitively, the effects its code can perform in each phase, and the gra
   and grants as namespaced properties of each component. A human-readable report is the
   default.
 - **The manifest's audit section grants the audit phase's own effects,** like the other
-  phases' sections. A project created by `iona new` starts with audit grants to read the
-  sources, the dependency sources, the manifest and the lock file, and to write under
-  `target/audit/`; nothing else, and no network. Audit performs its file access through the
+  phases' sections, starting from the [initial grants](#initial-grants). Audit performs its file access through the
   same providers and grant checks as Iona code, so its output goes where the manifest says.
   The section is deliberately minimal; extensions (such as per-dependency effect allowances,
   or audit checks written in Iona) are for later.
