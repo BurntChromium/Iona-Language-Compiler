@@ -19,6 +19,10 @@ use iona_core::{
     Ty as CoreTy, TypeId as CoreTypeId, UseMode,
 };
 
+mod chain;
+
+use chain::{ChainArm, is_flat};
+
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
     Intrinsic, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode,
@@ -109,6 +113,10 @@ struct MatchFrame {
     /// The reference a by-reference match consumes by moving it, released after the match.
     consumed: Option<LocalId>,
     arms: Vec<ArmDef>,
+    /// Whether the match is a chain: its arms are tried in turn, in the done block.
+    chain: bool,
+    /// The done block of a chain, once its first arm has started.
+    done: Option<usize>,
 }
 
 enum Frame {
@@ -121,6 +129,7 @@ enum Frame {
         key: ArmKey,
         binders: Vec<LocalId>,
     },
+    ChainArm(ChainArm),
 }
 
 struct Lowering<'a> {
@@ -795,6 +804,7 @@ impl<'a> Lowering<'a> {
             }
             CoreTy::Int => (None, MatchMode::Move, None),
         };
+        let chain = !is_flat(body, kids);
         self.frames.push(Frame::Match(MatchFrame {
             node: i,
             dst,
@@ -804,6 +814,8 @@ impl<'a> Lowering<'a> {
             int_temp: None,
             consumed,
             arms: Vec::new(),
+            chain,
+            done: None,
         }));
         self.tasks.push(Task::Finish(i));
         for &arm in kids[1..].iter().rev() {
@@ -840,6 +852,17 @@ impl<'a> Lowering<'a> {
                 dst: whole(s),
                 rv: Rvalue::Use(val.op),
             });
+            if let Some(Frame::Match(frame)) = self.frames.last()
+                && frame.chain
+            {
+                // A chain copies the integer for each test, so the temporary itself is the place.
+                let Some(Frame::Match(frame)) = self.frames.last_mut() else {
+                    unreachable!("the match frame is on top");
+                };
+                frame.scrut = Some(whole(s));
+                frame.int_temp = Some(s);
+                return Ok(());
+            }
             let m = self.temp(val.ty, None);
             self.emit_here(Stmt::Assign {
                 dst: whole(m),
@@ -857,16 +880,37 @@ impl<'a> Lowering<'a> {
         let body = self.body();
         let pattern = kids[1];
         let body_node = kids[2];
-        let (data, scrut_place, mode, int_temp, dst) = match self.frames.last() {
+        let (data, scrut_place, mode, int_temp, dst, chain, done) = match self.frames.last() {
             Some(Frame::Match(frame)) => (
                 frame.data,
                 frame.scrut,
                 frame.mode,
                 frame.int_temp,
                 frame.dst,
+                frame.chain,
+                frame.done,
             ),
             _ => return Err(bug("an arm is outside its match", String::new())),
         };
+        if chain {
+            let done = match done {
+                Some(done) => done,
+                None => {
+                    let done = self.open_done(i);
+                    if let Some(Frame::Match(frame)) = self.frames.last_mut() {
+                        frame.done = Some(done);
+                    }
+                    done
+                }
+            };
+            let scrut =
+                scrut_place.ok_or_else(|| bug("a chain has no scrutinee", String::new()))?;
+            let arm = self.start_chain_arm(i, pattern, done, scrut, mode, dst)?;
+            self.frames.push(Frame::ChainArm(arm));
+            self.tasks.push(Task::Finish(i));
+            self.tasks.push(Task::Visit(body_node));
+            return Ok(());
+        }
         self.open_region();
         let (key, binders) = match body.kind[pattern] {
             Kind::PCtor => {
@@ -947,6 +991,12 @@ impl<'a> Lowering<'a> {
     }
 
     fn finish_arm(&mut self, i: usize) -> Result<(), LowerError> {
+        if let Some(Frame::ChainArm(_)) = self.frames.last() {
+            let Some(Frame::ChainArm(arm)) = self.frames.pop() else {
+                unreachable!("the frame is a chain arm");
+            };
+            return self.finish_chain_arm(i, arm);
+        }
         let Some(Frame::Arm {
             dst, key, binders, ..
         }) = self.frames.pop()
@@ -973,7 +1023,10 @@ impl<'a> Lowering<'a> {
         let Some(Frame::Match(mut frame)) = self.frames.pop() else {
             return Err(bug("a match ends without its frame", String::new()));
         };
-        let body = self.body();
+        if frame.chain {
+            self.finish_chain_done(i, frame.done);
+            return self.finish_match_releases(i, frame);
+        }
         // An arm the match lacks is unreachable: a value nothing matches is a fault.
         let mut arms = std::mem::take(&mut frame.arms);
         if let Some(data) = frame.data {
@@ -1049,6 +1102,13 @@ impl<'a> Lowering<'a> {
             },
             i,
         );
+        self.finish_match_releases(i, frame)
+    }
+
+    /// The end of a match, after its statements: the locals Own releases after it, the integer
+    /// temporary and the reference a by-reference match consumed. Its value is pushed.
+    fn finish_match_releases(&mut self, i: usize, frame: MatchFrame) -> Result<(), LowerError> {
+        let body = self.body();
         // The released locals of Own's residue, and the integer temporary.
         let drops = &body.drops;
         let mut k = drops.partition_point(|d| (d.matched as usize) < i);
