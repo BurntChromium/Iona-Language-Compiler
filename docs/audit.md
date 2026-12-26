@@ -440,13 +440,15 @@ Each line gives the commit that fixed the finding, or why it was not fixed.
   core's `Program::is_owned` and the SIR column); they carry the same fact and are left as they are.
   The SIR verifier restates the owned-field rule as a check, which is intended.
 - **11 (postorder helper).** Fixed in `0379430`. `Body::children` is the one helper.
-- **12 (operator semantics).** Not fixed. The semantics live in `iona-vm/src/arith.rs`,
+- **12 (operator semantics).** Not fixed; queued with its fix as roadmap item 10h in the
+  [specification](iona-semantics.md#roadmap). The semantics live in `iona-vm/src/arith.rs`,
   `machine.rs` and `iona-mir/src/emit/code.rs`. Merging them is not trivial: the emitter folds
   constants with the same rules the VM runs, so a shared definition needs a design decision on
   where it lives.
 - **13 (driver duplication and dead code).** Fixed in `e5f6672`. The benchmark calls
   `pipeline::read_and_check`, and `Program::show_type` is removed.
-- **14 (quadratic parallel move).** Not fixed. It is bounded by the 256-register frame, so it is
+- **14 (quadratic parallel move).** Not fixed; queued with its fix as roadmap item 10h. The
+  256-register bound stated next does not hold: a move can name a stack slot. It is bounded by the 256-register frame, so it is
   not a practical cost; left as is.
 - **15 (tests that pin internals).** Fixed in `4952352` (`iona-mir/tests/generated.rs`) and `db5ba76`
   (`iona-core/tests/reader.rs`, `iona-bc/tests/format.rs`).
@@ -464,3 +466,5 @@ Each line gives the commit that fixed the finding, or why it was not fixed.
   interner is marked as not implemented.
 - **D6.** No drift. `iona-check/src/own/store.rs` is a trie per root with an undo log, which is
   what the architecture doc says.
+- **17 (found after the audit).** `Unit` is found by its name in the reader and in SIR
+  lowering. Not fixed; queued with its fix as roadmap item 10h.

@@ -2512,6 +2512,33 @@ How the choices above keep the compiler fast, by phase:
   arrays once nothing downstream reads them. Peak memory is the largest function's working
   set plus the residues.
 
+## Known limitations
+
+Places where the built compiler and VM fall short of this document. Each one is safe: it
+rejects or stops programs, and never accepts a wrong one.
+
+- **Deep trees in generated glue.** Dropping or copying a tree whose recursion goes through a
+  field that is not the spine (the last field of its own type) uses VM frames in proportion to
+  its depth, and can reach the stack limit. Lists are walked along the spine in constant frames.
+  A tree needs an explicit stack in its glue, or a growable stack, before the limit is hit.
+- **Dangling slot pointers.** A call that passes a reference into the caller's frame must not be
+  a tail call, or a loop back edge that reuses that slot. The MIR verifier rejects both. The VM
+  checks a slot pointer only against the current top of the slot stack, so a pointer whose frame
+  has returned is caught only until that slot area is reused.
+- **Byte offsets and element width.** MIR offsets are bytes, while bytecode indexes by element
+  width. The emitter uses `PADD` when an offset is not a multiple of the width, and `PADD`
+  faults outside its range, which only a compiler bug can reach.
+- **Reclaiming a stopped run.** The marking through pointer maps described in [Stops](#stops)
+  is not implemented. The maps are carried in the unit and the VM does not use them yet.
+- **Rendering.** The driver renders a result from the SIR module's types, not from the unit's
+  type descriptors.
+- **Recursion points in the trie.** A write through a reference summarized at a recursion point
+  also ends that reference, because Own cannot tell it from a deeper one at the same node
+  ([Recursive types in the trie](#recursive-types-in-the-trie)).
+- **The origin cap.** Past eight roots, a write to any local kills every live reference
+  ([The origin cap](#the-origin-cap)). Keeping root identity past the cap needs a different
+  summary, and it is the next thing to measure if it matters.
+
 ## Queue
 
 The questions not yet worked through, with the current leaning. Each moves into its own

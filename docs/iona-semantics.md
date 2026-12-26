@@ -229,6 +229,41 @@ platform-independent SSA form where optimization happens, and MIR is packaged as
 interpreter bytecode or native code. The [architecture](iona-architecture.md)
 details each layer.
 
+## Decisions
+
+- **Recursive values are owned.** A recursive data type such as a list is never copied
+  implicitly. Deep copy is an explicit call to the copy function generated from the
+  declaration. Allowing implicit deep copy later would only accept more programs, but it would
+  hide an allocation and make ownership less visible.
+- **Use modes follow from position and type.** A use takes a reference where a reference is
+  expected and a value where a value is expected. A value of a plain type is copied and a value
+  of an owned type is moved. No later code is consulted. The rule is stated in the
+  [syntax constraints](syntax-constraints.md#how-a-use-mode-is-inferred).
+- **Closures passed to functions carry a capture kind.** When a function calls a closure it
+  cannot see into, it relies only on the closure's type. That type records the closure's call
+  kind (reusable or one-shot) and its capture kind: *none* (no captured references), *view*
+  (captured references are only read) or *edit* (some may be written). The kind is inferred
+  when the closure is created, and a weaker kind is accepted where a stronger one is expected
+  (none, then view, then edit). The receiving function treats captured references as hidden
+  parameter roots that may alias its own reference parameters. So calling a *view* closure
+  kills nothing, while a write through one of the function's parameters kills any *view* or
+  *edit* closure it holds. A *none* closure is never killed. So `map` over a list by
+  reference, `fold`, and an in-place `map` with a closure that captures no references are all
+  accepted. Rejected for now: an in-place update that calls a closure capturing references, and
+  a closure that writes captures while the function holds references into its own arguments.
+  These are what inferred separateness (below) would add, and adding it later only accepts more
+  programs. The supervisor had suggested inferred separateness directly. It is not chosen first
+  because it is the only path that needs open research (a fixed point, a representation that is
+  not quadratic, a proof, and errors about requirements nobody wrote) before closures could be
+  built at all.
+- **Parallel execution is structured fork-join, after the front end.** Roadmap item 11 comes
+  after item 14: nothing earlier depends on it. The heap design is chosen now so that items 12
+  to 14 do not close it off. Each task allocates in a heap of its own. A fork lends disjoint
+  parts to its branches as Rust mutable borrows within a scoped thread, the way a split buffer
+  lends its two sides. A value a branch allocates and returns is transferred to the parent's
+  heap at the join. There are no per-object locks, and `unsafe` is used only if a benchmark of
+  the safe form shows a problem.
+
 ## Open decisions
 
 - **Inferred separateness.** In the style of group borrowing: check a body assuming
@@ -236,7 +271,8 @@ details each layer.
   function's inferred contract, and check only those at call sites. Users would rarely
   write `disjoint`. Open: the fixed point for recursive functions, a representation
   that is not quadratic in the number of parameters, and diagnostics for a requirement
-  the user never wrote.
+  the user never wrote. Not in the first version: `disjoint` is written where a body needs it,
+  and closures use capture kinds (above).
 - **Stored references.** Second class for the first version; path-parametric types
   would admit scope guards and structs that share a subsystem.
 - **Shared servers.** Sessions beyond tree topologies need priorities for deadlock
@@ -338,7 +374,35 @@ program choose a closure's reference arguments, so it does not cover a function 
 closure whose captures it cannot see. There the captured origins must be hidden parameter roots
 of the receiving function, which may alias its other parameters, so that the alias kill applies.
 That is the many-parameter form of item P1a and is not proven; capability-aware copy and drop of
-closures is not modelled either.
+closures is not modelled either. Unblocked: the [capture kinds](#decisions) settle what such a
+function may assume. The many-parameter form is proven first, for hidden roots that may alias,
+and a *view* closure's call is shown to kill nothing (item 4: reads do not kill).
+- [ ] **10h. Build: the audit's remainder.** Three findings of the
+  [architecture audit](audit.md) are still open.
+  - *`Unit` is found by its name* in two layers: the reader (`iona-core/src/reader/expr.rs:203`)
+    and SIR lowering (`iona-sir/src/lower.rs:233` and `:266`). This breaks architecture rules 1
+    and 7 and the [lang item](iona-implementation.md#what-the-compiler-provides) rule. Fix: the
+    prelude marks `Unit` and its constructor as lang items in their declaration. The reader
+    resolves the marked items once into a lang table on `Program` (definition ids), and reports
+    a missing or duplicated marker as a diagnostic at the declaration. The reader's checker and
+    SIR lowering read the ids, and the three name comparisons are deleted. `Bool`, `Option` and
+    `Result` go through the same table when they arrive.
+  - *Operator semantics are written in more than one place* (audit 12): `iona-vm/src/arith.rs`,
+    inline in `iona-vm/src/machine.rs`, and the emitter's constant folding in
+    `iona-mir/src/emit/code.rs`. Fix: what each bytecode operator computes belongs with the
+    instruction set, in `iona-bc`, which both the emitter and the VM already depend on. There
+    should be one total function per operator, selected by `Op`. The VM's step and the
+    emitter's folding both call it. The test oracles in `iona-mir/tests` stay independent, as
+    oracles should, and say so.
+  - *The parallel move is quadratic* (audit 14): `parallel` in `iona-mir/src/emit/code.rs`
+    scans the pending list for a ready move on each step, and rewrites the whole list when it
+    breaks a cycle. The audit treated it as bounded by the 256 registers, but a move can name a
+    stack slot, so the bound does not hold. Fix: the standard linear algorithm. Count the
+    pending readers of each location, and keep a worklist of moves whose destination nobody
+    still reads. When the worklist empties, only cycles remain, so each remaining source has
+    exactly one reader. Break a cycle by copying a source to the scratch register and
+    redirecting its reader, found through an index from location to move rather than by a
+    scan. Each move is queued once.
 - [x] **10g. Build: pattern compilation.** ~~Nested patterns, catch-all arms and constructor or
   literal patterns in `let` compile to single-level matches, without duplicating arm bodies.
   Today the reader and `Own` accept them and lowering reports them as not supported.~~
@@ -351,6 +415,7 @@ closures is not modelled either.
   when the body is read; a pattern nested past 256 levels, or a check over its budget, is
   `match-too-complex`, and a catch-all arm fixes both.
 - [ ] **11. Build: automatic parallelism.** Scheduling of commuting subterms, including parts of a split buffer.
+  Comes after item 14, with the heap design in [Decisions](#decisions).
 - [ ] **12. Build: type and effect inference,** then generics by monomorphization.
 - [ ] **13. Build: sessions and tasks,** from the literature. Channels carry values by
   move or copy, never references. Lending is a protocol that sends a value and receives
