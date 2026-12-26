@@ -1,0 +1,11 @@
+(data Opt (None) (Some (v Int)))
+(fn bump ((o (ref edit Opt))) Unit
+  (match (move o)
+    ((Some (bind v (ref edit Int))) (assign v (call add (copy v) 1)))
+    ((None) (new Unit))))
+(fn main () Int
+  (let (bind o Opt) (new Some 41)
+    (seq (call bump (edit o))
+      (match (move o)
+        ((Some (bind n Int)) (move n))
+        ((None) 0))))) ; expect: 42

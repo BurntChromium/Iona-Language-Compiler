@@ -1,0 +1,4 @@
+(fn bad ((n Int)) (ref view Int)
+  (view n))
+(fn deref ((r (ref view Int))) Int (copy r))
+(fn main () Int (call deref (call bad 5))) ; expect-fault

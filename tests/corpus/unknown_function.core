@@ -1,0 +1,1 @@
+(fn main () Int (call nope 1)) ; expect-error: unknown-name

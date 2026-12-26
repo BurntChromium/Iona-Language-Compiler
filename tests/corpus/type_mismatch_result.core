@@ -1,0 +1,1 @@
+(fn main () Int (new True)) ; expect-error: type-mismatch

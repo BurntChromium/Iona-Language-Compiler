@@ -1,0 +1,2 @@
+(data List (Nil) (Cons (head Int) (tail List)))
+(fn main () List (new Cons 1 (new Cons 2 (new Nil)))) ; expect: (Cons 1 (Cons 2 Nil))

@@ -1,0 +1,3 @@
+(data Box (B (v Int)))
+(fn get ((r (ref view Box))) Int (copy r.v))
+(fn main () Int (let (bind b Box) (new B 1) (call get (copy b)))) ; expect-error: type-mismatch

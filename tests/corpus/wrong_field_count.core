@@ -1,0 +1,2 @@
+(data Point (P (x Int) (y Int)))
+(fn main () Point (new P 1)) ; expect-error: wrong-argument-count

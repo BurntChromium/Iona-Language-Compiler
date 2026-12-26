@@ -1,0 +1,1 @@
+(fn main () Bool (new False)) ; expect: False

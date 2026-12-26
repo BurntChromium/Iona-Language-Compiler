@@ -1,0 +1,14 @@
+; A copy of a 100,000-element list is a chain that is cloned and then dropped without recursion.
+(data List (Nil) (Cons (head Int) (tail List)))
+(fn build ((n Int)) List
+  (match (call eq (copy n) 0)
+    ((True) (new Nil))
+    ((False) (new Cons (copy n) (call build (call sub (copy n) 1))))))
+(fn sum ((l List)) Int
+  (match (move l)
+    ((Cons (bind h Int) (bind t List)) (call add (move h) (call sum (move t))))
+    ((Nil) 0)))
+(fn main () Int
+  (let (bind l List) (call build 100000)
+    (call add (call sum (copy l)) (call sum (move l)))))
+; expect: 10000100000

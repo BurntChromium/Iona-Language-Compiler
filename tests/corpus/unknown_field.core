@@ -1,0 +1,2 @@
+(data Point (P (x Int) (y Int)))
+(fn main () Int (let (bind p Point) (new P 1 2) (copy p.z))) ; expect-error: unknown-name

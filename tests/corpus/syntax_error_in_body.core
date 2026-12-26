@@ -1,0 +1,1 @@
+(fn main () Int (let (bind x Int) 1)) ; expect-error: syntax-error

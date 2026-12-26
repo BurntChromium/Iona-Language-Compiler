@@ -1,0 +1,4 @@
+(fn main () Int
+  (let (bind x Int) 1
+    (let (bind x Int) 2
+      (copy x)))) ; expect: 2

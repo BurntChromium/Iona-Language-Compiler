@@ -1,0 +1,1 @@
+(fn main () Int (seq 1 2)) ; expect-error: type-mismatch

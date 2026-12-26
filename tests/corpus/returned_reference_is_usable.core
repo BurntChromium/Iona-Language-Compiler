@@ -1,0 +1,8 @@
+(data Box (B (v Int)))
+(fn pick ((r (ref view Box))) (ref view Int)
+  (view r.v))
+(fn deref ((r (ref view Int))) Int
+  (copy r))
+(fn main () Int
+  (let (bind b Box) (new B 5)
+    (call deref (call pick (view b))))) ; expect: 5

@@ -7,6 +7,8 @@ name = "iona"
 version = "0.1.0"
 dependencies = [
  "iona-base",
+ "iona-core",
+ "iona-eval",
 ]
 
 [[package]]
@@ -18,4 +20,12 @@ name = "iona-core"
 version = "0.1.0"
 dependencies = [
  "iona-base",
+]
+
+[[package]]
+name = "iona-eval"
+version = "0.1.0"
+dependencies = [
+ "iona-base",
+ "iona-core",
 ]

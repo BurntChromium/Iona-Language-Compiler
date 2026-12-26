@@ -1,0 +1,6 @@
+(data Pick (A) (B))
+(fn main () Int
+  (let (bind p Pick) (new A)
+    (match (move p)
+      ((A) 1)
+      ((B) (new A))))) ; expect-error: type-mismatch

@@ -1,0 +1,2 @@
+(data Int (A)) ; expect-error: duplicate-name
+(fn main () Int 1)

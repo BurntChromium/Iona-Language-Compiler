@@ -1,0 +1,3 @@
+(fn bad () Int (new True)) ; expect-error: type-mismatch
+(fn also () Int (copy nothing)) ; expect-error: unknown-name
+(fn main () Int 0)

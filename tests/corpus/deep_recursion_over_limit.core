@@ -1,0 +1,6 @@
+(fn count ((n Int)) Int
+  (match (call eq (copy n) 0)
+    ((True) 0)
+    ((False) (call add 1 (call count (call sub (copy n) 1))))))
+(fn main () Int (call count 100000)) ; expect-stop: stack-depth-exceeded
+; stack-limit: 50000

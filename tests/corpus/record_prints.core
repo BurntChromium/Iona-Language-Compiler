@@ -1,0 +1,3 @@
+(data Box (B (v Int)))
+(data Wrap (W (inner Box)))
+(fn main () Wrap (new W (new B 1))) ; expect: (W (B 1))

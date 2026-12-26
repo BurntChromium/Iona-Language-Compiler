@@ -1,0 +1,3 @@
+(data Box (B (v Int)))
+(fn f ((r (ref view Box))) Int (move r.v)) ; expect-error: type-mismatch
+(fn main () Int 0)

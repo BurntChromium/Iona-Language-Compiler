@@ -1,0 +1,1 @@
+(fn main () Int (call shr -1 63)) ; expect: 1

@@ -1,0 +1,4 @@
+(data Point (P (x Int) (y Int)))
+(fn main () Int
+  (let (bind p Point) (new P 3 4)
+    (call add (copy p.x) (copy p.y)))) ; expect: 7

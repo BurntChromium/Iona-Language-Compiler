@@ -1,0 +1,7 @@
+(data List (Nil) (Cons (head Int) (tail List)))
+(fn sum ((l List)) Int
+  (match (move l)
+    ((Cons (bind h Int) (bind t List)) (call add (move h) (call sum (move t))))
+    ((Nil) 0)))
+(fn main () Int
+  (call sum (new Cons 1 (new Cons 2 (new Cons 3 (new Nil)))))) ; expect: 6

@@ -1,0 +1,5 @@
+(data Pair (P (a Int) (b Int)))
+(fn main () Int
+  (let (bind p Pair) (new P 1 2)
+    (match (move p)
+      ((P (bind x Int) (bind x Int)) 0)))) ; expect-error: duplicate-name

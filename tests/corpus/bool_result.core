@@ -1,0 +1,1 @@
+(data Bool2 (F) (T)) (fn main () Bool (call eq 1 1)) ; expect: True

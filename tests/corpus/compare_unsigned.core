@@ -1,0 +1,1 @@
+(fn main () Bool (call ltu -1 1)) ; expect: False
