@@ -89,7 +89,7 @@ only where they apply: `send recv choose offer end then dual` in a session, `fro
 | Prefix `!` for not | `not` | `!` is left for effects. |
 | List literals `[…]`, list patterns, `xs.[i]` | dropped | Element access is a total call matched at once. Without list literals, `name[T]` is always a type argument, and the lexer's attached-bracket rule goes away. |
 | `f x?` means `f (x?)` | `f x?` means `(f x)?` | IsoRev needed `(checked_add c (checked_add b a)?)?`. Here that is `checked_add a b?`. |
-| `x \|> f a` means `f a x` | `x \|> f a` means `f x a`, and `x \|> .m a` means `x.m a` | The pipe fills the first argument, so evaluation stays left to right as written. |
+| `x \|> f a` means `f a x` | `x \|> f a` means `x.f a` when `f` is a method of `x`, and `f x a` otherwise | The pipe fills the first argument, so evaluation stays left to right as written. |
 | `?` needs the same error type | `?` widens into an error union | No wrapper enum or conversion impl per error. |
 | `true`, `false` | `True`, `False` | `Bool` is a library type. Its constructors are ordinary constructors. |
 | `A -> B -> C` | `fn (A) (B) -> C` | Functions are not curried. A partial application would quietly build a closure that owns what it captures. |
@@ -286,17 +286,21 @@ Binding the result instead (`let r = xs.get_edit 0`) is an error, and its messag
 ```
 fn top_totals (orders : view Vec[Order]) -> List[Money] =
   orders.iter
-    |> .filter (fn o -> o.paid)
-    |> .map (fn o -> o.total)
-    |> .take 3
-    |> .collect
+    |> filter (fn o -> o.paid)
+    |> map (fn o -> o.total)
+    |> take 3
+    |> collect
 
 fn report (orders : view Vec[Order]) -> String =
-  top_totals orders |> format_lines |> .trim
+  top_totals orders |> format_lines |> trim
 ```
 
-- `x |> .m a` is `x.m a`: a method of whatever arrives, so typing `|> .` lists what is valid.
-- `x |> f a` is `f x a`: any function in scope, with the value as its first argument.
+- `x |> f a` calls `f` with `x` first. `f` is looked up first among the methods of `x`'s type
+  (including trait methods in scope), so `x |> f a` is `x.f a`. Only if there is no such method
+  is it a function in scope, `f x a`. Typing `|> ` lists the methods of what arrives, then the
+  functions that accept it.
+- The lookup happens where methods are already resolved, once the type of `x` is known, so it
+  costs nothing new.
 - A line that starts with `|>` continues the previous one.
 - Why not `orders.iter.filter (…).map (…)`? Because `.` binds tighter than application, a dot
   after an argument would attach to the argument. `|>` ends each stage clearly, and a chain
@@ -321,7 +325,7 @@ fn describe_load (p : Path) -> String !! =
 
 - `e?` returns early with the `Err` (or `None`) and otherwise gives the value. It binds more
   loosely than application and more tightly than operators: `f x?` is `(f x)?`, and
-  `x |> .m a?` is `(x.m a)?`.
+  `x |> f a?` is `(x.f a)?`.
 - **Error unions.** `IoError | ParseError` is a sum of the members' constructors, in no
   particular order, and `A | A` is `A`. `?` widens an error into the function's union, as does
   `Err e` where a union is expected. A match names member constructors directly, and qualifies
