@@ -1,0 +1,9 @@
+[package]
+name = "iona-vm"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The VM depends only on the unit format. Its tests use the assembler from `iona-bc`.
+[dependencies]
+iona-bc = { path = "../iona-bc" }

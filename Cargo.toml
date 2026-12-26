@@ -6,6 +6,7 @@ members = ["crates/*"]
 default-members = [
     "crates/iona",
     "crates/iona-base",
+    "crates/iona-bc",
     "crates/iona-core",
     "crates/iona-eval",
 ]
