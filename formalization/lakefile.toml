@@ -4,3 +4,9 @@ defaultTargets = ["Iona"]
 
 [[lean_lib]]
 name = "Iona"
+
+# The batch oracle for the differential test in crates/iona-check/tests/oracle_differential
+# (lake build oracle; the binary is .lake/build/bin/oracle).
+[[lean_exe]]
+name = "oracle"
+root = "Iona.Oracle.Main"
