@@ -6,6 +6,7 @@
 //! measure the same work.
 
 pub mod programs;
+pub mod vm;
 
 use iona_base::Severity;
 use iona_base::{Diagnostic, Options as RenderOptions, SourceMap, render, sort_diagnostics};
