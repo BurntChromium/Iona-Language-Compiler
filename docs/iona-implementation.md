@@ -38,6 +38,8 @@ is revised in place as decisions change; it is not a log.
 | — | Manifest and grants per phase | [Manifest and grants](#manifest-and-grants) | Proposed |
 | — | Buffers: occupancy, element references, intrinsics | [Buffers](#buffers) | Proposed |
 | — | Speculation | [Speculation](#speculation) | Proposed |
+| — | Diagnostics | [Diagnostics](#diagnostics) | Proposed |
+| — | Crates of the workspace | [Workspace](#workspace) | Proposed |
 
 ## Principles
 
@@ -187,8 +189,7 @@ abstract interpretation over it with a stack:
 - **Infer** keeps a stack of types (and expected types).
 - **Own** keeps Γ and a stack of places and values. Flow typing follows evaluation order, so
   Own needs exactly this traversal. A branch records the undo-log position at each
-  `ArmIntro` and joins at the `Match` node (architecture, *Computing the ownership judgment
-  efficiently*).
+  `ArmIntro` and joins at the `Match` node ([Branches and joins](#branches-and-joins)).
 - **Lower** keeps a stack of SIR operands.
 
 None of them builds a tree, recurses, or visits a node twice.
@@ -216,11 +217,13 @@ exit and no `if` (a match on `Bool`). Kinds, with their children in order:
 | `Match` | arm count | scrutinee, arms | by move or by reference: Own decides from the scrutinee's mode |
 | `FnIntro` | none | none | |
 | `Lambda` | parameter count | `FnIntro`, parameter patterns, body | |
-| `Speculate` | none | body | |
+| `Speculate` | none | body, `Ok` arm, `Err` arm | the result is matched at once ([Speculation](#ownership-after-a-speculation)) |
 | `PVar`, `PWild`, `PLit`, `PCtor` | `LocalId` / none / literal / `DefId` and count | sub-patterns for `PCtor` | patterns |
 
 There is no borrow node: every occurrence's use mode is inferred, and Own records it in the
-`mode` column. Session, buffer and host operations are calls to intrinsics.
+`mode` column. There is no operator node: Desugar writes `a + b` as a `Method` call of the
+operator trait family that the package's [arithmetic mode](#arithmetic-modes) selects.
+Session, buffer and host operations are calls to intrinsics.
 
 ## Front-end passes
 
@@ -573,8 +576,8 @@ needs its evidence.
 **Proposed.** The Structured IR is the first representation in which every ownership action
 is explicit, and the last that is generic. Its responsibilities:
 
-- state each move, copy, borrow, write, drop and reference death, so no later layer reasons
-  about source ownership;
+- state each move, copy, borrow, write and drop, and each reference's roots, so no later
+  layer reasons about source ownership;
 - keep the structure (regions) that makes scope end, reference lifetime and speculation
   local;
 - carry types, effect rows and path-effect contracts, for monomorphization, the parallel
@@ -632,7 +635,8 @@ stmt      = place "=" rvalue ";"                  (* fill an empty place *)
           | "drop" place ";"                      (* Consume(place) *)
           | "block" region
           | "match" place "by" mode "{" { arm } "}"
-          | "speculate" place region ;              (* the region fills place : Result[T, E], E plain *)
+          | "speculate" LOCAL region "{" arm arm "}" ; (* the region fills LOCAL : Result[T, E], E plain;
+                                                     the Ok and Err arms then match it by move *)
 
 arm       = CTOR "(" [ LOCAL { "," LOCAL } ] ")" "=>" region ;
 mode      = "move" | "view" | "edit" ;
@@ -693,7 +697,8 @@ One forward pass per function, linear in its size. It checks:
 - every root of a reference local is declared in an enclosing region, and no reference local
   is used after one of its roots is moved or dropped;
 - inside `speculate`, no call has a host or `session` label in its row, and the result's error
-  type is plain.
+  type is plain; its `Ok` arm starts from the state after the region, its `Err` arm from the
+  state on entry.
 
 The verifier does **not** re-prove reference validity at the level of paths: that would mean
 recomputing Own's origin tries, which rule 1 forbids ([Ownership checking](#residue)). It
@@ -715,7 +720,7 @@ input.
 - **Every operator is total.** Integer operators wrap; `div` and `rem` follow the
   specification's total definitions; shifts take their count modulo 64; `f2i` saturates.
   The overflow operators (`ovf add`, `ovf sub`, `ovf mul`) return the wrapped result and a
-  flag, from which the library builds the `Result` forms.
+  flag, from which the library builds the checked, overflowing and saturating forms.
 - **Layout** is decided once per type when MIR is built and recorded in the layout table. A
   small non-recursive value (up to a fixed width, initially four words) is *flattened* into
   several SSA values and passed as several arguments. Anything else lives in memory: a
@@ -811,6 +816,10 @@ One pass over each SIR instance:
 - `match` becomes a `switch` on the tag; regions become blocks, and the destination place
   becomes a block parameter;
 - a self tail call becomes a jump to a loop header; other tail calls become `tail`;
+- `speculate` becomes a trail enter, the region, and a branch on the result's tag: to a commit
+  and the `Ok` arm, or to an abort and the `Err` arm; in a logged instance, each store is preceded by a log call, each `free` becomes
+  a deferred free, and each call through a value goes to its logged twin
+  ([Speculation](#speculation)).
 
 The verifier checks SSA dominance, types and block-argument counts in time near-linear in
 the function size.
@@ -934,7 +943,7 @@ with matching interfaces, which is how the REPL and the prebuilt standard librar
 ## Interpreter
 
 **Proposed.** The interpreter is a standalone program: given units and a grant manifest, it
-runs them with no compiler present (constraint 4A).
+runs them with no compiler present, as the JVM does.
 
 ### Crates
 
@@ -943,7 +952,7 @@ runs them with no compiler present (constraint 4A).
 | `iona-bc` | the unit format: encoder, decoder, structural verifier | nothing |
 | `iona-vm` | loader, linker, heap, scheduler, interpreter loop, host providers | `iona-bc` |
 | `iona-run` | the `iona-run` binary: run units under a manifest | `iona-vm` |
-| compiler crates | emit units through `iona-bc`; the REPL and compile-time evaluation drive `iona-vm` as a library | `iona-bc`, `iona-vm` |
+| compiler crates ([Workspace](#workspace)) | emit units through `iona-bc`; the REPL and compile-time evaluation drive `iona-vm` as a library | `iona-bc`, `iona-vm` |
 
 The VM never depends on the compiler. It is written in Rust (**Decided**): it shares `iona-bc` with the emitter, so the format has one
 definition, and safe Rust with checked handles keeps it memory safe without a typed bytecode
@@ -958,7 +967,7 @@ no globals:
 struct Vm {
     units: Vec<LoadedUnit>,      // code, constants and resolved imports, by unit
     heap: Heap,
-    tasks: Vec<Task>,            // each task: its frames and register stack, as data
+    tasks: Vec<Task>,            // each task: its frames, register stack and speculation trail, as data
     scheduler: RunQueue,
     host: HostTable,             // providers and the grants they enforce
     repl: ReplSlots,             // REPL bindings; empty outside a REPL
@@ -1032,7 +1041,7 @@ resource-failure boundary.
 ## REPL
 
 **Proposed.** The REPL is in the compiler driver (`iona repl`); it keeps one compiler session
-and one `Vm` for its whole life (constraint 4B).
+and one `Vm` for its whole life, so no cell rebuilds the standard library or loses state.
 
 ### Cells are modules
 
@@ -1112,7 +1121,7 @@ a call to a function whose body it cannot see. Each is total:
 | Conversions (4) | `int_of_byte byte_of_int` (truncating) `float_of_int int_of_float` (saturating) | one MIR operator each, or none |
 | Buffers (18) | listed in [Buffers](#the-intrinsics), with `replace` | VM calls, or loads and stores |
 | Tasks and sessions (6, plus `cancel` and the remote forms) | `spawn send receive select offer close` | VM calls |
-| Speculation (5) | trail enter, log a store, defer a free, commit, abort ([Speculation](#speculation)) | VM calls, emitted by the compiler only |
+| Speculation (6) | trail enter, log a store, defer a free, twin of a function value, commit, abort ([Speculation](#speculation)) | VM calls, emitted by the compiler only |
 | Host (1 mechanism) | below | VM calls to providers |
 
 Most of the count is arithmetic that maps to one MIR operator each, which is the machine, not
@@ -1155,7 +1164,8 @@ per package in its manifest:
 
 - The mode selects the **trait family** the operators desugar to, for every type, so a generic
   function in a package in `checked` mode uses `T : CheckedAdd` exactly as concrete code does.
-  The families are lang items, and Infer's dispatch is the one place the choice is made.
+  The families are lang items. Desugar, which turns each operator into a method call of the
+  selected family, is the one place the choice is made.
 - `checked` changes the operators' result type, so it is a dialect of the package's source.
   Each package compiles under its own mode, so dependencies are unaffected, and library code
   written with the named methods compiles in any mode.
@@ -1166,7 +1176,7 @@ per package in its manifest:
 
 `Option`, `Result`, `Bool`, `List`, `Vec`, `Bytes`, `String` (UTF-8 validation included),
 maps and sets, iteration, formatting and parsing (`Int` to text included), the checked
-arithmetic forms (from the `_ov` intrinsics), the `try_` allocation forms, console and file
+checked, overflowing and saturating arithmetic (from the `_ov` intrinsics), the `try_` allocation forms, console and file
 APIs over resource declarations, and the resource declarations themselves.
 
 ### Does this meet the goal
@@ -1274,9 +1284,24 @@ UTF-8 validation, hashing) is library code over these.
 ## Speculation
 
 **Proposed.** `speculate e` runs `e`, which returns `Result[T, E]`. On `Ok`, its effects stand.
-On `Err`, every path in `e`'s `Writes` and `Consumes` is restored to its state on entry, and
-the `Err` is returned. `e` has no host effects and no session operations, so memory is the
-only state it can change.
+On `Err`, every path in `e`'s `Writes` and `Consumes` is restored to its state on entry. The
+result is matched at once, with one arm for each outcome. `e` has no host effects and no
+session operations, so memory is the only state it can change.
+
+### Ownership after a speculation
+
+A path that `e` consumes is gone after `Ok` and back after `Err`, so no single state holds
+after the speculation. That is why its result is matched at once, as a returned sum of
+references is ([Element references](#element-references)):
+
+- the `Ok` arm starts from the state after `e`;
+- the `Err` arm starts from the state on entry, which Own obtains by rolling its undo log back
+  to the position recorded when the speculation opened, with no other machinery;
+- the arms join by the ordinary rule ([Branches and joins](#branches-and-joins)): a droppable
+  value consumed in only one arm is dropped in the other, and a strict one that the arms
+  disagree on is an error, so a restored strict value always has an owner.
+
+The `Err` arm can therefore use the restored values, for example to try another way.
 
 ### A trail, not snapshots
 
@@ -1301,14 +1326,28 @@ change, which by the rows' soundness lies within those paths.
 - **Logged instances.** A function called inside a speculation needs its stores logged, and a
   function called outside it must not pay for that. So monomorphization keys instances by
   `(definition, type arguments, mode)`, where the mode is plain or logged, and a logged instance
-  is requested only from inside a speculation or from another logged instance. Build MIR
-  emits a trail entry before each store to pre-existing memory, and a deferred free for each
-  free, in logged instances only. Code that never speculates is unchanged.
-- **The trail is five intrinsics:** enter, log a store (address and width), defer a free,
-  commit, abort. Allocation inside a speculation is recorded by the VM itself, since it knows
-  one is open. MIR and the bytecode gain no instructions.
+  is requested only from inside a speculation or from another logged instance. In logged
+  instances only, Build MIR emits a log call before every store and turns every `free` into a
+  deferred free. Code that never speculates is unchanged.
+- **The VM decides what existed on entry.** The compiler cannot know statically whether a
+  store's target existed when the speculation opened, so it logs every store and the VM
+  filters: each object records the trail depth at which it was allocated, and a stack slot
+  above the stack top recorded at entry is new. Entries for new memory are skipped, and so are
+  their frees, which run at once.
+- **What the VM logs by itself.** While a task's trail is open, the VM logs the count changes
+  of `retain` and `release` on old objects (deferring a release that reaches zero), the stores
+  that intrinsics such as `buf_push` make, and every allocation. The interpreter loop checks
+  one flag per such instruction; plain stores in plain instances are unaffected.
+- **Function values.** A closure built outside a speculation holds the code of a plain
+  instance. So when a program contains a speculation, every function whose code is taken as a
+  value also gets a logged twin, the unit's function table records it, and a call through a
+  value in a logged instance first maps the code to its twin.
+- **The trail is six intrinsics:** enter, log a store (address and width), defer a free,
+  twin of a function value, commit, abort. MIR and the bytecode gain no instructions.
 - Nested speculations push a mark on the trail; an inner commit keeps its entries for the
   outer speculation, and an inner abort replays to its mark.
+- The trail belongs to the task. A speculation contains no session operation, so its task
+  never parks while the trail is open.
 - Cost is proportional to the stores made during the speculation.
 
 ### The failure value
@@ -1562,6 +1601,7 @@ is a sealed value only its phase can construct.
 | Own | Γ and its undo log, the origin trie and its kill times, origin sets | `mode` column; `roots` (per reference local, the locals it borrows from); `drops` (per node, the places dropped there, including scope ends and the arm that did not consume a value); the function's contract (reads, writes, consumes with types, `disjoint` pairs, returned origins, closure contracts, size contracts); call matrices for calls within the SCC |
 | Terminate | call matrices, the size-change closure | nothing: a check |
 | Lower | core arrays (kept only for diagnostics while the module is open) | SIR functions; requested instances |
+| Interface | | the module's [check and code interfaces](#the-interface-in-two-halves), and the audit provenance beside them |
 | Monomorphize | | SIR instances, memoized by definition, type arguments and mode (plain, or logged for [speculation](#speculation)) |
 | Build MIR | SIR instance | MIR function; layout table entries |
 | Optimize | analyses | MIR function |
@@ -1577,6 +1617,47 @@ Two choices make the residues small:
   capabilities and its effect rows, plus the SIR bodies of its generic and inlinable
   functions ([the interface](#the-interface-in-two-halves)). Shipping SIR rather than typed
   core means a client monomorphizes a generic function without re-running Infer or Own on it.
+
+## Diagnostics
+
+**Proposed.** A diagnostic has a typed origin (architecture, *Passing data*):
+
+- **User diagnostics** have a code, a severity, a primary span, a message, labelled secondary
+  spans and notes. Codes form one closed enumeration in `iona-base`. Each code has a stable
+  kebab-case name that says which rule was broken (`use-after-kill`, `non-exhaustive-match`,
+  `termination-too-complex`, `grant-missing`), never which phase found it, so moving a check
+  between phases changes no test.
+- **Invariant failures** are compiler bugs: a verifier rejecting what an earlier phase
+  produced, or a broken internal invariant. They carry the phase and the check, are never
+  shown as user errors, and any test that meets one fails.
+- **One mistake, one diagnostic.** A type error yields the error type; a parse error yields an
+  `Error` node. A function with errors is not lowered, and its callers are checked against its
+  signature, so checking continues past it without cascades.
+- Diagnostics are sorted by file, span and code before printing ([Determinism](#determinism)).
+  The CLI and the REPL render them as text; `--message-format json` renders them for tools.
+
+## Workspace
+
+**Proposed.** The Cargo workspace takes its crates from `crates/`, split by layer so that the
+compiler itself builds incrementally and each layer can be tested from its textual input
+([Testing](#testing)):
+
+| Crate | Contents | Depends on |
+| --- | --- | --- |
+| `iona-base` | typed ids, arenas, CSR columns, the sharded interners, SipHash, diagnostic codes, the executor | nothing |
+| `iona-syntax` | lexer, parse tree, parser, Resolve | `iona-base` |
+| `iona-core` | the core arrays, Desugar, interned types and kinds, the core's textual form | `iona-syntax` |
+| `iona-check` | Infer (unification, rows, the trait solver), Own, Terminate, containment | `iona-core` |
+| `iona-sir` | SIR, its textual form and verifier, Lower, Monomorphize | `iona-check` |
+| `iona-mir` | MIR, its textual form and verifier, Build MIR, the optimizer, Emit | `iona-sir`, `iona-bc` |
+| `iona-bc`, `iona-vm`, `iona-run` | the unit format, the VM and the standalone runner ([Crates](#crates)) | |
+| `iona-driver` | the task graph, the cache store, manifests and grants, audit, build scripts, the REPL | all of the above |
+| `iona` | the command-line tool | `iona-driver` |
+
+- Crates are added as their layers are built; until a layer exists, its crate does not.
+- The compiler and VM use only the standard library. Test-only dependencies are allowed when
+  they save real work, and each needs a stated reason in its `Cargo.toml`.
+- Only `iona-base`'s interner module contains `unsafe` code ([Safety rules](#safety-rules)).
 
 ## Parallel compilation
 
@@ -1792,7 +1873,8 @@ re-checked, only re-monomorphized where they use it.
 ### Back-end entries: per instance
 
 - **Key:** the fingerprint of the instance, which is the generic SIR body's hash together
-  with the type arguments' fingerprints, plus the back-end options.
+  with the type arguments' fingerprints and its mode (plain or logged), plus the back-end
+  options.
 - **Value:** the instance's emitted code, with calls to other functions left symbolic and
   fixed up at link time, together with the list of everything the compilation read beyond
   its own body (layouts, callee signatures, the bodies of inlined callees), each with its
@@ -1840,7 +1922,7 @@ pipeline whatever it tested. Each of those has an answer here.
 ### Shape of a test
 
 - **A test is a file with its expectation inside it:** the program, then its expected result
-  (`expect: 42`), its stop, or a diagnostic code at a line (`expect-error: own-use-after-kill`,
+  (`expect: 42`), its stop, or a diagnostic code at a line (`expect-error: use-after-kill`,
   anchored at its span). Tests do not snapshot IRs ([acceptance
   criteria](../AGENTS.md#acceptance-criteria)).
 - **Start at any layer, assert at the end.** Every layer has a textual form (core, SIR, MIR,

@@ -19,8 +19,8 @@ the clock unless its signature says so and the program's grants allow it.
 
 Iona descends from two earlier designs. It keeps the functional syntax of the first
 Iona and the ownership, effects and sessions of IsoRev. It does not keep IsoRev's
-reversibility, whose cost did not pay off; speculation is a snapshot on entry and a
-restore on failure instead.
+reversibility, whose cost did not pay off; speculation records the changes it makes and
+undoes them on failure instead.
 
 ## Totality
 
@@ -212,7 +212,8 @@ must be serializable, which excludes references, closures and local endpoints.
 
 `speculate e` runs `e` and, if it fails, restores the paths in `e`'s `Writes` and
 `Consumes` to their state on entry. `e` returns a `Result`, and failure is an `Err`, whose
-payload must be plain data. `e` admits no host effects and no session operations,
+payload must be plain data. The result is matched at once: the `Ok` arm is typed in the
+context after `e`, the `Err` arm in the context on entry, and the arms join as a match's do. `e` admits no host effects and no session operations,
 since a message, once seen by its peer, cannot be taken back. The implementation keeps a
 trail of the memory `e` changes and replays it on failure.
 
@@ -295,9 +296,10 @@ One item is worked on at a time, in this order.
   have disjoint indices wherever the split falls, so writes to them commute. Parts of
   two different splits may overlap, and a resize moves parts, so it must kill them.
   This is a model of its own: splitting is not yet a command of the core.
-- [ ] **7. Design: IR forms.** Settle the typed core, the SIR and the MIR as a written
-  specification, starting from [what the proofs require them to carry](iona-ir-requirements.md). In progress
-  in the [implementation reference](iona-implementation.md); the build stages work from it.
+- [x] **7. Design: IR forms.** The typed core, the SIR, the MIR and the bytecode are
+  specified, starting from [what the proofs require them to carry](iona-ir-requirements.md),
+  in the [implementation reference](iona-implementation.md), which the build stages work
+  from. Its queue holds questions that no build stage before sessions depends on.
 - [ ] **7a. Proof: buffers in the core.** Buffer paths (`π[*]`, the parts `π⟨L⟩` and
   `π⟨R⟩`), a split that kills the earlier parts of the same place, writes through parts that
   reach the parent's elements, and returned sums of references matched at once. This connects

@@ -181,7 +181,7 @@ parallel SCCs and modules intern without coordination beyond the shard lock.
 A function is a tree of regions (blocks, match arms, speculation),
 in the spirit of MLIR. The region tree is itself flat: each region is a range of
 operations plus a parent index. The nesting is what makes a scope end, a reference's
-lifetime and a speculation's undo log local. Operations carry explicit types, effects
+lifetime and a speculation's trail local. Operations carry explicit types, effects
 and ownership actions.
 
 ### MIR: SSA with entity arrays
