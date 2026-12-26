@@ -59,3 +59,6 @@ import Iona.Buffer.SplitSound
 import Iona.Buffer.Live
 import Iona.Oracle.Sound
 import Iona.Oracle.Examples
+
+import Iona.Closure.OneShot
+import Iona.Closure.OneShotExamples
