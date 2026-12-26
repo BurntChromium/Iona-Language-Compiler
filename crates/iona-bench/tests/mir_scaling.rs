@@ -7,7 +7,7 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use iona_bench::mir::{many_blocks, many_live, threaded};
+use iona_bench::mir::{long_lived, many_blocks, many_live, nested_loops, threaded};
 use iona_mir::{emit, parse, verify};
 
 const RATIO_LIMIT: f64 = 20.0;
@@ -18,6 +18,8 @@ const FACTOR: usize = 8;
 const BLOCKS_BASE: usize = 2_000;
 const LIVE_BASE: usize = 4_000;
 const THREADED_BASE: usize = 2_000;
+const LONG_LIVED_BASE: usize = 1_000;
+const NESTED_BASE: usize = 300;
 
 /// A program generator: the text of a module of size `n`.
 type Generator = fn(usize) -> String;
@@ -54,10 +56,12 @@ fn mir_phases_grow_about_linearly() {
         );
         return;
     }
-    let shapes: [(&str, Generator, usize); 3] = [
+    let shapes: [(&str, Generator, usize); 5] = [
         ("many-blocks", many_blocks, BLOCKS_BASE),
         ("many-live", many_live, LIVE_BASE),
         ("threaded", threaded, THREADED_BASE),
+        ("long-lived", long_lived, LONG_LIVED_BASE),
+        ("nested-loops", nested_loops, NESTED_BASE),
     ];
     let mut failures = Vec::new();
     for (name, generate, base) in shapes {

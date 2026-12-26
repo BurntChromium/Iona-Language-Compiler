@@ -65,3 +65,62 @@ pub fn threaded(n: usize) -> String {
     src.push_str(&format!("  ^b{n}(%p{n}: i64):\n    return %p{n}\n}}\n"));
     src
 }
+
+/// `n` values defined at the entry, each live across a chain of `n` blocks and summed in the
+/// last one. The number of live values and the number of blocks grow together, so a liveness
+/// pass that visits every block for every value would grow with their product.
+pub fn long_lived(n: usize) -> String {
+    let mut src = String::from(
+        "module long_lived\nentry main main\nfn main(%x: i64) -> (i64) {\n  ^entry():\n",
+    );
+    for k in 0..n {
+        src.push_str(&format!("    %k{k} = const i64 {k};\n"));
+    }
+    src.push_str("    jump ^b0(%x)\n");
+    for i in 0..n {
+        src.push_str(&format!(
+            "  ^b{i}(%p{i}: i64):\n    jump ^b{}(%p{i})\n",
+            i + 1
+        ));
+    }
+    src.push_str(&format!(
+        "  ^b{n}(%p{n}: i64):\n    %s0 = add %p{n}, %k0;\n"
+    ));
+    for k in 1..n {
+        src.push_str(&format!("    %s{k} = add %s{}, %k{k};\n", k - 1));
+    }
+    src.push_str(&format!("    return %s{}\n}}\n", n - 1));
+    src
+}
+
+/// `n` loops nested `n` deep. Loop `i` has header `h{i}` and exit `x{i}`, and the exit of loop
+/// `i + 1` jumps back to the header of loop `i`, so the loops nest. The value the entry defines
+/// is read in every loop.
+pub fn nested_loops(n: usize) -> String {
+    let mut src = String::from(
+        "module nested_loops\nentry main main\nfn main(%x: i64) -> (i64) {\n  ^entry():\n    %one = const i64 1;\n    jump ^h0(%one, %x)\n",
+    );
+    for i in 0..n {
+        src.push_str(&format!(
+            "  ^h{i}(%v{i}: i64, %a{i}: i64):\n    branch %v{i}, ^b{i}(%a{i}), ^x{i}(%a{i})\n"
+        ));
+        if i + 1 < n {
+            src.push_str(&format!(
+                "  ^b{i}(%ba{i}: i64):\n    jump ^h{}(%one, %ba{i})\n",
+                i + 1
+            ));
+        } else {
+            src.push_str(&format!("  ^b{i}(%ba{i}: i64):\n    jump ^x{i}(%ba{i})\n"));
+        }
+        if i == 0 {
+            src.push_str(&format!("  ^x{i}(%xa{i}: i64):\n    return %xa{i}\n"));
+        } else {
+            src.push_str(&format!(
+                "  ^x{i}(%xa{i}: i64):\n    %zero{i} = const i64 0;\n    jump ^h{}(%zero{i}, %xa{i})\n",
+                i - 1
+            ));
+        }
+    }
+    src.push_str("}\n");
+    src
+}
