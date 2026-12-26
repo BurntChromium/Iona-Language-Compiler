@@ -57,6 +57,10 @@ import Iona.Examples.StaticIndep
 import Iona.Buffer.Split
 import Iona.Buffer.SplitSound
 import Iona.Buffer.Live
+import Iona.Buffer.CoreModel
+import Iona.Buffer.CoreLemmas
+import Iona.Buffer.CoreSound
+import Iona.Buffer.CoreExamples
 import Iona.Oracle.Sound
 import Iona.Oracle.Examples
 
