@@ -1,0 +1,19 @@
+; A match over a wide sum releases the owned scrutinee on every arm that does not bind it. Each
+; arm below returns a different value, so every arm must run its own release.
+(data Shape (A) (B) (C) (D) (E) (F (v Int)) (G (v Int)) (H (v Int)))
+(fn size ((s Shape)) Int
+  (match (move s)
+    ((A) 1)
+    ((B) 2)
+    ((C) 3)
+    ((D) 4)
+    ((E) 5)
+    ((F (bind v Int)) (move v))
+    ((G (bind v Int)) (call add (move v) 10))
+    ((H (bind v Int)) (call add (move v) 100))))
+(fn main () Int
+  (call add (call size (new F 1000))
+    (call add (call size (new G 20))
+      (call add (call size (new H 300))
+        (call add (call size (new A)) (call size (new E)))))))
+; expect: 1436

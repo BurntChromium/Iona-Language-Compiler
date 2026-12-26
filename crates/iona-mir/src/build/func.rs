@@ -70,18 +70,31 @@ struct Plan {
     dests: HashMap<usize, Vec<LocalId>>,
 }
 
-/// The statements in tail position: the last statement of the body, of a block or an arm that is
-/// itself in tail position. A tail call's result is the function's, so nothing may follow it.
-fn tail_statements(f: &sir::Function) -> Vec<bool> {
+/// Whether a statement only clears a frame flag: a release of a local that holds no heap value.
+/// Nothing observable follows a tail call, so such a release may come after one.
+fn is_plain_release(m: &sir::Module, f: &sir::Function, stmt: Stmt) -> bool {
+    match stmt {
+        Stmt::Release(l) => !is_heap(m, f.locals[l.ix()].ty),
+        _ => false,
+    }
+}
+
+/// The statements in tail position: the last statement that does anything, of the body, of a
+/// block or an arm that is itself in tail position. A tail call's result is the function's, so
+/// nothing that matters may follow it.
+fn tail_statements(m: &sir::Module, f: &sir::Function) -> Vec<bool> {
     let mut tail = vec![false; f.stmts.len()];
     let mut work = vec![(sir::RegionId(0), true)];
     while let Some((id, is_tail)) = work.pop() {
         let stmts = f.regions[id.ix()].stmts;
         let start = stmts.ix().start;
         let count = stmts.count();
+        let significant = (0..count)
+            .rev()
+            .find(|&k| !is_plain_release(m, f, f.stmts[start + k]));
         for k in 0..count {
             let g = start + k;
-            let last = is_tail && k + 1 == count;
+            let last = is_tail && significant == Some(k);
             match f.stmts[g] {
                 Stmt::Assign { .. } => tail[g] = last,
                 Stmt::Block(b) => work.push((b, last)),
@@ -113,6 +126,7 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
             Store::Ssa
         });
     }
+    let tail = tail_statements(cx.sir, f);
     let mut lw = Lower {
         cx,
         f,
@@ -122,7 +136,7 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
         cur: vec![None; f.locals.len()],
         block: BlockId(0),
         frames: Vec::new(),
-        tail: tail_statements(f),
+        tail,
         done: false,
     };
     lw.body()?;
@@ -927,6 +941,10 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let gidx = stmts.ix().start + pos as usize;
                 if let Some(WFrame::Region { pos, .. }) = self.frames.last_mut() {
                     *pos += 1;
+                }
+                // After a tail call the rest of the path is dead: its frames are walked, not lowered.
+                if self.done {
+                    continue;
                 }
                 let stmt = f.stmts[gidx];
                 self.e.span = f.spans[gidx].map(|s| self.cx.span_of(s));

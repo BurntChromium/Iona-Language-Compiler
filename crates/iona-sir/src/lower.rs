@@ -152,6 +152,10 @@ struct Lowering<'a> {
     tasks: Vec<Task>,
     vals: Vec<Val>,
     frames: Vec<Frame>,
+    /// The nodes whose value is the function's result, which is written straight to `_0` so that
+    /// a call there is a tail call. Only for a result that is not a reference.
+    tail: Vec<bool>,
+    tail_ok: bool,
 }
 
 impl<'a> Lowering<'a> {
@@ -187,6 +191,8 @@ impl<'a> Lowering<'a> {
             tasks: Vec::new(),
             vals: Vec::new(),
             frames: Vec::new(),
+            tail: Vec::new(),
+            tail_ok: false,
         }
     }
 
@@ -362,9 +368,11 @@ impl<'a> Lowering<'a> {
         self.tasks.clear();
         self.vals.clear();
         self.frames.clear();
+        self.tail = vec![false; body.kind.len()];
         self.local_of = vec![None; body.local_count as usize];
 
         let ret = self.m.fns[fid.0 as usize].ret;
+        self.tail_ok = !self.is_ref(ret);
         let root = self.open_region();
         debug_assert_eq!(root, 0);
         // The result is `_0`, local 0 of region 0. Its roots are set once the parameters exist.
@@ -397,19 +405,14 @@ impl<'a> Lowering<'a> {
         let root_node = body
             .root()
             .ok_or_else(|| bug("a function has an empty body", name.to_owned()))?;
+        self.mark_tail(root_node);
         self.tasks.push(Task::Visit(root_node));
         self.run()?;
         let Some(val) = self.vals.pop() else {
             return Err(bug("a body leaves no value", name.to_owned()));
         };
         let result = self.result_local();
-        self.emit(
-            Stmt::Assign {
-                dst: whole(result),
-                rv: Rvalue::Use(val.op),
-            },
-            root_node,
-        );
+        self.assign_result(result, val.op, root_node);
         self.release_scope(FUNCTION_SCOPE, root_node)?;
         self.close_region();
         let function = self.finish(name, ret, params_out);
@@ -418,6 +421,32 @@ impl<'a> Lowering<'a> {
 
     fn result_local(&self) -> LocalId {
         LocalId(0)
+    }
+
+    /// Marks a node as the function's result. Nothing is marked for a reference result.
+    fn mark_tail(&mut self, node: usize) {
+        if self.tail_ok {
+            self.tail[node] = true;
+        }
+    }
+
+    fn is_tail(&self, node: usize) -> bool {
+        self.tail.get(node).copied().unwrap_or(false)
+    }
+
+    /// Assigns a value to a destination. A value that is already the destination (a tail call
+    /// wrote it there) needs no statement.
+    fn assign_result(&mut self, dst: LocalId, op: Operand, node: usize) {
+        if op == Operand::Move(whole(dst)) {
+            return;
+        }
+        self.emit(
+            Stmt::Assign {
+                dst: whole(dst),
+                rv: Rvalue::Use(op),
+            },
+            node,
+        );
     }
 
     fn run(&mut self) -> Result<(), LowerError> {
@@ -517,6 +546,9 @@ impl<'a> Lowering<'a> {
             }
             Kind::Seq => {
                 let (first, second) = (kids[0], kids[1]);
+                if self.is_tail(i) {
+                    self.mark_tail(second);
+                }
                 self.tasks.push(Task::Visit(second));
                 self.tasks.push(Task::Discard);
                 self.tasks.push(Task::Visit(first));
@@ -529,7 +561,12 @@ impl<'a> Lowering<'a> {
                 let (value, pattern, body_node) = (kids[1], kids[2], kids[3]);
                 let ty = self.ty(body.ty[i])?;
                 let roots = self.roots_of(i, ty)?;
-                let dst = self.temp(ty, roots);
+                let dst = if self.is_tail(i) {
+                    self.mark_tail(body_node);
+                    self.result_local()
+                } else {
+                    self.temp(ty, roots)
+                };
                 self.open_region();
                 self.frames.push(Frame::Let { dst });
                 self.tasks.push(Task::Finish(i));
@@ -561,7 +598,11 @@ impl<'a> Lowering<'a> {
                     bug("a call names a definition with no global", String::new())
                 })?;
                 let range = self.operand_range(&args);
-                let t = self.temp(ty, roots);
+                let t = if self.is_tail(i) {
+                    self.result_local()
+                } else {
+                    self.temp(ty, roots)
+                };
                 self.emit(
                     Stmt::Assign {
                         dst: whole(t),
@@ -601,13 +642,7 @@ impl<'a> Lowering<'a> {
                     return Err(bug("a let ends without its frame", String::new()));
                 };
                 let val = self.pop_val()?;
-                self.emit(
-                    Stmt::Assign {
-                        dst: whole(dst),
-                        rv: Rvalue::Use(val.op),
-                    },
-                    i,
-                );
+                self.assign_result(dst, val.op, i);
                 self.release_scope(i as u32, i)?;
                 let region = self.close_region();
                 self.emit(Stmt::Block(RegionId(region as u32)), i);
@@ -711,7 +746,15 @@ impl<'a> Lowering<'a> {
         let scrut_ty = body.ty[scrut];
         let ty = self.ty(body.ty[i])?;
         let roots = self.roots_of(i, ty)?;
-        let dst = self.temp(ty, roots);
+        let dst = if self.is_tail(i) {
+            for &arm in &kids[1..] {
+                let arm_kids = children(body, arm);
+                self.mark_tail(arm_kids[2]);
+            }
+            self.result_local()
+        } else {
+            self.temp(ty, roots)
+        };
         let mut consumed = None;
         let (data, mode, placed) = match self.program.types.get(scrut_ty) {
             CoreTy::Ref(ref_mode_of, inner) => {
@@ -911,13 +954,7 @@ impl<'a> Lowering<'a> {
             return Err(bug("an arm ends without its frame", String::new()));
         };
         let val = self.pop_val()?;
-        self.emit(
-            Stmt::Assign {
-                dst: whole(dst),
-                rv: Rvalue::Use(val.op),
-            },
-            i,
-        );
+        self.assign_result(dst, val.op, i);
         self.release_scope(i as u32, i)?;
         let region = self.close_region();
         let arm = ArmDef {
