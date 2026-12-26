@@ -193,6 +193,63 @@ fn a_newline_after_a_continuing_token_is_not_a_separator() {
 }
 
 #[test]
+fn a_line_starting_with_a_continuing_token_joins_the_previous_line() {
+    assert_eq!(
+        kinds("fn f (x : Int)\n  -> Int"),
+        [
+            K::Fn,
+            K::Lower,
+            K::LParen,
+            K::Lower,
+            K::Colon,
+            K::Upper,
+            K::RParen,
+            K::Arrow,
+            K::Upper,
+            K::Sep,
+            K::Eof
+        ]
+    );
+    assert_eq!(
+        kinds("a\n  -> b"),
+        [K::Lower, K::Arrow, K::Lower, K::Sep, K::Eof]
+    );
+    assert_eq!(
+        kinds("a\n  = b"),
+        [K::Lower, K::Assign, K::Lower, K::Sep, K::Eof]
+    );
+    assert_eq!(
+        kinds("a\n  .b"),
+        [K::Lower, K::Dot, K::Lower, K::Sep, K::Eof]
+    );
+    assert_eq!(
+        kinds("a\n  ! b"),
+        [K::Lower, K::Bang, K::Lower, K::Sep, K::Eof]
+    );
+    assert_eq!(
+        kinds("a\n  !! b"),
+        [K::Lower, K::BangBang, K::Lower, K::Sep, K::Eof]
+    );
+    assert_eq!(
+        kinds("xs\n  .map f\n  .len"),
+        [
+            K::Lower,
+            K::Dot,
+            K::Lower,
+            K::Lower,
+            K::Dot,
+            K::Lower,
+            K::Sep,
+            K::Eof
+        ]
+    );
+    assert_eq!(
+        kinds("a\n-b"),
+        [K::Lower, K::Sep, K::Minus, K::Lower, K::Sep, K::Eof]
+    );
+}
+
+#[test]
 fn a_newline_before_a_continuing_token_is_not_a_separator() {
     assert_eq!(
         kinds("a\n  |> f"),

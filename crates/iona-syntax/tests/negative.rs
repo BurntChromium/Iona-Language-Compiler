@@ -162,3 +162,14 @@ fn a_choice_needs_an_arm() {
     expect("session S = choose Ops { }\n", &["syntax-error 1:26"]);
     expect("session S = offer Ops {\n}\n", &["syntax-error 2:1"]);
 }
+
+#[test]
+fn import_renames_and_public_imports() {
+    expect("import a.b with x as Y\n", &["syntax-error 1:22"]);
+    expect("import a.b with X as y\n", &["syntax-error 1:22"]);
+    expect(
+        "pub import a.b\nfn f () = 1\npub import c\n",
+        &["syntax-error 3:1"],
+    );
+    expect("import a.b with\n", &["syntax-error 1:16"]);
+}

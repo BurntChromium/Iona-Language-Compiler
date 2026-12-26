@@ -16,9 +16,15 @@ enum Body {
 }
 
 impl<'a> Parser<'a> {
-    /// `import mpath [as LOWER] [( name, ... )]`.
+    /// `[pub] import mpath [as LOWER] [with renamed, ...]`. The caller has checked that the
+    /// import starts here: an `import` keyword, or `pub` before one.
     pub(crate) fn import(&mut self) -> Res {
         let s = self.start();
+        let first = self.pos as TokenId;
+        if self.at(K::Pub) {
+            let t = self.bump();
+            self.leaf(N::Kw, t);
+        }
         let kw = self.expect(K::Import, "`import`")?;
         self.leaf(N::Kw, kw);
         self.path(PathMode::Import)?;
@@ -30,24 +36,49 @@ impl<'a> Parser<'a> {
             self.leaf(N::Name, name);
             self.finish(N::ImportAs, t, alias);
         }
-        if self.at(K::LParen) {
+        if self.at(K::With) {
             let list = self.start();
             let t = self.bump();
+            self.leaf(N::Kw, t);
             loop {
-                if !matches!(self.kind(), K::Lower | K::Upper) {
-                    return self.expected("a name to import");
-                }
-                let name = self.bump();
-                self.leaf(N::Name, name);
+                self.renamed()?;
                 if self.eat(K::Comma).is_none() {
                     break;
                 }
             }
-            self.expect(K::RParen, "`)`")?;
-            self.finish(N::ImportList, t, list);
+            self.finish(N::ImportWith, t, list);
         }
         self.end_of_line()?;
-        self.finish(N::Import, kw, s);
+        self.finish(N::Import, first, s);
+        Ok(())
+    }
+
+    /// `name [as name]`, where a rename keeps the case of the name: both LOWER or both UPPER.
+    fn renamed(&mut self) -> Res {
+        let s = self.start();
+        if !matches!(self.kind(), K::Lower | K::Upper) {
+            return self.expected("a name to import");
+        }
+        let first = self.bump();
+        self.leaf(N::Name, first);
+        if self.at(K::As) {
+            let t = self.bump();
+            self.leaf(N::Kw, t);
+            if !matches!(self.kind(), K::Lower | K::Upper) {
+                return self.expected("a name after `as`");
+            }
+            let second = self.pos;
+            if (self.kind() == K::Upper) != (self.toks[first as usize].kind == K::Upper) {
+                return self.fail(
+                    "a rename keeps the case of the name",
+                    Some("both names are lowercase, or both are uppercase"),
+                );
+            }
+            let name = self.bump();
+            debug_assert_eq!(name as usize, second);
+            self.leaf(N::Name, name);
+        }
+        self.finish(N::Renamed, first, s);
         Ok(())
     }
 

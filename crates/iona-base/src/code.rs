@@ -229,6 +229,78 @@ codes! {
         "levels. The limit keeps the compiler's own stack bounded whatever the input.\n\n",
         "Split the deeply nested expression into named parts with `let`, or into separate functions.\n",
     );
+    MissingModule => "missing-module", Error, concat!(
+        "An `import` names a module that is not in the package or the standard library. A module ",
+        "`a.b` is the file `a/b.iona` under the package's source root, and a path that starts with ",
+        "`std` names a module of the standard library.\n\n",
+        "For example, `import util.strings` needs a file `util/strings.iona` next to the entry file. ",
+        "Check the spelling of the path, or create the file.\n",
+    );
+    ImportCycle => "import-cycle", Error, concat!(
+        "Modules import each other in a cycle: a module depends on itself through its imports. ",
+        "Each module needs its imports to be checked first, so a cycle has no order in which to ",
+        "check its modules.\n\n",
+        "For example, `a` imports `b` and `b` imports `a`. Move the declarations both need into a ",
+        "third module that neither of them imports back.\n",
+    );
+    PrivateAccess => "private-access", Error, concat!(
+        "A name is used from another module, and its declaration is not `pub`. Only `pub` ",
+        "declarations are visible outside their module. The constructors and fields of a `pub` ",
+        "type are visible too, unless the type is `opaque`, which hides them.\n\n",
+        "For example, `util.helper` is rejected when `helper` is declared without `pub`. Mark the ",
+        "declaration `pub`, or use a `pub` function that calls it.\n",
+    );
+    PubImportNeedsList => "pub-import-needs-list", Error, concat!(
+        "A `pub import` re-exports names, so it must say which names with a `with` list. A ",
+        "re-export without a list would publish every name of the module, and the list is what ",
+        "says which names a module offers.\n\n",
+        "For example, `pub import std.option` is rejected; write `pub import std.option with ",
+        "Option, Some, None` to re-export the three names.\n",
+    );
+    MissingBody => "missing-body", Error, concat!(
+        "A function is declared without a body, which is allowed only in two places: the standard ",
+        "library, where the body is provided by the compiler, and a trait, where it declares a ",
+        "method that each implementation must write. Anywhere else a function needs its `= ...`.\n\n",
+        "For example, `fn size (x : Int) -> Int` in a user module is rejected. Write the body after ",
+        "`=`, or remove the function.\n",
+    );
+    MissingResultType => "missing-result-type", Error, concat!(
+        "A `pub` function does not write its result type. Other modules see only the signature, ",
+        "so the result type of a public function must be written, not inferred from its body.\n\n",
+        "For example, `pub fn double (x : Int) = x + x` is rejected. Write `-> Int` after the ",
+        "parameters.\n",
+    );
+    LangOutsideStd => "lang-outside-std", Error, concat!(
+        "A `lang` marker is written outside the standard library. A `lang` marker names a type ",
+        "that the compiler's rules depend on, so only the standard library may mark one.\n\n",
+        "For example, `lang \"bool\" pub type Flag { | Off | On }` in a user module is rejected. ",
+        "Declare an ordinary type instead.\n",
+    );
+    LangRoleUnknown => "lang-role-unknown", Error, concat!(
+        "A `lang` marker names a role the compiler does not know. The roles are fixed by the ",
+        "compiler, and each marks one type of the standard library.\n\n",
+        "For example, `lang \"maybe\"` is rejected, because there is no such role. Check the ",
+        "spelling against the roles the compiler defines.\n",
+    );
+    LangRoleDuplicate => "lang-role-duplicate", Error, concat!(
+        "Two declarations are marked with the same `lang` role. A role is found by its marker, so ",
+        "it must name exactly one declaration.\n\n",
+        "For example, two types marked `lang \"bool\"` are rejected. Keep the marker on one of ",
+        "them.\n",
+    );
+    LangRoleMissing => "lang-role-missing", Error, concat!(
+        "A role the compiler needs has no declaration marked with it in the standard library. ",
+        "Without the declaration, the rules that use the role cannot be checked.\n\n",
+        "This is reported against the standard library, so it means the library and the compiler ",
+        "disagree. Mark the declaration that the role names.\n",
+    );
+    LangRoleShape => "lang-role-shape", Error, concat!(
+        "A `lang` marker is on a declaration whose shape its role does not allow. The `bool` role ",
+        "marks a type with the two constructors `False` and `True`, in that order. The `unit` role ",
+        "marks a type with one value, a record with no fields or a sum with one constructor with no ",
+        "fields.\n\n",
+        "For example, `lang \"bool\"` on a type with three constructors is rejected.\n",
+    );
 }
 
 impl fmt::Display for Code {

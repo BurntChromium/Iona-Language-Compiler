@@ -1,0 +1,17 @@
+//! The standard library's source files, embedded in the compiler. A module `std.a.b` is the file
+//! `std/a/b.iona` in the repository, and only the modules listed here exist.
+
+/// The path and text of a standard library module, if there is one with that name.
+pub(crate) fn source(name: &str) -> Option<(&'static str, &'static str)> {
+    Some(match name {
+        "std.prelude" => (
+            "std/prelude.iona",
+            include_str!("../../../std/prelude.iona"),
+        ),
+        "std.bool" => ("std/bool.iona", include_str!("../../../std/bool.iona")),
+        "std.unit" => ("std/unit.iona", include_str!("../../../std/unit.iona")),
+        "std.option" => ("std/option.iona", include_str!("../../../std/option.iona")),
+        "std.result" => ("std/result.iona", include_str!("../../../std/result.iona")),
+        _ => return None,
+    })
+}

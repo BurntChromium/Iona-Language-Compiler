@@ -13,6 +13,7 @@ iona-bc = { path = "../iona-bc" }
 iona-vm = { path = "../iona-vm" }
 iona-sir = { path = "../iona-sir" }
 iona-syntax = { path = "../iona-syntax" }
+iona-resolve = { path = "../iona-resolve" }
 
 [dev-dependencies]
 iona-mir = { path = "../iona-mir" }

@@ -540,11 +540,16 @@ fn ends_open(kind: TokenKind) -> bool {
 }
 
 /// Whether a line that starts with this token continues the previous line: it cannot start an
-/// item. A binary operator other than `-` qualifies.
+/// item. A binary operator other than `-` qualifies, and so do `->`, `=`, `.`, `!` and `!!`.
 fn starts_continuation(kind: TokenKind) -> bool {
     matches!(
         kind,
         TokenKind::PipeGt
+            | TokenKind::Arrow
+            | TokenKind::Assign
+            | TokenKind::Dot
+            | TokenKind::Bang
+            | TokenKind::BangBang
             | TokenKind::Plus
             | TokenKind::Star
             | TokenKind::Slash

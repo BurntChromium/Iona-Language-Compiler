@@ -1,0 +1,5 @@
+// The names every user module sees without importing them. This module only re-exports the
+// standard library's own declarations.
+pub import std.bool with Bool, True, False
+pub import std.option with Option, Some, None
+pub import std.result with Result, Ok, Err

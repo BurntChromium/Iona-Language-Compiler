@@ -1,0 +1,3 @@
+// The type of a value that carries no information. The compiler reads the type marked
+// `lang "unit"`.
+lang "unit" pub type Unit {}

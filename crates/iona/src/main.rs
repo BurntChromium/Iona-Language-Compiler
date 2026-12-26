@@ -10,7 +10,7 @@ use iona_base::{
 };
 use iona_vm::Limits;
 
-const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona run <file>";
+const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona resolve <file>\n       iona run <file>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -18,6 +18,7 @@ fn main() -> ExitCode {
     match args.as_slice() {
         ["explain", name] => explain(name),
         ["parse", path] => parse_file(path),
+        ["resolve", path] => resolve_file(path),
         ["run", path] => run_file(path),
         _ => {
             eprintln!("{USAGE}");
@@ -77,6 +78,31 @@ fn parse_file(path: &str) -> ExitCode {
     }
     eprint!("{stderr}");
     ExitCode::from(exit_status(&diagnostics, false))
+}
+
+/// Resolves a program from its entry file: loads its modules, resolves names and reports the
+/// diagnostics of every module. Exit status: 0 when there are no errors, 1 otherwise (including a
+/// file that cannot be read).
+fn resolve_file(path: &str) -> ExitCode {
+    let mut map = SourceMap::new();
+    let entry = std::path::Path::new(path);
+    let mut read = |p: &std::path::Path| std::fs::read_to_string(p);
+    let resolution = iona_resolve::resolve_entry(&mut map, entry, &mut read);
+    let mut diagnostics = resolution.diagnostics.clone();
+    sort_diagnostics(&mut diagnostics, &map);
+    let options = Options {
+        color: color_enabled(
+            std::io::stderr().is_terminal(),
+            std::env::var_os("NO_COLOR").is_some(),
+        ),
+    };
+    let mut stderr = String::new();
+    for diagnostic in &diagnostics {
+        stderr.push_str(&render(diagnostic, &map, &options));
+    }
+    eprint!("{stderr}");
+    let has_errors = diagnostics.iter().any(|d| d.severity() == Severity::Error);
+    ExitCode::from(if has_errors { 1 } else { 0 })
 }
 
 /// Reads a file, reports its diagnostics, and runs its `main`.
