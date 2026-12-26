@@ -36,6 +36,9 @@ Lean model and the implementation reference, and merges accepted work to `main`.
 - Interpreter, drops: a drop function does not `free`; the VM frees the storage when it returns, and a drop that keeps a reference faults.
 - Bytecode: `EXT` widens the `x` operand as `payload << width | low`, with sign extension for signed operands; one `EXT` at most, and only before an extensible operand.
 - Bytecode: `FREE`, `RETAIN` and `RELEASE` name an object by its start; `FREE` needs a count of one.
+- SIR: `release LOCAL` is a statement, for a local a match leaves maybe-full. The verifier tracks full, empty and maybe-full per place; a maybe-full place may only be released (`maybe-full` code). The match rule for places is the one in the verifier list: where arms differ, the place is maybe-full, not an error.
+- SIR textual form: the implemented subset is in `iona-implementation.md` under SIR ("The implemented subset"). It has no `speculate`, closure, evidence or counted types yet.
+- MIR: locals are SSA, join parameters or stack slots by a planning pass (Building MIR from SIR). Heap types get generated `drop`, `copy` and `copy_into` functions with spine loops, and a moved field is nulled (Heap layout and generated glue).
 - Stops: until hosts exist, a step budget is spent at calls, tail calls and backward jumps, and running out stops the run with `interrupted`.
 - Bytecode: the assembly syntax is specified in a new subsection of "## Bytecode".
 - MIR: the textual form has module-level declarations (`module`, `layout`, `intrinsic`, `entry`) and annotated results, and the entry block takes no parameters. These are struck and restated in the MIR grammar of `iona-implementation.md`.

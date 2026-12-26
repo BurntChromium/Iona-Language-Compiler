@@ -716,6 +716,7 @@ decl      = "let" LOCAL ":" type [ "of" LOCAL { "," LOCAL } ] ";" ;
 stmt      = place "=" rvalue ";"                  (* fill an empty place *)
           | "replace" place "," operand "->" LOCAL ";"   (* Write(place); the old value goes to an empty local *)
           | "drop" place ";"                      (* Consume(place) *)
+          | "release" LOCAL ";"                   (* a maybe-full local: drop it if it holds a value, then leave it empty *)
           | "block" region
           | "match" place "by" mode "{" { arm } "}"
           | "speculate" LOCAL region "{" arm arm "}" ; (* the region fills LOCAL : Result[T, E], E plain;
@@ -762,7 +763,7 @@ no `yield` or `return`.
 | `construct`, `closure` | build values whose layout monomorphization decides |
 | `call` | is every operation with a signature: definitions, closures and intrinsics |
 
-There is no `retain` or `release` (a `copy` or `drop` at a counted type, expanded in MIR), no
+~~There is no `retain` or `release` (a `copy` or `drop` at a counted type, expanded in MIR), no~~ There is no `retain` (a `copy` or `drop` at a counted type, expanded in MIR); `release` is the statement above, for a maybe-full local, and no
 session operation (endpoint types change state through intrinsics, and choice is a `match`
 on what `offer` returns), no buffer operation and no arithmetic operator, and no kill
 ([Ownership checking](#residue)). Thirteen constructs in all.
@@ -776,7 +777,11 @@ One forward pass per function, linear in its size. It checks:
   it is assigned; the state is tracked per local, and per field for partially moved
   records, so the cost is bounded by type depth;
 - at the end of a region, every local it declared is empty; a strict value is never dropped;
-- both arms of a match leave each outer place in the same state;
+- ~~both arms of a match leave each outer place in the same state;~~
+- at a match, each outer place is full, empty or maybe-full after it. Where the arms agree, that
+  state stands; where they differ, the place is maybe-full. A maybe-full place may only be
+  released, and `release` is checked at run time (a flag, or a null pointer for a heap value).
+  Joining full with empty gives maybe-full, and maybe-full absorbs both.
 - every root of a reference local is declared in an enclosing region, and no reference local
   is used after one of its roots is moved or dropped;
 - inside `speculate`, no call has a host or `session` label in its row, and the result's error
@@ -787,6 +792,15 @@ The verifier does **not** re-prove reference validity at the level of paths: tha
 recomputing Own's origin tries, which rule 1 forbids ([Ownership checking](#residue)). It
 catches what lowering can break: losing a drop, letting a reference escape its roots,
 leaving a place in different states on two arms.
+
+The implemented subset (`crates/iona-sir`) is first-order and monomorphic: `Int`, data types,
+`ref[m] T` of those, calls, prelude intrinsics and an empty effect row. It has no `speculate`,
+`closure`, evidence or counted types. Its textual form is ASCII:
+`data NAME [owned] = C(f: T) | D`, `intrinsic NAME(p: T) -> T`, `fn NAME(p: T) -> T !{} { ... }`,
+`let x: T [of r];`, `replace P, OP -> L;`, `release L;`, `drop P;`,
+`match P by move|view|edit { C(b) => { ... } }`, with `P = RV;` for a fill. A declaration
+comes before its first use. The verifier reports each check by a code: `type`, `copy-owned`,
+`mode`, `place-state`, `maybe-full`, `scope`, `root`, `dead-reference`, `match` and `return`.
 
 ## MIR
 
@@ -931,7 +945,12 @@ on them.
 
 One pass over each SIR instance:
 
-- locals become SSA values, or stack slots when borrowed;
+- ~~locals become SSA values, or stack slots when borrowed;~~
+- a local filled once, and never borrowed or released, is an SSA value. A match destination,
+  filled once by every arm and nowhere else, is a join block parameter, and its value is each
+  arm's fill. Any other local lives in a stack slot, with a flag word beside it if it is
+  released. The planning pass is linear: it counts fills, borrows and releases once, and no
+  arm's fills are copied for another arm;
 - `copy` and `drop` expand by the type's capability: plain is nothing, counted is
   `retain` / `release`, owned is a call to the type's generated copy or drop function;
 - `match` becomes a `switch` on the tag; regions become blocks, and the destination place
@@ -944,6 +963,29 @@ One pass over each SIR instance:
 
 The verifier checks SSA dominance, types and block-argument counts in time near-linear in
 the function size.
+
+### Heap layout and generated glue
+
+A data type whose constructors all have no fields is an integer tag, a word. Any other data
+type is a heap object: word 0 is the constructor's tag, and field *i* is at byte offset
+8(*i*+1). A value of such a type is a pointer, and moving it moves the pointer. Flattening
+small values into words is a later optimization. Each constructor's layout lists the offsets
+of its heap-typed fields, so a collector or a check can find them.
+
+Each heap type gets three generated functions:
+
+- `T.drop(p)` drops the fields that are not the spine, calling their drop functions, and frees
+  the object. The spine is the last field of the type's own type (the tail of a list). It is
+  iterated in a loop, not called, so a long list is dropped in constant frame space. A null
+  pointer is an empty field, and drops nothing.
+- `T.copy(p)` makes a one-word hole in its own frame and calls `T.copy_into(p, hole)`, which
+  builds each new cell, stores its pointer into the hole, and loops along the spine. A long
+  list is copied in constant frame space.
+- Moving a field out of a record stores null in its place, so the drop of a partly moved
+  record skips that field.
+
+Loop back-edges carry only heap pointers, never addresses into a frame, so no slot pointer
+escapes a glue function. The verifier's slot rule applies to these functions unchanged.
 
 ### Data representation
 
