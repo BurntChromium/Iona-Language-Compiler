@@ -11,10 +11,6 @@ use iona_vm::Limits;
 
 const USAGE: &str = "usage: iona explain <code>\n       iona run <file>";
 
-/// The exit status of a valid program that uses a form the compiler does not implement yet. It
-/// is not a compiler bug (101) and not a user error (1).
-const EXIT_UNSUPPORTED: u8 = 3;
-
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -104,8 +100,8 @@ fn run_file(path: &str) -> ExitCode {
                 .text(span.file)
                 .get(span.start as usize..span.end as usize)
                 .unwrap_or("");
-            eprintln!("iona: not supported yet: {what} (at `{at}`)");
-            ExitCode::from(EXIT_UNSUPPORTED)
+            eprintln!("iona: compiler bug: not lowered: {what} (at `{at}`)");
+            ExitCode::from(101)
         }
         Err(Failure::Fault(fault)) => {
             eprintln!("iona: compiler bug: the run faulted: {fault}");

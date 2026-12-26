@@ -450,7 +450,7 @@ Each line gives the commit that fixed the finding, or why it was not fixed.
   not a practical cost; left as is.
 - **15 (tests that pin internals).** Fixed in `4952352` (`iona-mir/tests/generated.rs`) and `db5ba76`
   (`iona-core/tests/reader.rs`, `iona-bc/tests/format.rs`).
-- **16 (exit codes and messages).** Fixed in `e5f6672`. An unsupported form exits 3, no longer 101
+- **16 (exit codes and messages).** Exit 3 was then reverted to 101, which the diagnostic model requires. Fixed in `e5f6672`. An unsupported form exits 3, no longer 101
   (a bug). Stage names are printed once, by the pipeline.
 - **D1.** Fixed in `5783bc7`. The check's comment states the residue it writes back.
 - **D2.** No change needed in this revision. The replacement paragraph is complete and matches
