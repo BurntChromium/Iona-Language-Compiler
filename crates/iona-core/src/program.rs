@@ -1,0 +1,188 @@
+//! The read program: its definitions and the core body of each function.
+//!
+//! A [`Body`] is the core of one function as parallel arrays in postorder. Children come
+//! before their parent, in evaluation order, so the children of a node are the subtrees that
+//! end just before it. A node's subtree is the `size` nodes that end at its own index, so a
+//! node's first child is at `index + 1 - size` and each child's subtree ends where the next
+//! begins. Nothing in the body stores child indices.
+
+use std::collections::HashMap;
+
+use iona_base::Span;
+
+use crate::ids::{DefId, TypeId};
+use crate::types::Types;
+
+/// What a node is. The kinds are the core's table, restricted to the forms the reader makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// An integer literal. Payload: index into [`Body::literals`].
+    Lit,
+    /// The root of a path occurrence. Payload: the local.
+    Local,
+    /// A field of the record above it. Payload: the field index.
+    Field,
+    /// A call of a function or intrinsic. Payload: its definition. Children: the arguments.
+    Call,
+    /// A constructor application. Payload: the constructor. Children: the fields.
+    Construct,
+    /// Marks the start of a `let`. No children, no effect at run time.
+    LetIntro,
+    /// `let`. Payload: offset in [`Body::extra`] of its bound locals. Children: the marker,
+    /// the value, the pattern, the body. The pattern is checked after the value.
+    Let,
+    /// Writes a place. Children: the target path, the value.
+    Assign,
+    /// Sequencing. Children: the first, which is unit, then the second.
+    Seq,
+    /// Marks the start of a match arm. No children, no effect at run time.
+    ArmIntro,
+    /// One arm of a match. Payload: offset in [`Body::extra`] of its bound locals. Children:
+    /// the marker, the pattern, the body.
+    Arm,
+    /// A match. Payload: the number of arms. Children: the scrutinee, then the arms.
+    Match,
+    /// A pattern binding one local. Payload: the local.
+    PVar,
+    /// A pattern that matches anything and binds nothing.
+    PWild,
+    /// A pattern for one integer. Payload: index into [`Body::literals`].
+    PLit,
+    /// A constructor pattern. Payload: the constructor. Children: the sub-patterns.
+    PCtor,
+}
+
+/// How a path occurrence uses its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UseMode {
+    Move,
+    Copy,
+    View,
+    Edit,
+}
+
+/// One function's core, as parallel arrays indexed by node.
+#[derive(Debug, Default)]
+pub struct Body {
+    pub kind: Vec<Kind>,
+    pub payload: Vec<u32>,
+    /// The number of nodes in the subtree rooted here, the node itself included.
+    pub size: Vec<u32>,
+    pub origin: Vec<Span>,
+    /// The node's type. For a node of a path chain other than its top, the type of the place.
+    pub ty: Vec<TypeId>,
+    /// The use mode of a path occurrence, on its top node only.
+    pub mode: Vec<Option<UseMode>>,
+    /// Variable-length payloads: a count, then the entries.
+    pub extra: Vec<u32>,
+    pub literals: Vec<i64>,
+    /// Locals are numbered from zero: the parameters first, in order, then the others.
+    pub local_count: u32,
+    pub param_count: u32,
+}
+
+impl Body {
+    pub fn len(&self) -> usize {
+        self.kind.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kind.is_empty()
+    }
+
+    /// The index of the body's result: its last node.
+    pub fn root(&self) -> Option<usize> {
+        self.len().checked_sub(1)
+    }
+
+    /// Appends a node whose subtree began at index `start`, so its size is everything since.
+    pub fn push(
+        &mut self,
+        kind: Kind,
+        payload: u32,
+        origin: Span,
+        ty: TypeId,
+        mode: Option<UseMode>,
+        start: usize,
+    ) -> usize {
+        let index = self.len();
+        self.kind.push(kind);
+        self.payload.push(payload);
+        self.size.push((index + 1 - start) as u32);
+        self.origin.push(origin);
+        self.ty.push(ty);
+        self.mode.push(mode);
+        index
+    }
+
+    /// The entries of a variable-length payload at `offset` in [`Body::extra`].
+    pub fn list(&self, offset: u32) -> &[u32] {
+        let offset = offset as usize;
+        let count = self.extra[offset] as usize;
+        &self.extra[offset + 1..offset + 1 + count]
+    }
+}
+
+/// A named slot: a field of a constructor or a parameter of a function or intrinsic.
+#[derive(Clone, Debug)]
+pub struct Named {
+    pub name: String,
+    /// `None` when the declared type has an error, which suppresses checks against it.
+    pub ty: Option<TypeId>,
+    /// The span of the declared type, which is where a mismatch points.
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub enum DefKind {
+    /// A data type and its constructors, in declaration order.
+    Data { ctors: Vec<DefId> },
+    /// A constructor of `data`, the `index`th in its declaration.
+    Ctor {
+        data: DefId,
+        index: u32,
+        fields: Vec<Named>,
+        field_index: HashMap<String, u32>,
+    },
+    /// A function with no body, implemented by the runtime.
+    Intrinsic {
+        params: Vec<Named>,
+        ret: Option<TypeId>,
+        ret_span: Span,
+    },
+    /// A function. `body` is absent only when its body had an error, in which case the
+    /// program is not run.
+    Fn {
+        params: Vec<Named>,
+        ret: Option<TypeId>,
+        ret_span: Span,
+        body: Option<Body>,
+    },
+}
+
+#[derive(Debug)]
+pub struct Def {
+    pub name: String,
+    pub span: Span,
+    pub kind: DefKind,
+}
+
+/// A read program: the definitions of all files, and the type table they share.
+#[derive(Debug, Default)]
+pub struct Program {
+    pub types: Types,
+    pub defs: Vec<Def>,
+    /// The `main` function, when there is one.
+    pub main: Option<DefId>,
+}
+
+impl Program {
+    pub fn def(&self, id: DefId) -> &Def {
+        &self.defs[id.index()]
+    }
+
+    /// Renders a type for a message.
+    pub fn show_type(&self, ty: TypeId) -> String {
+        self.types.show(ty, &self.defs)
+    }
+}

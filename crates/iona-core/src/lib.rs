@@ -1,0 +1,19 @@
+//! The typed core of Iona: the flat core representation, the interned types, and the reader
+//! that turns the core's textual form into it.
+//!
+//! The crate has no dependencies beyond `iona-base`, and no `unsafe` code. Every structure is a
+//! set of arrays addressed by typed 32-bit ids. No phase recurses on the input: the S-expression
+//! parser, the reader and the type renderer all use explicit stacks or loops.
+
+#![forbid(unsafe_code)]
+
+mod ids;
+mod program;
+mod reader;
+mod sexp;
+mod types;
+
+pub use ids::{DefId, LocalId, NodeId, TypeId};
+pub use program::{Body, Def, DefKind, Kind, Named, Program, UseMode};
+pub use reader::{Read, read};
+pub use types::{RefMode, Ty, Types};

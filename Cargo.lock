@@ -12,3 +12,10 @@ dependencies = [
 [[package]]
 name = "iona-base"
 version = "0.1.0"
+
+[[package]]
+name = "iona-core"
+version = "0.1.0"
+dependencies = [
+ "iona-base",
+]

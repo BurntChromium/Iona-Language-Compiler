@@ -1,0 +1,444 @@
+//! Top-level declarations: names, signatures and the three passes over them.
+
+use std::collections::HashMap;
+
+use iona_base::{Code, Diagnostic, Span};
+
+use super::expr::{self, Stop};
+use super::{Names, Read};
+use crate::ids::{DefId, TypeId};
+use crate::program::{Body, Def, DefKind, Named, Program};
+use crate::sexp::Tree;
+use crate::types::{RefMode, Ty};
+
+/// The context of a declaration: its file, the names, the program being built and the sink for
+/// diagnostics.
+pub(super) struct Ctx<'t, 'a> {
+    pub tree: &'t Tree<'a>,
+    pub program: &'t mut Program,
+    pub diags: &'t mut Vec<Diagnostic>,
+}
+
+/// A top-level declaration that was declared, with the definition it created.
+struct Item {
+    tree: usize,
+    node: u32,
+    def: DefId,
+}
+
+/// Reads every declaration. `all_parsed` is false when a file had a syntax error and was not
+/// read at all; a `main` it may have held is then not reported as missing.
+pub(super) fn read_all(trees: &[Tree<'_>], all_parsed: bool, out: &mut Read) {
+    let mut names = Names::default();
+    let mut stopped = vec![false; trees.len()];
+    let mut items = Vec::new();
+    let program = &mut out.program;
+    let diags = &mut out.diagnostics;
+
+    // Pass 1: declare every top-level name.
+    for (file, tree) in trees.iter().enumerate() {
+        for &node in tree.children(0) {
+            let mut ctx = Ctx {
+                tree,
+                program,
+                diags,
+            };
+            match declare(&mut ctx, &mut names, node, file, &mut items) {
+                Ok(()) => {}
+                Err(Stop) => {
+                    stopped[file] = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    // Pass 2: resolve every signature and data field.
+    for item in &items {
+        if stopped[item.tree] {
+            continue;
+        }
+        let mut ctx = Ctx {
+            tree: &trees[item.tree],
+            program,
+            diags,
+        };
+        if signature(&mut ctx, &names, item).is_err() {
+            stopped[item.tree] = true;
+        }
+    }
+
+    // Pass 3: check every body.
+    for item in &items {
+        if stopped[item.tree] {
+            continue;
+        }
+        let mut ctx = Ctx {
+            tree: &trees[item.tree],
+            program,
+            diags,
+        };
+        if body(&mut ctx, &names, item).is_err() {
+            stopped[item.tree] = true;
+        }
+    }
+
+    // The entry point. A file that was stopped may have held it, so it is not looked for then.
+    if !all_parsed || stopped.iter().any(|&s| s) {
+        return;
+    }
+    match names.values.get("main") {
+        None => diags.push(Diagnostic::new(
+            Code::UnknownName,
+            "the program has no `main` function",
+        )),
+        Some(&main) => {
+            let def = &program.defs[main.index()];
+            match &def.kind {
+                DefKind::Fn { params, .. } if params.is_empty() => program.main = Some(main),
+                DefKind::Fn { .. } => diags.push(
+                    Diagnostic::new(Code::WrongArgumentCount, "`main` takes no parameters")
+                        .with_primary(def.span, "`main` is declared with parameters here")
+                        .with_help("remove the parameters: `main` is run with none"),
+                ),
+                _ => diags.push(
+                    Diagnostic::new(Code::UnknownName, "`main` is not a function")
+                        .with_primary(def.span, "`main` is declared here, without a body")
+                        .with_help("declare `main` with `fn`"),
+                ),
+            }
+        }
+    }
+}
+
+/// The text of a node that must be a simple name: an atom with no dots.
+pub(super) fn simple_name<'a>(ctx: &mut Ctx<'_, 'a>, node: u32) -> Result<&'a str, Stop> {
+    match ctx.tree.atom(node) {
+        Some(text) if !text.is_empty() && !text.contains('.') && !text.starts_with('(') => Ok(text),
+        _ => {
+            let span = ctx.tree.span(node);
+            ctx.diags.push(
+                Diagnostic::new(Code::SyntaxError, "expected a name")
+                    .with_primary(span, "a name goes here"),
+            );
+            Err(Stop)
+        }
+    }
+}
+
+/// Checks the shape of a `(name type)` pair and returns the parts.
+fn named_pair<'a>(ctx: &mut Ctx<'_, 'a>, node: u32) -> Result<(&'a str, u32), Stop> {
+    let kids = ctx.tree.children(node);
+    if !ctx.tree.nodes[node as usize].is_list || kids.len() != 2 {
+        let span = ctx.tree.span(node);
+        ctx.diags.push(
+            Diagnostic::new(Code::SyntaxError, "expected a `(name type)` pair")
+                .with_primary(span, "this is not a `(name type)` pair"),
+        );
+        return Err(Stop);
+    }
+    let name = simple_name(ctx, kids[0])?;
+    Ok((name, kids[1]))
+}
+
+/// Declares a name in the value or type namespace, reporting a duplicate.
+fn declare_name<'a>(
+    ctx: &mut Ctx<'_, 'a>,
+    map: &mut HashMap<&'a str, DefId>,
+    name: &'a str,
+    def: DefId,
+) {
+    let span = ctx.program.defs[def.index()].span;
+    if name == "Int" {
+        ctx.diags.push(
+            Diagnostic::new(Code::DuplicateName, "`Int` is a built-in type")
+                .with_primary(span, "`Int` cannot be declared")
+                .with_help("choose another name"),
+        );
+        return;
+    }
+    if let Some(&first) = map.get(name) {
+        let first_span = ctx.program.defs[first.index()].span;
+        ctx.diags.push(
+            Diagnostic::new(Code::DuplicateName, format!("`{name}` is declared twice"))
+                .with_primary(span, "declared again here")
+                .with_secondary(first_span, "first declared here")
+                .with_help("rename one of the two declarations"),
+        );
+        return;
+    }
+    map.insert(name, def);
+}
+
+fn new_def(ctx: &mut Ctx<'_, '_>, name: String, span: Span, kind: DefKind) -> DefId {
+    let id = DefId::new(ctx.program.defs.len());
+    ctx.program.defs.push(Def { name, span, kind });
+    id
+}
+
+/// Pass 1: checks the shape of one declaration and declares its names.
+fn declare<'a>(
+    ctx: &mut Ctx<'_, 'a>,
+    names: &mut Names<'a>,
+    node: u32,
+    file: usize,
+    items: &mut Vec<Item>,
+) -> Result<(), Stop> {
+    let kids = ctx.tree.children(node);
+    let head = match kids.first().and_then(|&k| ctx.tree.atom(k)) {
+        Some(head) if ctx.tree.nodes[node as usize].is_list => head,
+        _ => return Err(not_a_declaration(ctx, node)),
+    };
+    match head {
+        "data" => {
+            if kids.len() < 2 {
+                return Err(not_a_declaration(ctx, node));
+            }
+            let name = simple_name(ctx, kids[1])?;
+            let span = ctx.tree.span(kids[1]);
+            let data = new_def(
+                ctx,
+                name.to_string(),
+                span,
+                DefKind::Data { ctors: Vec::new() },
+            );
+            // Validate the constructors before declaring anything else from them.
+            let mut ctors = Vec::new();
+            for &ctor in &kids[2..] {
+                let parts = ctx.tree.children(ctor);
+                if !ctx.tree.nodes[ctor as usize].is_list || parts.is_empty() {
+                    return Err(not_a_declaration(ctx, ctor));
+                }
+                let ctor_name = simple_name(ctx, parts[0])?;
+                for &field in &parts[1..] {
+                    named_pair(ctx, field)?;
+                }
+                let index = ctors.len() as u32;
+                let span = ctx.tree.span(parts[0]);
+                let def = new_def(
+                    ctx,
+                    ctor_name.to_string(),
+                    span,
+                    DefKind::Ctor {
+                        data,
+                        index,
+                        fields: Vec::new(),
+                        field_index: HashMap::new(),
+                    },
+                );
+                declare_name(ctx, &mut names.values, ctor_name, def);
+                ctors.push(def);
+            }
+            ctx.program.defs[data.index()].kind = DefKind::Data { ctors };
+            declare_name(ctx, &mut names.types, name, data);
+            items.push(Item {
+                tree: file,
+                node,
+                def: data,
+            });
+        }
+        "intrinsic" | "fn" => {
+            let is_fn = head == "fn";
+            let want = if is_fn { 5 } else { 4 };
+            if kids.len() != want {
+                return Err(not_a_declaration(ctx, node));
+            }
+            let name = simple_name(ctx, kids[1])?;
+            for &param in ctx.tree.children(kids[2]) {
+                named_pair(ctx, param)?;
+            }
+            let span = ctx.tree.span(kids[1]);
+            let kind = if is_fn {
+                DefKind::Fn {
+                    params: Vec::new(),
+                    ret: None,
+                    ret_span: span,
+                    body: None,
+                }
+            } else {
+                DefKind::Intrinsic {
+                    params: Vec::new(),
+                    ret: None,
+                    ret_span: span,
+                }
+            };
+            let def = new_def(ctx, name.to_string(), span, kind);
+            declare_name(ctx, &mut names.values, name, def);
+            items.push(Item {
+                tree: file,
+                node,
+                def,
+            });
+        }
+        _ => return Err(not_a_declaration(ctx, node)),
+    }
+    Ok(())
+}
+
+fn not_a_declaration(ctx: &mut Ctx<'_, '_>, node: u32) -> Stop {
+    ctx.diags.push(
+        Diagnostic::new(Code::SyntaxError, "expected a declaration").with_primary(
+            ctx.tree.span(node),
+            "this is not `data`, `intrinsic` or `fn`, or it has the wrong number of parts",
+        ),
+    );
+    Stop
+}
+
+/// Pass 2: resolves the types of one declaration's fields, parameters and result.
+fn signature<'a>(ctx: &mut Ctx<'_, 'a>, names: &Names<'a>, item: &Item) -> Result<(), Stop> {
+    let kids = ctx.tree.children(item.node);
+    let which = match &ctx.program.defs[item.def.index()].kind {
+        DefKind::Data { ctors } => Which::Data(ctors.clone()),
+        DefKind::Ctor { .. } => unreachable!("constructors are resolved with their data type"),
+        DefKind::Intrinsic { .. } => Which::Intrinsic,
+        DefKind::Fn { .. } => Which::Fn,
+    };
+    match which {
+        Which::Data(ctors) => {
+            for (i, &ctor) in ctors.iter().enumerate() {
+                let parts = ctx.tree.children(kids[2 + i]);
+                let mut fields: Vec<Named> = Vec::new();
+                let mut field_index: HashMap<String, u32> = HashMap::new();
+                for &field in &parts[1..] {
+                    let (name, ty_node) = named_pair(ctx, field)?;
+                    let ty = resolve_type(ctx, names, ty_node)?;
+                    if let Some(&first) = field_index.get(name) {
+                        let first_span = fields[first as usize].span;
+                        ctx.diags.push(
+                            Diagnostic::new(
+                                Code::DuplicateName,
+                                format!("field `{name}` is declared twice"),
+                            )
+                            .with_primary(ctx.tree.span(field), "declared again here")
+                            .with_secondary(first_span, "first declared here"),
+                        );
+                    } else {
+                        field_index.insert(name.to_string(), fields.len() as u32);
+                    }
+                    fields.push(Named {
+                        name: name.to_string(),
+                        ty,
+                        span: ctx.tree.span(ty_node),
+                    });
+                }
+                let data = match &ctx.program.defs[ctor.index()].kind {
+                    DefKind::Ctor { data, .. } => *data,
+                    _ => unreachable!("constructors are declared as constructors"),
+                };
+                let index = match &ctx.program.defs[ctor.index()].kind {
+                    DefKind::Ctor { index, .. } => *index,
+                    _ => unreachable!(),
+                };
+                ctx.program.defs[ctor.index()].kind = DefKind::Ctor {
+                    data,
+                    index,
+                    fields,
+                    field_index,
+                };
+            }
+        }
+        Which::Intrinsic | Which::Fn => {
+            let is_fn = matches!(which, Which::Fn);
+            let mut params = Vec::new();
+            for &param in ctx.tree.children(kids[2]) {
+                let (name, ty_node) = named_pair(ctx, param)?;
+                let ty = resolve_type(ctx, names, ty_node)?;
+                params.push(Named {
+                    name: name.to_string(),
+                    ty,
+                    span: ctx.tree.span(ty_node),
+                });
+            }
+            let ret_node = kids[3];
+            let ret = resolve_type(ctx, names, ret_node)?;
+            let ret_span = ctx.tree.span(ret_node);
+            ctx.program.defs[item.def.index()].kind = if is_fn {
+                DefKind::Fn {
+                    params,
+                    ret,
+                    ret_span,
+                    body: None,
+                }
+            } else {
+                DefKind::Intrinsic {
+                    params,
+                    ret,
+                    ret_span,
+                }
+            };
+        }
+    }
+    Ok(())
+}
+
+/// What a declaration is, without borrowing the program while it is resolved.
+enum Which {
+    Data(Vec<DefId>),
+    Intrinsic,
+    Fn,
+}
+
+/// Pass 3: checks the body of one function.
+fn body<'a>(ctx: &mut Ctx<'_, 'a>, names: &Names<'a>, item: &Item) -> Result<(), Stop> {
+    if !matches!(ctx.program.defs[item.def.index()].kind, DefKind::Fn { .. }) {
+        return Ok(());
+    }
+    let kids = ctx.tree.children(item.node);
+    let body: Option<Body> = expr::check_fn(ctx, names, item.def, kids[4])?;
+    if let DefKind::Fn { body: slot, .. } = &mut ctx.program.defs[item.def.index()].kind {
+        *slot = body;
+    }
+    Ok(())
+}
+
+/// Resolves a type written in source: `Int`, a declared data type, or `(ref view T)` and
+/// `(ref edit T)`. A name that does not resolve is reported and gives no type. Nesting is
+/// unwound with a loop, so a deeply nested type cannot overflow the stack.
+pub(super) fn resolve_type(
+    ctx: &mut Ctx<'_, '_>,
+    names: &Names<'_>,
+    node: u32,
+) -> Result<Option<TypeId>, Stop> {
+    let mut modes = Vec::new();
+    let mut current = node;
+    loop {
+        if let Some(name) = ctx.tree.atom(current) {
+            let base = match name {
+                "Int" => Some(ctx.program.types.intern(Ty::Int)),
+                _ => match names.types.get(name) {
+                    Some(&def) => Some(ctx.program.types.intern(Ty::Data(def))),
+                    None => {
+                        ctx.diags.push(
+                            Diagnostic::new(Code::UnknownName, format!("no type named `{name}`"))
+                                .with_primary(ctx.tree.span(current), "this type is not declared"),
+                        );
+                        None
+                    }
+                },
+            };
+            let mut ty = base;
+            while let Some(mode) = modes.pop() {
+                ty = ty.map(|inner| ctx.program.types.intern(Ty::Ref(mode, inner)));
+            }
+            return Ok(ty);
+        }
+        let kids = ctx.tree.children(current);
+        let shaped = kids.len() == 3 && ctx.tree.atom(kids[0]) == Some("ref");
+        let mode = match kids.get(1).and_then(|&k| ctx.tree.atom(k)) {
+            Some("view") if shaped => RefMode::View,
+            Some("edit") if shaped => RefMode::Edit,
+            _ => {
+                ctx.diags.push(
+                    Diagnostic::new(Code::SyntaxError, "expected a type").with_primary(
+                        ctx.tree.span(current),
+                        "a type is `Int`, a declared type, or `(ref view T)` or `(ref edit T)`",
+                    ),
+                );
+                return Err(Stop);
+            }
+        };
+        modes.push(mode);
+        current = kids[2];
+    }
+}

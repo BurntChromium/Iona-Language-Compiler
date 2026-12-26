@@ -1,0 +1,227 @@
+//! Tests of the reader: which diagnostics each program gets, and that deep inputs are read
+//! without recursion.
+
+use iona_base::{Diagnostic, SourceMap};
+use iona_core::{Read, read};
+
+fn read_text(text: &str) -> Read {
+    let mut map = SourceMap::new();
+    let file = map.add("test.core", text).unwrap();
+    read(&mut map, &[file])
+}
+
+fn codes(out: &Read) -> Vec<&'static str> {
+    out.diagnostics.iter().map(|d| d.code.name()).collect()
+}
+
+fn first(out: &Read) -> &Diagnostic {
+    &out.diagnostics[0]
+}
+
+fn assert_clean(text: &str) -> Read {
+    let out = read_text(text);
+    assert!(out.diagnostics.is_empty(), "{:?}", codes(&out));
+    assert!(out.program.main.is_some());
+    out
+}
+
+#[test]
+fn a_program_with_main_reads_cleanly() {
+    assert_clean("(fn main () Int (call add 1 (call mul 2 3)))");
+}
+
+#[test]
+fn a_missing_main_is_reported_without_a_location() {
+    let out = read_text("(fn f () Int 1)");
+    assert_eq!(codes(&out), ["unknown-name"]);
+    assert!(first(&out).primary.is_none());
+}
+
+#[test]
+fn main_with_parameters_is_a_wrong_argument_count() {
+    let out = read_text("(fn main ((x Int)) Int (move x))");
+    assert_eq!(codes(&out), ["wrong-argument-count"]);
+}
+
+#[test]
+fn a_result_of_the_wrong_type_is_a_mismatch() {
+    let out = read_text("(fn main () Int (new True))");
+    assert_eq!(codes(&out), ["type-mismatch"]);
+}
+
+#[test]
+fn an_unknown_local_is_reported() {
+    let out = read_text("(fn main () Int (move x))");
+    assert_eq!(codes(&out), ["unknown-name"]);
+}
+
+#[test]
+fn an_unknown_function_is_reported() {
+    let out = read_text("(fn main () Int (call nope 1))");
+    assert_eq!(codes(&out), ["unknown-name"]);
+}
+
+#[test]
+fn a_duplicate_function_is_reported_once() {
+    let out = read_text("(fn f () Int 1)\n(fn f () Int 2)\n(fn main () Int (call f))");
+    assert_eq!(codes(&out), ["duplicate-name"]);
+}
+
+#[test]
+fn a_duplicate_declaration_of_a_built_in_type_is_reported() {
+    let out = read_text("(data Int (A))\n(fn main () Int 1)");
+    assert_eq!(codes(&out), ["duplicate-name"]);
+}
+
+#[test]
+fn a_wrong_argument_count_is_one_diagnostic() {
+    let out = read_text("(fn main () Int (call add 1))");
+    assert_eq!(codes(&out), ["wrong-argument-count"]);
+}
+
+#[test]
+fn an_argument_of_the_wrong_type_points_at_the_parameter() {
+    let out =
+        read_text("(data Pair (P (a Int) (b Int)))\n(fn main () Int (call add (new P 1 2) 3))");
+    assert_eq!(codes(&out), ["type-mismatch"]);
+    assert_eq!(first(&out).secondary.len(), 1);
+}
+
+#[test]
+fn a_reference_argument_must_be_a_reference() {
+    let out = read_text(
+        "(data Box (B (v Int)))\n\
+         (fn get ((r (ref view Box))) Int 0)\n\
+         (fn main () Int (let (bind b Box) (new B 1) (call get (copy b))))",
+    );
+    assert_eq!(codes(&out), ["type-mismatch"]);
+}
+
+#[test]
+fn a_view_of_an_owned_value_is_a_reference_argument() {
+    assert_clean(
+        "(data Box (B (v Int)))\n\
+         (fn get ((r (ref view Box))) Int 0)\n\
+         (fn main () Int (let (bind b Box) (new B 1) (call get (view b))))",
+    );
+}
+
+#[test]
+fn a_move_out_of_a_reference_field_is_rejected() {
+    let out = read_text(
+        "(data Box (B (v Int)))\n\
+         (fn f ((r (ref view Box))) Int (move r.v))\n\
+         (fn main () Int 0)",
+    );
+    assert_eq!(codes(&out), ["type-mismatch"]);
+}
+
+#[test]
+fn a_copy_through_a_reference_field_is_accepted() {
+    assert_clean(
+        "(data Box (B (v Int)))\n\
+         (fn f ((r (ref view Box))) Int (copy r.v))\n\
+         (fn main () Int 0)",
+    );
+}
+
+#[test]
+fn a_match_arm_type_disagreement_is_reported() {
+    let out = read_text(
+        "(data Pick (A) (B))\n\
+         (fn main () Int (let (bind p Pick) (new A) (match (move p) ((A) 1) ((B) (new A)))))",
+    );
+    assert_eq!(codes(&out), ["type-mismatch"]);
+}
+
+#[test]
+fn a_pattern_binder_bound_twice_is_reported() {
+    let out = read_text(
+        "(data Pair (P (a Int) (b Int)))\n\
+         (fn main () Int (let (bind p Pair) (new P 1 2) (let (P (bind x Int) (bind x Int)) (move p) (move x))))",
+    );
+    assert_eq!(codes(&out), ["duplicate-name"]);
+}
+
+#[test]
+fn a_syntax_error_stops_the_file_and_only_that_error_is_reported() {
+    let out = read_text("(fn f () Int (add 1 2)\n(fn main () Int (move zz))");
+    assert_eq!(codes(&out), ["syntax-error"]);
+}
+
+#[test]
+fn an_error_in_one_function_does_not_stop_the_others() {
+    let out = read_text(
+        "(fn bad () Int (new True))\n\
+         (fn also () Int (move nothing))\n\
+         (fn main () Int 0)",
+    );
+    assert_eq!(codes(&out), ["type-mismatch", "unknown-name"]);
+}
+
+#[test]
+fn a_deeply_nested_expression_is_read_without_recursion() {
+    let depth = 100_000;
+    let mut text = String::from("(fn main () Int ");
+    for _ in 0..depth {
+        text.push_str("(call neg ");
+    }
+    text.push('1');
+    for _ in 0..depth {
+        text.push(')');
+    }
+    text.push(')');
+    let out = assert_clean(&text);
+    let body = match &out
+        .program
+        .defs
+        .iter()
+        .find(|d| d.name == "main")
+        .unwrap()
+        .kind
+    {
+        iona_core::DefKind::Fn {
+            body: Some(body), ..
+        } => body,
+        _ => panic!("main has a body"),
+    };
+    // One call node per `neg`, and one literal.
+    assert_eq!(body.len(), depth as usize + 1);
+    assert_eq!(body.size[body.len() - 1] as usize, body.len());
+}
+
+#[test]
+fn a_deeply_nested_type_is_read_without_recursion() {
+    let depth = 100_000;
+    let mut text = String::from("(fn f ((r ");
+    for _ in 0..depth {
+        text.push_str("(ref view ");
+    }
+    text.push_str("Int");
+    for _ in 0..depth {
+        text.push(')');
+    }
+    text.push_str(")) Int 0)\n(fn main () Int 0)");
+    let out = read_text(&text);
+    assert!(out.diagnostics.is_empty(), "{:?}", codes(&out));
+}
+
+#[test]
+fn a_deeply_nested_pattern_is_read_without_recursion() {
+    let depth = 100_000;
+    let mut pat = String::new();
+    for _ in 0..depth {
+        pat.push_str("(Some ");
+    }
+    pat.push('_');
+    for _ in 0..depth {
+        pat.push(')');
+    }
+    let text = format!(
+        "(data Option (None) (Some (value Option)))\n\
+         (fn main () Int 0)\n\
+         (fn f ((o Option)) Int (match (move o) ({pat} 1) ((None) 0)))"
+    );
+    let out = read_text(&text);
+    assert!(out.diagnostics.is_empty(), "{:?}", codes(&out));
+}

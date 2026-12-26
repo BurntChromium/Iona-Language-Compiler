@@ -1,0 +1,23 @@
+; The prelude: the types and intrinsics every program has. Its text is part of the
+; language's definition, so it is read like any other file.
+
+(data Unit (Unit))
+(data Bool (False) (True))
+
+(intrinsic add ((a Int) (b Int)) Int)
+(intrinsic sub ((a Int) (b Int)) Int)
+(intrinsic mul ((a Int) (b Int)) Int)
+(intrinsic div ((a Int) (b Int)) Int)
+(intrinsic rem ((a Int) (b Int)) Int)
+(intrinsic neg ((a Int)) Int)
+(intrinsic and ((a Int) (b Int)) Int)
+(intrinsic or ((a Int) (b Int)) Int)
+(intrinsic xor ((a Int) (b Int)) Int)
+(intrinsic not ((a Int)) Int)
+(intrinsic shl ((a Int) (b Int)) Int)
+(intrinsic shr ((a Int) (b Int)) Int)
+(intrinsic sar ((a Int) (b Int)) Int)
+(intrinsic eq ((a Int) (b Int)) Bool)
+(intrinsic lt ((a Int) (b Int)) Bool)
+(intrinsic le ((a Int) (b Int)) Bool)
+(intrinsic ltu ((a Int) (b Int)) Bool)
