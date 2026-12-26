@@ -1,0 +1,9 @@
+// expect: 3
+type List { | Nil | Cons Int List }
+
+fn len (l : view List) -> Int = match l {
+  | Nil -> 0
+  | Cons h t -> 1 + len(t)
+}
+
+fn main () -> Int = len(Cons 1 (Cons 2 (Cons 3 Nil)))

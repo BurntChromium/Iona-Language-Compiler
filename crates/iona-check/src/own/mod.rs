@@ -3,6 +3,7 @@
 
 mod diag;
 mod env;
+mod modes;
 mod store;
 mod walk;
 
@@ -17,7 +18,9 @@ use walk::{Contract, Residue, check_body};
 /// Checks every function of a program, and leaves each body's residue in the program. The
 /// program must have been read without errors.
 pub fn check(program: &mut Program) -> Vec<Diagnostic> {
-    let (diags, residue) = analyze(program);
+    let mut diags = modes::decide_program(program);
+    let (analyzed, residue) = analyze(program);
+    diags.extend(analyzed);
     for (index, residue) in residue {
         if let DefKind::Fn {
             body: Some(body), ..

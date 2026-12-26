@@ -1,0 +1,5 @@
+// expect-error: ambiguous-constructor (a shared constructor name; a known gap, see the report)
+type A { | Other }
+type B { | Other }
+
+fn main () -> Int = match Other { | Other -> 1 }

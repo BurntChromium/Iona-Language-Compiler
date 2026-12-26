@@ -290,3 +290,39 @@ fn a_refutable_let_is_reported_at_its_pattern() {
                 fn main () -> Int = 1\n";
     assert_eq!(codes(&check(text)), vec!["refutable-let 3:7".to_string()]);
 }
+
+// ----- The rule for `()`: a zero-parameter callee given the one argument `()` is called with none -----
+
+#[test]
+fn a_zero_parameter_function_is_called_with_unit() {
+    let c = check("fn one () -> Int = 1\nfn main () -> Int = one ()\n");
+    assert_eq!(codes(&c), Vec::<String>::new());
+}
+
+#[test]
+fn a_zero_parameter_constructor_is_applied_to_unit() {
+    let c = check(
+        "type Box { | Empty | Full Int }\nfn f () -> Box = Empty ()\nfn main () -> Int = 1\n",
+    );
+    assert_eq!(codes(&c), Vec::<String>::new());
+}
+
+#[test]
+fn a_shared_zero_parameter_constructor_is_applied_to_unit() {
+    let text = "type A { | Other }\ntype B { | Other }\n\
+                fn f () -> A = Other ()\nfn main () -> Int = 1\n";
+    let c = check(text);
+    assert_eq!(codes(&c), Vec::<String>::new());
+}
+
+#[test]
+fn unit_piped_into_a_zero_parameter_function_is_no_argument() {
+    let c = check("fn one () -> Int = 1\nfn main () -> Int = () |> one\n");
+    assert_eq!(codes(&c), Vec::<String>::new());
+}
+
+#[test]
+fn unit_is_an_ordinary_argument_to_a_one_parameter_function() {
+    let c = check("fn take (u : ()) -> Int = 1\nfn main () -> Int = take ()\n");
+    assert_eq!(codes(&c), Vec::<String>::new());
+}

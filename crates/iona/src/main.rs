@@ -124,58 +124,35 @@ fn desugar_file(path: &str) -> ExitCode {
     ExitCode::from(exit_status(&diagnostics, !bugs.is_empty()))
 }
 
-/// Resolves, desugars and infers the types of a program, reporting its diagnostics. Exit status:
-/// 0 when the program type checks, 1 when it has errors, and 101 for a compiler bug.
+/// Checks a program from its entry file: a surface program is resolved, desugared, inferred and
+/// checked for ownership, and a `.core` file is read in its textual form. Exit status: 0 when the
+/// program checks, 1 when it has errors, and 101 for a compiler bug.
 fn check_file(path: &str) -> ExitCode {
     let mut map = SourceMap::new();
-    let entry = std::path::Path::new(path);
-    let mut read = |p: &std::path::Path| std::fs::read_to_string(p);
-    let resolution = iona_resolve::resolve_entry(&mut map, entry, &mut read);
-    let mut diagnostics = resolution.diagnostics.clone();
-    let mut bugs = Vec::new();
-    if !resolution.has_errors() {
-        let mut desugared = iona_desugar::desugar(&map, &resolution);
-        diagnostics.extend(desugared.diagnostics);
-        bugs.extend(desugared.bugs);
-        if !has_errors_or_bugs(&diagnostics, &bugs) {
-            diagnostics.extend(iona_infer::infer(&mut desugared.program));
+    let read = match pipeline::load_program(&mut map, std::path::Path::new(path)) {
+        Ok(read) => read,
+        Err(message) => {
+            eprintln!("iona: {message}");
+            return ExitCode::from(1);
         }
-    }
-    sort_diagnostics(&mut diagnostics, &map);
-    report(&map, &diagnostics, &bugs);
-    ExitCode::from(exit_status(&diagnostics, !bugs.is_empty()))
+    };
+    report(&map, &read.diagnostics, &read.bugs);
+    ExitCode::from(exit_status(&read.diagnostics, !read.bugs.is_empty()))
 }
 
-/// Whether a stage before inference has reported an error or a compiler bug, so that inference is
-/// not run on a program it cannot read.
-fn has_errors_or_bugs(diagnostics: &[iona_base::Diagnostic], bugs: &[iona_base::Bug]) -> bool {
-    !bugs.is_empty()
-        || diagnostics
-            .iter()
-            .any(|d| d.severity() == iona_base::Severity::Error)
-}
-
-/// Reads a file, reports its diagnostics, and runs its `main`.
+/// Loads a program from its entry file, reports its diagnostics, and runs its `main`.
 ///
 /// Exit status: 0 when `main` returns, 1 when the program has errors, 2 when the run stops,
 /// and 101 for a compiler bug, as [`iona_base::exit_status`] gives.
 fn run_file(path: &str) -> ExitCode {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) => {
-            eprintln!("iona: cannot read `{path}`: {error}");
-            return ExitCode::from(1);
-        }
-    };
     let mut map = SourceMap::new();
-    let file = match map.add(path, text) {
-        Ok(file) => file,
-        Err(error) => {
-            eprintln!("iona: {error}");
+    let read = match pipeline::load_program(&mut map, std::path::Path::new(path)) {
+        Ok(read) => read,
+        Err(message) => {
+            eprintln!("iona: {message}");
             return ExitCode::from(1);
         }
     };
-    let read = pipeline::read_and_check(&mut map, file);
     report(&map, &read.diagnostics, &read.bugs);
     let has_errors = read
         .diagnostics

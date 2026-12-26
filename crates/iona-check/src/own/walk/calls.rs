@@ -1,0 +1,142 @@
+//! calls
+
+use super::*;
+
+impl<'a, 'e> Walker<'a, 'e> {
+    pub(super) fn call(&mut self, i: usize) {
+        let body = self.body;
+        let def_index = body.payload[i] as usize;
+        let arg_tops = self.body.children(i);
+        let args = self.pop_n(arg_tops.len());
+        let spans: Vec<Span> = arg_tops.iter().map(|&t| body.origin[t]).collect();
+        let call_span = body.origin[i];
+        let def = &self.env.program.defs[def_index];
+        let (name, ret, disjoint, contract) = match &def.kind {
+            DefKind::Fn { ret, disjoint, .. } => (
+                def.name.clone(),
+                *ret,
+                disjoint.clone(),
+                self.contracts[def_index].clone(),
+            ),
+            DefKind::Intrinsic { params, ret, .. } => {
+                let contract = intrinsic_contract(self.env, params);
+                let none: Rc<[iona_core::Disjoint]> = Rc::from(Vec::new());
+                (def.name.clone(), *ret, none, contract)
+            }
+            _ => {
+                self.vals.push(Val::Error);
+                return;
+            }
+        };
+        if args.iter().any(|a| matches!(a, Val::Error)) {
+            self.vals.push(Val::Error);
+            return;
+        }
+        // Every reference argument must be live once all the arguments are evaluated.
+        for (j, arg) in args.iter().enumerate() {
+            let Val::Ref {
+                origins,
+                span: borrow,
+                local,
+                ..
+            } = arg
+            else {
+                continue;
+            };
+            let dead = origins
+                .iter()
+                .find_map(|&o| self.store.dead(o).map(|c| (o, c)));
+            if let Some((origin, cause)) = dead {
+                let shown = local.map_or_else(
+                    || "the argument".to_string(),
+                    |id| quoted(&self.local_name(id)),
+                );
+                self.error(diag::use_after_kill(
+                    &shown,
+                    spans[j],
+                    cause,
+                    *borrow,
+                    origin.summary,
+                ));
+                if let Some(id) = local {
+                    self.store.set_local(*id, Entry::Dead(None));
+                }
+                self.vals.push(Val::Error);
+                return;
+            }
+        }
+        // Arguments the callee requires to be disjoint must not overlap.
+        for d in disjoint.iter() {
+            let (a, b) = (d.first as usize, d.second as usize);
+            if let (
+                Some(Val::Ref {
+                    origins: oa,
+                    span: sa,
+                    ..
+                }),
+                Some(Val::Ref { origins: ob, .. }),
+            ) = (args.get(a), args.get(b))
+            {
+                let overlapping = oa
+                    .iter()
+                    .any(|&x| ob.iter().any(|&y| self.store.overlap(x, y)));
+                if overlapping {
+                    let callee = name.clone();
+                    self.error(diag::not_disjoint(&callee, *sa, spans[b]));
+                    self.vals.push(Val::Error);
+                    return;
+                }
+            }
+        }
+        // The writes the callee makes, then the references it returns.
+        let now = self.store.tick();
+        for (p, steps) in contract.writes.iter() {
+            if let Some(Val::Ref { origins, .. }) = args.get(*p as usize) {
+                let targets = self.store.extend_all(origins, steps, now);
+                self.write_targets(&targets, call_span, now);
+            }
+        }
+        let ret_now = self.store.tick();
+        match ret.map(|t| self.env.ty(t)) {
+            Some(Ty::Ref(mode, _)) => {
+                let mut origins = Vec::new();
+                for (p, steps, summary) in contract.returns.iter() {
+                    if let Some(Val::Ref { origins: from, .. }) = args.get(*p as usize) {
+                        for mut o in self.store.extend_all(from, steps, ret_now) {
+                            if *summary {
+                                o.summary = true;
+                            }
+                            origins.push(o);
+                        }
+                    }
+                }
+                // A reference with no origins refers to nothing. That is the value of a callee
+                // whose contract is still empty, as in a recursive component's first iteration:
+                // the component's contracts grow from there, so this is not an error.
+                self.vals.push(Val::Ref {
+                    mode,
+                    origins: Rc::from(self.store.cap(origins)),
+                    span: call_span,
+                    local: None,
+                });
+            }
+            _ => self.vals.push(Val::Value),
+        }
+    }
+}
+
+/// The contract of an intrinsic: it writes through each edit parameter at its root, and its
+/// result, when it is a reference, refers to every reference parameter.
+pub(super) fn intrinsic_contract(env: &Env<'_>, params: &[Named]) -> Contract {
+    let mut contract = Contract::default();
+    for (i, param) in params.iter().enumerate() {
+        let Some(ty) = param.ty else { continue };
+        if let Some((mode, _)) = env.deref(ty) {
+            if mode == RefMode::Edit {
+                contract.writes.push((i as u32, Vec::new()));
+            }
+            contract.returns.push((i as u32, Vec::new(), false));
+        }
+    }
+    contract
+}

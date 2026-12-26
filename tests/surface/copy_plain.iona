@@ -1,0 +1,9 @@
+// expect: 6
+type Pt { | Pt Int Int }
+
+fn sum (p : view Pt) -> Int = match p { | Pt x y -> x + y }
+
+fn main () -> Int = {
+  let p = Pt 1 2
+  sum(p) + sum(p)
+}
