@@ -1,0 +1,14 @@
+module irreducible
+fn main(%c: i64) -> (i64) {
+  ^entry():
+    branch %c, ^a(), ^b()
+  ^a():
+    jump ^b()
+  ^b():
+    branch %c, ^a(), ^out()
+  ^out():
+    %z = const i64 0;
+    return %z
+}
+# reject: irreducible
+# at: branch %c, ^a(), ^out()

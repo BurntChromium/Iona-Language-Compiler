@@ -1,0 +1,22 @@
+module slot_loop_load
+fn main() -> (i64) {
+  $cell: 8, 8;
+  $buf: 16, 8;
+  ^entry():
+    %p = slot $buf;
+    %c = slot $cell;
+    store 64 %c+0, %p;
+    %z = const i64 0;
+    jump ^loop(%z, %c)
+  ^loop(%i: i64, %cp: ptr):
+    %q: ptr = load 64 %cp+0;
+    %one = const i64 1;
+    %j = add %i, %one;
+    %lim = const i64 3;
+    %done = eq %j, %lim;
+    branch %done, ^out(%j), ^loop(%j, %q)
+  ^out(%r: i64):
+    return %r
+}
+# reject: slot-escape
+# at: branch %done, ^out(%j), ^loop(%j, %q)

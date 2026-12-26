@@ -1,0 +1,34 @@
+module nested_loops
+entry main main
+# Sums 7*j + i over i in 0..3 and j in 0..4. The constant %k is defined outside both loops and
+# used inside the inner one, so it is carried around both loops.
+fn main(%n: i64) -> (i64) {
+  ^entry():
+    %zero = const i64 0;
+    %one = const i64 1;
+    %three = const i64 3;
+    %four = const i64 4;
+    %k = const i64 7;
+    jump ^outer(%zero, %zero)
+  ^outer(%i: i64, %acc: i64):
+    %oc = lt %i, %three;
+    branch %oc, ^inner_init(%i, %acc), ^done(%acc)
+  ^inner_init(%ii: i64, %ia: i64):
+    jump ^inner(%zero, %ia, %ii)
+  ^inner(%j: i64, %a: i64, %ci: i64):
+    %ic = lt %j, %four;
+    branch %ic, ^body(%j, %a, %ci), ^next(%ci, %a)
+  ^body(%bj: i64, %ba: i64, %bi: i64):
+    %t1 = mul %bj, %k;
+    %t2 = add %t1, %bi;
+    %t3 = add %ba, %t2;
+    %j2 = add %bj, %one;
+    jump ^inner(%j2, %t3, %bi)
+  ^next(%nci: i64, %na: i64):
+    %i2 = add %nci, %one;
+    jump ^outer(%i2, %na)
+  ^done(%r: i64):
+    return %r
+}
+# args: 0
+# expect: 138

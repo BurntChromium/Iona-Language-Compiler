@@ -46,6 +46,7 @@ pub enum Code {
     ResultType,
     Switch,
     SlotEscape,
+    Irreducible,
 }
 
 impl Code {
@@ -66,6 +67,7 @@ impl Code {
             Code::ResultType => "result-type",
             Code::Switch => "switch",
             Code::SlotEscape => "slot-escape",
+            Code::Irreducible => "irreducible",
         }
     }
 }
@@ -730,6 +732,13 @@ fn check_function(
             ));
         }
     }
+    if let Some(source) = cfg.loops.irreducible_edge {
+        return Err(fail(
+            Code::Irreducible,
+            func.blocks[source.ix()].term_span,
+            "the control flow is irreducible: a loop has more than one entry".to_owned(),
+        ));
+    }
     if !cfg.preds_of(BlockId(0)).is_empty() {
         return Err(fail(
             Code::EntryPredecessor,
@@ -784,26 +793,48 @@ fn check_function(
 }
 
 /// The slot-escape analysis. See the module documentation.
+///
+/// A pointer derived from one of the function's own slots is tainted. The taint flows through
+/// `ptr.add`, block arguments, and the pointer results of a call or intrinsic that is given a
+/// tainted argument. A load gives a tainted pointer only from a tainted address, and only once the
+/// function stores a tainted pointer somewhere: until then no memory holds one. A tainted pointer
+/// may be stored only into a tainted address, which is a slot. It may not be returned, passed by a
+/// tail call, or carried around a back edge, because the frame that holds the slot is gone or
+/// reused by then.
 fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
     let func = checker.func;
     let nvals = func.values.len();
+    let fail = |span: Option<SpanId>, message: String| VerifyError {
+        code: Code::SlotEscape,
+        function: Some(checker.f),
+        span,
+        offset: None,
+        message,
+    };
 
-    // Taint flow: a value's taint flows to a `ptr.add` result and to the parameters it is
-    // passed to. Edges are stored in compressed form, from each value.
-    let mut edges: Vec<(u32, u32)> = Vec::new();
+    // The flow edges: `(from, to, through_load)`. A load's edge is followed only once the
+    // function stores a tainted pointer.
+    let mut edges: Vec<(u32, u32, bool)> = Vec::new();
     let mut sources: Vec<u32> = Vec::new();
-    let mut escape_candidates: Vec<u32> = Vec::new();
+    let ptr_result = |edges: &mut Vec<(u32, u32, bool)>, from: ValueId, result: ValueId, load: bool| {
+        if func.values[result.ix()].ty == Ty::Ptr {
+            edges.push((from.0, result.0, load));
+        }
+    };
     for inst in &func.insts {
+        let results = func.list(inst.results);
         match inst.op {
-            Op::SlotAddr(_) => sources.extend(func.list(inst.results).iter().map(|v| v.0)),
-            Op::PtrAdd { p, .. } => {
-                let r = func.list(inst.results)[0];
-                edges.push((p.0, r.0));
+            Op::SlotAddr(_) => sources.extend(results.iter().map(|v| v.0)),
+            Op::PtrAdd { p, .. } => ptr_result(&mut edges, p, results[0], false),
+            Op::Load { base, .. } => {
+                for &r in results {
+                    ptr_result(&mut edges, base, r, true);
+                }
             }
-            Op::Load { .. } | Op::Call { .. } | Op::Intrinsic { .. } => {
-                for &r in func.list(inst.results) {
-                    if func.values[r.ix()].ty == Ty::Ptr {
-                        escape_candidates.push(r.0);
+            Op::Call { args, .. } | Op::Intrinsic { args, .. } => {
+                for &a in func.list(args) {
+                    for &r in results {
+                        ptr_result(&mut edges, a, r, false);
                     }
                 }
             }
@@ -814,14 +845,12 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
         let mut pass = |target: &Target| {
             let params = func.list(func.blocks[target.block.ix()].params);
             for (&arg, &param) in func.list(target.args).iter().zip(params) {
-                edges.push((arg.0, param.0));
+                edges.push((arg.0, param.0, false));
             }
         };
         match block.term {
             Term::Jump(t) => pass(&t),
-            Term::Branch {
-                then, otherwise, ..
-            } => {
+            Term::Branch { then, otherwise, .. } => {
                 pass(&then);
                 pass(&otherwise);
             }
@@ -837,79 +866,70 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
 
     // Compressed adjacency from each value.
     let mut start = vec![0u32; nvals + 1];
-    for &(from, _) in &edges {
+    for &(from, _, _) in &edges {
         start[from as usize + 1] += 1;
     }
     for i in 0..nvals {
         start[i + 1] += start[i];
     }
     let mut fill = start.clone();
-    let mut targets = vec![0u32; edges.len()];
-    for &(from, to) in &edges {
-        targets[fill[from as usize] as usize] = to;
+    let mut adjacent = vec![(0u32, false); edges.len()];
+    for &(from, to, load) in &edges {
+        adjacent[fill[from as usize] as usize] = (to, load);
         fill[from as usize] += 1;
     }
 
-    let mut tainted = vec![false; nvals];
-    let mut work: Vec<u32> = Vec::new();
-    let spread = |tainted: &mut Vec<bool>, work: &mut Vec<u32>, from: Vec<u32>| {
-        for v in from {
+    let closure = |with_loads: bool| -> Vec<bool> {
+        let mut tainted = vec![false; nvals];
+        let mut work: Vec<u32> = Vec::new();
+        for &v in &sources {
             if !tainted[v as usize] {
                 tainted[v as usize] = true;
                 work.push(v);
             }
         }
         while let Some(v) = work.pop() {
-            for &to in &targets[start[v as usize] as usize..start[v as usize + 1] as usize] {
-                if !tainted[to as usize] {
+            for &(to, load) in &adjacent[start[v as usize] as usize..start[v as usize + 1] as usize] {
+                if (with_loads || !load) && !tainted[to as usize] {
                     tainted[to as usize] = true;
                     work.push(to);
                 }
             }
         }
+        tainted
     };
-    spread(&mut tainted, &mut work, sources);
 
-    // A slot pointer that is stored, or passed to a call or intrinsic, may come back out of
-    // memory or from the callee. From then on, every pointer loaded or returned is tainted too.
-    // That flips once, so the spread runs at most twice.
-    let mut escaped = false;
-    for inst in &func.insts {
-        let leaks = match inst.op {
+    // A store of a tainted pointer turns on the load edges, once. The closure is then final.
+    let stores_tainted = |tainted: &[bool]| {
+        func.insts.iter().any(|inst| match inst.op {
             Op::Store { value, .. } => tainted[value.ix()],
-            Op::Call { args, .. } | Op::Intrinsic { args, .. } => {
-                func.list(args).iter().any(|v| tainted[v.ix()])
-            }
             _ => false,
-        };
-        if leaks {
-            escaped = true;
-            break;
+        })
+    };
+    let mut tainted = closure(false);
+    if stores_tainted(&tainted) {
+        tainted = closure(true);
+    }
+
+    for inst in &func.insts {
+        if let Op::Store { base, value, .. } = inst.op {
+            if tainted[value.ix()] && !tainted[base.ix()] {
+                return Err(fail(
+                    inst.span,
+                    "a slot pointer is stored outside the function's slots".to_owned(),
+                ));
+            }
         }
     }
-    if escaped {
-        spread(&mut tainted, &mut work, escape_candidates);
-    }
-
-    let fail = |span: Option<SpanId>, message: String| VerifyError {
-        code: Code::SlotEscape,
-        function: Some(checker.f),
-        span,
-        offset: None,
-        message,
-    };
     for (b, block) in func.blocks.iter().enumerate() {
         let block_id = BlockId(b as u32);
         let span = block.term_span;
         let targets_of = |term: &Term| -> Vec<Target> {
             match term {
                 Term::Jump(t) => vec![*t],
-                Term::Branch {
-                    then, otherwise, ..
-                } => vec![*then, *otherwise],
+                Term::Branch { then, otherwise, .. } => vec![*then, *otherwise],
                 Term::Switch { cases, default, .. } => {
-                    let mut out: Vec<Target> =
-                        func.cases[cases.ix()].iter().map(|c| c.target).collect();
+                    let mut out: Vec<Target> = func.cases[cases.ix()].iter().map(|c| c.target).collect();
                     out.push(*default);
                     out
                 }
@@ -920,14 +940,12 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
             if !cfg.dominates(target.block, block_id) {
                 continue;
             }
-            // A back-edge: the loop's parameters must not carry a slot pointer around it.
-            for &arg in func.list(target.args) {
-                if tainted[arg.ix()] {
-                    return Err(fail(
-                        span,
-                        "a slot pointer is carried around a loop, which reuses the slot".to_owned(),
-                    ));
-                }
+            // A back edge: the loop's parameters must not carry a slot pointer around it.
+            if func.list(target.args).iter().any(|a| tainted[a.ix()]) {
+                return Err(fail(
+                    span,
+                    "a slot pointer is carried around a loop, which reuses the slot".to_owned(),
+                ));
             }
         }
         match block.term {
@@ -940,10 +958,7 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
                 }
             }
             Term::Return(values) if func.list(values).iter().any(|v| tainted[v.ix()]) => {
-                return Err(fail(
-                    span,
-                    "the function returns a pointer into its own slots".to_owned(),
-                ));
+                return Err(fail(span, "the function returns a pointer into its own slots".to_owned()));
             }
             _ => {}
         }

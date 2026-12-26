@@ -6,6 +6,7 @@
 //! each block gets an interval of the dominator tree's preorder, and `a` dominates `b` when
 //! `b`'s interval lies inside `a`'s.
 
+use crate::loops::Loops;
 use crate::model::{BlockId, Function, Term};
 
 /// A marker for "no block" in the index arrays.
@@ -24,6 +25,17 @@ pub struct Cfg {
     /// `preds[pred_start[b] .. pred_start[b + 1]]`.
     pub pred_start: Vec<u32>,
     pub preds: Vec<BlockId>,
+    /// Successors in compressed form: those of `b` are `succs[succ_start[b] .. succ_start[b+1]]`.
+    pub succ_start: Vec<u32>,
+    pub succs: Vec<BlockId>,
+    /// Each reachable block's depth-first preorder number, or `u32::MAX`.
+    pub dfs: Vec<u32>,
+    /// One past the largest preorder number in each block's depth-first subtree.
+    pub dfs_end: Vec<u32>,
+    /// The reachable blocks in depth-first preorder.
+    pub preorder: Vec<BlockId>,
+    /// The loop forest and reducibility.
+    pub loops: Loops,
     pre: Vec<u32>,
     post: Vec<u32>,
 }
@@ -65,6 +77,7 @@ impl Cfg {
 
         // Depth-first search from the entry: preorder numbers, parents, and postorder.
         let mut dfs_num = vec![NONE; n];
+        let mut dfs_end = vec![NONE; n];
         let mut vertex: Vec<u32> = Vec::with_capacity(n);
         let mut parent_block: Vec<u32> = Vec::with_capacity(n);
         let mut postorder: Vec<u32> = Vec::with_capacity(n);
@@ -86,6 +99,7 @@ impl Cfg {
                 }
                 None => {
                     postorder.push(b);
+                    dfs_end[b as usize] = vertex.len() as u32;
                     stack.pop();
                 }
             }
@@ -215,20 +229,40 @@ impl Cfg {
             }
         }
 
-        Cfg {
+        let preorder: Vec<BlockId> = vertex.iter().map(|&b| BlockId(b)).collect();
+        let mut cfg = Cfg {
             rpo,
             rpo_pos,
             idom,
             pred_start,
             preds,
+            succ_start,
+            succs,
+            dfs: dfs_num,
+            dfs_end,
+            preorder,
+            loops: Loops::default(),
             pre,
             post,
-        }
+        };
+        cfg.loops = Loops::build(&cfg);
+        cfg
     }
 
     /// The predecessors of a block.
     pub fn preds_of(&self, block: BlockId) -> &[BlockId] {
         &self.preds[self.pred_start[block.ix()] as usize..self.pred_start[block.ix() + 1] as usize]
+    }
+
+    /// The successors of a block, in the order they are written.
+    pub fn succs_of(&self, block: BlockId) -> &[BlockId] {
+        &self.succs[self.succ_start[block.ix()] as usize..self.succ_start[block.ix() + 1] as usize]
+    }
+
+    /// Whether `a` is an ancestor of `b` in the depth-first tree, or `a` itself. Both reachable.
+    pub fn is_dfs_ancestor(&self, a: BlockId, b: BlockId) -> bool {
+        let (na, nb) = (self.dfs[a.ix()], self.dfs[b.ix()]);
+        na <= nb && nb < self.dfs_end[a.ix()]
     }
 
     /// Whether the block is reachable from the entry.

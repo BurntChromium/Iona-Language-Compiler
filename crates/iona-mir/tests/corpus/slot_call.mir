@@ -1,0 +1,18 @@
+module slot_call
+entry main main
+# A slot pointer passed to an ordinary call is fine: the callee returns before the frame does.
+fn read(%p: ptr) -> (i64) {
+  ^entry():
+    %v = load 64 %p+8;
+    return %v
+}
+fn main() -> (i64) {
+  $buf: 16, 8;
+  ^entry():
+    %p = slot $buf;
+    %v = const i64 5;
+    store 64 %p+8, %v;
+    %r = call read(%p) !pure;
+    return %r
+}
+# expect: 5

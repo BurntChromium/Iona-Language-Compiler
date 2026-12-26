@@ -15,4 +15,4 @@ fn main() -> (i64) {
     tail callee(%q)
 }
 # reject: slot-escape
-# at: tail callee(%q)
+# at: store 64 %box+0, %p

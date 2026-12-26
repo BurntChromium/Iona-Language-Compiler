@@ -130,33 +130,20 @@ pub fn plan(func: &Function, cfg: &Cfg) -> Plan {
     }
     drop(use_entries);
 
-    // Intervals: the convex hull of the definition, the uses, and the blocks where the value is
-    // live. A block is marked once per value, with the value's index plus one as the stamp.
+    // Intervals: the hull of the definition, every use, and, for a use in a loop that does not
+    // contain the definition, the end of the outermost such loop: the value is carried around
+    // that loop. No per-block liveness is computed.
     let mut start = vec![0u32; nv];
     let mut end = vec![0u32; nv];
-    let mut stamp = vec![0u32; nb];
-    let mut stack: Vec<u32> = Vec::new();
     for v in 0..nv {
-        let d = def_block[v];
+        let d = BlockId(def_block[v]);
         let s2 = def_pos2[v];
         let mut e = s2;
-        let mark = v as u32 + 1;
         for &(b, p2) in &uses[use_count[v] as usize..use_count[v + 1] as usize] {
             e = e.max(p2);
-            if b != d && stamp[b as usize] != mark {
-                stamp[b as usize] = mark;
-                e = e.max(2 * header[b as usize] + 1);
-                stack.push(b);
-            }
-        }
-        while let Some(b) = stack.pop() {
-            for &p in cfg.preds_of(BlockId(b)) {
-                e = e.max(2 * term[p.ix()] + 1);
-                if p.0 != d && stamp[p.ix()] != mark {
-                    stamp[p.ix()] = mark;
-                    e = e.max(2 * header[p.ix()] + 1);
-                    stack.push(p.0);
-                }
+            if let Some(h) = cfg.loops.outermost_not_containing(BlockId(b), d) {
+                let last = cfg.rpo[cfg.loops.last_rpo(h) as usize];
+                e = e.max(2 * term[last.ix()] + 1);
             }
         }
         start[v] = s2;
