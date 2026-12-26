@@ -186,7 +186,7 @@ tests {
   literal. There are no character, list or boolean literals: `True` and `False` are
   constructors of the library type `Bool`.
 - **Reserved words.** `fn type alias session trait impl resource import pub opaque as let match
-  if else speculate view edit once where for derives and or not`.
+  if else speculate view edit once where for derives and or not with`.
 - **Contextual words**, keywords only where shown in the grammar: `tests`, `test` and `lang` (items),
   `send recv choose offer end then dual` (sessions), `from` and `disjoint` (signatures),
   `commute` (resources).
@@ -200,7 +200,7 @@ tests {
   inside parentheses separates its items as usual), when the line ends with a token that cannot end an
   item (a binary operator, `=`, `->`, `:`, `,`, `|>`, `(`, `[` or `{`), or when the next line
   starts with a token that cannot start one (`|>`, a binary operator other than `-`, `else`,
-  `where`, `)`, `]` or `}`). So a pipeline continues on lines that begin with `|>`, and `} else {`
+  `where`, `->`, `=`, `.`, `!`, `!!`, `)`, `]` or `}`). So a pipeline continues on lines that begin with `|>`, and `} else {`
   may break before `else`.
 
 ### Grammar
@@ -214,7 +214,8 @@ the last member before a `}` is optional, in every body written `{ x SEP }` belo
 ```ebnf
 (* Modules. The file's path names the module. *)
 module      = SEP? { import SEP } { item SEP } EOF ;  (* the lexer ends every file with a SEP *)
-import      = "import" mpath [ "as" LOWER ] [ "(" name { "," name } ")" ] ;
+import      = [ "pub" ] "import" mpath [ "as" LOWER ] [ "with" renamed { "," renamed } ] ;
+renamed     = name [ "as" name ] ;                      (* both LOWER or both UPPER *)
 mpath       = LOWER { "." LOWER } ;
 name        = LOWER | UPPER ;
 
@@ -360,6 +361,9 @@ Each is checked by the layer named, with a diagnostic at the construct.
   `x.f a` calls it with `x` as `self`. Another function in a body is called through the type,
   `T.f a`. Trait methods in scope are also called with a dot. A method's name may not also be a
   field's name.
+- **Effects after a function type** belong to the innermost function type. In
+  `fn make () -> fn () -> Int ! {io}` the row is the returned function's; a row for `make` is
+  written `-> (fn () -> Int) ! {io}`.
 - **Pipes.** `x |> f a b` evaluates `x`, then `a` and `b`, and calls `f` with `x` first. For a
   bare name, Infer looks `f` up first among the methods of `x`'s type, trait methods in scope
   included, and only then among the functions in scope. A qualified name (`list.sum`) is always
@@ -399,6 +403,34 @@ Each is checked by the layer named, with a diagnostic at the construct.
   the limit is reached, and the enclosing list then skips past the rest of the entry. The limit
   is `iona_base::limits::MAX_SYNTAX_NESTING`. Operator, pipe, application and list chains are
   loops and do not count.
+
+### Modules and names
+
+- **Modules.** A source root holds a package's modules: module `a.b` is `a/b.iona` under it. The
+  root is the directory of the entry file the driver is given (a package's `src/`). Paths that
+  start with `std` name the standard library, which ships with the compiler and is written in
+  Iona.
+- **Imports.** `import a.b` binds the qualifier `b`, so every public name of the module is written
+  `b.name`; `as q` renames the qualifier. `with x, T` also binds those names bare, and
+  `with x as y` binds `x` bare as `y`. Import cycles are an error, and the diagnostic names the
+  cycle.
+- **Re-export.** `pub import a.b with x` also makes `x` (or its new name) a public name of the
+  importing module. It needs a `with` list. A constructor is re-exported only when listed.
+- **Prelude.** Every module sees the public names of `std.prelude`, which only re-exports from
+  other `std` modules: `Int`, `Bool`, `True`, `False`, `Option`, `Some`, `None`, `Result`, `Ok`
+  and `Err`, then `String` and the operator traits when they exist. A module's own declarations
+  and imports take precedence over the prelude's names.
+- **Namespaces.** Types (with traits, sessions, resources and aliases) and values (functions and
+  constructors) are separate, so a record's constructor shares its type's name. Module
+  qualifiers share the value namespace. Declaring or importing the same name twice in one
+  namespace is an error.
+- **Shadowing.** A `let`, parameter or pattern binder may reuse any visible name, a local, a
+  top-level or imported name, or a qualifier; the newest binding wins. One pattern may not bind a
+  name twice.
+- **Visibility.** `pub` exports a declaration. The constructors and fields of a `pub` type are
+  visible wherever the type is, unless it is `opaque`. A function inside a type needs its own
+  `pub`. Inside a module everything is visible. `tests` sees the module's names, and nothing
+  outside `tests` sees names declared there.
 
 ### Spans for implicit events
 
