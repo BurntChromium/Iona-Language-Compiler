@@ -1,6 +1,14 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Plain `cargo build` and `cargo test` skip the benchmark crate, so its dependencies (criterion)
+# are not built unless asked for with `-p iona-bench`.
+default-members = [
+    "crates/iona",
+    "crates/iona-base",
+    "crates/iona-core",
+    "crates/iona-eval",
+]
 
 [workspace.package]
 version = "0.1.0"

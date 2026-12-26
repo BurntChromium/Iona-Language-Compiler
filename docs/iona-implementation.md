@@ -2151,6 +2151,18 @@ pipeline whatever it tested. Each of those has an answer here.
 | `cargo test` | every change | unit tests, the corpus, a small sample of the checks below |
 | Full | before merging to `main` | differential tests against the Lean decision procedure (one oracle process for a batch of programs); one worker against many, compared byte for byte ([Determinism](#determinism)); incremental against clean builds over edit sequences ([Testing it](#testing-it)); scaling tests that grow program size and check that each phase's time grows linearly; fuzzing of the bytecode loader |
 
+### Scaling and benchmarks
+
+- **Scaling checks** are in `crates/iona-bench/tests/scaling.rs`. They time each phase (read,
+  render, run) of the generated programs in `crates/iona-bench/src/programs.rs` at size N and
+  at 8N, and fail when the ratio exceeds 20 (linear is about 8, quadratic about 64). Run them
+  with `cargo test -p iona-bench --release`; a debug build prints a note and passes. They run
+  before merging to `main`.
+- **Benchmarks** are in `crates/iona-bench/benches/phases.rs`, one Criterion group per phase,
+  over the same programs. Run them with `cargo bench -p iona-bench`.
+- The benchmark crate is not a default member of the workspace, so `cargo build` and
+  `cargo test` at the root do not build it or Criterion.
+
 The Lean proofs build in their own job, cached, and run only when `formalization/` changes.
 
 ## Performance

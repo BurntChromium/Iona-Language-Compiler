@@ -1,0 +1,110 @@
+//! Benchmarks and scaling checks for the Iona compiler.
+//!
+//! The program generators are in [`programs`]. [`CASES`] lists each generator with the phases
+//! that apply to it, and the functions below run one phase on a program. The scaling checks
+//! (`tests/scaling.rs`) and the Criterion benches (`benches/phases.rs`) both use them, so they
+//! measure the same work.
+
+pub mod programs;
+
+use iona_base::{Diagnostic, Options as RenderOptions, SourceMap, render, sort_diagnostics};
+use iona_core::{Program, Read, read};
+use iona_eval::{Options as RunOptions, Outcome, run};
+
+/// A phase of the compiler that a case exercises.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Reading the source text into the typed core, with the reader's diagnostics.
+    Read,
+    /// Rendering every diagnostic the read produced.
+    Render,
+    /// Running `main` of the read program.
+    Run,
+}
+
+impl Phase {
+    /// The phase's name, as printed by the scaling checks and used by the benches.
+    pub fn name(self) -> &'static str {
+        match self {
+            Phase::Read => "read",
+            Phase::Render => "render",
+            Phase::Run => "run",
+        }
+    }
+}
+
+/// A program generator, with the phases that apply to its programs.
+pub struct Case {
+    pub name: &'static str,
+    /// Generates a program of size `n`.
+    pub generate: fn(usize) -> String,
+    /// A size at which the smallest run takes several milliseconds in release.
+    pub base: usize,
+    /// The phases that apply. `Render` needs a program with errors, and `Run` a program
+    /// without them. A case whose program does not grow with `n` has no `Read` phase, because
+    /// its read would not scale and the check would say nothing.
+    pub phases: &'static [Phase],
+}
+
+/// Every case the scaling checks and the benches measure.
+pub const CASES: &[Case] = &[
+    Case {
+        name: "many-small-functions",
+        generate: programs::many_small_functions,
+        base: 12_000,
+        phases: &[Phase::Read, Phase::Run],
+    },
+    Case {
+        name: "deep-nesting",
+        generate: programs::deep_nesting,
+        base: 60_000,
+        phases: &[Phase::Read, Phase::Run],
+    },
+    Case {
+        name: "wide-declarations",
+        generate: programs::wide_declarations,
+        base: 4_000,
+        phases: &[Phase::Read, Phase::Render],
+    },
+    Case {
+        name: "long-line-errors",
+        generate: programs::long_line_errors,
+        base: 10_000,
+        phases: &[Phase::Read, Phase::Render],
+    },
+    Case {
+        name: "owned-list",
+        generate: programs::owned_list,
+        base: 5_000,
+        phases: &[Phase::Run],
+    },
+];
+
+/// The read phase: adds the text to a source map and reads it.
+pub fn read_text(text: &str) -> (SourceMap, Read) {
+    let mut map = SourceMap::new();
+    let file = map
+        .add("bench.core", text)
+        .expect("a generated program fits in a source map");
+    let read = read(&mut map, &[file]);
+    (map, read)
+}
+
+/// The render phase: renders each diagnostic, and returns the number of bytes written.
+pub fn render_all(map: &SourceMap, diagnostics: &[Diagnostic]) -> usize {
+    let options = RenderOptions { color: false };
+    diagnostics
+        .iter()
+        .map(|diagnostic| render(diagnostic, map, &options).len())
+        .sum()
+}
+
+/// Sorts a read's diagnostics as the driver does, before they are rendered.
+pub fn sort_for_render(map: &SourceMap, read: &mut Read) {
+    sort_diagnostics(&mut read.diagnostics, map);
+}
+
+/// The run phase: runs `main` of a program with the default options.
+pub fn run_program(program: &Program) -> Outcome {
+    run(program, RunOptions::default())
+}

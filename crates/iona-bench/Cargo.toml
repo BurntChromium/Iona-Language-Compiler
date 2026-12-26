@@ -1,0 +1,24 @@
+[package]
+name = "iona-bench"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+iona-base = { path = "../iona-base" }
+iona-core = { path = "../iona-core" }
+iona-eval = { path = "../iona-eval" }
+
+[dev-dependencies]
+# Criterion's default features add plotting and rayon, which the benches here do not use. Only
+# `cargo_bench_support` is needed, so that `cargo bench` runs the bench files as harness-less
+# binaries that report through Criterion.
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "phases"
+harness = false
+
+[lib]
+# The library has no benchmarks of its own; the benches are in `benches/`.
+bench = false
