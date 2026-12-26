@@ -1,0 +1,7 @@
+(data Box (B (v Int)))
+(data Opt (None) (Some (v Box)))
+(fn main () Int
+  (let (bind o Opt) (new Some (new B 5))
+    (match (view o)
+      ((Some (bind b (ref view Box))) (seq (assign o (new None)) (copy b.v))) ; expect-error: use-after-kill
+      ((None) 0))))

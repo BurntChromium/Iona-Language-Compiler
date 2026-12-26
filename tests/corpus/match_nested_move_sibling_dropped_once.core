@@ -1,0 +1,8 @@
+; by-move nested match leaves a sibling that must be dropped exactly once
+(data Box (B (v Int)))
+(data Pair (P (a Box) (b Box)))
+(fn main () Int
+  (let (bind p Pair) (new P (new B 1) (new B 2))
+    (match (move p)
+      ((P (B (bind x Int)) (bind y Box)) (copy x))
+      ((P (bind a Box) (bind b Box)) 0)))) ; expect: 1

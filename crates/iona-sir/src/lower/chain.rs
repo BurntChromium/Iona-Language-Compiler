@@ -15,8 +15,17 @@ use super::*;
 /// Which walk of an arm's pattern is running.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Phase {
-    Test,
+    /// A test, whose failing case exits the block of the arm (given by its index).
+    Test(usize),
     Bind,
+}
+
+/// The block a test exits to, for a test walk.
+fn block(phase: Phase) -> usize {
+    match phase {
+        Phase::Test(block) => block,
+        Phase::Bind => unreachable!("only a test exits to its arm's block"),
+    }
 }
 
 /// One match on a place, opened for an arm and finished when the arm's body is done. Its arms are
@@ -130,15 +139,16 @@ impl<'a> Lowering<'a> {
         if body.kind[pattern] == Kind::PVar {
             self.bind_catch_all(pattern, scrut, mode)?;
         } else {
+            let levels = &mut arm.levels;
             self.pattern(
                 pattern,
                 scrut,
                 MatchMode::Ref(RefMode::View),
-                Phase::Test,
+                Phase::Test(block),
                 mode,
-                &mut arm,
+                levels,
             )?;
-            self.pattern(pattern, scrut, mode, Phase::Bind, mode, &mut arm)?;
+            self.pattern(pattern, scrut, mode, Phase::Bind, mode, levels)?;
         }
         Ok(arm)
     }
@@ -154,7 +164,7 @@ impl<'a> Lowering<'a> {
         mode: MatchMode,
         phase: Phase,
         outer: MatchMode,
-        arm: &mut ChainArm,
+        levels: &mut Vec<Level>,
     ) -> Result<(), LowerError> {
         let body = self.body();
         match body.kind[p] {
@@ -178,8 +188,8 @@ impl<'a> Lowering<'a> {
                 let other = self.new_region();
                 self.bufs[other]
                     .stmts
-                    .push((Stmt::Exit(RegionId(arm.block as u32)), None));
-                arm.levels.push(Level {
+                    .push((Stmt::Exit(RegionId(block(phase) as u32)), None));
+                levels.push(Level {
                     parent,
                     selected,
                     other: Some(other),
@@ -191,7 +201,7 @@ impl<'a> Lowering<'a> {
                 self.open.push(selected);
                 Ok(())
             }
-            Kind::PCtor => self.ctor_level(p, place, mode, phase, outer, arm),
+            Kind::PCtor => self.ctor_level(p, place, mode, phase, outer, levels),
             Kind::PVar => Ok(()),
             _ => Err(bug("a pattern has an unexpected kind", String::new())),
         }
@@ -206,7 +216,7 @@ impl<'a> Lowering<'a> {
         mode: MatchMode,
         phase: Phase,
         outer: MatchMode,
-        arm: &mut ChainArm,
+        levels: &mut Vec<Level>,
     ) -> Result<(), LowerError> {
         let body = self.body();
         let ctor = self.ctor_of[body.payload[p] as usize]
@@ -222,7 +232,7 @@ impl<'a> Lowering<'a> {
         }
         // A test matches by view, whatever the match's mode; a bind matches by the mode.
         let level_mode = match phase {
-            Phase::Test => MatchMode::Ref(RefMode::View),
+            Phase::Test(_) => MatchMode::Ref(RefMode::View),
             Phase::Bind => mode,
         };
         let parent = self.cur();
@@ -230,7 +240,7 @@ impl<'a> Lowering<'a> {
         let other = if self.m.ctors_of(data).len() > 1 {
             let region = self.new_region();
             let stmt = match phase {
-                Phase::Test => Stmt::Exit(RegionId(arm.block as u32)),
+                Phase::Test(block) => Stmt::Exit(RegionId(block as u32)),
                 Phase::Bind => Stmt::Unreachable,
             };
             self.bufs[region].stmts.push((stmt, None));
@@ -238,7 +248,7 @@ impl<'a> Lowering<'a> {
         } else {
             None
         };
-        arm.levels.push(Level {
+        levels.push(Level {
             parent,
             selected,
             other,
@@ -247,7 +257,7 @@ impl<'a> Lowering<'a> {
             key: ArmKey::Ctor(ctor),
             binders: Vec::new(),
         });
-        let level = arm.levels.len() - 1;
+        let level = levels.len() - 1;
         self.open.push(selected);
 
         // The binders of the selected arm: one per field. A nested pattern's field is bound to a
@@ -257,7 +267,7 @@ impl<'a> Lowering<'a> {
         for (&sub, field) in subs.iter().zip(&fields) {
             let sub_kind = body.kind[sub];
             match (phase, sub_kind) {
-                (Phase::Test, _) => {
+                (Phase::Test(_), _) => {
                     let ty = self.m.intern(Ty::Ref(RefMode::View, field.ty));
                     let t = self.declare(
                         selected,
@@ -304,17 +314,17 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
-        arm.levels[level].binders = binders;
+        levels[level].binders = binders;
 
         for (sub, t, by_ref) in nested {
             // A test looks through the view it bound; a bind looks through a reference, or moves
             // an owned field into the nested match.
             let (sub_place, sub_mode) = match (phase, by_ref) {
-                (Phase::Test, _) => (deref_of(t), MatchMode::Ref(RefMode::View)),
+                (Phase::Test(_), _) => (deref_of(t), MatchMode::Ref(RefMode::View)),
                 (Phase::Bind, true) => (deref_of(t), mode),
                 (Phase::Bind, false) => (whole(t), MatchMode::Move),
             };
-            self.pattern(sub, sub_place, sub_mode, phase, outer, arm)?;
+            self.pattern(sub, sub_place, sub_mode, phase, outer, levels)?;
         }
         Ok(())
     }
@@ -353,14 +363,28 @@ impl<'a> Lowering<'a> {
     }
 
     /// Finishes an arm of a chain-form match, after its body: the body's value, the arm's scope
-    /// ends, the exit to the done block, then the levels, innermost first.
+    /// ends, the exit to the done block, then the arm's levels and its block.
     pub(super) fn finish_chain_arm(&mut self, i: usize, arm: ChainArm) -> Result<(), LowerError> {
         let val = self.pop_val()?;
         self.assign_result(arm.dst, val.op, i);
         self.release_scope(i as u32, i)?;
         self.emit(Stmt::Exit(RegionId(arm.done as u32)), i);
-        let span = self.lower_span(self.body().origin[i]);
-        for level in arm.levels.into_iter().rev() {
+        self.finish_levels(arm.levels, i)?;
+        if self.open.pop() != Some(arm.block) {
+            return Err(bug("an arm's block is closed out of order", String::new()));
+        }
+        Ok(())
+    }
+
+    /// Finishes pattern levels, innermost first: each selected region closes, and its match goes
+    /// into the region it was opened in.
+    pub(super) fn finish_levels(
+        &mut self,
+        levels: Vec<Level>,
+        node: usize,
+    ) -> Result<(), LowerError> {
+        let span = self.lower_span(self.body().origin[node]);
+        for level in levels.into_iter().rev() {
             if self.open.pop() != Some(level.selected) {
                 return Err(bug("a pattern level is closed out of order", String::new()));
             }
@@ -398,10 +422,20 @@ impl<'a> Lowering<'a> {
                 Some(span),
             ));
         }
-        if self.open.pop() != Some(arm.block) {
-            return Err(bug("an arm's block is closed out of order", String::new()));
-        }
         Ok(())
+    }
+
+    /// Binds a destructuring `let`'s pattern to the value in `place`: owned, or a reference that
+    /// the pattern looks through. The levels it opens are returned to the let, which keeps them
+    /// open for its body.
+    pub(super) fn bind_destructure(
+        &mut self,
+        p: usize,
+        place: Place,
+        mode: MatchMode,
+        levels: &mut Vec<Level>,
+    ) -> Result<(), LowerError> {
+        self.pattern(p, place, mode, Phase::Bind, mode, levels)
     }
 
     /// Finishes a chain-form match's done block: unreachable when no arm matched, and it is

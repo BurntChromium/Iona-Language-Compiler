@@ -122,6 +122,8 @@ struct MatchFrame {
 enum Frame {
     Let {
         dst: LocalId,
+        /// The levels a destructuring `let` opens for its pattern, which stay open for its body.
+        levels: Vec<chain::Level>,
     },
     Match(MatchFrame),
     Arm {
@@ -577,7 +579,10 @@ impl<'a> Lowering<'a> {
                     self.temp(ty, roots)
                 };
                 self.open_region();
-                self.frames.push(Frame::Let { dst });
+                self.frames.push(Frame::Let {
+                    dst,
+                    levels: Vec::new(),
+                });
                 self.tasks.push(Task::Finish(i));
                 self.tasks.push(Task::Visit(body_node));
                 self.tasks.push(Task::BindLet(pattern));
@@ -647,12 +652,13 @@ impl<'a> Lowering<'a> {
             }
             Kind::Assign => self.finish_assign(i)?,
             Kind::Let => {
-                let Some(Frame::Let { dst, .. }) = self.frames.pop() else {
+                let Some(Frame::Let { dst, levels }) = self.frames.pop() else {
                     return Err(bug("a let ends without its frame", String::new()));
                 };
                 let val = self.pop_val()?;
                 self.assign_result(dst, val.op, i);
                 self.release_scope(i as u32, i)?;
+                self.finish_levels(levels, i)?;
                 let region = self.close_region();
                 self.emit(Stmt::Block(RegionId(region as u32)), i);
                 self.vals.push(Val {
@@ -667,15 +673,32 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// Binds a `let`'s pattern. Only a variable is bound; other patterns are not lowered yet.
+    /// Binds a `let`'s pattern. A variable is assigned the value. Any other pattern is walked over
+    /// a temporary that holds the value, which the pattern moves its parts out of; the reader has
+    /// already checked that such a `let` matches every value of its type.
     fn bind_let(&mut self, p: usize) -> Result<(), LowerError> {
         let body = self.body();
         let val = self.pop_val()?;
         if body.kind[p] != Kind::PVar {
-            return Err(LowerError::Unsupported {
-                what: "a let with a constructor or literal pattern",
-                span: body.origin[p],
-            });
+            let ty = self.ty(body.ty[p])?;
+            let roots = self.roots_of(p, ty)?;
+            let scrut = self.temp(ty, roots);
+            self.emit(
+                Stmt::Assign {
+                    dst: whole(scrut),
+                    rv: Rvalue::Use(val.op),
+                },
+                p,
+            );
+            let Some(Frame::Let { levels, .. }) = self.frames.last_mut() else {
+                return Err(bug("a let pattern has no let", String::new()));
+            };
+            let mut levels = std::mem::take(levels);
+            let walked = self.bind_destructure(p, whole(scrut), MatchMode::Move, &mut levels);
+            if let Some(Frame::Let { levels: slot, .. }) = self.frames.last_mut() {
+                *slot = levels;
+            }
+            return walked;
         }
         let core = body.payload[p];
         let ty = self.ty(body.ty[p])?;

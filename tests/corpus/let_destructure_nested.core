@@ -1,0 +1,3 @@
+(data Box (B (v Int)))
+(data Wrap (W (inner Box)))
+(fn main () Int (let (W (B (bind x Int))) (new W (new B 9)) (copy x))) ; expect: 9

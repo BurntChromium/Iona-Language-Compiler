@@ -1,0 +1,9 @@
+; write through the scrutinee kills a binder two constructors deep
+(data Box (B (v Int)))
+(data Opt (None) (Some (v Box)))
+(data Two (T (a Opt) (b Int)))
+(fn main () Int
+  (let (bind t Two) (new T (new Some (new B 5)) 1)
+    (match (view t)
+      ((T (Some (bind b (ref view Box))) (bind n (ref view Int))) (seq (assign t (new T (new None) 2)) (copy b.v))) ; expect-error: use-after-kill
+      ((T (None) (bind n (ref view Int))) 0))))
