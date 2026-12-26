@@ -1,7 +1,3 @@
-(data Point (P (x Int) (y Int)))
-(fn get ((p (ref view Point))) (ref view Int) (view p.x))
-(fn main () Int
-  (let (bind a Point) (new P 1 2)
-    (let (bind r (ref view Int)) (call get (view a))
-      (let (bind u Unit) (assign a (new P 0 0))
-        (copy r))))) ; expect-error: use-after-kill
+(data Box (Box (v Int))) (data Sum (L (b Box)) (R (n Int))) (data W (W (s Sum) (k Int)))
+(fn pick ((a (ref view W))) (ref view Int) (view a.k))
+(fn main () Int (let (bind x W) (new W (new L (new Box 1)) 4) (let (bind r (ref view Int)) (call pick (view x)) (let (bind u Unit) (assign x (new W (new R 0) 5)) (copy r))))) ; expect-error: use-after-kill

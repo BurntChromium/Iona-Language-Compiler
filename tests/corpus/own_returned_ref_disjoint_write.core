@@ -1,0 +1,3 @@
+(data Sum (L (b Int)) (R (n Int)))
+(fn pick ((a (ref view Sum)) (b (ref edit Sum))) (ref view Sum) (view a))
+(fn main () Int (let (bind x Sum) (new R 1) (let (bind y Sum) (new R 2) (let (bind r (ref view Sum)) (call pick (view x) (edit y)) (let (bind u Unit) (assign y (new R 3)) (match (view r) ((R (bind n (ref view Int))) (copy n)) ((L _) 0))))))) ; expect: 1
