@@ -15,9 +15,9 @@
 use std::collections::HashMap;
 
 use crate::model::{
-    Arm, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId, Intrinsic,
-    Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode, Region, RegionId,
-    Roots, Rvalue, Stmt, Ty, TyId,
+    Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
+    Intrinsic, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode,
+    Region, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
 };
 
 /// A syntax or name error, at a byte offset of the source.
@@ -152,8 +152,8 @@ enum RegionKind {
     Body,
     /// A nested region of a `block` statement. Its close adds a `Block` statement.
     Block,
-    /// The body of a match arm, with its constructor and binders.
-    Arm(CtorId, Vec<LocalId>),
+    /// The body of a match arm, with what it matches and its binders.
+    Arm(ArmKey, Vec<LocalId>),
 }
 
 /// A frame of the explicit stack: a region being parsed, or a match collecting its arms.
@@ -169,7 +169,8 @@ enum Frame {
     Match {
         scrut: Place,
         mode: MatchMode,
-        data: DataId,
+        /// The matched data type, or `None` for a match on `Int`.
+        data: Option<DataId>,
         arms: Vec<Arm>,
     },
 }
@@ -665,7 +666,7 @@ impl<'a> Parser<'a> {
                     stmts.push(Stmt::Block(id));
                 }
             }
-            RegionKind::Arm(ctor, binders) => {
+            RegionKind::Arm(key, binders) => {
                 let bstart = st.func.lists.len() as u32;
                 st.func.lists.extend(binders);
                 let binders = Range {
@@ -674,7 +675,7 @@ impl<'a> Parser<'a> {
                 };
                 if let Some(Frame::Match { arms, .. }) = st.frames.last_mut() {
                     arms.push(Arm {
-                        ctor,
+                        key,
                         binders,
                         body: id,
                     });
@@ -963,12 +964,18 @@ impl<'a> Parser<'a> {
                 }
             };
             self.expect_sym("{")?;
-            let Ty::Data(data) = self.m.ty(ty) else {
-                return self.err("a match needs a data type, not Int or a reference");
+            let data = match self.m.ty(ty) {
+                Ty::Int => None,
+                Ty::Data(data) => {
+                    if !self.data_defined[data.ix()] {
+                        return self.err("a match on a type that is not declared yet");
+                    }
+                    Some(data)
+                }
+                Ty::Ref(..) => {
+                    return self.err("a match needs a data type or Int, not a reference");
+                }
             };
-            if !self.data_defined[data.ix()] {
-                return self.err("a match on a type that is not declared yet");
-            }
             st.frames.push(Frame::Match {
                 scrut,
                 mode,
@@ -1004,20 +1011,35 @@ impl<'a> Parser<'a> {
             _ => unreachable!("an arm is read in a match"),
         };
         let at = self.offset();
-        let name = self.name()?;
-        let Some(&ctor) = self.ctor_ids.get(name) else {
-            return Err(ParseError {
-                offset: at,
-                message: format!("no constructor `{name}`"),
-            });
+        let (key, fields, name) = match data {
+            Some(data) => {
+                let name = self.name()?;
+                let Some(&ctor) = self.ctor_ids.get(name) else {
+                    return Err(ParseError {
+                        offset: at,
+                        message: format!("no constructor `{name}`"),
+                    });
+                };
+                if self.m.ctors[ctor.ix()].data != data {
+                    return Err(ParseError {
+                        offset: at,
+                        message: format!("`{name}` is not a constructor of the matched type"),
+                    });
+                }
+                (ArmKey::Ctor(ctor), self.m.fields_of(ctor).to_vec(), name)
+            }
+            None => match self.peek() {
+                Kind::Int(v) => {
+                    self.pos += 1;
+                    (ArmKey::Int(v), Vec::new(), "_")
+                }
+                _ if self.is_word("_") => {
+                    self.pos += 1;
+                    (ArmKey::Default, Vec::new(), "_")
+                }
+                _ => return self.err("an arm of an integer match is a literal or `_`"),
+            },
         };
-        if self.m.ctors[ctor.ix()].data != data {
-            return Err(ParseError {
-                offset: at,
-                message: format!("`{name}` is not a constructor of the matched type"),
-            });
-        }
-        let fields: Vec<Field> = self.m.fields_of(ctor).to_vec();
         let mut names = Vec::new();
         if self.is_sym("(") {
             self.pos += 1;
@@ -1072,7 +1094,7 @@ impl<'a> Parser<'a> {
             });
             binders.push(lid);
         }
-        self.open_region(st, RegionKind::Arm(ctor, binders.clone()), binders);
+        self.open_region(st, RegionKind::Arm(key, binders.clone()), binders);
         Ok(())
     }
 

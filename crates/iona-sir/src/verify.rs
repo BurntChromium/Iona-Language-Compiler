@@ -17,8 +17,8 @@
 //! roots are its result. It checks what lowering can break.
 
 use crate::model::{
-    Arm, CtorId, Function, GlobalDef, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range,
-    RefMode, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
+    Arm, ArmKey, CtorId, Function, GlobalDef, LocalId, LocalKind, MatchMode, Module, Operand,
+    Place, Range, RefMode, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
 };
 
 /// The class of a verification error. Each has a short name for tests and reports.
@@ -825,6 +825,9 @@ impl<'a> Checker<'a> {
     ) -> Result<(), VerifyError> {
         self.check_place_use(scrut)?;
         let scrut_ty = self.place_ty(scrut);
+        if self.m.ty(scrut_ty) == Ty::Int {
+            return self.int_match(scrut, mode, arms);
+        }
         let Ty::Data(data) = self.m.ty(scrut_ty) else {
             return Err(self.e(Code::Type, "a match on a value that is not data"));
         };
@@ -851,7 +854,10 @@ impl<'a> Checker<'a> {
         let mut covered = vec![false; kinds];
         let arm_list = self.f.arms_of(arms).to_vec();
         for arm in &arm_list {
-            let c = self.m.ctors[arm.ctor.ix()];
+            let ArmKey::Ctor(ctor) = arm.key else {
+                return Err(self.e(Code::Match, "a literal or default arm on a data type"));
+            };
+            let c = self.m.ctors[ctor.ix()];
             if c.data != data {
                 return Err(self.e(Code::Match, "an arm has a constructor of another type"));
             }
@@ -882,9 +888,58 @@ impl<'a> Checker<'a> {
         self.start_arm(0)
     }
 
+    /// A match on an integer: moved, with literal arms that are distinct and no binders, and a
+    /// default arm last. The arms are checked as the arms of a data match are, by their joins.
+    fn int_match(&mut self, scrut: Place, mode: MatchMode, arms: Range) -> Result<(), VerifyError> {
+        if mode != MatchMode::Move {
+            return Err(self.e(Code::Mode, "a match on an integer is by move"));
+        }
+        self.require_full(scrut)?;
+        let arm_list = self.f.arms_of(arms).to_vec();
+        let mut literals = Vec::new();
+        for (i, arm) in arm_list.iter().enumerate() {
+            if !self.f.binders_of(arm).is_empty() {
+                return Err(self.e(Code::Type, "an arm of an integer match binds nothing"));
+            }
+            match arm.key {
+                ArmKey::Int(v) => literals.push(v),
+                ArmKey::Default if i + 1 == arm_list.len() => {}
+                ArmKey::Default => {
+                    return Err(self.e(
+                        Code::Match,
+                        "the default arm of an integer match is not last",
+                    ));
+                }
+                ArmKey::Ctor(_) => {
+                    return Err(self.e(Code::Match, "a constructor arm on an integer"));
+                }
+            }
+        }
+        if !matches!(arm_list.last().map(|a| a.key), Some(ArmKey::Default)) {
+            return Err(self.e(Code::Match, "a match on an integer needs a default arm"));
+        }
+        literals.sort_unstable();
+        if literals.windows(2).any(|w| w[0] == w[1]) {
+            return Err(self.e(Code::Match, "an arm repeats a literal"));
+        }
+        self.consume(scrut);
+        let base = self.log.len();
+        self.frames.push(Frame::Match(MatchFrame {
+            arms,
+            next: 0,
+            base,
+            diffs: Vec::new(),
+            arm_index: 0,
+        }));
+        self.start_arm(0)
+    }
+
     /// Checks the binders of an arm against the fields of its constructor and the match's mode.
     fn check_binders(&self, scrut: Place, mode: MatchMode, arm: &Arm) -> Result<(), VerifyError> {
-        let fields = self.m.fields_of(arm.ctor);
+        let ArmKey::Ctor(ctor) = arm.key else {
+            return Err(self.e(Code::Match, "a literal or default arm on a data type"));
+        };
+        let fields = self.m.fields_of(ctor);
         let binders = self.f.binders_of(arm);
         if binders.len() != fields.len() {
             return Err(self.e(Code::Type, "an arm binds the wrong number of fields"));

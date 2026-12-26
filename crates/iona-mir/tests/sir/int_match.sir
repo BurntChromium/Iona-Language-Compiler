@@ -1,0 +1,29 @@
+# A match on an integer: literal arms, then a default arm last. classify gives 10, 11 and 99,
+# so main returns 11 + 99 + 10.
+intrinsic add(a: Int, b: Int) -> Int
+fn classify(n: Int) -> Int !{} {
+  match n by move {
+    0 => {
+      _0 = 10;
+    }
+    1 => {
+      _0 = 11;
+    }
+    _ => {
+      _0 = 99;
+    }
+  }
+}
+fn main() -> Int !{} {
+  let a: Int;
+  let b: Int;
+  let c: Int;
+  let s: Int;
+  a = call classify(1);
+  b = call classify(7);
+  c = call classify(0);
+  s = call add(move a, move b);
+  _0 = call add(move s, move c);
+}
+# expect: 120
+# expect-leaks: 0

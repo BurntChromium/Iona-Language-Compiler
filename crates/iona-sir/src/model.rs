@@ -213,9 +213,18 @@ pub struct Region {
 /// of its body. The binders are also in the body's locals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Arm {
-    pub ctor: CtorId,
+    pub key: ArmKey,
     pub binders: Range,
     pub body: RegionId,
+}
+
+/// What an arm matches: a constructor of a data type, an integer literal of an `Int` match, or
+/// the default arm of an integer match, which must come last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArmKey {
+    Ctor(CtorId),
+    Int(i64),
+    Default,
 }
 
 /// A place: a local, or the target of a reference local (`deref`), followed by field steps. The

@@ -1,0 +1,11 @@
+# expect-error: match
+fn f(n: Int) -> Int !{} {
+  match n by move {
+    _ => {
+      _0 = 1;
+    }
+    0 => {
+      _0 = 2;
+    }
+  }
+}

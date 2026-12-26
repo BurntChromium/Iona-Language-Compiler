@@ -19,7 +19,9 @@ use crate::model::{
     Width,
 };
 use iona_sir as sir;
-use sir::{Arm, LocalId, LocalKind, MatchMode, Operand, Place, Range, Rvalue, Stmt, Ty as STy};
+use sir::{
+    Arm, ArmKey, LocalId, LocalKind, MatchMode, Operand, Place, Range, Rvalue, Stmt, Ty as STy,
+};
 
 /// Where a local lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -729,15 +731,15 @@ impl<'c, 'a> Lower<'c, 'a> {
         arms: Range,
     ) -> Result<(), BuildError> {
         let sty = self.place_ty(scrut);
-        let STy::Data(d) = self.sir().ty(sty) else {
-            return self.err("a match on a value that is not data");
+        let data = match self.sir().ty(sty) {
+            STy::Int => None,
+            STy::Data(d) => Some(d),
+            _ => return self.err("a match on a value that is not data or an integer"),
         };
         let sloc = self.place_loc(scrut)?;
-        let tag_type = self.sir().is_tag_type(d);
-        let obj = if tag_type {
-            None
-        } else {
-            Some(self.value_of(sloc, Ty::Ptr))
+        let obj = match data {
+            Some(d) if !self.sir().is_tag_type(d) => Some(self.value_of(sloc, Ty::Ptr)),
+            _ => None,
         };
         let tag = match obj {
             None => self.value_of(sloc, Ty::I64),
@@ -760,12 +762,13 @@ impl<'c, 'a> Lower<'c, 'a> {
         } else {
             let mut cases = Vec::new();
             for (i, arm) in arm_list.iter().enumerate().take(arm_list.len() - 1) {
-                let c = self.sir().ctors[arm.ctor.ix()];
+                let key = match arm.key {
+                    ArmKey::Ctor(c) => i64::from(self.sir().ctors[c.ix()].tag),
+                    ArmKey::Int(v) => v,
+                    ArmKey::Default => return self.err("a default arm is not last"),
+                };
                 let target = self.e.target(arm_blocks[i], &[]);
-                cases.push(Case {
-                    key: i64::from(c.tag),
-                    target,
-                });
+                cases.push(Case { key, target });
             }
             let cases = self.e.cases(&cases);
             let last = arm_blocks[arm_list.len() - 1];
@@ -804,7 +807,10 @@ impl<'c, 'a> Lower<'c, 'a> {
         };
         self.block = block;
         self.done = false;
-        let fields: Vec<sir::Field> = self.sir().fields_of(arm.ctor).to_vec();
+        let fields: Vec<sir::Field> = match arm.key {
+            ArmKey::Ctor(c) => self.sir().fields_of(c).to_vec(),
+            ArmKey::Int(_) | ArmKey::Default => Vec::new(),
+        };
         let binders: Vec<LocalId> = self.f.binders_of(&arm).to_vec();
         for (k, (&b, field)) in binders.iter().zip(&fields).enumerate() {
             let Some(o) = obj else { continue };

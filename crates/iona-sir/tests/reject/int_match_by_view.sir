@@ -1,0 +1,8 @@
+# expect-error: mode
+fn f(n: Int) -> Int !{} {
+  match n by view {
+    _ => {
+      _0 = 1;
+    }
+  }
+}

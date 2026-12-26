@@ -5,8 +5,8 @@
 //! the printer walks the place's type as the parser did.
 
 use crate::model::{
-    Arm, Ctor, CtorId, Function, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode,
-    Region, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
+    Arm, ArmKey, Ctor, CtorId, Function, LocalKind, MatchMode, Module, Operand, Place, Range,
+    RefMode, Region, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
 };
 
 /// Prints a module as SIR text.
@@ -133,7 +133,11 @@ fn print_fn(m: &Module, func: &Function, out: &mut String) {
             Task::Stmt { stmt, depth } => print_stmt(m, func, stmt, depth, &mut tasks, out),
             Task::Arm { arm, depth } => {
                 indent(out, depth);
-                out.push_str(m.name(m.ctors[arm.ctor.ix()].name));
+                match arm.key {
+                    ArmKey::Ctor(c) => out.push_str(m.name(m.ctors[c.ix()].name)),
+                    ArmKey::Int(v) => out.push_str(&v.to_string()),
+                    ArmKey::Default => out.push('_'),
+                }
                 let binders = func.binders_of(&arm);
                 if !binders.is_empty() {
                     out.push('(');
