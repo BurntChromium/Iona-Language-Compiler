@@ -66,6 +66,33 @@ struct Plan {
     dests: HashMap<usize, Vec<LocalId>>,
 }
 
+/// The statements in tail position: the last statement of the body, of a block or an arm that is
+/// itself in tail position. A tail call's result is the function's, so nothing may follow it.
+fn tail_statements(f: &sir::Function) -> Vec<bool> {
+    let mut tail = vec![false; f.stmts.len()];
+    let mut work = vec![(sir::RegionId(0), true)];
+    while let Some((id, is_tail)) = work.pop() {
+        let stmts = f.regions[id.ix()].stmts;
+        let start = stmts.ix().start;
+        let count = stmts.count();
+        for k in 0..count {
+            let g = start + k;
+            let last = is_tail && k + 1 == count;
+            match f.stmts[g] {
+                Stmt::Assign { .. } => tail[g] = last,
+                Stmt::Block(b) => work.push((b, last)),
+                Stmt::Match { arms, .. } => {
+                    for arm in f.arms_of(arms) {
+                        work.push((arm.body, last));
+                    }
+                }
+                Stmt::Replace { .. } | Stmt::Drop(_) | Stmt::Release(_) => {}
+            }
+        }
+    }
+    tail
+}
+
 /// Lowers one function. The SIR must have been verified.
 pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, BuildError> {
     let name = cx.sym(cx.sir.name(f.name));
@@ -91,6 +118,8 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
         cur: vec![None; f.locals.len()],
         block: BlockId(0),
         frames: Vec::new(),
+        tail: tail_statements(f),
+        done: false,
     };
     lw.body()?;
     let Lower { cx, e, .. } = lw;
@@ -202,6 +231,10 @@ struct Lower<'c, 'a> {
     cur: Vec<Option<ValueId>>,
     block: BlockId,
     frames: Vec<WFrame>,
+    /// Whether each statement is in tail position (see `tail_statements`).
+    tail: Vec<bool>,
+    /// Whether the current block already ends in a tail call, so no jump or return follows.
+    done: bool,
 }
 
 impl<'c, 'a> Lower<'c, 'a> {
@@ -538,6 +571,9 @@ impl<'c, 'a> Lower<'c, 'a> {
     fn stmt(&mut self, gidx: usize, stmt: Stmt) -> Result<(), BuildError> {
         match stmt {
             Stmt::Assign { dst, rv } => {
+                if self.tail[gidx] && self.try_tail(dst, rv)? {
+                    return Ok(());
+                }
                 let v = self.rvalue(rv)?;
                 if dst.path.len == 0 && !dst.deref {
                     self.fill_local(dst.local, v);
@@ -572,6 +608,59 @@ impl<'c, 'a> Lower<'c, 'a> {
             Stmt::Match { scrut, mode, arms } => self.start_match(gidx, scrut, mode, arms)?,
         }
         Ok(())
+    }
+
+    /// Whether a reference local borrows from this frame's own storage: a reference rooted in a
+    /// local that is not a parameter. Such a reference points into a slot, so it may not be passed
+    /// to a tail call.
+    fn borrows_frame(&self, l: LocalId) -> bool {
+        let mut stack = vec![l];
+        while let Some(x) = stack.pop() {
+            let local = &self.f.locals[x.ix()];
+            if local.kind == LocalKind::Param {
+                continue;
+            }
+            if !matches!(self.sir().ty(local.ty), STy::Ref(..)) {
+                return true;
+            }
+            match local.roots {
+                sir::Roots::None => {}
+                sir::Roots::List(r) => stack.extend_from_slice(&self.f.lists[r.ix()]),
+                sir::Roots::Inherit(b) => stack.push(b),
+            }
+        }
+        false
+    }
+
+    /// Emits `_0 = call f(...)` as a tail call when it is in tail position, calls a function, and
+    /// passes no reference into this frame. Returns whether it did; the caller lowers it as an
+    /// ordinary call otherwise.
+    fn try_tail(&mut self, dst: Place, rv: Rvalue) -> Result<bool, BuildError> {
+        let Rvalue::Call(global, args) = rv else {
+            return Ok(false);
+        };
+        if dst.path.len != 0 || dst.deref || dst.local != LocalId(0) {
+            return Ok(false);
+        }
+        let sir::GlobalDef::Fn(fid) = self.sir().globals[global.ix()].def else {
+            return Ok(false);
+        };
+        let ops: Vec<Operand> = self.f.operands_of(args).to_vec();
+        for op in ops {
+            if let Operand::Move(p) | Operand::Copy(p) = op {
+                if !p.deref
+                    && matches!(self.sir().ty(self.ty_of(p.local)), STy::Ref(..))
+                    && self.borrows_frame(p.local)
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        let vals = self.operands(args)?;
+        let list = self.e.list(&vals);
+        self.e.tail_call(self.block, FuncId(fid.0), list);
+        self.done = true;
+        Ok(true)
     }
 
     /// Calls the drop function of a heap type on a value.
@@ -714,6 +803,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             (arm, frame.mode, frame.obj, frame.arm_blocks[index])
         };
         self.block = block;
+        self.done = false;
         let fields: Vec<sir::Field> = self.sir().fields_of(arm.ctor).to_vec();
         let binders: Vec<LocalId> = self.f.binders_of(&arm).to_vec();
         for (k, (&b, field)) in binders.iter().zip(&fields).enumerate() {
@@ -749,14 +839,17 @@ impl<'c, 'a> Lower<'c, 'a> {
         let join_params = frame.join_params.clone();
         let next = frame.next;
         let count = self.f.arms_of(frame.arms).len();
-        let mut args = Vec::with_capacity(dests.len());
-        for &d in &dests {
-            match self.cur[d.ix()] {
-                Some(v) => args.push(v),
-                None => return self.err("a match destination is not filled by an arm"),
+        if !self.done {
+            let mut args = Vec::with_capacity(dests.len());
+            for &d in &dests {
+                match self.cur[d.ix()] {
+                    Some(v) => args.push(v),
+                    None => return self.err("a match destination is not filled by an arm"),
+                }
             }
+            self.e.jump(self.block, join, &args);
         }
-        self.e.jump(self.block, join, &args);
+        self.done = false;
         if next < count {
             return self.start_arm(next);
         }
@@ -808,6 +901,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                     self.arm_end()?;
                 }
             }
+        }
+        if self.done {
+            return Ok(());
         }
         let ret = self.ty_of(LocalId(0));
         let loc = self.local_loc(LocalId(0))?;

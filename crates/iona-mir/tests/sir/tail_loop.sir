@@ -1,0 +1,32 @@
+# A loop written as recursion in tail position: a million calls, each a tail call, so the stack
+# stays constant under the default limits. count(1000000, 0) is 1000000.
+data Bool = False | True
+intrinsic eq(a: Int, b: Int) -> Bool
+intrinsic sub(a: Int, b: Int) -> Int
+intrinsic add(a: Int, b: Int) -> Int
+fn count(n: Int, acc: Int) -> Int !{} {
+  let z: Bool;
+  let m: Int;
+  let a: Int;
+  z = call eq(copy n, 0);
+  match z by move {
+    True => {
+      drop n;
+      _0 = move acc;
+    }
+    False => {
+      m = call sub(move n, 1);
+      a = call add(move acc, 1);
+      _0 = call count(move m, move a);
+    }
+  }
+}
+fn main() -> Int !{} {
+  let n: Int;
+  let z: Int;
+  n = 1000000;
+  z = 0;
+  _0 = call count(move n, move z);
+}
+# expect: 1000000
+# expect-leaks: 0

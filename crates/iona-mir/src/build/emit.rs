@@ -6,8 +6,8 @@
 //! requires. Value lists, switch cases and aliases are appended whole, so each is one run.
 
 use crate::model::{
-    Block, BlockId, Case, Function, Inst, Op, Range, SlotDef, SlotId, Sym, Target, Term, Ty,
-    ValueDef, ValueId,
+    Block, BlockId, Callee, Case, FuncId, Function, Inst, Op, Range, SlotDef, SlotId, Sym, Target,
+    Term, Ty, ValueDef, ValueId,
 };
 
 /// A block being built: its parameters, its instructions and its terminator once known.
@@ -126,6 +126,17 @@ impl Emit {
     pub fn jump(&mut self, from: BlockId, to: BlockId, args: &[ValueId]) {
         let target = self.target(to, args);
         self.term(from, Term::Jump(target));
+    }
+
+    /// Ends a block with a tail call: the callee's results are this function's.
+    pub fn tail_call(&mut self, from: BlockId, callee: FuncId, args: Range) {
+        self.term(
+            from,
+            Term::Tail {
+                callee: Callee::Direct(callee),
+                args,
+            },
+        );
     }
 
     /// Ends a block by returning values.
