@@ -239,9 +239,10 @@ One item is worked on at a time, in this order.
   not enough (`order_write_then_read`). Item 4 decides independence from rows.
   Host labels are not modelled, and calls with inline bodies conflict when they share
   callee names.
-- [ ] **6. Proof: splitting buffers (P2).** `[*]` abstraction of element indices,
-  resize as a write, and a split into disjoint parts, without which two parts of one
-  buffer are never incomparable.
+- [x] **6. Proof: splitting buffers (P2).** Parts that take different sides of one split
+  have disjoint indices wherever the split falls, so writes to them commute. Parts of
+  two different splits may overlap, and a resize moves parts, so it must kill them.
+  This is a model of its own: splitting is not yet a command of the core.
 - [ ] **7. Design: IR forms.** Settle the typed core, the SIR and the MIR as a written
   specification, starting from [what the proofs require them to carry](iona-ir-requirements.md). The build stages
   work from it.
