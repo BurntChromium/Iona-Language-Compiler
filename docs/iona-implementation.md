@@ -196,7 +196,8 @@ tests {
   blank line, document the module. The lexer attaches each doc block to the next token; there is
   no `///` or `//!`.
 - **Separators.** `SEP` is a newline or `;`, and a run of them is one `SEP`. A newline is not a
-  `SEP` when it is inside `(…)` or `[…]`, when the line ends with a token that cannot end an
+  `SEP` when ~~it is inside `(…)` or `[…]`~~ the innermost bracket open around it is `(` or `[` (so a block
+  inside parentheses separates its items as usual), when the line ends with a token that cannot end an
   item (a binary operator, `=`, `->`, `:`, `,`, `|>`, `(`, `[` or `{`), or when the next line
   starts with a token that cannot start one (`|>`, a binary operator other than `-`, `else`,
   `where`, `)`, `]` or `}`). So a pipeline continues on lines that begin with `|>`, and `} else {`
@@ -205,7 +206,10 @@ tests {
 ### Grammar
 
 EBNF: `[…]` optional, `{…}` repeated, `|` alternatives, quoted tokens literal. `SEP?` is an
-optional separator.
+optional separator. ~~A body written `{ x SEP }` needs a `SEP` after each member.~~ The `SEP` after
+the last member before a `}` is optional, in every body written `{ x SEP }` below (`trait`,
+`impl`, `resource`, `tests` and a distinct type's functions), since a newline before `}` is not a
+`SEP`.
 
 ```ebnf
 (* Modules. The file's path names the module. *)
@@ -328,8 +332,9 @@ pfield      = LOWER "=" pattern ;
 
 **Braces.** After `match e` and `if c`, the `{` opens the arms or the branch, and inside the
 scrutinee or condition a `{` never starts a block or a record unless it is in parentheses
-(`speculate {` is allowed, since its keyword comes first). Elsewhere, a `{` after a name starts
-a record when the next tokens are `LOWER =` or `}`, and a block otherwise. So the parser decides
+(`speculate {` is allowed, since its keyword comes first). Elsewhere, a `{` after ~~a name~~ a path whose last name is `UPPER` starts
+a record when the next tokens are `LOWER =` or `}`, and a block otherwise. After a `LOWER` name a `{`
+always starts a block. So the parser decides
 every `{` from at most two tokens.
 
 **Introducers.** Every construct whose children are read differently from a plain expression
