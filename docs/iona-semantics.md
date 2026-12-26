@@ -32,8 +32,9 @@ for every input it can receive, as in Par.
 - **Arithmetic.** `Int` is a 64-bit two's-complement integer, and the default operators wrap.
   Division and remainder are total: `x / 0 = 0`, `x % 0 = x`, and the minimum integer divided
   by `-1` wraps to itself, which keeps `x = (x / y) * y + x % y`. A shift takes its count
-  modulo 64. A second set of operators returns `Result` on overflow or a zero divisor; later,
-  programs will choose which set the operators denote. Floats follow IEEE 754; converting a
+  modulo 64. The library offers every integer form Rust does (wrapping, checked, overflowing,
+  saturating), and a package's manifest chooses what the operators mean: wrapping (the
+  default), saturating, or checked, in which `+` returns an `Option`. Floats follow IEEE 754; converting a
   float to `Int` saturates, and NaN converts to 0.
 - **Matches are exhaustive.**
 - **Stops.** What a program cannot meaningfully handle (running out of memory or stack, a host
@@ -173,7 +174,8 @@ An effect row lists host labels (`fs.read`, `net.send["host"]`), path effects
 infers rows. Public functions and published interfaces declare theirs, and the
 inferred row must be contained in the declared one. Rows state what code needs; only
 the project manifest grants anything, separately for building, testing, running and
-auditing, and no source or command line can add a grant. Grants are authority, distinct
+auditing, and no source or command line can add a grant; at an interactive REPL, a
+person may add run grants for the session. Grants are authority, distinct
 from a type's capability. Unsafe and internal operations are labels too, so a
 library's escape hatches appear in its row.
 
@@ -209,9 +211,10 @@ must be serializable, which excludes references, closures and local endpoints.
 ## Speculation
 
 `speculate e` runs `e` and, if it fails, restores the paths in `e`'s `Writes` and
-`Consumes` to their state on entry. `e` admits no host effects and no session operations,
-since a message, once seen by its peer, cannot be taken back. The implementation
-keeps an undo log over exactly those paths.
+`Consumes` to their state on entry. `e` returns a `Result`, and failure is an `Err`, whose
+payload must be plain data. `e` admits no host effects and no session operations,
+since a message, once seen by its peer, cannot be taken back. The implementation keeps a
+trail of the memory `e` changes and replays it on failure.
 
 ## Compiler pipeline
 

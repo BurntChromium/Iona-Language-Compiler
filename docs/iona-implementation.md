@@ -37,6 +37,7 @@ is revised in place as decisions change; it is not a log.
 | — | Compile-time evaluation, build scripts | [Compile-time evaluation](#compile-time-evaluation) | Proposed |
 | — | Manifest and grants per phase | [Manifest and grants](#manifest-and-grants) | Proposed |
 | — | Buffers: occupancy, element references, intrinsics | [Buffers](#buffers) | Proposed |
+| — | Speculation | [Speculation](#speculation) | Proposed |
 
 ## Principles
 
@@ -310,7 +311,8 @@ S ::= !τ.S | ?τ.S | ⊕{ℓ: S} | &{ℓ: S} | end | rec X.S | X   sessions, of
   produces one diagnostic.
 
 **Residue:** the `ty` column (zonked), the `evidence` column, each function's generalized
-signature with its bounds, and its row. The metavariable table, the pending goals and the
+signature with its bounds, its row, and for each atom of the row one provenance step (the
+host operation at its span, or the callee it came from), which [audit](#audit) walks. The metavariable table, the pending goals and the
 group's solver cache are dropped.
 
 ## Traits
@@ -630,7 +632,7 @@ stmt      = place "=" rvalue ";"                  (* fill an empty place *)
           | "drop" place ";"                      (* Consume(place) *)
           | "block" region
           | "match" place "by" mode "{" { arm } "}"
-          | "speculate" region "else" region ;
+          | "speculate" place region ;              (* the region fills place : Result[T, E], E plain *)
 
 arm       = CTOR "(" [ LOCAL { "," LOCAL } ] ")" "=>" region ;
 mode      = "move" | "view" | "edit" ;
@@ -664,12 +666,12 @@ no `yield` or `return`.
 | --- | --- |
 | `=` with `move` / `copy` operands | moves and copies are the ownership actions the verifier counts; at a type parameter, `copy` and `drop` are abstract and monomorphization makes them concrete |
 | `borrow` | creates a reference; the verifier checks its root outlives it |
-| `replace` | is `Write(π)`; returning the old value makes its drop explicit, and inside `speculate` lowering keeps it for undo instead of dropping it |
+| `replace` | is `Write(π)`; returning the old value makes its drop explicit |
 | `drop` | is `Consume(π)` with nothing received; scope-end drops are written out |
 | `of` on a reference local | carries the roots Own found, so the verifier can check that a reference does not outlive what it borrows from |
 | `match` | is the only branch, and the only way into a sum payload |
 | `block` | scopes locals, so storage and reference lifetimes end at a known point |
-| `speculate` | needs a region: its undo set and its no-host-effects check are local to it |
+| `speculate` | needs a region: the trail opens and closes around it, and its checks (no host effects, no session operations, a plain error type) are local to it |
 | `construct`, `closure` | build values whose layout monomorphization decides |
 | `call` | is every operation with a signature: definitions, closures and intrinsics |
 
@@ -690,7 +692,8 @@ One forward pass per function, linear in its size. It checks:
 - both arms of a match leave each outer place in the same state;
 - every root of a reference local is declared in an enclosing region, and no reference local
   is used after one of its roots is moved or dropped;
-- no call inside `speculate` has a host label in its row.
+- inside `speculate`, no call has a host or `session` label in its row, and the result's error
+  type is plain.
 
 The verifier does **not** re-prove reference validity at the level of paths: that would mean
 recomputing Own's origin tries, which rule 1 forbids ([Ownership checking](#residue)). It
@@ -792,7 +795,8 @@ target   = BLOCK "(" [ VALUE { "," VALUE } ] ")" ;
   (allocation, a call that exceeds the stack, an intrinsic), never from emitted code.
 
 Not instructions: suspension (a task switch happens inside an intrinsic, since the VM's frames
-are data; see [Interpreter](#interpreter)), speculation (lowered to saves and restores),
+are data; see [Interpreter](#interpreter)), speculation (trail intrinsics and logged
+instances; see [Speculation](#speculation)),
 closures (an `alloc` and stores; a call through one is `call VALUE`), checked buffer access
 (intrinsics returning a result), and tags (a load). Twenty-one instruction forms in all,
 three of which carry an operator from a family of about thirty.
@@ -1065,9 +1069,9 @@ the driver owns.
 
 ### Grants and printing
 
-Cells run under the run grants of the project's manifest ([Manifest and grants](#manifest-and-grants)),
-and a cell whose row exceeds them is rejected before it runs. To change grants, edit the
-manifest and reload it; the REPL has no command that grants anything.
+Cells run under the run grants of the project's manifest plus any granted in the session with
+`:grant` ([Grants at the REPL](#grants-at-the-repl)), and a cell whose row exceeds them is
+rejected before it runs, with the missing atoms listed.
 Results are printed by the VM from the unit's type descriptors, so a type needs no display
 implementation to be shown.
 
@@ -1108,6 +1112,7 @@ a call to a function whose body it cannot see. Each is total:
 | Conversions (4) | `int_of_byte byte_of_int` (truncating) `float_of_int int_of_float` (saturating) | one MIR operator each, or none |
 | Buffers (18) | listed in [Buffers](#the-intrinsics), with `replace` | VM calls, or loads and stores |
 | Tasks and sessions (6, plus `cancel` and the remote forms) | `spawn send receive select offer close` | VM calls |
+| Speculation (5) | trail enter, log a store, defer a free, commit, abort ([Speculation](#speculation)) | VM calls, emitted by the compiler only |
 | Host (1 mechanism) | below | VM calls to providers |
 
 Most of the count is arithmetic that maps to one MIR operator each, which is the machine, not
@@ -1129,11 +1134,33 @@ declarations (the marker, not the module path, is what the compiler finds):
 | `Unit`, `Bool` with `False` and `True` | the empty value; branching and comparison results |
 | `Option`, `Result` | `?` and the results of partial intrinsics |
 | `String` and its constructor from constant bytes | string literals: a literal is a constant `Frozen[Byte]` passed to that constructor |
-| The operator traits | operators, once traits exist ([queue](#queue), question 7) |
+| The operator trait families | operators, in each [arithmetic mode](#arithmetic-modes) |
 
 **4. Code generated from declarations.** Layouts, copy and drop functions, construction and
 matching, closure environments. These follow from each type's declaration by one generic rule,
 never from which type it is.
+
+### Arithmetic modes
+
+The library offers every integer form Rust does: `wrapping_*`, `checked_*` (returning
+`Option`), `overflowing_*` (the value and a flag), and `saturating_*`, all written in Iona over
+the wrapping intrinsics and the `_ov` overflow intrinsics. What the operators mean is chosen
+per package in its manifest:
+
+| Mode | `a + b` on `Int` | Operator traits |
+| --- | --- | --- |
+| `wrap` (the default) | `Int` | `Add`, `Sub`, `Mul`, … |
+| `saturate` | `Int` | `SaturatingAdd`, … |
+| `checked` | `Option[Int]` | `CheckedAdd`, … |
+
+- The mode selects the **trait family** the operators desugar to, for every type, so a generic
+  function in a package in `checked` mode uses `T : CheckedAdd` exactly as concrete code does.
+  The families are lang items, and Infer's dispatch is the one place the choice is made.
+- `checked` changes the operators' result type, so it is a dialect of the package's source.
+  Each package compiles under its own mode, so dependencies are unaffected, and library code
+  written with the named methods compiles in any mode.
+- The mode is one of the options in each module's front-end cache key
+  ([Front-end entries](#front-end-entries-per-module)).
 
 ### What the library writes in Iona
 
@@ -1243,6 +1270,54 @@ frees it; for strict elements the library pops and consumes them and then calls 
 `replace` takes an owned value out of any place by putting another in, which linear code
 needs for fields as much as for elements. Everything else (`Vec`'s growth, sorting, searching,
 UTF-8 validation, hashing) is library code over these.
+
+## Speculation
+
+**Proposed.** `speculate e` runs `e`, which returns `Result[T, E]`. On `Ok`, its effects stand.
+On `Err`, every path in `e`'s `Writes` and `Consumes` is restored to its state on entry, and
+the `Err` is returned. `e` has no host effects and no session operations, so memory is the
+only state it can change.
+
+### A trail, not snapshots
+
+Snapshotting the paths on entry would need a deep copy of each, which a strict value does not
+have, and a consumed value can be destroyed deep inside a callee. Instead, the VM keeps a
+**trail** while a speculation is open, as IsoRev's VM did:
+
+- every store to memory that existed on entry records the old contents first;
+- every free (and every release that reaches zero) of an object that existed on entry is
+  deferred, not performed;
+- every allocation inside the speculation is recorded.
+
+On `Ok`, the trail is discarded and the deferred frees run. On `Err`, the trail is replayed
+backwards, which restores every old word, and the objects allocated inside are freed. A value
+that `e` moved out of a caller's path was never destroyed (its free was deferred), and the
+replay puts the old words back in that path, so consumed paths are restored as well as
+written ones. The rows bound what `e` can change; the trail restores exactly what it did
+change, which by the rows' soundness lies within those paths.
+
+### Cost only where it is used
+
+- **Logged instances.** A function called inside a speculation needs its stores logged, and a
+  function called outside it must not pay for that. So monomorphization keys instances by
+  `(definition, type arguments, mode)`, where the mode is plain or logged, and a logged instance
+  is requested only from inside a speculation or from another logged instance. Build MIR
+  emits a trail entry before each store to pre-existing memory, and a deferred free for each
+  free, in logged instances only. Code that never speculates is unchanged.
+- **The trail is five intrinsics:** enter, log a store (address and width), defer a free,
+  commit, abort. Allocation inside a speculation is recorded by the VM itself, since it knows
+  one is open. MIR and the bytecode gain no instructions.
+- Nested speculations push a mark on the trail; an inner commit keeps its entries for the
+  outer speculation, and an inner abort replays to its mark.
+- Cost is proportional to the stores made during the speculation.
+
+### The failure value
+
+On `Err`, the payload must survive the replay without aliasing restored state. So `E` must be
+plain: words with no heap parts. A richer error (a message, a structure) would need to be built
+from allocations made inside the speculation and kept through the abort, or copied out of
+restored state, and either can duplicate an owner that the replay restores. Error codes and
+plain enums are allowed; richer errors are open.
 
 ## Sessions and tasks
 
@@ -1362,10 +1437,10 @@ counted, owned, strict).
 
 ### One place for grants
 
-- **Grants are declared only in the project manifest,** never inline. Source has no syntax
-  that grants anything. The REPL has no grant command, and command-line flags can narrow
-  grants but never widen them. A grant is therefore found by reading one file, and code
-  cannot hide one.
+- **Grants are declared in the project manifest,** never in source, which has no syntax that
+  grants anything. Command-line flags can narrow grants but never widen them. The one other
+  source is a person at the REPL ([below](#grants-at-the-repl)). A grant in effect is
+  therefore found in one file or in the REPL session's own list, and code cannot hide one.
 - **The grants are literal data.** The manifest may also hold build logic (the build script),
   but its grants section is read without running anything: it contains ROI atoms written out,
   with no computation. Neither the build logic nor any other code can compute, extend or
@@ -1378,25 +1453,73 @@ counted, owned, strict).
   whoever runs it supplies (`iona-run app.ionb --manifest deploy.toml`, with only a run
   section). The developer's grants do not travel with the program.
 
+### Grants at the REPL
+
+`:grant` adds a run grant for the current REPL session, so exploring does not mean editing the
+manifest for every experiment. It is built so that it cannot become an escape hatch:
+
+- **Only a person can issue it.** `:grant` is a REPL command, not Iona: no expression, cell,
+  loaded file or library can produce one. It is accepted only from an interactive terminal,
+  never from piped input or from a script given to the REPL, so pasted or generated text
+  cannot slip one in unseen.
+- **It is confirmed, explicit and narrow.** The REPL echoes the exact ROI atom, and the
+  packages whose code in the pending cell would use it, and asks for confirmation. A
+  resource's top index must be spelled out, as everywhere else.
+- **It lasts for the session.** `:grants` lists everything granted, with its origin (the
+  manifest or the session), and `:revoke` removes a session grant. Session grants are never
+  written back to the manifest; `:grants --save` prints the manifest lines for the user to add
+  by hand.
+- It changes run grants only. Build, test and audit grants come only from the manifest.
+
 ### Four phases
 
-Grants are declared separately for each phase, and each phase's code runs under its own:
+Grants are declared separately for each phase:
 
-| Phase | Code that runs | Checked |
+| Phase | What it covers | Checked |
 | --- | --- | --- |
 | Build | build scripts and compile-time code, per package | each build script's and each compile-time use's inferred row, before it runs |
 | Test | test entry points | each test's row, before the suite runs it |
 | Run | `main`, the REPL's cells | the entry row, before the program starts; each cell's row, before it runs |
-| Audit | policy checks written in Iona, run by `iona audit` (licence rules, banned dependencies, effect budgets) | each check's row, before it runs |
+| Audit | the effect bill of materials of the whole dependency graph ([Audit](#audit)) | every package's effects, against the grants of every phase |
 
 - The phases do not inherit from each other. Tests needing a scratch directory do not give
   `main` one, and a build script's process grant does not reach the program.
-- `iona build` also compares `main`'s inferred row with the run grants and reports what is
-  missing, so a program that cannot run under its manifest fails at build time rather than at
-  start-up.
+- **Gap reports.** Build, test and run each report a gap between what their code needs and
+  what they are granted, at the level of the entry point: the missing atoms, and which
+  package's code needs each. `iona build` compares `main`'s row with the run grants, so a
+  program that cannot run under its manifest fails at build time rather than at start-up.
+  These reports stop at the package; tracing to source is audit's job.
 - At run time, the VM checks the entry row against the run grants when loading
   ([Loading](#loading)), and each provider checks every request's index against the granted
   bound ([Tasks and host calls](#tasks-and-host-calls)).
+
+### Audit
+
+`iona audit` computes an **effect bill of materials**: for every package in the dependency
+graph, transitively, the effects its code can perform in each phase, and the grants it holds.
+
+- **Every atom is traced to source.** For each effect, audit gives the chain of calls from an
+  entry point, or from a package's public function, down through the dependencies to the host
+  operation that performs it, with spans.
+- **The trace comes from carried facts, not re-analysis.** For each function, the front end
+  records one step of provenance per atom in its row: either the host operation, at its span,
+  or the callee it came from. Audit walks these steps across modules, which is linear in their
+  number. They are stored in each module's cache entry beside the interface, and outside the
+  check interface's hash, so a change to call structure that leaves rows unchanged still cuts
+  off recompilation ([The interface, in two halves](#the-interface-in-two-halves)).
+- **Changes are flagged on update.** The lock file records each dependency's effect summary
+  per phase. When a dependency is updated, audit reports every difference: a new atom, a
+  widened index, an effect now reachable from a public function that had none, a build script
+  that does more. Combined with the grant check in the lock file, an update that does more
+  than before cannot pass unnoticed.
+- **Comparison with grants.** Audit reports every atom not covered by a grant, per phase, and
+  every grant no code uses, so unused authority can be removed.
+- **Standard output.** The bill is emitted as CycloneDX (and SPDX on request), as IsoRev's
+  audit was: packages as components with their hashes, the dependency graph, and the effects
+  and grants as namespaced properties of each component. A human-readable report is the
+  default.
+- Open: what the manifest's audit section declares, since audit runs no package code.
+  Candidates: per-dependency effect allowances, and which kinds of change need approval.
 
 ## Handoffs
 
@@ -1409,11 +1532,11 @@ is a sealed value only its phase can construct.
 | Parse | | parse tree columns |
 | Resolve | scope stack | `res` column; module graph |
 | Desugar | | core arrays and `origin` |
-| Infer | union-find of metavariables, pending goals, the group's goal cache | `ty`, `inst` and `evidence` columns; each function's generalized signature, bounds and effect row |
+| Infer | union-find of metavariables, pending goals, the group's goal cache | `ty`, `inst` and `evidence` columns; each function's generalized signature, bounds and effect row; one provenance step per atom of the row, for [audit](#audit) |
 | Own | Γ and its undo log, the origin trie and its kill times, origin sets | `mode` column; `roots` (per reference local, the locals it borrows from); `drops` (per node, the places dropped there, including scope ends and the arm that did not consume a value); the function's contract (reads, writes, consumes with types, `disjoint` pairs, returned origins, closure contracts, size contracts); call matrices for calls within the SCC |
 | Terminate | call matrices, the size-change closure | nothing: a check |
 | Lower | core arrays (kept only for diagnostics while the module is open) | SIR functions; requested instances |
-| Monomorphize | | SIR instances, memoized by definition and type arguments |
+| Monomorphize | | SIR instances, memoized by definition, type arguments and mode (plain, or logged for [speculation](#speculation)) |
 | Build MIR | SIR instance | MIR function; layout table entries |
 | Optimize | analyses | MIR function |
 | Emit | MIR | bytecode unit |
@@ -1551,9 +1674,8 @@ build code inside the effect system:
 - **Locked.** The lock file records each dependency's granted atoms. A new version that asks
   for more fails the build until the root project approves the difference, as a changed
   checksum would.
-- **Audited.** `iona audit` lists, per package and phase, the effects its code inferred and
-  the grants it received, next to the effect rows of the program itself, and runs the
-  project's audit checks under their own grants.
+- **Audited.** `iona audit` produces the effect bill of materials of every dependency, traced
+  to source and compared with the grants, and flags what changed on update ([Audit](#audit)).
 
 ### Determinism
 
@@ -1755,10 +1877,10 @@ section when it is settled.
   of the forwarding node means for it.
 - **Cancellation ergonomics.** A task that sees `Cancelled` must dispose of its other
   endpoints by hand; a library combinator may cover the common case.
+- **The manifest's audit section.** What it declares, since audit runs no package code
+  ([Audit](#audit)).
+- **Richer speculation errors.** An `Err` payload with heap parts, kept through the abort
+  without duplicating restored owners ([Speculation](#the-failure-value)).
 - **Recursion through higher-order functions.** Sized parameters (a contract that `map`
   applies its function only to parts of its argument) would admit `map size t.children`
   in a recursive `size`. Until then such recursion is rejected.
-- **Choosing arithmetic.** How a program selects the checked operators instead of the
-  wrapping default.
-- **Speculation.** Undoing a `Consumes` path whose value was destroyed needs a snapshot,
-  not only the old values `replace` returns.
