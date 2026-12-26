@@ -76,7 +76,7 @@ Notes on the boundaries:
   structured, so a syntax-directed judgment with joins at branches is exact. Tail
   calls become loops only in MIR, after ownership is settled.
 - **SIR carries, MIR consumes.** SIR states each ownership action (move, copy,
-  borrow, write, drop, reference death) explicitly; a copy or drop at a counted type
+  borrow, write, drop, and each reference's roots) explicitly; a copy or drop at a counted type
   becomes a retain or release in MIR, and its verifier checks them, as
   Swift's ownership SSA does. Nothing after SIR reasons about source ownership.
 
@@ -161,8 +161,8 @@ edits the parse tree. The core is in postorder with children in evaluation order
 a forward scan visits nodes in the order the program runs them. Each core node records
 its origin (a parse node). Infer adds columns for the type and the dispatch
 decision of each node. Own adds a column for each occurrence's use mode, and side
-arrays of the drops and kills attached to each node; reference paths and origins are
-Own's working state and are not kept. Each phase
+arrays of the drops attached to each node and of each reference's root locals; reference
+paths, origins and kills are Own's working state and are not kept. Each phase
 writes its columns in one linear walk; earlier columns are read only, never
 rewritten.
 
@@ -212,28 +212,12 @@ place or rebuild them, never walking pointer graphs.
 ## Computing the ownership judgment efficiently
 
 The facts the Lean model proves are computed in one walk of the typed core per
-function:
-
-- **Context.** Γ is an array indexed by local id, with an undo log. A branch records
-  the log position on entry; leaving it rolls the array back and keeps the rolled-back
-  entries as the branch's diff. A join merges the branches' diffs, so its cost is the
-  number of entries the branches changed, not the number of locals.
-- **Live references** are kept per owner root in a trie keyed by path steps, with
-  nodes in an arena. `Write(π)` deletes the subtrie strictly below π; `Consume(π)`
-  deletes the subtrie at π and the references on the chain of π's prefixes. Each kill
-  is charged to the borrow that created it, so the total cost is linear in the
-  function's size.
-- **Calls.** A callee's path effects are a trie per parameter. A call prefixes each
-  parameter's trie with the argument's path and applies the events. The alias
-  relation ρᵢ ~ ρⱼ depends only on the parameter types, so it is computed once per
-  signature and memoized by type id.
-- **Capabilities, copy and drop** are memoized per interned type.
-- **Scope end.** A stack of scopes means ending one scans only the locals it
-  introduced, and inserting drops is part of the same walk.
-- **Effect containment** is a row inclusion check at declaration boundaries only.
-
-The total cost is linear in program size, times the path length and the number of
-live references per root, both small in practice. A budget test per phase guards it.
+function. Γ is an array with an undo log, so a join costs what the branches changed;
+references are registered in a trie of origins per root, and an event kills them by
+setting a time on a trie node rather than visiting them; a reference keeps at most eight
+origins. Calls apply the callee's contract at the argument's origins, and scope end scans
+only the scope's locals. The exact algorithm and its costs are in the
+[implementation reference](iona-implementation.md#ownership-checking).
 
 ### Keeping the implementation and the proofs the same rules
 

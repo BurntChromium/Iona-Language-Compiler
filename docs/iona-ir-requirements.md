@@ -39,7 +39,9 @@ Each is decided once, by one layer, and carried as data.
 ## Choices for the design
 
 - Origin sets grow at joins. Naive unions and per-write scans over all references are
-  quadratic, which the acceptance criteria rule out.
+  quadratic, which the acceptance criteria rule out. The implementation reference's
+  [ownership checking](iona-implementation.md#ownership-checking) answers this with kill
+  times on a trie of origins and a cap of eight origins per reference.
 - The `disjoint` check compares every origin of one argument with every origin of the other.
 - Signatures in the model name exact paths: declaring a write of `p` does not permit a write
   of `p.fst`. A compiler may want prefix coverage, which needs its own argument.

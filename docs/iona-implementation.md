@@ -28,12 +28,13 @@ is revised in place as decisions change; it is not a log.
 | 11 | Safe parallelism per phase | [Safety rules](#safety-rules) | Proposed |
 | 12 | Whole-compiler parallel structure, queries | [Parallel compilation](#parallel-compilation) | Proposed |
 | 13 | Cache and interface for incremental builds | [Incremental compilation](#incremental-compilation) | Proposed |
-| 14 | Ownership checking algorithm | [Architecture](iona-architecture.md#computing-the-ownership-judgment-efficiently), [Queue](#queue) | Proposed in architecture |
-| 15 | A fast test suite | [Queue](#queue) | Open |
+| 14 | Ownership checking algorithm | [Ownership checking](#ownership-checking) | Proposed |
+| 15 | A fast test suite | [Testing](#testing) | Proposed |
 | 16 | Session types, async sessions | [SIR](#sir) (no dedicated operations), [Queue](#queue) | Open |
 | 17 | Effects beyond host capabilities | [Queue](#queue) | Open |
 | 18 | The standard library in Iona source | [Intrinsics](#intrinsics-and-the-standard-library) | Proposed |
 | — | Termination (totality) | [Termination](#termination) | Proposed |
+| — | Compile-time evaluation | [Compile-time evaluation](#compile-time-evaluation) | Proposed in outline |
 
 ## Principles
 
@@ -170,7 +171,8 @@ resolved parse tree in one forward pass. Columns:
 | `inst` | Infer | type-argument list in `extra` | for `Global` and `Method`: the instantiation |
 | `evidence` | Infer | `EvidenceId` list in `extra` | for calls of bounded generics and trait methods: the evidence for each bound ([Traits](#traits)) |
 | `mode` | Own | `u8` | for a path occurrence: move, copy, view or edit |
-| `kills`, `drops` | Own | CSR | see [Handoffs](#handoffs) |
+| `drops` | Own | CSR | per node, the places dropped there ([Handoffs](#handoffs)) |
+| `roots` | Own | CSR, per reference local | the root locals of its origins |
 
 ### The evaluation-order invariant
 
@@ -228,7 +230,7 @@ of work, each a forward walk of the core. Each fact has exactly one deciding pas
 | Trait evidence (which implementation each call uses) | Infer | Evidence needs types, and types need evidence (projections normalize through implementations), so they are solved together. |
 | Host-effect rows | Infer | Rows follow calls and closures, and a callback's row unifies with its function type; a separate effect pass would redo the same unification. |
 | Exhaustiveness of matches | Infer, in its check step | It needs the finished type of each scrutinee. |
-| Use modes, path effects, kills, drops, contracts | Own | Modes depend on capabilities of finished types; deciding them during inference would mean revising them whenever a metavariable turned out copyable. |
+| Use modes, path effects, reference validity, drops, contracts | Own | Modes depend on capabilities of finished types; deciding them during inference would mean revising them whenever a metavariable turned out copyable. |
 | Size relations of recursive calls | Own | Own already tracks the path each local came from ([Termination](#termination)). |
 | Termination and productivity | Terminate | A check over the size relations of one SCC. |
 | Effect containment | a check after Own | Rows meet declarations only at declaration boundaries. |
@@ -408,6 +410,110 @@ implementation**: the selection was Infer's, made once and carried as data.
 - Out of scope: type-level computation beyond projections, rank-N types (closure contracts
   cover what higher-order code needs), and polymorphic recursion.
 
+## Ownership checking
+
+**Proposed** (question 14). Own computes the specification's judgment in one forward walk of
+the typed core per function, inside the task for the function's SCC. Its code has one case
+per rule of the judgment, named after the Lean constructor.
+
+### State
+
+All of it is local to the walk and forgotten when the walk ends.
+
+| Structure | Contents |
+| --- | --- |
+| Γ | an array by `LocalId`: owned (with its type), a reference (mode, type, origins), or gone |
+| Origin trie | per root (a local, or an abstract parameter root), nodes keyed by path steps (field, variant payload, `[*]`), in an arena |
+| Registrations | each reference's origins, as pairs of a trie node and a creation time; up to eight, stored inline |
+| Type buckets | only in a body with several reference parameters: per abstract root and type, a kill time |
+| Clock | a counter, advanced at every borrow and every event |
+| Undo log | every change to Γ and to kill times, with the log position at each `ArmIntro` |
+| Scope stack | per open scope, the locals it introduced |
+| Accesses | the parameter-rooted reads, writes (with types) and consumes so far: the contract being built |
+
+### Kills are timestamps
+
+Killing references never visits them. Each trie node carries three kill times, and an event
+sets times instead of finding the references it kills:
+
+- `Write(π)` at time *t* sets `below(π) := t`: strict extensions of π die.
+- `Consume(π)` at time *t* sets `subtree(π) := t`, and `here(α) := t` for each strict prefix α
+  of π: extensions of π, π itself and the references at its prefixes die.
+- A registration at node *n*, created at time *c*, is dead when `subtree(n) > c` or
+  `here(n) > c`, or when some strict ancestor *a* of *n* has `below(a) > c` or
+  `subtree(a) > c`.
+- A reference is live when all its registrations are. Own checks this at each use of a
+  reference, which costs the path depth times the number of origins.
+- **The alias kill**, in a body checked against abstract parameter roots: a write of type τ
+  through root ρ sets, for every other root ρ′ not declared disjoint from ρ and every type σ
+  inside a sum payload of τ, the bucket time of (ρ′, σ). The types inside the sum payloads
+  of τ are memoized per type. A reference under ρ′ whose type is σ dies when that bucket's
+  time passes its creation.
+
+So a write costs O(1), plus the alias kill's O(parameters × payload types) in such a body; a
+consume costs the depth of its path; a use costs depth × origins. Nothing costs in proportion
+to the number of live references. Rolling an event back restores the times it overwrote.
+
+### Branches and joins
+
+- At a match, Own records the time *t*ₘ on entry; all arms share it. Each `ArmIntro` records
+  the undo-log position.
+- Each arm's end rolls the log back to that position, and keeps what it rolled back as the
+  arm's diff.
+- At the `Match` node, Own joins:
+  - each local some diff changed, by the join rule: owned entries must agree; a droppable
+    value consumed in some arm gets a drop recorded in each arm that did not consume it; a
+    strict one is an error; references of one mode and type join to the union of their
+    origins, and any other disagreement is gone;
+  - each kill time some diff raised, to `max(current, tₘ)`. A reference created before the
+    match is then dead if any arm killed it. A reference created inside an arm has a time
+    greater than *t*ₘ, survives only through the joined value, and is judged only by the
+    kills of its own arm, which it already outlived.
+- The cost of a join is the size of the diffs. A kill re-applied at a join enters the
+  enclosing arm's diff, so the walk's total cost is linear times the nesting depth of
+  matches.
+
+### The origin cap
+
+A reference keeps at most eight origins. A join that would exceed eight replaces the origins
+under one root by a **summary origin** at their longest common prefix, which dies on any
+kill at, above or below it. Each node also keeps the latest kill time anywhere in its
+subtree, updated along the ancestors at each kill, so checking a summary costs the path
+depth. A summary kills more references, never fewer, so it is sound. A rejection it causes
+carries a note saying the origins were summarized. The cap bounds the registrations per
+reference, and every cost above depends on that bound.
+
+### Calls, contracts and scopes
+
+- **Calls.** A call applies the callee's contract: for each declared read, write (with its
+  type) or consume of φ under parameter *i*, and each origin *o* of argument *i*, the event
+  at *o* followed by φ. `disjoint` compares the two arguments' origins pairwise, at most 64
+  comparisons. A returned reference's origins, stated as parameter paths, are rebased onto
+  the arguments' origins. Invoking a closure applies its closure contract the same way.
+- **The function's own contract** accumulates its parameter-rooted accesses, deduplicated by
+  interned path. A recursive SCC iterates contracts to a fixed point (architecture,
+  *Recursive SCCs*).
+- **Scope end.** Ending a scope scans only the locals it introduced: a droppable owner gets a
+  drop, a strict one is an error, and leaving consumes the scope's roots, so everything
+  registered under them dies.
+- **Size origins.** A local bound by a pattern inherits the scrutinee's size origin, marked
+  strict ([Termination](#termination)). A call within the SCC records its call matrix.
+- **Capabilities, copy and drop** are memoized per interned type.
+
+### Residue
+
+The `mode` column; the `drops` CSR; for each reference local, its **roots** (the root locals
+of its origins, at most eight), which the SIR verifier checks; the function's contract; and
+its call matrices. Γ, the trie, the buckets, the undo log and all origins are forgotten.
+
+Kills are not passed on. A kill list per write is proportional to the references killed in
+every arm, which is quadratic in the worst case. And every later layer preserves evaluation
+order, so a use that preceded a write still precedes it after lowering, and the optimizer
+reorders memory operations only across distinct alias classes. Reference validity is
+therefore decided once, by Own. Its correctness comes from the Lean correspondence and from
+differential tests against a decision procedure written in Lean (architecture, *Keeping the
+implementation and the proofs the same rules*).
+
 ## Termination
 
 **Proposed.** Totality includes termination ([specification](iona-semantics.md#totality)):
@@ -486,7 +592,7 @@ drops and reference deaths are checked.
 - Every place is either *initialized* or *empty*. Assignment fills an empty place; `move`
   and `drop` empty it; `replace` swaps a full place's value.
 - A reference type is `ref[m] τ`, with no path. Paths and origins were Own's solver state;
-  what SIR keeps of them is the `kill` statements.
+  what SIR keeps of them is each reference local's roots, the locals it borrows from.
 - A match arm binds the payload fields as new locals: owned ones by a move match, references
   by a view or edit match. A path into a sum payload exists only inside such an arm, so places
   need no variant steps.
@@ -514,12 +620,12 @@ clause    = ( "reads" | "writes" | "consumes" ) path [ ":" type ]
           | "captures" path ":" type ;            (* a closure contract *)
 
 region    = "{" { decl } { stmt } "}" ;
-decl      = "let" LOCAL ":" type ";" ;            (* empty until assigned *)
+decl      = "let" LOCAL ":" type [ "of" LOCAL { "," LOCAL } ] ";" ;
+                                                  (* empty until assigned; "of": a reference's roots *)
 
 stmt      = place "=" rvalue ";"                  (* fill an empty place *)
           | "replace" place "," operand "->" LOCAL ";"   (* Write(place); the old value goes to an empty local *)
           | "drop" place ";"                      (* Consume(place) *)
-          | "kill" LOCAL { "," LOCAL } ";"        (* these references are dead from here on *)
           | "block" region
           | "match" place "by" mode "{" { arm } "}"
           | "speculate" region "else" region ;
@@ -558,7 +664,7 @@ no `yield` or `return`.
 | `borrow` | creates a reference; the verifier checks its root outlives it |
 | `replace` | is `Write(π)`; returning the old value makes its drop explicit, and inside `speculate` lowering keeps it for undo instead of dropping it |
 | `drop` | is `Consume(π)` with nothing received; scope-end drops are written out |
-| `kill` | carries Own's invalidation as data, so the verifier can check that no reference is used after it dies |
+| `of` on a reference local | carries the roots Own found, so the verifier can check that a reference does not outlive what it borrows from |
 | `match` | is the only branch, and the only way into a sum payload |
 | `block` | scopes locals, so storage and reference lifetimes end at a known point |
 | `speculate` | needs a region: its undo set and its no-host-effects check are local to it |
@@ -567,8 +673,8 @@ no `yield` or `return`.
 
 There is no `retain` or `release` (a `copy` or `drop` at a counted type, expanded in MIR), no
 session operation (endpoint types change state through intrinsics, and choice is a `match`
-on what `offer` returns), no buffer operation and no arithmetic operator. Fourteen
-constructs in all.
+on what `offer` returns), no buffer operation and no arithmetic operator, and no kill
+([Ownership checking](#residue)). Thirteen constructs in all.
 
 ### Verifier
 
@@ -580,14 +686,14 @@ One forward pass per function, linear in its size. It checks:
   records, so the cost is bounded by type depth;
 - at the end of a region, every local it declared is empty; a strict value is never dropped;
 - both arms of a match leave each outer place in the same state;
-- no reference local is used after a `kill` naming it, after its root is moved or dropped,
-  or outside the region of its root;
+- every root of a reference local is declared in an enclosing region, and no reference local
+  is used after one of its roots is moved or dropped;
 - no call inside `speculate` has a host label in its row.
 
-The verifier does **not** re-prove that Own placed the kills correctly: that would mean
-recomputing the origin tries, which rule 1 forbids. Own's correctness comes from the Lean
-correspondence and differential testing. The verifier catches what lowering can break:
-reordering a use past a write, losing a drop, letting a reference escape.
+The verifier does **not** re-prove reference validity at the level of paths: that would mean
+recomputing Own's origin tries, which rule 1 forbids ([Ownership checking](#residue)). It
+catches what lowering can break: losing a drop, letting a reference escape its roots,
+leaving a place in different states on two arms.
 
 ## MIR
 
@@ -699,7 +805,6 @@ One pass over each SIR instance:
 - `match` becomes a `switch` on the tag; regions become blocks, and the destination place
   becomes a block parameter;
 - a self tail call becomes a jump to a loop header; other tail calls become `tail`;
-- `kill` produces nothing.
 
 The verifier checks SSA dominance, types and block-argument counts in time near-linear in
 the function size.
@@ -831,7 +936,7 @@ runs them with no compiler present (constraint 4A).
 | `iona-bc` | the unit format: encoder, decoder, structural verifier | nothing |
 | `iona-vm` | loader, linker, heap, scheduler, interpreter loop, host providers | `iona-bc` |
 | `iona-run` | the `iona-run` binary: run units under a manifest | `iona-vm` |
-| compiler crates | emit units through `iona-bc`; the REPL drives `iona-vm` as a library | `iona-bc`, `iona-vm` |
+| compiler crates | emit units through `iona-bc`; the REPL and compile-time evaluation drive `iona-vm` as a library | `iona-bc`, `iona-vm` |
 
 The VM never depends on the compiler. It is written in Rust (**Decided**): it shares `iona-bc` with the emitter, so the format has one
 definition, and safe Rust with checked handles keeps it memory safe without a typed bytecode
@@ -1056,7 +1161,7 @@ is a sealed value only its phase can construct.
 | Resolve | scope stack | `res` column; module graph |
 | Desugar | | core arrays and `origin` |
 | Infer | union-find of metavariables, pending goals, the group's goal cache | `ty`, `inst` and `evidence` columns; each function's generalized signature, bounds and effect row |
-| Own | Γ and its undo log, the per-root reference tries, origin sets | `mode` column; `kills` (per write or consume node, the reference locals that die there); `drops` (per node, the places dropped there, including scope ends and the arm that did not consume a value); the function's contract (reads, writes, consumes with types, `disjoint` pairs, returned origins, closure contracts, size contracts); call matrices for calls within the SCC |
+| Own | Γ and its undo log, the origin trie and its kill times, origin sets | `mode` column; `roots` (per reference local, the locals it borrows from); `drops` (per node, the places dropped there, including scope ends and the arm that did not consume a value); the function's contract (reads, writes, consumes with types, `disjoint` pairs, returned origins, closure contracts, size contracts); call matrices for calls within the SCC |
 | Terminate | call matrices, the size-change closure | nothing: a check |
 | Lower | core arrays (kept only for diagnostics while the module is open) | SIR functions; requested instances |
 | Monomorphize | | SIR instances, memoized by definition and type arguments |
@@ -1066,10 +1171,9 @@ is a sealed value only its phase can construct.
 
 Two choices make the residues small:
 
-- **Origins are forgotten at Own.** They exist to decide kills. Once each kill is recorded as
-  a list of reference locals at its node, nothing needs the origin sets. The one exception is
-  the origins of a returned reference, which callers need, so they are part of the contract.
-  The total size of `kills` is linear, because each reference dies once.
+- **Origins are forgotten at Own.** They exist to decide which references die, and only Own
+  decides that. What survives is each reference's roots, at most eight locals, and the
+  origins of a returned reference, which callers need and which are part of the contract.
 - **Contracts are the interface.** A caller is checked against a callee's contract, never its
   body, so a module's interface is its contracts, its type declarations with their
   capabilities and its effect rows, plus the SIR bodies of its generic and inlinable
@@ -1146,10 +1250,34 @@ function-level keys in [incremental compilation](#incremental-compilation).
 
 ### Compile-time evaluation
 
-Compile-time evaluation is outside the base graph. If some is added (IsoRev evaluated index
-domains at compile time), a module that evaluates code from module D gets an edge from its
-checking task to D's emitted unit, the code runs on the VM, and the module graph must stay
-acyclic through those edges.
+**Proposed in outline.** Iona will have compile-time evaluation, among other uses for build
+scripts written in Iona. It fits the task graph as follows:
+
+- **Compile-time code is ordinary Iona.** It goes through the whole pipeline to units and
+  runs on the VM, which the compiler links as a library. Using a definition from module D at
+  compile time adds an edge from the using task to D's emitted unit and those of D's
+  dependencies. The graph must stay acyclic: a module cannot evaluate, at compile time, code
+  that depends on that module, and the diagnostic names the cycle.
+- **It always terminates,** because the language is total. A step and memory budget still
+  bounds it, since terminating is not the same as finishing quickly. Exceeding the budget is
+  a stop, reported as a compile error at the use.
+- **Effects are explicit.** Compile-time code runs under the build's grant manifest. Build
+  scripts are granted what they need (reading and writing files, running processes);
+  ordinary compile-time expressions get no grants unless the build gives them.
+- **Caching and determinism.** Every host operation at compile time goes through a recording
+  provider, which logs the operation, its index and the hash of its result. The log joins
+  the cache entry's validation list, as a back-end entry's inputs do. An operation whose
+  result means nothing as a hash (the clock, randomness, the network) makes the entry
+  uncacheable and the build non-reproducible, so it needs an explicit grant.
+- **Results are constants.** A compile-time value enters the program serialized into the
+  unit's constant pool, so it must be plain or owned data with no references, closures or
+  endpoints: the same serializable subset as values crossing nodes.
+- **Build scripts.** A package's build script is an Iona program run before the package's
+  modules are scheduled. Its outputs (generated modules, options) feed module discovery, and
+  a generated module is keyed by its content like any other.
+- **Open:** whether compile-time code can produce types or declarations, as in Zig. That
+  would put evaluation inside Resolve and Signatures and make the graph's edges depend on
+  evaluation results. The base design produces values only.
 
 ### Determinism
 
@@ -1277,6 +1405,49 @@ It is to be built when measured editor or REPL latency calls for it.
 - **Cutoff budgets.** A body-only edit in a leaf of the standard library re-checks one module;
   a no-op build hashes the sources and parses none.
 
+## Testing
+
+**Proposed** (question 15). The default suite (`cargo test`) finishes in under a minute on a
+four-core machine, and every test has its own time limit, two seconds by default. IsoRev's
+suite took 45 minutes to an hour because each case started a compiler process, rebuilt the
+standard library, ran a compiler built without optimization, and went through the whole
+pipeline whatever it tested. Each of those has an answer here.
+
+### Shape of a test
+
+- **A test is a file with its expectation inside it:** the program, then its expected result
+  (`expect: 42`), its stop, or a diagnostic code at a line (`expect-error: own-use-after-kill`,
+  anchored at its span). Tests do not snapshot IRs ([acceptance
+  criteria](../AGENTS.md#acceptance-criteria)).
+- **Start at any layer, assert at the end.** Every layer has a textual form (core, SIR, MIR,
+  bytecode assembly), so a back-end test starts from SIR or MIR text and needs no front end.
+  The input is internal; what the test asserts is still the program's result.
+- **Every run also checks for leaks.** The VM's debug mode reports objects live at exit
+  ([Heap](#heap)), so every test that runs a program checks the drops of the whole pipeline
+  at no extra cost.
+
+### Running fast
+
+- **In process.** One test binary (a Cargo test with `harness = false`) loads the corpus and
+  runs every file through the compiler and VM as libraries, in parallel on the compiler's
+  own executor. No test starts a process.
+- **The standard library is built once per run** and checked from its interfaces after that,
+  through the ordinary incremental cache, so a warm run does not rebuild it at all.
+- **The test profile is optimized.** The test binaries build at `opt-level = 1` with debug
+  assertions on, and dependencies at `opt-level = 3`; the development build stays
+  unoptimized for fast rebuilds. IsoRev measured four times faster runs from this split.
+- **The suite reports its slowest tests,** and a test over its limit fails, so slowness is
+  found in the change that caused it.
+
+### Two tiers
+
+| Tier | Runs | Contents |
+| --- | --- | --- |
+| `cargo test` | every change | unit tests, the corpus, a small sample of the checks below |
+| Full | before merging to `main` | differential tests against the Lean decision procedure (one oracle process for a batch of programs); one worker against many, compared byte for byte ([Determinism](#determinism)); incremental against clean builds over edit sequences ([Testing it](#testing-it)); scaling tests that grow program size and check that each phase's time grows linearly; fuzzing of the bytecode loader |
+
+The Lean proofs build in their own job, cached, and run only when `formalization/` changes.
+
 ## Performance
 
 How the choices above keep the compiler fast, by phase:
@@ -1304,11 +1475,6 @@ How the choices above keep the compiler fast, by phase:
 The questions not yet worked through, with the current leaning. Each moves into its own
 section when it is settled.
 
-- **14. Ownership checking.** The algorithm is in the architecture; to move here with the
-  data structures made exact.
-- **15. Test speed.** Leaning: most tests run the compiler in process on small programs
-  through the textual core and SIR forms, never by spawning a process per case; the standard
-  library is built once per test run; end-to-end tests are a small layer on top.
 - **16. Sessions.** SIR and MIR need no session operations. Open: the surface types, the
   asynchronous and exceptional variant, and how intrinsics expose them.
 - **17. Effects for concurrency and distribution.** Open.
