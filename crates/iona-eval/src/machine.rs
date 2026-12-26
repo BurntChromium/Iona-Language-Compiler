@@ -877,6 +877,12 @@ impl<'l, 'p> Machine<'l, 'p> {
         for &local in info.body.list(offset) {
             self.frames[frame].slots[local as usize] = Value::Hole;
         }
+        // The drops Own recorded at this arm: locals the arm did not consume, but another arm did.
+        let drops = &info.body.drops;
+        let first = drops.partition_point(|d| d.arm < node);
+        for drop in drops[first..].iter().take_while(|d| d.arm == node) {
+            self.frames[frame].slots[drop.local as usize] = Value::Hole;
+        }
         Ok(())
     }
 

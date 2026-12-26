@@ -76,7 +76,7 @@ fn check(path: &Path, text: &str) -> Vec<String> {
         .iter()
         .any(|d| d.severity() == Severity::Error)
     {
-        let owned = iona_check::check(&read.program);
+        let owned = iona_check::check(&mut read.program);
         read.diagnostics.extend(owned);
     }
 

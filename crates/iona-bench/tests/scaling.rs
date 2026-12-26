@@ -34,6 +34,8 @@ fn measure(case: &Case, n: usize, phase: Phase) -> Duration {
     let mut read_result = read_text(&text);
     sort_for_render(&read_result.0, &mut read_result.1);
     let (map, read) = &read_result;
+    // The ownership check writes its residue into the program, so it gets a read of its own.
+    let mut owned = read_text(&text);
     let mut best = Duration::MAX;
     for _ in 0..RUNS {
         let start = Instant::now();
@@ -53,7 +55,7 @@ fn measure(case: &Case, n: usize, phase: Phase) -> Duration {
                 );
             }
             Phase::Own => {
-                let diagnostics = black_box(check_ownership(black_box(&read.program)));
+                let diagnostics = black_box(check_ownership(black_box(&mut owned.1.program)));
                 assert!(
                     !has_error(&diagnostics),
                     "{}: the program must pass the ownership check at size {n}",

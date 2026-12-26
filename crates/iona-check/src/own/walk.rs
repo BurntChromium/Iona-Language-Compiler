@@ -10,7 +10,9 @@
 use std::rc::Rc;
 
 use iona_base::{Diagnostic, Span};
-use iona_core::{Body, DefId, DefKind, Disjoint, Kind, Named, RefMode, Ty, TypeId, UseMode};
+use iona_core::{
+    ArmDrop, Body, DefId, DefKind, Disjoint, Kind, Named, RefMode, Ty, TypeId, UseMode,
+};
 
 use super::diag;
 use super::env::Env;
@@ -109,6 +111,8 @@ pub struct Walker<'a, 'e> {
     contracts: &'e [Contract],
     contract: Contract,
     diags: Vec<Diagnostic>,
+    /// The drops at the ends of arms, which the interpreter executes.
+    drops: Vec<ArmDrop>,
     report: bool,
     frames: Vec<MatchFrame>,
     vals: Vec<Val>,
@@ -123,10 +127,12 @@ pub fn check_body(
     body: &Body,
     contracts: &[Contract],
     report: bool,
-) -> (Contract, Vec<Diagnostic>) {
+) -> (Contract, Vec<Diagnostic>, Vec<ArmDrop>) {
     let mut walker = Walker::new(env, params, disjoint, body, contracts, report);
     walker.run();
-    (walker.contract, walker.diags)
+    let mut drops = walker.drops;
+    drops.sort_unstable_by_key(|d| (d.arm, d.local));
+    (walker.contract, walker.diags, drops)
 }
 
 impl<'a, 'e> Walker<'a, 'e> {
@@ -157,6 +163,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             contracts,
             contract: Contract::default(),
             diags: Vec::new(),
+            drops: Vec::new(),
             report,
             frames: Vec::new(),
             vals: Vec::new(),
@@ -384,7 +391,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 let diagnostic = if cause.kind == CauseKind::Moved {
                     diag::use_after_move(&name, &local, chain.span, cause)
                 } else {
-                    diag::use_after_kill(&name, chain.span, cause, cause.span, false)
+                    diag::use_after_kill(&quoted(&name), chain.span, cause, cause.span, false)
                 };
                 self.error(diagnostic);
                 self.store.set_local(chain.root, Entry::Dead(None));
@@ -465,7 +472,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             .find_map(|&o| self.store.dead(o).map(|c| (o, c)))
         {
             self.error(diag::use_after_kill(
-                &name,
+                &quoted(&name),
                 chain.span,
                 cause,
                 borrow,
@@ -612,7 +619,11 @@ impl<'a, 'e> Walker<'a, 'e> {
                     .find_map(|&o| self.store.dead(o).map(|c| (o, c)))
                 {
                     self.error(diag::use_after_kill(
-                        &name, chain.span, cause, borrow, false,
+                        &quoted(&name),
+                        chain.span,
+                        cause,
+                        borrow,
+                        false,
                     ));
                     self.store.set_local(chain.root, Entry::Dead(None));
                 } else {
@@ -668,8 +679,10 @@ impl<'a, 'e> Walker<'a, 'e> {
                 .iter()
                 .find_map(|&o| self.store.dead(o).map(|c| (o, c)));
             if let Some((origin, cause)) = dead {
-                let shown =
-                    local.map_or_else(|| "the argument".to_string(), |id| self.local_name(id));
+                let shown = local.map_or_else(
+                    || "the argument".to_string(),
+                    |id| quoted(&self.local_name(id)),
+                );
                 self.error(diag::use_after_kill(
                     &shown,
                     spans[j],
@@ -896,6 +909,10 @@ impl<'a, 'e> Walker<'a, 'e> {
                 let node = self.store.root_node(id, ty);
                 for (k, entry) in entries.iter().enumerate() {
                     if matches!(entry, Some(Entry::Owned)) {
+                        self.drops.push(ArmDrop {
+                            arm: frame.arms[k].node as u32,
+                            local: id,
+                        });
                         let arm = &mut frame.arms[k];
                         arm.events.push(Event::Consume {
                             node,
@@ -1064,6 +1081,11 @@ impl<'a, 'e> Walker<'a, 'e> {
 }
 
 /// The locals a `let` or an arm binds: the list in the body's extra table.
+/// A name as a message shows it.
+fn quoted(name: &str) -> String {
+    format!("`{name}`")
+}
+
 fn offset_bound(body: &Body, offset: u32) -> Vec<u32> {
     body.list(offset).to_vec()
 }

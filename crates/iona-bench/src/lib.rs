@@ -133,7 +133,7 @@ pub fn sort_for_render(map: &SourceMap, read: &mut Read) {
 }
 
 /// The ownership phase: checks a read program, returning every diagnostic the check produces.
-pub fn check_ownership(program: &Program) -> Vec<Diagnostic> {
+pub fn check_ownership(program: &mut Program) -> Vec<Diagnostic> {
     iona_check::check(program)
 }
 

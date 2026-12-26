@@ -79,7 +79,8 @@ fn run_file(path: &str) -> ExitCode {
             .iter()
             .any(|d| d.severity() == Severity::Error);
     if read_clean {
-        read.diagnostics.extend(iona_check::check(&read.program));
+        read.diagnostics
+            .extend(iona_check::check(&mut read.program));
     }
     sort_diagnostics(&mut read.diagnostics, &map);
     let mut stderr = String::new();

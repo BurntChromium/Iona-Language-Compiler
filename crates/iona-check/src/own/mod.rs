@@ -9,13 +9,27 @@ mod walk;
 use std::collections::VecDeque;
 
 use iona_base::Diagnostic;
-use iona_core::{DefKind, Kind, Program, Ty};
+use iona_core::{ArmDrop, DefKind, Kind, Program, Ty};
 
 use env::Env;
 use walk::{Contract, check_body};
 
 /// Checks every function of a program. The program must have been read without errors.
-pub fn check(program: &Program) -> Vec<Diagnostic> {
+pub fn check(program: &mut Program) -> Vec<Diagnostic> {
+    let (diags, residue) = analyze(program);
+    for (index, drops) in residue {
+        if let DefKind::Fn {
+            body: Some(body), ..
+        } = &mut program.defs[index].kind
+        {
+            body.drops = drops;
+        }
+    }
+    diags
+}
+
+/// The diagnostics of the program, and for each function with a body, its drops.
+fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Vec<ArmDrop>)>) {
     let env = Env::new(program);
     let mut diags = Vec::new();
     for def in &program.defs {
@@ -62,6 +76,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
     // members when it ends, so the total work stays proportional to the program.
     let mut queued = vec![false; n];
     let mut in_component = vec![false; n];
+    let mut residue = Vec::new();
     for component in strongly_connected(&callees) {
         let members: Vec<usize> = component.into_iter().filter(|&i| has_body(i)).collect();
         if members.is_empty() {
@@ -76,7 +91,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         }
         while let Some(f) = queue.pop_front() {
             queued[f] = false;
-            let (computed, _) = check_function(&env, program, f, &contracts, false);
+            let computed = check_function(&env, program, f, &contracts, false).contract;
             let merged = contracts[f].union(&computed);
             if merged != contracts[f] {
                 contracts[f] = merged;
@@ -89,14 +104,22 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
             }
         }
         for &m in &members {
-            let (_, found) = check_function(&env, program, m, &contracts, true);
-            diags.extend(found);
+            let checked = check_function(&env, program, m, &contracts, true);
+            diags.extend(checked.diags);
+            residue.push((m, checked.drops));
         }
         for &m in &members {
             in_component[m] = false;
         }
     }
-    diags
+    (diags, residue)
+}
+
+/// What one function's check produced.
+struct Checked {
+    contract: Contract,
+    diags: Vec<Diagnostic>,
+    drops: Vec<ArmDrop>,
 }
 
 fn check_function(
@@ -105,7 +128,7 @@ fn check_function(
     index: usize,
     contracts: &[Contract],
     report: bool,
-) -> (Contract, Vec<Diagnostic>) {
+) -> Checked {
     let DefKind::Fn {
         params,
         disjoint,
@@ -113,9 +136,18 @@ fn check_function(
         ..
     } = &program.defs[index].kind
     else {
-        return (Contract::default(), Vec::new());
+        return Checked {
+            contract: Contract::default(),
+            diags: Vec::new(),
+            drops: Vec::new(),
+        };
     };
-    check_body(env, params, disjoint, body, contracts, report)
+    let (contract, diags, drops) = check_body(env, params, disjoint, body, contracts, report);
+    Checked {
+        contract,
+        diags,
+        drops,
+    }
 }
 
 /// The strongly connected components of a graph, callees first: a component appears after every

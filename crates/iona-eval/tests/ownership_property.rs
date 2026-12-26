@@ -350,7 +350,7 @@ fn check_one(text: &str, tally: &mut Tally) {
             .or_default() += 1;
         return;
     }
-    let owned = iona_check::check(&read.program);
+    let owned = iona_check::check(&mut read.program);
     if let Some(first) = owned.iter().find(|d| d.severity() == Severity::Error) {
         tally.rejected += 1;
         *tally

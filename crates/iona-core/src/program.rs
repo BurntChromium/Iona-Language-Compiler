@@ -62,6 +62,15 @@ pub enum UseMode {
     Edit,
 }
 
+/// A local that Own drops at the end of a match arm it did not consume in, so that the arm
+/// leaves it empty. Own's residue: the interpreter empties the local and does nothing else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArmDrop {
+    /// The arm's node.
+    pub arm: u32,
+    pub local: u32,
+}
+
 /// One function's core, as parallel arrays indexed by node.
 #[derive(Debug, Default)]
 pub struct Body {
@@ -82,6 +91,8 @@ pub struct Body {
     pub param_count: u32,
     /// The source name of each local, for messages. Parallel to the locals.
     pub local_names: Vec<String>,
+    /// Own's residue: the drops at the end of arms, sorted by arm.
+    pub drops: Vec<ArmDrop>,
 }
 
 impl Body {

@@ -18,26 +18,38 @@ pub fn use_after_move(used: &str, moved_local: &str, use_span: Span, moved: Caus
 
 /// A reference used after a change to the place it points into.
 pub fn use_after_kill(
-    name: &str,
+    subject: &str,
     use_span: Span,
     cause: Cause,
     borrow: Span,
     summary: bool,
 ) -> Diagnostic {
-    let label = match cause.kind {
-        CauseKind::Moved => "moved here",
-        CauseKind::Written => "written here",
-        CauseKind::Dropped => "ends here",
+    let (state, label, help) = match cause.kind {
+        CauseKind::Moved => (
+            "moved",
+            "moved here",
+            "use the reference before the value is moved",
+        ),
+        CauseKind::Dropped => (
+            "dropped",
+            "ends here",
+            "use the reference before the value is dropped",
+        ),
+        CauseKind::Written => (
+            "changed",
+            "written here",
+            "borrow the value again after the change",
+        ),
     };
     let mut diagnostic = Diagnostic::new(
         Code::UseAfterKill,
-        format!("`{name}` refers to a value that was changed, so it cannot be used"),
+        format!("{subject} refers to a value that was {state}, so it cannot be used"),
     )
     .with_primary(use_span, "used here")
     .with_secondary(borrow, "borrowed here")
     .with_secondary(cause.span, label)
-    .with_help("borrow the value again after the change");
-    if summary {
+    .with_help(help);
+    if summary && cause.kind == CauseKind::Written {
         diagnostic = diagnostic.with_note(
             "this reference covers every part of the value it borrows, so a change to any part ends it",
         );
