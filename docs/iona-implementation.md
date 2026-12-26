@@ -266,6 +266,15 @@ alone. That is a temporary stand-in for `Infer`, and is deleted when `Infer` exi
 does not check ownership, exhaustiveness, or whether a view is written through. Until the parser
 exists, a node's `origin` is its source span.
 
+### Capabilities
+
+A type's capability is decided once, on the core, and every later layer reads it. **Recursive
+data types are owned** (for the user to confirm: allowing an implicit deep copy later would
+only accept more programs). A non-recursive data type is the meet over its fields, so it is
+plain when every field is plain. A type that contains an owned type is owned. Own's copy rule
+reads the flag; lowering carries it to the SIR `owned` flag. The core computes it with
+`iona_core::capability`, from the strongly connected components of the type graph.
+
 ## Front-end passes
 
 **Proposed** (question 6). The front end decides every fact in one of three passes per unit
@@ -537,7 +546,7 @@ to the number of live references. Rolling an event back restores the pairs it ov
 - At the `Match` node, Own joins:
   - each local some diff changed, by the join rule: owned entries must agree. A local that one
     arm moved or dropped and another left owned is released once, after the join: Own records
-    it as residue, and the interpreter empties it when the match ends. A strict local is an
+    it as residue, ~~and the interpreter empties it when the match ends~~ and lowering releases it when the match ends. A strict local is an
     error. References of one mode and type join to the union of their origins, and any other
     disagreement is gone;
   - each kill some diff raised, replayed at its original time, not at *t*ₘ, with the cause it
@@ -561,13 +570,15 @@ keeping the earliest creation time only ever adds kills.
 
 ### The origin cap
 
-A reference keeps at most eight origins. A join that would exceed eight replaces the origins
+~~A reference keeps at most eight origins. A join that would exceed eight replaces the origins
 under one root by a **summary origin** at their longest common prefix, which dies on any
 kill at, above or below it. Each node also keeps the latest kill time anywhere in its
 subtree, updated along the ancestors at each kill, so checking a summary costs the path
 depth. A summary kills more references, never fewer, so it is sound. A rejection it causes
 carries a note saying the origins were summarized. The cap bounds the registrations per
-reference, and every cost above depends on that bound.
+reference, and every cost above depends on that bound.~~
+
+A reference keeps at most eight origins. A join that would exceed eight merges the origins of each root into one summary origin at their lowest common ancestor, which keeps the earliest creation time, and the summaries are grouped by root in one sort. If the roots still exceed eight, everything merges into one origin that every kill reaches. Each node also keeps the latest kill time anywhere in its subtree, updated along the ancestors at each kill, so checking a summary costs the path depth. A summary kills more references, never fewer, so it is sound, and the checker may reject more than it must: a write to a local outside a join of more than eight roots kills the reference (the corpus states this). A rejection a summary causes carries a note saying the origins were summarized. The cap bounds the registrations per reference, and every cost above depends on that bound.
 
 ### Calls, contracts and scopes
 
@@ -575,26 +586,32 @@ reference, and every cost above depends on that bound.
   type) or consume of φ under parameter *i*, and each origin *o* of argument *i*, the event
   at *o* followed by φ. `disjoint` compares the two arguments' origins pairwise, at most 64
   comparisons. A returned reference's origins, stated as parameter paths, are rebased onto
-  the arguments' origins. Invoking a closure applies its closure contract the same way.
+  the arguments' origins. Invoking a closure applies its closure contract the same way. A call
+whose callee's contract has no origins yet (the first iteration over a recursive component)
+gives a reference with no origins, which refers to nothing; the component's contracts grow
+from there. It is not an error.
 - **The function's own contract** accumulates its parameter-rooted accesses, deduplicated by
   interned path. A recursive SCC iterates contracts to a fixed point (architecture,
   *Recursive SCCs*).
 - **Scope end.** Ending a scope scans only the locals it introduced: a droppable owner gets a
   drop, a strict one is an error, and leaving consumes the scope's roots, so everything
-  registered under them dies.
+  registered under them dies. A local a scope ends is unbound from then on, so an enclosing
+  match's join does not see it: the end is recorded as a change, so each arm agrees.
 - **Size origins.** A local bound by a pattern inherits the scrutinee's size origin, marked
   strict ([Termination](#termination)). A call within the SCC records its call matrix.
 - **Capabilities, copy and drop** are memoized per interned type.
 
 ### Residue
 
-The `mode` column; ~~the `drops` CSR;~~ ~~the drops at the ends of arms, as a list sorted by
+~~The `mode` column; the `drops` CSR; the drops at the ends of arms, as a list sorted by
 arm, which the interpreter executes by emptying each local (scope ends empty the locals a scope
-binds, which the interpreter does already);~~ the releases, as a list sorted by match, which
+binds, which the interpreter does already); the releases, as a list sorted by match, which
 the interpreter executes by emptying each local when the match ends (scope ends empty the
 locals a scope binds, which the interpreter does already); for each reference local, its **roots** (the root locals
 of its origins, at most eight), which the SIR verifier checks; the function's contract; and
-its call matrices. Γ, the trie, the buckets, the undo log and all origins are forgotten.
+its call matrices. Γ, the trie, the buckets, the undo log and all origins are forgotten.~~
+
+The `mode` column; the drops at the ends of matches, as a list sorted by match (`drops`), the drops at the ends of scopes, as a list sorted by scope, each naming the local it ends (`scope_drops`), with the function's parameters at its own end; the assignments whose target holds a value, which lowering turns into a replacement and a drop of the old value (`assigns_full`); for each reference-valued node and binder, its **roots**: the root locals of its origins, at most eight, or unknown when the origins are summarized to any place (`node_roots`); which parameters the result may refer to (`returns`); the function's contract; and its call matrices. Γ, the trie, the buckets, the undo log and all origins are forgotten. Lowering reads this residue in one forward pass per function and computes none of these facts itself.
 
 Kills are not passed on. A kill list per write is proportional to the references killed in
 every arm, which is quadratic in the worst case. And every later layer preserves evaluation
@@ -811,6 +828,18 @@ The implemented subset (`crates/iona-sir`) is first-order and monomorphic: `Int`
 comes before its first use. The verifier reports each check by a code: `type`, `copy-owned`,
 `mode`, `place-state`, `maybe-full`, `scope`, `root`, `dead-reference`, `match` and `return`.
 
+- **Dead paths.** `unreachable;` ends its path. Its arm is dead, a dead arm is left out of
+  the joins after its match, and a function whose every path ends in `unreachable` has no
+  result to check.
+- **Unknown roots.** `of *` marks a reference whose origins are summarized to any place. The
+  verifier treats it conservatively: it borrows from every owned local and reference
+  parameter, and a call with an unknown result lets every reference argument flow into it.
+- **Capabilities.** A data type's `owned` flag is set by lowering from the core, where it is
+  decided. The verifier only checks that the flag agrees with the type's capability.
+- **Joins are linear.** An arm records only the locals whose state it changed. A local a nested
+  match released is back at its starting state, so it is not re-recorded at each enclosing
+  join; a deep nest of matches verifies in time linear in its size.
+
 ## MIR
 
 **Proposed.** The Machine IR is monomorphic SSA in which source types are gone. Its
@@ -978,6 +1007,13 @@ One pass over each SIR instance:
 
 The verifier checks SSA dominance, types and block-argument counts in time near-linear in
 the function size.
+
+- **Tail calls.** A call in tail position is a tail call. Lowering writes the function's result
+  straight to `_0` when a node's value is the result (not for a reference result), so a call
+  there is a direct `_0 = call` the builder can make a tail call. A release of a local that
+  holds no heap value is a flag store that ends with the frame, so it does not stop the tail
+  call. Statements after a tail call on the same path are dead and are skipped. A tail call
+  whose argument borrows from the frame is not made.
 
 ### Heap layout and generated glue
 
@@ -1283,6 +1319,13 @@ resource-failure boundary.
   and freeing the rest. That is the only tracing the VM ever does, and only after a stop. Host
   effects already performed are not undone.
 
+- **The driver's reports.** `iona run` exits 0 with the value, 2 with a stop, naming it by its
+  surface name (the VM's `stack-exhausted` is `stack-depth-exceeded`), and 101 for a fault or a
+  compiler bug, which is reported as such.
+- **The leak check** runs only on a run that returns: every object must be freed by then. A
+  stopped or faulted run is not checked, and its live objects are not reclaimed yet; the
+  marking described above is not implemented.
+
 ## REPL
 
 **Proposed.** The REPL is in the compiler driver (`iona repl`); it keeps one compiler session
@@ -1352,8 +1395,10 @@ Four things, each a closed list. Adding to any of them needs an entry here with 
 | `Frozen[T]` | counted | the only source of reference counting: an immutable buffer of plain elements |
 | `Chan[S]` | strict | a session endpoint, served by the scheduler |
 
-Every other type, `Bool` included, is declared in source. Its capability is the meet over its
-fields, so a library type is counted or strict only because it holds a `Frozen` or a `Chan`.
+Every other type, `Bool` included, is declared in source. ~~Its capability is the meet over its
+fields, so a library type is counted or strict only because it holds a `Frozen` or a `Chan`.~~
+Its capability is decided once, on the core, by the rule in [Capabilities](#capabilities): a
+library type is counted or strict only because it holds a `Frozen` or a `Chan`.
 
 **2. Intrinsic functions.** A `DefId` declared in Iona source with a signature and no body.
 The signature carries types, effects and path effects, so every layer treats a call to one as
@@ -1843,7 +1888,8 @@ is a sealed value only its phase can construct.
 | Resolve | scope stack | `res` column; module graph |
 | Desugar | | core arrays and `origin` |
 | Infer | union-find of metavariables, pending goals, the group's goal cache | `ty`, `inst` and `evidence` columns; each function's generalized signature, bounds and effect row; one provenance step per atom of the row, for [audit](#audit) |
-| Own | Γ and its undo log, the origin trie and its kill times, origin sets | `mode` column; `roots` (per reference local, the locals it borrows from); ~~`drops` (per node, the places dropped there, including scope ends and the arm that did not consume a value);~~ `drops` (per match, the locals it releases, and per scope, the locals it binds); the function's contract (reads, writes, consumes with types, `disjoint` pairs, returned origins, closure contracts, size contracts); call matrices for calls within the SCC, each with its call node |
+| ~~ Own~~ | ~~Γ and its undo log, the origin trie and its kill times, origin sets~~ | ~~`mode` column; `roots` (per reference local, the locals it borrows from); `drops` (per node, the places dropped there, including scope ends and the arm that did not consume a value); `drops` (per match, the locals it releases, and per scope, the locals it binds); the function's contract (reads, writes, consumes with types, `disjoint` pairs, returned origins, closure contracts, size contracts); call matrices for calls within the SCC, each with its call node ~~ |
+| Own | Γ and its undo log, the origin trie and its kill times, origin sets | `mode` column; `drops` (per match); `scope_drops` (per scope); `assigns_full`; `node_roots` (per reference-valued node and binder); `returns`; the function's contract |
 | Terminate | call matrices, the size-change closure | nothing: a check |
 | Lower | core arrays (kept only for diagnostics while the module is open) | SIR functions; requested instances |
 | Interface | | the module's [check and code interfaces](#the-interface-in-two-halves), and the audit provenance beside them |
@@ -2044,12 +2090,15 @@ compiler itself builds incrementally and each layer can be tested from its textu
 | `iona-check` | Infer (unification, rows, the trait solver), Own, Terminate, containment | `iona-core` |
 | `iona-sir` | SIR, its textual form and verifier, Lower, Monomorphize | `iona-check` |
 | `iona-mir` | MIR, its textual form and verifier, Build MIR, the optimizer, Emit | `iona-sir`, `iona-bc` |
-| `iona-eval` | the temporary reference interpreter, deleted once the VM runs the tests ([Interpreter](#interpreter)) | `iona-core` |
+| ~~ `iona-eval`~~ | ~~the temporary reference interpreter, deleted once the VM runs the tests ([Interpreter](#interpreter))~~ | ~~`iona-core` ~~ |
 | `iona-bc`, `iona-vm`, `iona-run` | the unit format, the VM and the standalone runner ([Crates](#crates)) | |
 | `iona-driver` | the task graph, the cache store, manifests and grants, audit, build scripts, the REPL | all of the above |
 | `iona` | the command-line tool | `iona-driver` |
 
 - Crates are added as their layers are built; until a layer exists, its crate does not.
+- `iona-eval`, the temporary reference interpreter, was deleted once the VM ran the corpus and
+  the ownership property test. The `iona` crate's `pipeline` module is the one path from text
+  to a run; `iona run`, the corpus harness and the property test all use it.
 - The compiler and VM use only the standard library. Test-only dependencies are allowed when
   they save real work, and each needs a stated reason in its `Cargo.toml`.
 - Only `iona-base`'s interner module contains `unsafe` code ([Safety rules](#safety-rules)).
@@ -2366,6 +2415,18 @@ pipeline whatever it tested. Each of those has an answer here.
   `cargo test` at the root do not build it or Criterion.
 
 The Lean proofs build in their own job, cached, and run only when `formalization/` changes.
+
+### Corpus, property and scaling tests
+
+- The corpus harness (`crates/iona/tests/corpus.rs`) runs each `tests/corpus/*.core` through the
+  pipeline on the VM. `expect:` states a value, `expect-stop:` a stop, `expect-fault` a fault, and
+  `expect-error:` a diagnostic code on the line of its primary span. `stack-limit:` sets the VM's
+  frame limit for that file.
+- The ownership property test (`crates/iona/tests/ownership_property.rs`) checks 2000 generated
+  programs by default, or the number in `IONA_DIFF_PROGRAMS`. Every program the checker accepts
+  must run without a compiler bug.
+- The scaling checks time each bench phase (read, render, own, lower, run, pipeline) at N and 8N,
+  and fail when the ratio exceeds 20. Run them with `cargo test -p iona-bench --release`.
 
 ## Performance
 
