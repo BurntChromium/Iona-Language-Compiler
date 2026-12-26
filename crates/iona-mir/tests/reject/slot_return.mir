@@ -1,0 +1,9 @@
+module slot_return
+fn main() -> (ptr) {
+  $buf: 8, 8;
+  ^entry():
+    %p = slot $buf;
+    return %p
+}
+# reject: slot-escape
+# at: return %p

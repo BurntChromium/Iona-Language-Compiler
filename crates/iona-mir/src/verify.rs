@@ -77,6 +77,8 @@ pub struct VerifyError {
     pub code: Code,
     pub function: Option<u32>,
     pub span: Option<SpanId>,
+    /// The byte offset in the source file where the span starts. Set by [`verify`].
+    pub offset: Option<u32>,
     pub message: String,
 }
 
@@ -169,16 +171,26 @@ fn signatures(module: &Module) -> (Vec<Sig>, Vec<Sig>) {
 
 /// Verifies a module. The module is consumed, and the verified form keeps it.
 pub fn verify(mut module: Module) -> Result<Verified, VerifyError> {
-    check_layouts(&module)?;
-    let (sigs, intrinsics) = signatures(&module);
+    match check_module(&mut module) {
+        Ok(cfgs) => Ok(Verified { module, cfgs }),
+        Err(mut error) => {
+            error.offset = error.span.map(|s| module.spans[s.ix()].start);
+            Err(error)
+        }
+    }
+}
+
+fn check_module(module: &mut Module) -> Result<Vec<Cfg>, VerifyError> {
+    check_layouts(module)?;
+    let (sigs, intrinsics) = signatures(module);
     for f in 0..module.functions.len() {
-        fix_results(&mut module, f, &sigs, &intrinsics)?;
+        fix_results(module, f, &sigs, &intrinsics)?;
     }
     let mut cfgs = Vec::with_capacity(module.functions.len());
     for f in 0..module.functions.len() {
-        cfgs.push(check_function(&module, f, &sigs, &intrinsics)?);
+        cfgs.push(check_function(module, f, &sigs, &intrinsics)?);
     }
-    Ok(Verified { module, cfgs })
+    Ok(cfgs)
 }
 
 fn check_layouts(module: &Module) -> Result<(), VerifyError> {
@@ -199,6 +211,7 @@ fn check_layouts(module: &Module) -> Result<(), VerifyError> {
                 code: Code::Layout,
                 function: None,
                 span: None,
+                offset: None,
                 message: format!("layout `{}`: {problem}", module.name(layout.name)),
             });
         }
@@ -234,6 +247,7 @@ fn fix_results(
                             code: Code::ResultType,
                             function: Some(f as u32),
                             span: inst.span,
+                            offset: None,
                             message: format!(
                                 "a result of a call through a function value needs a type, as in `%{}: i64 = call ...`",
                                 module.symbols[function.values[v.ix()].name.ix()]
@@ -251,6 +265,7 @@ fn fix_results(
                 code: Code::Arity,
                 function: Some(f as u32),
                 span: inst.span,
+                offset: None,
                 message: format!(
                     "{} results are named, but the callee gives {}",
                     results.len(),
@@ -265,6 +280,7 @@ fn fix_results(
                     code: Code::Type,
                     function: Some(f as u32),
                     span: inst.span,
+                    offset: None,
                     message: format!(
                         "a result is written as {} but the callee gives {}",
                         def.ty.name(),
@@ -301,6 +317,7 @@ impl<'a> Checker<'a> {
             code,
             function: Some(self.f),
             span,
+            offset: None,
             message,
         })
     }
@@ -650,6 +667,7 @@ fn check_function(
         code,
         function: Some(fid),
         span,
+        offset: None,
         message,
     };
     if func.blocks.is_empty() {
@@ -877,6 +895,7 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
         code: Code::SlotEscape,
         function: Some(checker.f),
         span,
+        offset: None,
         message,
     };
     for (b, block) in func.blocks.iter().enumerate() {
@@ -920,13 +939,11 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
                     ));
                 }
             }
-            Term::Return(values) => {
-                if func.list(values).iter().any(|v| tainted[v.ix()]) {
-                    return Err(fail(
-                        span,
-                        "the function returns a pointer into its own slots".to_owned(),
-                    ));
-                }
+            Term::Return(values) if func.list(values).iter().any(|v| tainted[v.ix()]) => {
+                return Err(fail(
+                    span,
+                    "the function returns a pointer into its own slots".to_owned(),
+                ));
             }
             _ => {}
         }

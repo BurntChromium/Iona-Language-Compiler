@@ -1,0 +1,14 @@
+module slot_tail
+fn callee(%p: ptr) -> (i64) {
+  ^entry():
+    %v = load 64 %p+0;
+    return %v
+}
+fn main() -> (i64) {
+  $buf: 8, 8;
+  ^entry():
+    %p = slot $buf;
+    tail callee(%p)
+}
+# reject: slot-escape
+# at: tail callee(%p)

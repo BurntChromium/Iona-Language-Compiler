@@ -269,7 +269,7 @@ impl<'a> Selector<'a> {
     /// from `base`. An offset that is not a multiple of the width is added with `PADD`, into
     /// `temp`.
     fn access(&mut self, base: u8, offset: u32, width: u32, temp: u8) -> (u8, i64) {
-        if offset % width == 0 {
+        if offset.is_multiple_of(width) {
             (base, i64::from(offset / width))
         } else {
             self.load_const(temp, i64::from(offset));

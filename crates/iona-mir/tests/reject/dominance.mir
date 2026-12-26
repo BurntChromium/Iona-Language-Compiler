@@ -1,0 +1,14 @@
+module dominance
+fn main(%c: i64) -> (i64) {
+  ^entry():
+    branch %c, ^a(), ^b()
+  ^a():
+    %x = const i64 1;
+    jump ^join()
+  ^b():
+    jump ^join()
+  ^join():
+    return %x
+}
+# reject: dominance
+# at: return %x

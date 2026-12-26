@@ -1,0 +1,11 @@
+module tail_signature
+fn other(%a: i64) -> (i64, i64) {
+  ^entry():
+    return %a, %a
+}
+fn main(%a: i64) -> (i64) {
+  ^entry():
+    tail other(%a)
+}
+# reject: signature
+# at: tail other(%a)

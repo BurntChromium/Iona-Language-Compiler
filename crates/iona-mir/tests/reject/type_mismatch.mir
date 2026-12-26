@@ -1,0 +1,10 @@
+module type_mismatch
+fn main() -> (i64) {
+  ^entry():
+    %x = const i64 1;
+    %f = const f64 1.5;
+    %y = add %x, %f;
+    return %y
+}
+# reject: type
+# at: %y = add %x, %f;

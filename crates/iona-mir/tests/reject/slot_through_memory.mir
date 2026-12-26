@@ -1,0 +1,18 @@
+module slot_through_memory
+layout Box 8 8 ptrs 0
+fn callee(%p: ptr) -> (i64) {
+  ^entry():
+    %v = load 64 %p+0;
+    return %v
+}
+fn main() -> (i64) {
+  $buf: 8, 8;
+  ^entry():
+    %p = slot $buf;
+    %box = alloc Box;
+    store 64 %box+0, %p;
+    %q: ptr = load 64 %box+0;
+    tail callee(%q)
+}
+# reject: slot-escape
+# at: tail callee(%q)

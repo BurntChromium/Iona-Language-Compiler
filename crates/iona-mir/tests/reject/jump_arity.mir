@@ -1,0 +1,10 @@
+module jump_arity
+fn main() -> (i64) {
+  ^entry():
+    %x = const i64 1;
+    jump ^next(%x, %x)
+  ^next(%y: i64):
+    return %y
+}
+# reject: arity
+# at: jump ^next(%x, %x)

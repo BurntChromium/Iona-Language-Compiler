@@ -1,0 +1,11 @@
+module unreachable_block
+fn main() -> (i64) {
+  ^entry():
+    %x = const i64 1;
+    return %x
+  ^orphan():
+    %y = const i64 2;
+    return %y
+}
+# reject: unreachable-block
+# at: return %y

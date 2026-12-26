@@ -105,8 +105,8 @@ impl Cfg {
 
         // Predecessors among reachable blocks, in compressed form.
         let mut pred_count = vec![0u32; n + 1];
-        for b in 0..n {
-            if dfs_num[b] == NONE {
+        for (b, &num) in dfs_num.iter().enumerate() {
+            if num == NONE {
                 continue;
             }
             for s in successors(b) {
@@ -119,8 +119,8 @@ impl Cfg {
         let pred_start = pred_count.clone();
         let mut fill = pred_count;
         let mut preds = vec![BlockId(0); pred_start[n] as usize];
-        for b in 0..n {
-            if dfs_num[b] == NONE {
+        for (b, &num) in dfs_num.iter().enumerate() {
+            if num == NONE {
                 continue;
             }
             for s in successors(b) {

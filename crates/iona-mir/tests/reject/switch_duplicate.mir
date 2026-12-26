@@ -1,0 +1,10 @@
+module switch_duplicate
+fn main(%x: i64) -> (i64) {
+  ^entry():
+    switch %x [1: ^a(), 1: ^a()] default ^a()
+  ^a():
+    %r = const i64 0;
+    return %r
+}
+# reject: switch
+# at: switch %x [1: ^a(), 1: ^a()] default ^a()

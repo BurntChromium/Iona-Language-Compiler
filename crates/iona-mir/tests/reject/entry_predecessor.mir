@@ -1,0 +1,8 @@
+module entry_predecessor
+fn main() -> (i64) {
+  ^entry():
+    %x = const i64 1;
+    jump ^entry()
+}
+# reject: entry-predecessor
+# at: jump ^entry()

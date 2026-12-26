@@ -16,10 +16,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use iona_bc::codec::{decode, encode};
-use iona_bc::verify::verify as verify_unit;
-use iona_mir::{emit, parse, print, verify};
-use iona_vm::{Fault, Limits, Outcome, load, run};
+mod common;
+
+use iona_vm::{Fault, Outcome};
 
 #[derive(Default)]
 struct Expect {
@@ -93,24 +92,8 @@ fn check(path: &Path) -> Result<(), String> {
     let expect = expectations(&src)?;
     let file = path.file_name().unwrap().to_string_lossy().into_owned();
 
-    let module = parse(&file, &src).map_err(|e| format!("parse: {e}"))?;
-    let printed = print(&module);
-    let reparsed = parse(&file, &printed).map_err(|e| format!("reparse: {e}\n{printed}"))?;
-    if print(&reparsed) != printed {
-        return Err(format!("printing is not stable:\n{printed}"));
-    }
-
-    let verified = verify(module).map_err(|e| format!("verify: {e}"))?;
-    let unit = emit(verified).map_err(|e| format!("emit: {e}"))?;
-    let bytes = encode(&unit);
-    let unit = decode(&bytes).map_err(|e| format!("decode: {e:?}"))?;
-    let verified_unit = verify_unit(unit).map_err(|e| format!("bytecode verify: {e}"))?;
-    let program = load(verified_unit.unit).map_err(|e| format!("load: {e:?}"))?;
-
     let entry = expect.entry.clone().unwrap_or_else(|| "main".to_owned());
-    let limits = Limits::default();
-    let outcome =
-        run(&program, &entry, &expect.args, &limits).map_err(|e| format!("run: {e:?}"))?;
+    let outcome = common::run_source(&file, &src, &entry, &expect.args)?;
 
     match &outcome.outcome {
         Outcome::Returned(values) => {
@@ -134,10 +117,8 @@ fn check(path: &Path) -> Result<(), String> {
             _ => return Err(format!("unexpected stop {stop:?}")),
         },
     }
-    if let Some(leaks) = expect.leaks {
-        if outcome.leaks.len() != leaks {
-            return Err(format!("expected {leaks} leaks, got {:?}", outcome.leaks));
-        }
+    if let Some(leaks) = expect.leaks.filter(|&n| n != outcome.leaks.len()) {
+        return Err(format!("expected {leaks} leaks, got {:?}", outcome.leaks));
     }
     Ok(())
 }

@@ -1000,11 +1000,11 @@ impl<'a> Parser<'a> {
                     offset: tok.start,
                     message: format!("`{}` is not a {} literal", self.text(tok), ty.name()),
                 })?;
-                return Ok((Op::Const { ty, bits }, Some(ty)));
+                Ok((Op::Const { ty, bits }, Some(ty)))
             }
             "func" => {
                 let func = self.function_name()?;
-                return Ok((Op::FuncAddr(func), Some(Ty::I64)));
+                Ok((Op::FuncAddr(func), Some(Ty::I64)))
             }
             "ovf" => {
                 let kind = self.expect_kind(Kind::Ident, "add, sub or mul")?;
@@ -1017,30 +1017,27 @@ impl<'a> Parser<'a> {
                 let a = self.value_use(ctx)?;
                 self.expect_punct(b',')?;
                 let b = self.value_use(ctx)?;
-                return Ok((Op::Ovf { op, a, b }, Some(Ty::I64)));
+                Ok((Op::Ovf { op, a, b }, Some(Ty::I64)))
             }
             "ptr.add" => {
                 let p = self.value_use(ctx)?;
                 self.expect_punct(b',')?;
                 let n = self.value_use(ctx)?;
-                return Ok((Op::PtrAdd { p, n }, Some(Ty::Ptr)));
+                Ok((Op::PtrAdd { p, n }, Some(Ty::Ptr)))
             }
             "slot" => {
                 let tok = self.expect_kind(Kind::Slot, "a slot")?;
                 let name = self.intern(self.name_of(tok));
                 match ctx.slots.get(&name) {
-                    Some(&id) => return Ok((Op::SlotAddr(id), Some(Ty::Ptr))),
-                    None => {
-                        return self
-                            .error(tok.start, format!("`{}` is not a slot", self.text(tok)));
-                    }
+                    Some(&id) => Ok((Op::SlotAddr(id), Some(Ty::Ptr))),
+                    None => self.error(tok.start, format!("`{}` is not a slot", self.text(tok))),
                 }
             }
             "load" => {
                 let width = self.width()?;
                 let (base, offset, alias) = self.mem(ctx)?;
                 let fixed = Some(Ty::I64);
-                return Ok((
+                Ok((
                     Op::Load {
                         width,
                         base,
@@ -1048,14 +1045,14 @@ impl<'a> Parser<'a> {
                         alias,
                     },
                     fixed,
-                ));
+                ))
             }
             "store" => {
                 let width = self.width()?;
                 let (base, offset, alias) = self.mem(ctx)?;
                 self.expect_punct(b',')?;
                 let value = self.value_use(ctx)?;
-                return Ok((
+                Ok((
                     Op::Store {
                         width,
                         base,
@@ -1064,30 +1061,30 @@ impl<'a> Parser<'a> {
                         value,
                     },
                     None,
-                ));
+                ))
             }
-            "alloc" => return Ok((Op::Alloc(self.layout_name()?), Some(Ty::Ptr))),
-            "free" => return Ok((Op::Free(self.value_use(ctx)?), None)),
-            "retain" => return Ok((Op::Retain(self.value_use(ctx)?), None)),
+            "alloc" => Ok((Op::Alloc(self.layout_name()?), Some(Ty::Ptr))),
+            "free" => Ok((Op::Free(self.value_use(ctx)?), None)),
+            "retain" => Ok((Op::Retain(self.value_use(ctx)?), None)),
             "release" => {
                 let value = self.value_use(ctx)?;
                 self.expect_punct(b',')?;
                 let drop = self.function_name()?;
-                return Ok((Op::Release { value, drop }, None));
+                Ok((Op::Release { value, drop }, None))
             }
             "call" => {
                 let callee = self.callee(ctx)?;
                 let args = self.value_args(ctx)?;
                 let effect = self.effect(ctx)?;
                 let args = push_list(&mut ctx.func.lists, &args);
-                return Ok((
+                Ok((
                     Op::Call {
                         callee,
                         args,
                         effect,
                     },
                     None,
-                ));
+                ))
             }
             "intrinsic" => {
                 let tok = self.expect_kind(Kind::Ident, "an intrinsic name")?;
@@ -1100,7 +1097,7 @@ impl<'a> Parser<'a> {
                 };
                 let args = self.value_args(ctx)?;
                 let args = push_list(&mut ctx.func.lists, &args);
-                return Ok((Op::Intrinsic { id, args }, None));
+                Ok((Op::Intrinsic { id, args }, None))
             }
             _ => self.error(word.start, format!("`{name}` is not an operation")),
         }

@@ -74,7 +74,7 @@ pub fn plan(func: &Function, cfg: &Cfg) -> Plan {
     for &b in &cfg.rpo {
         let block = &func.blocks[b.ix()];
         header[b.ix()] = counter;
-        counter += 1 + block.insts.len as u32;
+        counter += 1 + block.insts.len;
         term[b.ix()] = counter;
         counter += 1;
     }

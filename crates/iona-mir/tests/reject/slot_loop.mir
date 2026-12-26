@@ -1,0 +1,16 @@
+module slot_loop
+fn main() -> (i64) {
+  $buf: 8, 8;
+  ^entry():
+    %p = slot $buf;
+    %z = const i64 0;
+    jump ^loop(%p)
+  ^loop(%q: ptr):
+    %v = load 64 %q+0;
+    %done = eq %v, %z;
+    branch %done, ^out(), ^loop(%q)
+  ^out():
+    return %z
+}
+# reject: slot-escape
+# at: branch %done, ^out(), ^loop(%q)
