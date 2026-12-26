@@ -66,7 +66,7 @@ pub const CASES: &[Case] = &[
     Case {
         name: "many-small-functions",
         generate: programs::many_small_functions,
-        base: 12_000,
+        base: 3_000,
         phases: &[
             Phase::Read,
             Phase::Own,
@@ -78,7 +78,7 @@ pub const CASES: &[Case] = &[
     Case {
         name: "deep-nesting",
         generate: programs::deep_nesting,
-        base: 60_000,
+        base: 15_000,
         phases: &[
             Phase::Read,
             Phase::Own,

@@ -336,7 +336,7 @@ closure whose captures it cannot see. There the captured origins must be hidden 
 of the receiving function, which may alias its other parameters, so that the alias kill applies.
 That is the many-parameter form of item P1a and is not proven; capability-aware copy and drop of
 closures is not modelled either.
-- [ ] **10g. Build: pattern compilation.** ~~Nested patterns, catch-all arms and constructor or
+- [x] **10g. Build: pattern compilation.** ~~Nested patterns, catch-all arms and constructor or
   literal patterns in `let` compile to single-level matches, without duplicating arm bodies.
   Today the reader and `Own` accept them and lowering reports them as not supported.~~
   Nested patterns, catch-all arms and constructor or literal patterns in `let` compile without

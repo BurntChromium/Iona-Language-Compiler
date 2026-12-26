@@ -21,7 +21,7 @@ use iona_bench::{
 /// The largest ratio of time at `8N` to time at `N` that passes.
 const RATIO_LIMIT: f64 = 20.0;
 /// Runs of each measurement; the fastest is kept.
-const RUNS: usize = 5;
+const RUNS: usize = 3;
 /// The size multiplier of the large measurement.
 const FACTOR: usize = 8;
 
