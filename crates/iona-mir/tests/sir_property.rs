@@ -276,6 +276,7 @@ impl<'m> Eval<'m> {
             }
             Stmt::Block(r) => self.region(f, m, fid, *r)?,
             Stmt::Match { scrut, mode, arms } => self.matched(f, m, fid, *scrut, *mode, *arms)?,
+            Stmt::Unreachable => return Err("an unreachable statement was reached".to_owned()),
         }
         Ok(())
     }

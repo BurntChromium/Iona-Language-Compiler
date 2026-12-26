@@ -21,7 +21,9 @@ mod glue;
 
 use std::collections::HashMap;
 
-use crate::model::{Entry, FuncId, Function, Layout, LayoutId, Module as Mir, Sym, Ty};
+use crate::model::{
+    Entry, FuncId, Function, Layout, LayoutId, Module as Mir, Span, SpanId, Sym, Ty,
+};
 use iona_sir as sir;
 
 /// An error in building: the SIR uses something the builder does not lower.
@@ -89,9 +91,30 @@ pub struct Ctx<'a> {
     pub ctor_layout: Vec<Option<LayoutId>>,
     /// The glue of each heap type, by data type id.
     pub glue: Vec<Option<GlueOf>>,
+    /// The module's source spans, and the id of each distinct span taken from SIR.
+    pub spans: Vec<Span>,
+    span_ids: HashMap<(Sym, u32, u32), SpanId>,
 }
 
 impl<'a> Ctx<'a> {
+    /// The MIR span of a SIR span, interned: equal spans share one entry.
+    pub fn span_of(&mut self, span: iona_sir::Span) -> SpanId {
+        let sir = self.sir;
+        let file = self.sym(sir.name(span.file));
+        let key = (file, span.start, span.end);
+        if let Some(&id) = self.span_ids.get(&key) {
+            return id;
+        }
+        self.spans.push(Span {
+            file,
+            start: span.start,
+            end: span.end,
+        });
+        let id = SpanId(self.spans.len() as u32 - 1);
+        self.span_ids.insert(key, id);
+        id
+    }
+
     /// A symbol for a name that is unique by construction, such as a block's: no table lookup.
     pub fn fresh(&mut self, text: String) -> Sym {
         let s = Sym(self.symbols.len() as u32);
@@ -119,6 +142,8 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         layouts: Vec::new(),
         ctor_layout: vec![None; src.ctors.len()],
         glue: vec![None; src.datas.len()],
+        spans: Vec::new(),
+        span_ids: HashMap::new(),
     };
     cx.symbol_ids.insert(String::new(), Sym(0));
 
@@ -189,7 +214,7 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
     Ok(Mir {
         name: "sir".to_owned(),
         symbols: cx.symbols,
-        spans: Vec::new(),
+        spans: cx.spans,
         layouts: cx.layouts,
         intrinsics: Vec::new(),
         functions,

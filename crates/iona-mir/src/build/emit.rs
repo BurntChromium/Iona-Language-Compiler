@@ -5,17 +5,20 @@
 //! function is finished, and then they are laid out block by block, which the MIR model
 //! requires. Value lists, switch cases and aliases are appended whole, so each is one run.
 
+use crate::model::SpanId;
 use crate::model::{
     Block, BlockId, Callee, Case, FuncId, Function, Inst, Op, Range, SlotDef, SlotId, Sym, Target,
     Term, Ty, ValueDef, ValueId,
 };
 
-/// A block being built: its parameters, its instructions and its terminator once known.
+/// A block being built: its parameters, its instructions and its terminator once known, with the
+/// span of the statement that set the terminator.
 #[derive(Default)]
 struct Buf {
     params: Vec<ValueId>,
     insts: Vec<Inst>,
     term: Option<Term>,
+    term_span: Option<SpanId>,
 }
 
 /// One MIR function under construction.
@@ -28,6 +31,9 @@ pub struct Emit {
     lists: Vec<ValueId>,
     cases: Vec<Case>,
     aliases: Vec<Sym>,
+    /// The source span of the statement being built. Every instruction and terminator emitted
+    /// while it is set takes it.
+    pub span: Option<SpanId>,
 }
 
 impl Emit {
@@ -41,6 +47,7 @@ impl Emit {
             lists: Vec::new(),
             cases: Vec::new(),
             aliases: Vec::new(),
+            span: None,
         }
     }
 
@@ -88,7 +95,7 @@ impl Emit {
         self.blocks[block.0 as usize].insts.push(Inst {
             op,
             results,
-            span: None,
+            span: self.span,
         });
     }
 
@@ -147,9 +154,11 @@ impl Emit {
 
     /// Sets a block's terminator. A block gets exactly one.
     pub fn term(&mut self, block: BlockId, term: Term) {
+        let span = self.span;
         let buf = &mut self.blocks[block.0 as usize];
         debug_assert!(buf.term.is_none(), "a block has one terminator");
         buf.term = Some(term);
+        buf.term_span = span;
     }
 
     /// A switch's cases, as a run of the case array.
@@ -206,7 +215,7 @@ impl Emit {
                     len: insts.len() as u32 - start,
                 },
                 term: buf.term.expect("every block has a terminator"),
-                term_span: None,
+                term_span: buf.term_span,
             });
         }
         Function {

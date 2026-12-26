@@ -47,6 +47,8 @@ enum WFrame {
 
 struct ArmsFrame {
     arms: Range,
+    /// Whether some arm reached the join, so the join is reached.
+    live: bool,
     mode: MatchMode,
     /// The matched object, for a heap scrutinee. Its fields are read in each arm.
     obj: Option<ValueId>,
@@ -88,7 +90,7 @@ fn tail_statements(f: &sir::Function) -> Vec<bool> {
                         work.push((arm.body, last));
                     }
                 }
-                Stmt::Replace { .. } | Stmt::Drop(_) | Stmt::Release(_) => {}
+                Stmt::Replace { .. } | Stmt::Drop(_) | Stmt::Release(_) | Stmt::Unreachable => {}
             }
         }
     }
@@ -162,7 +164,7 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
                 fills[old.ix()] += 1;
             }
             Stmt::Release(l) => released[l.ix()] = true,
-            Stmt::Drop(_) | Stmt::Block(_) | Stmt::Match { .. } => {}
+            Stmt::Drop(_) | Stmt::Block(_) | Stmt::Match { .. } | Stmt::Unreachable => {}
         }
     }
 
@@ -604,6 +606,10 @@ impl<'c, 'a> Lower<'c, 'a> {
             Stmt::Release(l) => self.release(l)?,
             Stmt::Block(id) => self.frames.push(WFrame::Region { id, pos: 0 }),
             Stmt::Match { scrut, mode, arms } => self.start_match(gidx, scrut, mode, arms)?,
+            Stmt::Unreachable => {
+                self.e.term(self.block, Term::Unreachable);
+                self.done = true;
+            }
         }
         Ok(())
     }
@@ -780,6 +786,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         }
         self.frames.push(WFrame::Arms(ArmsFrame {
             arms,
+            live: false,
             mode,
             obj,
             arm_blocks,
@@ -833,7 +840,7 @@ impl<'c, 'a> Lower<'c, 'a> {
     /// An arm has ended in the current block: it jumps to the join with the destinations, and the
     /// next arm starts, or the join becomes current.
     fn arm_end(&mut self) -> Result<(), BuildError> {
-        let Some(WFrame::Arms(frame)) = self.frames.last() else {
+        let Some(WFrame::Arms(frame)) = self.frames.last_mut() else {
             unreachable!("an arm ends inside a match");
         };
         let join = frame.join;
@@ -842,6 +849,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let next = frame.next;
         let count = self.f.arms_of(frame.arms).len();
         if !self.done {
+            frame.live = true;
             let mut args = Vec::with_capacity(dests.len());
             for &d in &dests {
                 match self.cur[d.ix()] {
@@ -855,12 +863,35 @@ impl<'c, 'a> Lower<'c, 'a> {
         if next < count {
             return self.start_arm(next);
         }
-        self.frames.pop();
+        let Some(WFrame::Arms(frame)) = self.frames.pop() else {
+            unreachable!("the frame is an arms frame");
+        };
+        if !frame.live {
+            // Every arm ended on an unreachable path: so does the code after the match.
+            self.e.term(join, Term::Unreachable);
+            self.done = true;
+            return self.unwind_dead();
+        }
         self.block = join;
         for (&d, &p) in dests.iter().zip(&join_params) {
             self.cur[d.ix()] = Some(p);
         }
         Ok(())
+    }
+
+    /// An unreachable statement ended the path: the regions it is in are left without their ends,
+    /// up to the arm it ends in, which then ends as an arm does. The regions of a function that
+    /// has no match are simply left.
+    fn unwind_dead(&mut self) -> Result<(), BuildError> {
+        loop {
+            match self.frames.last() {
+                Some(WFrame::Region { .. }) => {
+                    self.frames.pop();
+                }
+                Some(WFrame::Arms(_)) => return self.arm_end(),
+                None => return Ok(()),
+            }
+        }
     }
 
     /// The whole function: its entry block, its statements, and its return.
@@ -896,7 +927,12 @@ impl<'c, 'a> Lower<'c, 'a> {
                     *pos += 1;
                 }
                 let stmt = f.stmts[gidx];
+                self.e.span = f.spans[gidx].map(|s| self.cx.span_of(s));
                 self.stmt(gidx, stmt)?;
+                self.e.span = None;
+                if stmt == Stmt::Unreachable {
+                    self.unwind_dead()?;
+                }
             } else {
                 self.frames.pop();
                 if matches!(self.frames.last(), Some(WFrame::Arms(_))) {

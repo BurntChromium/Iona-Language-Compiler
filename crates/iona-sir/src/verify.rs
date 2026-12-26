@@ -17,8 +17,8 @@
 //! roots are its result. It checks what lowering can break.
 
 use crate::model::{
-    Arm, ArmKey, CtorId, Function, GlobalDef, LocalId, LocalKind, MatchMode, Module, Operand,
-    Place, Range, RefMode, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
+    Arm, ArmKey, CtorId, Function, GlobalDef, GlobalId, LocalId, LocalKind, MatchMode, Module,
+    Operand, Place, Range, RefMode, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
 };
 
 /// The class of a verification error. Each has a short name for tests and reports.
@@ -113,8 +113,10 @@ struct MatchFrame {
     arms: Range,
     next: u32,
     base: usize,
-    /// For each finished arm: the locals it changed, with their states at the arm's end.
+    /// For each finished arm that is live: the locals it changed, with their states at its end.
     diffs: Vec<(LocalId, u32, LState)>,
+    /// The number of arms that finished on a path that reaches the match's end.
+    live: u32,
     /// The arm that is running, for the diff of the arm that ends.
     arm_index: u32,
 }
@@ -145,6 +147,8 @@ struct Checker<'a> {
     stamp: Vec<u32>,
     stamp_now: u32,
     frames: Vec<Frame>,
+    /// Set when an unreachable statement ends the function on every path.
+    dead: bool,
 }
 
 fn err(code: Code, f: &Function, m: &Module, message: impl Into<String>) -> VerifyError {
@@ -217,6 +221,7 @@ impl<'a> Checker<'a> {
             stamp: vec![0; f.locals.len()],
             stamp_now: 0,
             frames: Vec::new(),
+            dead: false,
         }
     }
 
@@ -620,9 +625,16 @@ impl<'a> Checker<'a> {
                     return Err(self.e(Code::Type, "a call has the wrong number of arguments"));
                 }
                 if let (Some(dst), Ty::Ref(..)) = (dst, self.m.ty(ret)) {
-                    for op in &ops {
+                    let roots = self.result_roots(global);
+                    for (k, op) in ops.iter().enumerate() {
+                        // Only an argument the callee's result may refer to flows into it.
+                        let flows = match &roots {
+                            None => true,
+                            Some(list) => list.contains(&self.param_local(global, k)),
+                        };
                         if let Operand::Move(p) | Operand::Copy(p) = *op
                             && !p.deref
+                            && flows
                             && matches!(self.m.ty(self.ty_of(p.local)), Ty::Ref(..))
                         {
                             self.check_roots_carried(p.local, dst)?;
@@ -634,6 +646,30 @@ impl<'a> Checker<'a> {
                 }
                 Ok(())
             }
+        }
+    }
+
+    /// The parameters a call's reference result may refer to, as the callee's own locals. `None`
+    /// for an intrinsic, whose result may refer to every reference argument.
+    fn result_roots(&self, global: GlobalId) -> Option<Vec<LocalId>> {
+        match self.m.globals[global.ix()].def {
+            GlobalDef::Fn(fid) => {
+                let callee = &self.m.fns[fid.ix()];
+                Some(match callee.locals[0].roots {
+                    Roots::List(r) => callee.lists[r.ix()].to_vec(),
+                    _ => Vec::new(),
+                })
+            }
+            GlobalDef::Intrinsic(_) => None,
+            GlobalDef::Undefined => unreachable!("the parser defines every global"),
+        }
+    }
+
+    /// The local of a callee's `k`th parameter. Only a function has parameter locals.
+    fn param_local(&self, global: GlobalId, k: usize) -> LocalId {
+        match self.m.globals[global.ix()].def {
+            GlobalDef::Fn(fid) => self.m.fns[fid.ix()].params[k],
+            _ => LocalId(u32::MAX),
         }
     }
 
@@ -806,6 +842,31 @@ impl<'a> Checker<'a> {
                 Ok(())
             }
             Stmt::Match { scrut, mode, arms } => self.match_stmt(scrut, mode, arms),
+            Stmt::Unreachable => self.dead_path(),
+        }
+    }
+
+    /// The path ends at an unreachable statement. The regions it is in, up to the arm it ends in,
+    /// are closed without the check that they are empty: the path never reaches their end. The arm
+    /// then contributes nothing to its match. A match that every arm leaves this way ends its
+    /// enclosing path too, and a function that ends this way has no result to check.
+    fn dead_path(&mut self) -> Result<(), VerifyError> {
+        loop {
+            match self.frames.last() {
+                Some(Frame::Region { id, .. }) => {
+                    let id = *id;
+                    self.open[id.ix()] = false;
+                    self.frames.pop();
+                }
+                Some(Frame::Match(_)) => unreachable!("a path ends inside a region of an arm"),
+                None => {
+                    self.dead = true;
+                    return Ok(());
+                }
+            }
+            if matches!(self.frames.last(), Some(Frame::Match(_))) {
+                return self.arm_done(true);
+            }
         }
     }
 
@@ -883,6 +944,7 @@ impl<'a> Checker<'a> {
             next: 0,
             base,
             diffs: Vec::new(),
+            live: 0,
             arm_index: 0,
         }));
         self.start_arm(0)
@@ -929,6 +991,7 @@ impl<'a> Checker<'a> {
             next: 0,
             base,
             diffs: Vec::new(),
+            live: 0,
             arm_index: 0,
         }));
         self.start_arm(0)
@@ -970,8 +1033,8 @@ impl<'a> Checker<'a> {
     }
 
     /// An arm has finished: its changes are kept, rolled back, and the next arm starts, or the
-    /// arms are joined.
-    fn arm_done(&mut self) -> Result<(), VerifyError> {
+    /// arms are joined. A dead arm, one an unreachable statement ended, keeps nothing.
+    fn arm_done(&mut self, dead: bool) -> Result<(), VerifyError> {
         let Some(Frame::Match(frame)) = self.frames.last_mut() else {
             unreachable!("an arm ends inside a match");
         };
@@ -979,6 +1042,9 @@ impl<'a> Checker<'a> {
         let arm_index = frame.arm_index;
         let arm_count = self.f.arms_of(frame.arms).len() as u32;
         let next = frame.next;
+        if !dead {
+            frame.live += 1;
+        }
         // The locals this arm changed, each once, with their states at its end.
         self.stamp_now += 1;
         let mut changed: Vec<LocalId> = Vec::new();
@@ -988,10 +1054,14 @@ impl<'a> Checker<'a> {
                 changed.push(l);
             }
         }
-        let ends: Vec<(LocalId, LState)> = changed
-            .into_iter()
-            .map(|l| (l, self.states[l.ix()].clone()))
-            .collect();
+        let ends: Vec<(LocalId, LState)> = if dead {
+            Vec::new()
+        } else {
+            changed
+                .into_iter()
+                .map(|l| (l, self.states[l.ix()].clone()))
+                .collect()
+        };
         self.undo_to(base);
         let Some(Frame::Match(frame)) = self.frames.last_mut() else {
             unreachable!("an arm ends inside a match");
@@ -1007,6 +1077,7 @@ impl<'a> Checker<'a> {
         let Some(Frame::Match(frame)) = self.frames.pop() else {
             unreachable!("the frame is a match");
         };
+        let live = frame.live;
         let mut diffs = frame.diffs;
         diffs.sort_by_key(|(l, _, _)| *l);
         let mut i = 0;
@@ -1025,12 +1096,16 @@ impl<'a> Checker<'a> {
                 j += 1;
             }
             let mut result = joined.expect("a group has an arm");
-            if count < arm_count {
-                // Some arm did not change the local, so it keeps the state at the match.
+            if count < live {
+                // Some live arm did not change the local, so it keeps the state at the match.
                 result = join_lstate(&result, &self.states[l.ix()]);
             }
             self.set(l, result);
             i = j;
+        }
+        if live == 0 {
+            // Every arm ended on an unreachable path, so the path after the match does too.
+            return self.dead_path();
         }
         Ok(())
     }
@@ -1053,12 +1128,15 @@ impl<'a> Checker<'a> {
                         self.leave_region(id)?;
                         self.frames.pop();
                         if matches!(self.frames.last(), Some(Frame::Match(_))) {
-                            self.arm_done()?;
+                            self.arm_done(false)?;
                         }
                     }
                 }
                 Frame::Match(_) => unreachable!("a match frame is popped by its last arm"),
             }
+        }
+        if self.dead {
+            return Ok(());
         }
         let result = self.f.result();
         if self.states[result.ix()].st != St::Full {

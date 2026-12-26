@@ -218,6 +218,9 @@ fn print_stmt(
                 depth: depth + 1,
             });
         }
+        Stmt::Unreachable => {
+            out.push_str("unreachable;\n");
+        }
         Stmt::Match { scrut, mode, arms } => {
             out.push_str("match ");
             print_place(m, func, scrut, out);

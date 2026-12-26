@@ -21,7 +21,7 @@ pub mod verify;
 pub use model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, GlobalDef, GlobalId, Local,
     LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode, Region, RegionId, Roots,
-    Rvalue, Stmt, Ty, TyId,
+    Rvalue, Span, Stmt, Ty, TyId,
 };
 pub use parse::{ParseError, parse};
 pub use print::print;

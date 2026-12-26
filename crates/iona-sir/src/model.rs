@@ -227,6 +227,15 @@ pub enum ArmKey {
     Default,
 }
 
+/// A source span: a byte range of a named file, named as MIR names its spans. A stop reports the
+/// span of the statement that caused it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub file: Sym,
+    pub start: u32,
+    pub end: u32,
+}
+
 /// A place: a local, or the target of a reference local (`deref`), followed by field steps. The
 /// steps are a run of [`Function::steps`], each a field index of the record reached so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,6 +288,10 @@ pub enum Stmt {
         mode: MatchMode,
         arms: Range,
     },
+    /// The path ends here, and reaching it is a fault. It ends the innermost arm (or the function):
+    /// the regions it ends are not checked to be empty, and the arm contributes nothing to the
+    /// states its match leaves. A match whose constructor is not covered by an arm uses it.
+    Unreachable,
 }
 
 /// A function: its name, result type, parameters and body.
@@ -297,6 +310,9 @@ pub struct Function {
     pub operands: Vec<Operand>,
     /// Field indices of place paths.
     pub steps: Vec<u32>,
+    /// The source span of each statement, parallel to `stmts`. A statement with no source, such as
+    /// a glue statement or a statement of textual SIR, has none.
+    pub spans: Vec<Option<Span>>,
 }
 
 impl Function {
@@ -319,6 +335,7 @@ impl Function {
             lists: Vec::new(),
             operands: Vec::new(),
             steps: Vec::new(),
+            spans: Vec::new(),
         }
     }
 

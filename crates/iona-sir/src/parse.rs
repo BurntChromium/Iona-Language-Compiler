@@ -649,6 +649,8 @@ impl<'a> Parser<'a> {
         st.func.lists.extend(locals);
         let sstart = st.func.stmts.len() as u32;
         st.func.stmts.extend(stmts);
+        // Textual SIR has no source spans.
+        st.func.spans.resize(st.func.stmts.len(), None);
         st.func.regions[id.ix()] = Region {
             locals: Range {
                 start: lstart,
@@ -942,6 +944,11 @@ impl<'a> Parser<'a> {
             let local = self.local(st, name)?;
             self.expect_sym(";")?;
             return self.push(st, Stmt::Release(local));
+        }
+        if self.is_word("unreachable") {
+            self.pos += 1;
+            self.expect_sym(";")?;
+            return self.push(st, Stmt::Unreachable);
         }
         if self.is_word("block") {
             self.pos += 1;
