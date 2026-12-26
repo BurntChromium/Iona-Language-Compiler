@@ -17,6 +17,7 @@ const HEADER: &str = "(data Point (P (x Int) (y Int)))
 (fn get ((p (ref view Point))) (ref view Int) (view p.x))
 (fn pair ((a (ref edit Int)) (b (ref view Int))) Int (disjoint a b)
   (seq (assign a 1) (copy b)))
+(fn viewtwo ((a (ref view Int)) (b (ref view Int))) Int (let (bind u Int) (copy a) (copy b)))
 (fn both ((a (ref edit Point)) (b (ref edit Point))) Int (seq (assign a.x 1) (copy b.x)))
 (fn bothd ((a (ref edit Point)) (b (ref edit Point))) Int (disjoint a b)
   (seq (assign a.x 1) (copy b.x)))
@@ -217,14 +218,16 @@ impl Gen {
                     return self.literal();
                 };
                 let name = self.fresh();
+                let view = self.rng.chance(50);
                 let arm1 = {
-                    self.scope.push((name.clone(), Kind::Int));
+                    let kind = if view { Kind::ViewInt } else { Kind::Int };
+                    self.scope.push((name.clone(), kind));
                     let e = self.int_expr(depth - 1);
                     self.scope.pop();
                     e
                 };
                 let arm2 = self.int_expr(depth - 1);
-                if self.rng.chance(50) {
+                if !view {
                     format!(
                         "(match (move {opt}) ((Some (bind {name} Int)) {arm1}) ((None) {arm2}))"
                     )
@@ -315,10 +318,29 @@ impl Gen {
                     return self.literal();
                 };
                 let r = self.fresh();
-                self.features.insert("callee write under a live view");
-                format!(
-                    "(let (bind {r} (ref view Int)) (view {x}.x) (seq (call bump (edit {x})) (copy {r})))"
-                )
+                let t = self.fresh();
+                match self.rng.below(3) {
+                    0 => {
+                        self.features.insert("callee write under a live view");
+                        format!(
+                            "(let (bind {r} (ref view Int)) (view {x}.x) (seq (call bump (edit {x})) (copy {r})))"
+                        )
+                    }
+                    1 => {
+                        // The owner is moved while a view of it is live.
+                        self.features.insert("move under a live reference");
+                        format!(
+                            "(let (bind {r} (ref view Int)) (view {x}.x) (let (bind {t} Point) (move {x}) (copy {r})))"
+                        )
+                    }
+                    _ => {
+                        // A later reference argument overwrites the owner the earlier one views.
+                        self.features.insert("write in a later reference argument");
+                        format!(
+                            "(call viewtwo (view {x}.x) (seq (assign {x} (new P 1 2)) (view {x}.y)))"
+                        )
+                    }
+                }
             }
             _ => match self.rng.below(3) {
                 0 => match self.pick(&self.names_of(&[Kind::Int])) {
@@ -402,7 +424,8 @@ impl Gen {
 
 #[derive(Default, Debug)]
 struct Tally {
-    /// Accepted programs that contain each shape.
+    /// Programs that contain each shape, and the accepted ones among them.
+    offered: BTreeMap<&'static str, usize>,
     features: BTreeMap<&'static str, usize>,
     generated: usize,
     unreadable: usize,
@@ -466,6 +489,9 @@ fn every_accepted_program_runs_without_a_bug() {
         };
         let text = generator.program();
         tally.generated += 1;
+        for feature in &generator.features {
+            *tally.offered.entry(feature).or_default() += 1;
+        }
         check_one(&text, &generator.features, &mut tally);
     }
     eprintln!("ownership property: {tally:?}");
@@ -478,6 +504,23 @@ fn every_accepted_program_runs_without_a_bug() {
         tally.accepted > 0,
         "the generator produced no accepted program"
     );
+    // Every shape is offered. The last two are always rejected by a correct checker, so they
+    // are only required to be offered; they are the programs a mutated checker must accept.
+    for feature in [
+        "reference parameters that may alias",
+        "disjoint reference parameters",
+        "same variable passed twice",
+        "write through a reference parameter",
+        "move in one arm, reference to it in another",
+        "callee write under a live view",
+        "move under a live reference",
+        "write in a later reference argument",
+    ] {
+        assert!(
+            tally.offered.get(feature).is_some_and(|&n| n > 0),
+            "the generator never offers: {feature}"
+        );
+    }
     for feature in [
         "reference parameters that may alias",
         "disjoint reference parameters",

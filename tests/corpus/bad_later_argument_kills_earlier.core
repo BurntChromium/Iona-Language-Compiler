@@ -1,0 +1,3 @@
+(data Point (P (x Int) (y Int)))
+(fn viewtwo ((a (ref view Int)) (b (ref view Int))) Int (let (bind u Int) (copy a) (copy b)))
+(fn main () Int (let (bind x Point) (new P 1 2) (call viewtwo (view x.x) (seq (assign x (new P 3 4)) (view x.y))))) ; expect-error: use-after-kill
