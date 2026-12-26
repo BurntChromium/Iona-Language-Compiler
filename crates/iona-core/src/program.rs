@@ -7,6 +7,7 @@
 //! begins. Nothing in the body stores child indices.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use iona_base::Span;
 
@@ -141,19 +142,19 @@ pub enum DefKind {
     Ctor {
         data: DefId,
         index: u32,
-        fields: Vec<Named>,
+        fields: Rc<[Named]>,
         field_index: HashMap<String, u32>,
     },
     /// A function with no body, implemented by the runtime.
     Intrinsic {
-        params: Vec<Named>,
+        params: Rc<[Named]>,
         ret: Option<TypeId>,
         ret_span: Span,
     },
     /// A function. `body` is absent only when its body had an error, in which case the
     /// program is not run.
     Fn {
-        params: Vec<Named>,
+        params: Rc<[Named]>,
         ret: Option<TypeId>,
         ret_span: Span,
         body: Option<Body>,

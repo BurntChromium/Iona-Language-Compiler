@@ -222,7 +222,7 @@ fn declare<'a>(
                     DefKind::Ctor {
                         data,
                         index,
-                        fields: Vec::new(),
+                        fields: Vec::new().into(),
                         field_index: HashMap::new(),
                     },
                 );
@@ -250,14 +250,14 @@ fn declare<'a>(
             let span = ctx.tree.span(kids[1]);
             let kind = if is_fn {
                 DefKind::Fn {
-                    params: Vec::new(),
+                    params: Vec::new().into(),
                     ret: None,
                     ret_span: span,
                     body: None,
                 }
             } else {
                 DefKind::Intrinsic {
-                    params: Vec::new(),
+                    params: Vec::new().into(),
                     ret: None,
                     ret_span: span,
                 }
@@ -333,7 +333,7 @@ fn signature<'a>(ctx: &mut Ctx<'_, 'a>, names: &Names<'a>, item: &Item) -> Resul
                 ctx.program.defs[ctor.index()].kind = DefKind::Ctor {
                     data,
                     index,
-                    fields,
+                    fields: fields.into(),
                     field_index,
                 };
             }
@@ -355,14 +355,14 @@ fn signature<'a>(ctx: &mut Ctx<'_, 'a>, names: &Names<'a>, item: &Item) -> Resul
             let ret_span = ctx.tree.span(ret_node);
             ctx.program.defs[item.def.index()].kind = if is_fn {
                 DefKind::Fn {
-                    params,
+                    params: params.into(),
                     ret,
                     ret_span,
                     body: None,
                 }
             } else {
                 DefKind::Intrinsic {
-                    params,
+                    params: params.into(),
                     ret,
                     ret_span,
                 }

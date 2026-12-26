@@ -9,15 +9,16 @@ use iona_base::{Code, Diagnostic, Span};
 
 use super::expr::{Checker, Stop, Task};
 use crate::ids::{DefId, TypeId};
-use crate::program::{DefKind, Kind};
+use crate::program::{DefKind, Kind, Named};
 use crate::types::Ty;
+use std::rc::Rc;
 
 /// What a checker needs from a constructor: its data type, and its fields' types and spans.
 pub(super) struct CtorInfo {
     pub def: DefId,
     pub data: DefId,
     pub span: Span,
-    pub fields: Vec<(Option<TypeId>, Span)>,
+    pub fields: Rc<[Named]>,
 }
 
 impl<'c, 't, 'a> Checker<'c, 't, 'a> {
@@ -30,7 +31,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                 def,
                 data: *data,
                 span: definition.span,
-                fields: fields.iter().map(|field| (field.ty, field.span)).collect(),
+                fields: Rc::clone(fields),
             }),
             _ => None,
         }
@@ -174,10 +175,21 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                         subs.len()
                     ),
                 )
-                .with_primary(origin, format!("{} sub-patterns here", subs.len()))
+                .with_primary(
+                    origin,
+                    format!(
+                        "{} sub-pattern{} here",
+                        subs.len(),
+                        super::expr::plural(subs.len())
+                    ),
+                )
                 .with_secondary(
                     info.span,
-                    format!("`{name}` is declared with {} fields", info.fields.len()),
+                    format!(
+                        "`{name}` is declared with {} field{}",
+                        info.fields.len(),
+                        super::expr::plural(info.fields.len())
+                    ),
                 ),
             );
         }
@@ -189,7 +201,9 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         let mut sub_types = Vec::with_capacity(subs.len());
         for (i, _) in subs.iter().enumerate() {
             let field_ty = match info.fields.get(i) {
-                Some(&(Some(field), _)) if usable => Some(match mode {
+                Some(&Named {
+                    ty: Some(field), ..
+                }) if usable => Some(match mode {
                     Some(rm) => self.intern_ref(rm, field),
                     None => field,
                 }),

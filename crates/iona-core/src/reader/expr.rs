@@ -7,6 +7,7 @@
 //! nothing further, and a function with any error is not kept.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use iona_base::{Code, Diagnostic, Span};
 
@@ -154,7 +155,7 @@ pub(super) fn check_fn<'a>(
         _ => unreachable!("only functions have bodies"),
     };
     let mut checker = Checker::new(ctx, names);
-    for param in &params {
+    for param in params.iter() {
         checker.bind(&param.name, param.ty, param.span);
     }
     checker.body.param_count = params.len() as u32;
@@ -850,7 +851,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                         diagnostic.with_help(format!("to build a value, write `(new {name} ...)`"));
                 }
                 self.fail(diagnostic);
-                (Vec::new(), None, tree.span(name_node))
+                (Rc::from(Vec::new()), None, tree.span(name_node))
             }
         };
         let args = &kids[2..];
@@ -867,10 +868,17 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                         if args.len() == 1 { "was" } else { "were" }
                     ),
                 )
-                .with_primary(tree.span(sx), format!("{} arguments here", args.len()))
+                .with_primary(
+                    tree.span(sx),
+                    format!("{} argument{} here", args.len(), plural(args.len())),
+                )
                 .with_secondary(
                     decl_span,
-                    format!("`{name}` is declared with {} parameters", params.len()),
+                    format!(
+                        "`{name}` is declared with {} parameter{}",
+                        params.len(),
+                        plural(params.len())
+                    ),
                 ),
             );
         }
@@ -950,12 +958,16 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                         if args.len() == 1 { "was" } else { "were" }
                     ),
                 )
-                .with_primary(tree.span(sx), format!("{} fields here", args.len()))
+                .with_primary(
+                    tree.span(sx),
+                    format!("{} field{} here", args.len(), plural(args.len())),
+                )
                 .with_secondary(
                     info.span,
                     format!(
-                        "`{ctor_name}` is declared with {} fields",
-                        info.fields.len()
+                        "`{ctor_name}` is declared with {} field{}",
+                        info.fields.len(),
+                        plural(info.fields.len())
                     ),
                 ),
             );
@@ -970,9 +982,10 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         });
         for (i, &arg) in args.iter().enumerate().rev() {
             let (expected, decl) = match info.fields.get(i) {
-                Some(field) if arity_ok => {
-                    (field.0, Some((field.1, "the field type is declared here")))
-                }
+                Some(field) if arity_ok => (
+                    field.ty,
+                    Some((field.span, "the field type is declared here")),
+                ),
                 _ => (None, None),
             };
             self.tasks.push(Task::Check {
