@@ -50,8 +50,9 @@ Each rule answers a failure of the IsoRev compiler.
 | Parse | tokens | parse tree | syntax, with no desugaring | syntax |
 | Resolve | parse tree, dependency interfaces | resolved tree | names to ids, module graph, imports | names, imports |
 | Desugar | resolved tree | core | type-independent sugar (`?`, pipelines, `if`, `let` patterns); origins | none |
-| Infer | core | typed core | types, generic instantiation, method and operator dispatch, effect labels | types, dispatch |
-| Own | typed core | owned core | use modes, references and paths, invalidation, drops, path effects, parameter contracts | ownership |
+| Infer | core | typed core | types, generic instantiation, trait evidence, effect rows, match exhaustiveness | types, dispatch |
+| Own | typed core | owned core | use modes, references and paths, invalidation, drops, path effects, parameter contracts, size relations of recursive calls | ownership |
+| Terminate | call matrices of an SCC | (check) | recursion terminates and corecursion is productive | termination |
 | Effects | owned core, declarations | (check) | inferred rows contained in declared rows | effects |
 | Lower | owned core | SIR | regions, explicit ownership actions and drops, session operations | none |
 | Monomorphize | SIR | SIR instances | instances by type arguments, concrete copy and drop | none |
@@ -95,8 +96,9 @@ Per module:
 1. Lex, parse, resolve and desugar the module.
 2. Build the call graph from resolved references and split it into strongly
    connected components (SCCs).
-3. For each SCC in bottom-up order: Infer, then Own, then publish the SCC's
-   summaries (types, contracts, path effects). Independent SCCs run in parallel.
+3. For each SCC in bottom-up order: Infer, then Own, then Terminate, then publish the
+   SCC's summaries (types, contracts, path effects). A function with a written signature
+   is inferred on its own, since its callers need only the signature. Independent SCCs run in parallel.
 4. Check effect containment against declared rows.
 5. Write the interface.
 6. Lower each function to SIR (in parallel), verify it, and record the generic

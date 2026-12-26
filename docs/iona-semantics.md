@@ -44,8 +44,16 @@ for every input it can receive, as in Par.
   allocating operation may have a library form that returns one.
 - A compiler or VM bug is a *fault*, never language behavior.
 
-Open: whether totality also includes termination, as Par's does (recursion well founded,
-corecursion productive). Iteration is recursion, and nothing checks termination today.
+- **Termination.** Every recursive function terminates and every infinite process is
+  productive, as in Par. Data types are inductive, so values are finite. A recursive call
+  must make some argument strictly smaller, by the size-change principle: structurally (a
+  part taken from a constructor's payload), on `Int` by the order `a ≺ b ⇔ 0 ≤ a < b`, or
+  through a function whose signature declares its result smaller. A process following a
+  recursive session type may run forever only if each time around its loop it takes a
+  session step.
+
+The compiler's termination check is in the
+[implementation reference](iona-implementation.md#termination).
 
 ## Values and capabilities
 
@@ -168,10 +176,11 @@ Evaluation is sequential. Concurrency is explicit: `spawn` creates a task and a
 fresh channel pair, and the two ends communicate by a session type:
 
 ```
-S ::= !τ.S | ?τ.S | ⊕{ℓ : S} | &{ℓ : S} | end
+S ::= !τ.S | ?τ.S | ⊕{ℓ : S} | &{ℓ : S} | end | rec X.S | X
 ```
 
-Endpoints are strict. Spawning creates a fresh channel pair, so process topologies
+Recursive sessions are iterative (coinductive): a process may follow one forever, provided
+each round takes a session step ([Totality](#totality)). Endpoints are strict. Spawning creates a fresh channel pair, so process topologies
 are trees, and tree topologies are deadlock free (as in CP and GV). The compiler may
 also run two subterms in parallel when their effect rows commute: their path effects
 never write or consume a path comparable with one the other reads, writes or consumes,
@@ -301,3 +310,5 @@ exists.
 - [ ] **P6 Sessions.** Fidelity and deadlock freedom for tree topologies (CP/GV
   results), then exceptional asynchronous sessions.
 - [ ] Generics, stored references, counted objects.
+- [ ] **Termination.** Soundness of the size-change check with size contracts, and
+  productivity of processes on iterative sessions.

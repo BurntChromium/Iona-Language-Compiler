@@ -19,10 +19,10 @@ is revised in place as decisions change; it is not a log.
 | 2 | Grammar for the bytecode | [Bytecode](#bytecode) | Proposed |
 | 3 | Shape of the AST | [Parse tree](#parse-tree), [Core](#core) | Proposed |
 | 4 | Structure of the interpreter, REPL | [Interpreter](#interpreter), [REPL](#repl) | Proposed |
-| 5 | Type checking algorithm | [Queue](#queue) | Open |
-| 6 | Effects and use modes in or after type checking | [Core](#core) (the passes), [Queue](#queue) | Proposed in outline |
-| 7 | Traits and the trait solver | [Queue](#queue) | Open |
-| 8 | HKTs and GATs | [Queue](#queue) | Open |
+| 5 | Type checking algorithm | [Type checking](#type-checking), [Types and kinds](#types-and-kinds) | Proposed |
+| 6 | Effects and use modes in or after type checking | [Front-end passes](#front-end-passes) | Proposed |
+| 7 | Traits and the trait solver | [Traits](#traits) | Proposed |
+| 8 | HKTs and GATs | [Higher-kinded types and GATs](#higher-kinded-types-and-gats) | Proposed |
 | 9 | Layer-to-layer handoff | [Handoffs](#handoffs) | Proposed |
 | 10 | What facts each layer keeps | [Handoffs](#handoffs) | Proposed |
 | 11 | Safe parallelism per phase | [Queue](#queue) | Open |
@@ -33,6 +33,7 @@ is revised in place as decisions change; it is not a log.
 | 16 | Session types, async sessions | [SIR](#sir) (no dedicated operations), [Queue](#queue) | Open |
 | 17 | Effects beyond host capabilities | [Queue](#queue) | Open |
 | 18 | The standard library in Iona source | [Intrinsics](#intrinsics-and-the-standard-library) | Proposed |
+| — | Termination (totality) | [Termination](#termination) | Proposed |
 
 ## Principles
 
@@ -95,7 +96,8 @@ array with one entry per node and a flat items array.
 | `DefId` | compilation | a top-level definition: function, type, constructor, trait, impl, intrinsic, resource |
 | `NodeId` | one body | a node of a parse tree, core body or SIR body |
 | `LocalId` | one body | a local binding |
-| `TypeId` | compilation, interned | a type |
+| `TypeId` | compilation, interned | a type, row, session type or kind |
+| `EvidenceId` | compilation, interned | an evidence term: which implementation satisfies a trait goal |
 | `RowId` | compilation, interned | an effect row |
 | `PathId` | compilation, interned | a path relative to a local or parameter root |
 | `LayoutId` | program, interned | a machine layout |
@@ -136,7 +138,7 @@ sibling down to a child. Each case has a fixed answer:
 | The expected type, for bidirectional checking | Carried on a stack. The child that supplies it comes first in source order (a callee before its arguments, `let x : T` before the value), so it is on the stack when the child arrives. |
 | Forward references to top-level items | A module is a list of items. One scan over item headers (names and signatures, not bodies) runs before any body is checked. Bodies are then independent. |
 | Mutually recursive local functions | `LetRecIntro` is followed by all the bound names, then all the bodies. |
-| A method's receiver type, for dispatch | The receiver precedes the method node. If its type is still unknown at that point, the obligation is deferred to the end of the function, once; still unknown then is a user error asking for an annotation (as in Rust). |
+| A method's receiver type, for dispatch | The receiver precedes the method node. If its type is still unknown at that point, the obligation is deferred to the end of its inference group, once; still unknown then is a user error asking for an annotation (as in Rust). |
 | A postfix ascription `e : T` | `T` arrives after `e`. `e` is inferred and then unified with `T`, with no expected type. |
 
 Two consequences for the surface syntax, which is designed later (roadmap item 14):
@@ -164,7 +166,8 @@ resolved parse tree in one forward pass. Columns:
 | `payload` | Desugar | `u32` | per kind: `LocalId`, `DefId`, field index, literal index, child count, or an offset into `extra` |
 | `origin` | Desugar | `NodeId` of the parse tree | for diagnostics; the desugaring that made the node is implied by its kind |
 | `ty` | Infer | `TypeId` | the node's type, zonked |
-| `dispatch` | Infer | `DefId` + type-argument list in `extra` | for `Method` and operator nodes: the implementation chosen; for `Global`: the instantiation |
+| `inst` | Infer | type-argument list in `extra` | for `Global` and `Method`: the instantiation |
+| `evidence` | Infer | `EvidenceId` list in `extra` | for calls of bounded generics and trait methods: the evidence for each bound ([Traits](#traits)) |
 | `mode` | Own | `u8` | for a path occurrence: move, copy, view or edit |
 | `kills`, `drops` | Own | CSR | see [Handoffs](#handoffs) |
 
@@ -196,7 +199,7 @@ exit and no `if` (a match on `Bool`). Kinds, with their children in order:
 | `Field` | field index | the record expression | a chain `Local Field*` is one path occurrence, with one mode at its top node |
 | `Global` | `DefId` | none | a function or constructor used as a value |
 | `Call` | child count | callee, arguments | |
-| `Method` | `SymbolId`, count | receiver, arguments | Infer fills `dispatch`; downstream treats it as a `Call` |
+| `Method` | `SymbolId`, count | receiver, arguments | Infer fills `inst` and `evidence`; downstream treats it as a `Call` |
 | `Construct` | `DefId` of the constructor | fields | records and variants |
 | `LetIntro` | none | none | opens a scope |
 | `Let` | none | `LetIntro`, pattern, value, body | |
@@ -213,14 +216,246 @@ exit and no `if` (a match on `Bool`). Kinds, with their children in order:
 There is no borrow node: every occurrence's use mode is inferred, and Own records it in the
 `mode` column. Session, buffer and host operations are calls to intrinsics.
 
-### Passes over the core
+## Front-end passes
 
-**Proposed in outline** (question 6). Infer and Own are separate forward passes over the
-same array; neither re-enters the other. Infer decides types, dispatch and effect labels (an
-effect row is built as the calls are met, so host effects are part of inference). Own decides
-modes, path effects, kills and drops, and needs finished types (architecture, *Notes on the
-boundaries*). Effect containment is a check at declaration boundaries after Own, not a pass.
-The type-inference algorithm itself is question 5, in the [queue](#queue).
+**Proposed** (question 6). The front end decides every fact in one of three passes per unit
+of work, each a forward walk of the core. Each fact has exactly one deciding pass:
+
+| Fact | Decided by | Why there |
+| --- | --- | --- |
+| Types and instantiations | Infer | |
+| Trait evidence (which implementation each call uses) | Infer | Evidence needs types, and types need evidence (projections normalize through implementations), so they are solved together. |
+| Host-effect rows | Infer | Rows follow calls and closures, and a callback's row unifies with its function type; a separate effect pass would redo the same unification. |
+| Exhaustiveness of matches | Infer, in its check step | It needs the finished type of each scrutinee. |
+| Use modes, path effects, kills, drops, contracts | Own | Modes depend on capabilities of finished types; deciding them during inference would mean revising them whenever a metavariable turned out copyable. |
+| Size relations of recursive calls | Own | Own already tracks the path each local came from ([Termination](#termination)). |
+| Termination and productivity | Terminate | A check over the size relations of one SCC. |
+| Effect containment | a check after Own | Rows meet declarations only at declaration boundaries. |
+
+So host effects are folded into type inference, while use modes and path effects are a
+separate pass. Infer never looks at modes: a parameter declared `view T` accepts an argument
+of type `T`, and Own decides that the occurrence borrows.
+
+### Units of work
+
+- **Infer** runs per *inference group*: an SCC of the call graph restricted to functions
+  without a written signature. A function with a signature is a group by itself, because
+  its callers use the signature and never its body. Public functions must have signatures,
+  so most groups are single functions and run in parallel.
+- **Own** runs per SCC of the full call graph, bottom up, as in the architecture: a recursive
+  SCC iterates its contract summaries to a fixed point.
+- **Terminate** runs per recursive SCC, after Own.
+
+## Types and kinds
+
+**Proposed.** One interned representation serves types, effect rows, session types and
+kinds, so every later feature (higher-kinded types, associated type constructors) is a use of
+it rather than a retrofit.
+
+```
+κ ::= Type | Row | Session | κ → κ                         kinds
+τ ::= Int | Byte | Float | Buf | Frozen | Chan              primitive constructors
+    | D                                                     a declared constructor (DefId)
+    | α                                                     a type parameter (index, kind)
+    | ?m                                                    a metavariable (inference only)
+    | τ τ̄                                                   application, a spine: head and arguments
+    | (τ̄) →ρ τ                                              a function, with its effect row
+    | ref[m] τ                                              in signatures only: a parameter or result mode
+    | Proj(Tr, τ̄, A, τ̄′)                                    an associated type A of trait Tr at τ̄, applied to τ̄′
+ρ ::= { ℓ̄ } | { ℓ̄ | ?r } | { ℓ̄ | α }                       rows: a set of ROI atoms, open or closed
+S ::= !τ.S | ?τ.S | ⊕{ℓ: S} | &{ℓ: S} | end | rec X.S | X   sessions, of kind Session
+```
+
+- Every constructor and parameter has a kind. `Buf : Type → Type`, `Chan : Session → Type`.
+- **Application is a spine**, and a constructor may be partially applied: `Result Int` has
+  kind `Type → Type`. There are no type-level lambdas, and type aliases are expanded at
+  resolution and must be fully applied. These two restrictions make unification of
+  higher-kinded types first order, decidable and principal, as in Haskell 98: unifying
+  `?f a` with `Result Int String` matches arguments from the right, so `?f := Result Int`,
+  `a := String`.
+- Metavariables exist only inside one inference group's table; the interned table holds only
+  zonked types.
+- Capabilities are not part of a type. They are computed once per interned type and memoized
+  (architecture, *Interning*); a type parameter's capability comes from its declared bound.
+
+## Type checking
+
+**Proposed** (question 5). Bidirectional Hindley–Milner over the forward pass.
+
+- **Checking and inferring.** Where the expected type is on the stack
+  ([One forward pass](#one-forward-pass)), a node is checked against it; otherwise its type is
+  inferred and unified. Expected types make literals, lambdas and constructors precise
+  without annotations: an integer literal is `Int`, unless `Byte` or `Float` is expected.
+- **Unification** is structural on interned types, over union-find metavariables, with Rémy
+  levels for the occurs check and generalization. Its cost is near linear.
+- **Generalization** happens only at the top level, at the end of an inference group. Local
+  `let` bindings are not generalized: generalizing them complicates inference with effects
+  and modes and buys little ("Let should not be generalised", Vytiniotis, Peyton Jones and
+  Schrijvers). Polymorphic recursion is rejected, so monomorphization terminates.
+- **No subtyping.** Rows are sets with optional tails, unified by Rémy and Leijen's row
+  rewriting (`{ℓ̄₁ | ?r₁} ~ {ℓ̄₂ | ?r₂}` gives `?r₁ := {ℓ̄₂ ∖ ℓ̄₁ | ?r}`, `?r₂ := {ℓ̄₁ ∖ ℓ̄₂ | ?r}`).
+  A function's row is the union of the rows of what it calls; an effect-polymorphic
+  higher-order function takes a row parameter. An index in an atom
+  (`fs.read["/tmp/**"]`) is compared only by containment, at declaration boundaries.
+- **Methods** are found by the receiver's head constructor and the method name, an O(1)
+  table lookup built when declarations are read. If the head is still unknown, the call is
+  deferred once, to the end of the group ([One forward pass](#one-forward-pass)).
+- **Trait goals** arise as calls are met and go to the [trait solver](#traits).
+- **Errors.** A type error yields an error type that unifies with everything, so one mistake
+  produces one diagnostic.
+
+**Residue:** the `ty` column (zonked), the `evidence` column, each function's generalized
+signature with its bounds, and its row. The metavariable table, the pending goals and the
+group's solver cache are dropped.
+
+## Traits
+
+**Proposed** (question 7).
+
+### Declarations
+
+- A trait declares methods (each with its effect row), associated types of any kind (so an
+  associated type constructor needs nothing extra), and supertraits. A trait may take row
+  parameters, so an implementation fixes its methods' effects (as in IsoRev's
+  `Source[Item ! E]`).
+- Implementations are explicit and **coherent**: at most one implementation applies to any
+  goal. The orphan rule (an implementation lives in the module of its trait or of its type's
+  head) means coherence is checked per module against dependency interfaces.
+- There are no overlapping implementations, no specialization and no negative bounds.
+- **Paterson conditions.** Each constraint in an implementation's `where` clause has fewer
+  constructors and variables than the implementation's head, and no variable occurs more
+  often. So the evidence tree for any goal is finite, and the solver terminates by
+  construction, as a total language's compiler should.
+- **Capabilities are not traits.** Copy, drop and send come from capabilities, computed per
+  type, and bounded per type parameter. Rust's auto traits are coinductive and force its
+  solver to handle cycles; Iona's solver never meets one.
+
+### The solver
+
+A goal is a trait applied to types. It is canonicalized (metavariables renamed in order) and
+solved by:
+
+1. If the goal's self type is a metavariable, defer it; deferred goals are retried when the
+   group's other goals are done, and any still unsolved are an ambiguity error.
+2. If the self type is a type parameter, take the evidence from the function's bounds,
+   elaborated through supertraits once on entry.
+3. Otherwise, look up the one implementation keyed by trait and head constructor, unify its
+   head, and solve its `where` clauses as subgoals.
+
+The result is an **evidence term**: `Impl(id, τ̄, ē)` for an implementation applied to types
+and the evidence of its own constraints, or a reference to an evidence parameter of the
+enclosing function. Evidence is interned (`EvidenceId`) and recorded in the `evidence`
+column.
+
+Goals with no metavariables or parameters are cached in a compilation-wide table. An entry
+never changes once written, because the implementations visible to a module are fixed when its
+dependencies' interfaces are loaded, so the table can be shared across threads without
+invalidation. Goals that mention parameters are cached per group.
+
+**Projections** are normalized lazily: `Proj(Tr, τ̄, A, …)` is replaced by the
+implementation's definition once the self type's head is known. While it is unknown, the
+projection stands for a fresh metavariable with a deferred goal relating the two. When the
+self type is a parameter, the projection is rigid, and its bounds come from the trait's
+declaration or the function's `where` clauses.
+
+### How evidence flows to code
+
+Generic SIR passes evidence explicitly ([SIR grammar](#grammar)). A function's bounds are
+evidence parameters, and each call supplies evidence terms. A trait-method call on a type
+parameter is `call Ord.cmp[T] with {e0}`. Monomorphization substitutes concrete evidence for
+the parameters, and a trait-method call whose evidence is `Impl(id, …)` becomes a direct call
+of that implementation's method, which is a table lookup. **Monomorphization never selects an
+implementation**: the selection was Infer's, made once and carried as data.
+
+### What Rust's redesigns teach
+
+- **The next-generation trait solver.** Rust replaced a solver of ad hoc caches and eager
+  normalization with one entry point over canonical goals, lazy normalization of projections,
+  explicit cycle semantics and a global cache. Iona adopts the canonical goals, the lazy
+  projections and the global cache, and avoids cycle semantics entirely by excluding the two
+  sources of cycles (auto traits, and constraints that do not decrease). Specialization,
+  which Rust has not made sound in a decade, is excluded.
+- **Polonius** (the borrow checker, not the trait solver). It models each reference's
+  *origin* as the set of loans it may come from, which is the origin-set design the proofs
+  already use. Its first implementation, in Datalog, was too slow for production, and the
+  current effort computes the same facts with a specialized, location-sensitive dataflow. The
+  lesson is to state the rules declaratively (the Lean judgment) and implement them as a
+  direct algorithm (Own's single walk). The cases Polonius exists to accept, such as
+  returning a reference from one arm of a match and mutating in another, Iona's
+  flow-sensitive judgment accepts already, because a by-reference match scopes the
+  reference to its arm.
+
+## Higher-kinded types and GATs
+
+**Proposed** (question 8). Both follow from [kinds](#types-and-kinds) in the representation:
+
+- **Kind inference** runs per group of data and trait declarations, by unification over
+  kinds (the same union-find as types), with unconstrained kinds defaulting to `Type`. A
+  parameter may also be annotated with its kind. IsoRev instead counted the arity at which
+  each binder was used and stored that per declaration (`Check/Type/Kinds.hs`). That could
+  not express a parameter passed bare to another constructor, or a kind of `Row` or
+  `Session`, and every new feature needed its own special case.
+- **Higher-kinded types** are type parameters of kind `κ → Type`, unified first order
+  through spines.
+- **GATs** are associated types whose kind is an arrow: `type Elem : Type → Type`. A
+  projection takes the extra arguments. Bounds on projections (`where S.Item : Eq`) are
+  ordinary goals whose self type is a projection, and equality constraints
+  (`where S.Item == A`) are unification goals. Data declarations take `where` clauses, so a
+  field may mention a projection of a parameter. IsoRev's iterator adapters were blocked by
+  exactly these three gaps (open issue 60 there).
+- **Monomorphization** normalizes every projection away: an instance has none.
+- Out of scope: type-level computation beyond projections, rank-N types (closure contracts
+  cover what higher-order code needs), and polymorphic recursion.
+
+## Termination
+
+**Proposed.** Totality includes termination ([specification](iona-semantics.md#totality)):
+every recursive function terminates, and every infinite process is productive.
+
+### What counts as smaller
+
+- **Structural.** A local bound from a constructor payload of a value is smaller than that
+  value. Own already knows each local's source path, so it records each local's *size
+  origin*: the parameter it was carved from, and whether a constructor step was taken.
+- **Size contracts.** A signature may state that a result is `smaller(p)` than parameter
+  `p` (strictly) or `stepped(p)` (an endpoint that has taken at least one session action).
+  Intrinsics declare them, and the checker trusts those; a library function's claim is
+  verified from the size origin of what it returns.
+- **Counting.** `Int` has the well-founded order `a ≺ b ⇔ 0 ≤ a < b`. The intrinsic
+  `int_pred : Int → Option Int` returns `n − 1` when `n > 0` and declares `smaller(n)`, so a
+  counting loop is recursion on a countdown, and the library writes ranges once over it. No
+  arithmetic reasoning happens in the checker.
+- **Sessions.** Recursive session types `rec X.S` are iterative: a process may follow one
+  forever if it is productive. The session intrinsics declare `stepped` on the endpoint they
+  return.
+
+### The check
+
+Own records, for each call between functions of the same SCC, a **call matrix**: for each
+callee parameter and caller parameter, whether the argument is strictly smaller (`<`), at
+most equal (`≤`), stepped, or unrelated (`?`). Terminate then applies the **size-change
+principle** (Lee, Jones and Ben-Amram): every infinite sequence of calls must carry an
+infinite descent in some parameter. A step on an iterative session counts as a strict
+entry, so a cycle that communicates every time around is productive rather than
+non-terminating.
+
+- **Fast path.** A single self-recursive function is checked by finding a lexicographic
+  order on its parameters, greedily: pick a parameter that never grows in any remaining call
+  and strictly shrinks in some, drop those calls, repeat. This is O(p² · c) for p
+  parameters and c recursive calls, and covers almost all recursion.
+- **General path.** Mutually recursive SCCs, and self recursion the fast path rejects, use
+  the size-change closure of the call matrices. Its worst case is exponential in the size of
+  the SCC, not in the program, so it runs under a budget of matrices per SCC. Exceeding the
+  budget is the diagnostic `termination-too-complex`, which names the SCC.
+- A function of the SCC used as a value inside the SCC (passed to a higher-order function)
+  is a call with an all-`?` matrix, so it fails the check. Recursion through a higher-order
+  function (`size t = 1 + sum (map size t.children)`) is rejected until sized parameters
+  exist ([queue](#queue)).
+- A call through an evidence parameter cannot close a cycle: by the Paterson conditions, it
+  reaches an implementation for a strictly smaller type.
+
+Terminate reads the call matrices and forgets them: termination is a check, and no later layer
+needs its evidence.
 
 ## SIR
 
@@ -266,11 +501,15 @@ item      = fn | data | intrinsic ;
 fn        = "fn" GLOBAL [ tparams ] "(" [ param { "," param } ] ")" "->" type
             "!" row [ contract ] region ;
 param     = LOCAL ":" type ;                      (* a reference parameter has type ref[m] τ *)
-tparams   = "[" TVAR { "," TVAR } "]" ;
+tparams   = "[" tparam { "," tparam } "]" ;
+tparam    = TVAR [ ":" kind ]
+          | EVAR ":" GLOBAL [ targs ] ;           (* an evidence parameter: one bound *)
+kind      = "Type" | "Row" | "Session" | kind "->" kind | "(" kind ")" ;
 contract  = "where" clause { "," clause } ;
 clause    = ( "reads" | "writes" | "consumes" ) path [ ":" type ]
           | "disjoint" "(" LOCAL "," LOCAL ")"
           | "returns" "from" path { "|" path }
+          | ( "smaller" | "stepped" ) LOCAL         (* size contract of the result *)
           | "captures" path ":" type ;            (* a closure contract *)
 
 region    = "{" { decl } { stmt } "}" ;
@@ -292,7 +531,9 @@ rvalue    = operand
           | "construct" CTOR [ targs ] "(" [ operand { "," operand } ] ")"
           | "call" callee "(" [ operand { "," operand } ] ")"
           | "closure" GLOBAL [ targs ] "[" [ operand { "," operand } ] "]" ;
-callee    = GLOBAL [ targs ] | operand ;          (* a definition, an intrinsic, or a closure value *)
+callee    = GLOBAL [ targs ] [ evid ] | operand ; (* a definition, an intrinsic, or a closure value *)
+evid      = "with" "{" evidence { "," evidence } "}" ;
+evidence  = EVAR | IMPL [ targs ] [ evid ] ;      (* a bound of this function, or an implementation applied *)
 
 operand   = "move" place | "copy" place | CONST ;
 place     = [ "*" ] LOCAL { "." FIELD } ;         (* "*" dereferences a reference local *)
@@ -591,8 +832,7 @@ runs them with no compiler present (constraint 4A).
 | `iona-run` | the `iona-run` binary: run units under a manifest | `iona-vm` |
 | compiler crates | emit units through `iona-bc`; the REPL drives `iona-vm` as a library | `iona-bc`, `iona-vm` |
 
-The VM never depends on the compiler. It is written in Rust (Proposed; this replaces the C VM
-the architecture mentioned): it shares `iona-bc` with the emitter, so the format has one
+The VM never depends on the compiler. It is written in Rust (**Decided**): it shares `iona-bc` with the emitter, so the format has one
 definition, and safe Rust with checked handles keeps it memory safe without a typed bytecode
 verifier.
 
@@ -814,8 +1054,9 @@ is a sealed value only its phase can construct.
 | Parse | | parse tree columns |
 | Resolve | scope stack | `res` column; module graph |
 | Desugar | | core arrays and `origin` |
-| Infer | union-find of metavariables, pending constraints, trait-solver goals | `ty` and `dispatch` columns; the function's generalized signature and effect row |
-| Own | Γ and its undo log, the per-root reference tries, origin sets | `mode` column; `kills` (per write or consume node, the reference locals that die there); `drops` (per node, the places dropped there, including scope ends and the arm that did not consume a value); the function's contract (reads, writes, consumes with types, `disjoint` pairs, returned origins, closure contracts) |
+| Infer | union-find of metavariables, pending goals, the group's goal cache | `ty`, `inst` and `evidence` columns; each function's generalized signature, bounds and effect row |
+| Own | Γ and its undo log, the per-root reference tries, origin sets | `mode` column; `kills` (per write or consume node, the reference locals that die there); `drops` (per node, the places dropped there, including scope ends and the arm that did not consume a value); the function's contract (reads, writes, consumes with types, `disjoint` pairs, returned origins, closure contracts, size contracts); call matrices for calls within the SCC |
+| Terminate | call matrices, the size-change closure | nothing: a check |
 | Lower | core arrays (kept only for diagnostics while the module is open) | SIR functions; requested instances |
 | Monomorphize | | SIR instances, memoized by definition and type arguments |
 | Build MIR | SIR instance | MIR function; layout table entries |
@@ -831,8 +1072,7 @@ Two choices make the residues small:
 - **Contracts are the interface.** A caller is checked against a callee's contract, never its
   body, so a module's interface is its contracts, its type declarations with their
   capabilities, its effect rows, and the SIR bodies of its generic and inlinable functions.
-  Shipping SIR (Proposed; this answers the architecture's open question) means a client
-  monomorphizes a generic function without re-running Infer or Own on it.
+  Shipping SIR rather than typed core means a client monomorphizes a generic function without re-running Infer or Own on it.
 
 ## Performance
 
@@ -858,18 +1098,6 @@ How the choices above keep the compiler fast, by phase:
 The questions not yet worked through, with the current leaning. Each moves into its own
 section when it is settled.
 
-- **5. Type checking.** Leaning: bidirectional checking over the forward pass, with
-  Hindley–Milner unification (union-find, levels for generalization) per SCC, and
-  annotations required on public signatures.
-- **6. Effects and modes.** Leaning, outlined in [Core](#core): host-effect labels are
-  inferred inside Infer (they follow calls, as types do); use modes and path effects are Own,
-  a separate pass; containment is a check.
-- **7. Traits.** Leaning: coherent, non-overlapping implementations (as in IsoRev's trait
-  design), solved by a goal-directed solver with a per-SCC cache. What Rust's move to its
-  new trait solver and to Polonius teaches is to be written up.
-- **8. HKTs and GATs.** To study: IsoRev infers binder kinds from the arity of their uses
-  (`Check/Type/Kinds.hs`), which works but is clumsy. Leaning: explicit kinds in the interned
-  type representation from the start, so later features add kinds rather than retrofit them.
 - **11 and 12. Parallelism.** The architecture's plan: modules in dependency order, SCCs in
   parallel within a module, instances in parallel after. Open: whether a query system is
   needed or a scheduled pipeline over interfaces suffices.
@@ -883,9 +1111,9 @@ section when it is settled.
 - **16. Sessions.** SIR and MIR need no session operations. Open: the surface types, the
   asynchronous and exceptional variant, and how intrinsics expose them.
 - **17. Effects for concurrency and distribution.** Open.
-- **Termination.** Whether totality includes termination
-  ([specification](iona-semantics.md#totality)). If it does, Own's SCC pass is the place to
-  check that recursion decreases, and the check becomes part of a function's contract.
+- **Recursion through higher-order functions.** Sized parameters (a contract that `map`
+  applies its function only to parts of its argument) would admit `map size t.children`
+  in a recursive `size`. Until then such recursion is rejected.
 - **Buffer occupancy.** Whether a `Buf[T]` of non-plain elements tracks which slots are full
   at run time (an occupancy bitmap or fill mark, so `take` returns `Option`, as in IsoRev), or
   whether only library types such as `Vec` keep that invariant and `Buf` itself holds plain
