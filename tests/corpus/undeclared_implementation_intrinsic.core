@@ -1,0 +1,3 @@
+; An intrinsic the runtime does not implement is reported before the run.
+(intrinsic frobnicate ((a Int)) Int) ; expect-error: unknown-name
+(fn main () Int 0)

@@ -5,27 +5,17 @@
 
 use iona_core::DefId;
 
-/// One step of a path from a root local into a value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
-    /// The field at this index of a record.
-    Field(u32),
-    /// The field at this index of a constructor's payload. Walking it fails if the value is
-    /// now a different constructor, which is how a reference into a changed variant is caught.
-    Payload { ctor: DefId, index: u32 },
-}
+use crate::path::PathId;
 
-// TODO: profile. A reference extended by a field copies its whole path. Recursion that passes a
-// reference deeper at each level therefore costs time proportional to its depth at every step.
 /// A place: a frame's local and a path into it. The frame is named by its index and by its
 /// serial number, so a reference to a frame that has returned, and whose index was reused,
-/// does not resolve.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// does not resolve. The path is interned in the machine's [`Paths`], so a place is `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place {
     pub frame: usize,
     pub serial: u64,
     pub local: u32,
-    pub steps: Vec<Step>,
+    pub path: PathId,
 }
 
 /// A constructed value. Its fields are taken out before it is dropped, so dropping a chain of
@@ -74,7 +64,7 @@ impl Clone for Value {
                 Work::Visit(value) => match value {
                     Value::Int(n) => done.push(Value::Int(*n)),
                     Value::Hole => done.push(Value::Hole),
-                    Value::Ref(place) => done.push(Value::Ref(place.clone())),
+                    Value::Ref(place) => done.push(Value::Ref(*place)),
                     Value::Ctor(ctor) => {
                         work.push(Work::Build(ctor.def, ctor.fields.len()));
                         for field in ctor.fields.iter().rev() {

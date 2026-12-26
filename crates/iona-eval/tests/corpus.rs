@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use iona_base::{Severity, SourceMap};
 use iona_core::read;
-use iona_eval::{Options, Outcome, Stop, run};
+use iona_eval::{Options, Outcome, Stop, check_intrinsics, run};
 
 #[derive(Debug, Default)]
 struct Expectations {
@@ -67,7 +67,9 @@ fn check(path: &Path, text: &str) -> Vec<String> {
     let file = map
         .add(path.display().to_string(), text)
         .expect("corpus file");
-    let read = read(&mut map, &[file]);
+    let mut read = read(&mut map, &[file]);
+    let unimplemented = check_intrinsics(&read.program);
+    read.diagnostics.extend(unimplemented);
 
     if !read.bugs.is_empty() {
         failures.push(format!(

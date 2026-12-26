@@ -11,7 +11,8 @@ use iona_base::{Bug, Phase, Span};
 use iona_core::{DefId, Kind, Program, UseMode};
 
 use crate::load::{Info, Key, Loaded, Op};
-use crate::value::{Ctor, Place, Step, Value};
+use crate::path::{Paths, ROOT, Step};
+use crate::value::{Ctor, Place, Value};
 
 /// A stop: a limit of the run was reached, and the run ends with its code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +70,7 @@ pub fn run(program: &Program, options: Options) -> Outcome {
         loaded: &loaded,
         frames: Vec::new(),
         serial: 0,
+        paths: Paths::default(),
         values: Vec::new(),
         tasks: Vec::new(),
         limit: options.stack_limit,
@@ -167,6 +169,7 @@ struct Machine<'l, 'p> {
     loaded: &'l Loaded<'p>,
     frames: Vec<Frame>,
     serial: u64,
+    paths: Paths,
     values: Vec<Value>,
     tasks: Vec<Task>,
     limit: usize,
@@ -397,23 +400,22 @@ impl<'l, 'p> Machine<'l, 'p> {
     }
 
     /// The place a path names: through the root's reference if it holds one, otherwise in the
-    /// current frame.
-    fn place_of(&self, local: u32, steps: Vec<Step>) -> Place {
+    /// current frame. `steps` are the steps below the root.
+    fn place_of(&mut self, local: u32, steps: &[Step]) -> Place {
         let frame = self.frames.len() - 1;
-        let current = &self.frames[frame];
-        match &current.slots[local as usize] {
-            Value::Ref(root) => {
-                let mut place = root.clone();
-                place.steps.extend(steps);
-                place
-            }
+        let mut place = match self.frames[frame].slots[local as usize] {
+            Value::Ref(root) => root,
             _ => Place {
                 frame,
-                serial: current.serial,
+                serial: self.frames[frame].serial,
                 local,
-                steps,
+                path: ROOT,
             },
+        };
+        for &step in steps {
+            place.path = self.paths.extend(place.path, step);
         }
+        place
     }
 
     fn occurrence(&mut self, def: DefId, node: u32, mode: UseMode) -> Result<(), Halt> {
@@ -434,18 +436,18 @@ impl<'l, 'p> Machine<'l, 'p> {
                         "a field was moved out of a reference",
                     ));
                 } else {
-                    let place = self.place_of(local, steps);
+                    let place = self.place_of(local, &steps);
                     let value = self.take(def, node, &place)?;
                     self.values.push(value);
                 }
             }
             UseMode::Copy => {
-                let place = self.place_of(local, steps);
+                let place = self.place_of(local, &steps);
                 let value = self.resolve(def, node, &place)?.clone();
                 self.values.push(value);
             }
             UseMode::View | UseMode::Edit => {
-                let place = self.place_of(local, steps);
+                let place = self.place_of(local, &steps);
                 self.values.push(Value::Ref(place));
             }
         }
@@ -466,15 +468,10 @@ impl<'l, 'p> Machine<'l, 'p> {
                 ));
             }
         };
-        let mut value = &frame.slots[place.local as usize];
-        for step in &place.steps {
-            value = match (value, step) {
-                (Value::Ctor(ctor), Step::Field(index)) => field(ctor, *index),
-                (Value::Ctor(ctor), Step::Payload { ctor: want, index }) if ctor.def == *want => {
-                    field(ctor, *index)
-                }
-                _ => None,
-            }
+        let local = place.local as usize;
+        let value = self
+            .paths
+            .walk(place.path, move |steps| follow(&frame.slots[local], steps))
             .ok_or_else(|| {
                 self.bug(
                     def,
@@ -483,7 +480,6 @@ impl<'l, 'p> Machine<'l, 'p> {
                     "a reference no longer names a value: its variant changed or its place was moved out",
                 )
             })?;
-        }
         match value {
             Value::Hole => Err(self.bug(
                 def,
@@ -509,15 +505,12 @@ impl<'l, 'p> Machine<'l, 'p> {
                 ));
             }
         };
-        let mut value = &mut frame.slots[place.local as usize];
-        for step in &place.steps {
-            value = match (value, step) {
-                (Value::Ctor(ctor), Step::Field(index)) => field_mut(ctor, *index),
-                (Value::Ctor(ctor), Step::Payload { ctor: want, index }) if ctor.def == *want => {
-                    field_mut(ctor, *index)
-                }
-                _ => None,
-            }
+        let local = place.local as usize;
+        let value = self
+            .paths
+            .walk(place.path, move |steps| {
+                follow_mut(&mut frame.slots[local], steps)
+            })
             .ok_or_else(|| {
                 bug_at(
                     loaded,
@@ -527,7 +520,6 @@ impl<'l, 'p> Machine<'l, 'p> {
                     "a reference no longer names a value: its variant changed or its place was moved out",
                 )
             })?;
-        }
         if matches!(value, Value::Hole) {
             return Err(bug_at(
                 loaded,
@@ -551,7 +543,7 @@ impl<'l, 'p> Machine<'l, 'p> {
         let target = info.kids(node)[0];
         let value = self.pop(def, node)?;
         let (local, steps) = self.decode_path(def, target)?;
-        let place = self.place_of(local, steps);
+        let place = self.place_of(local, &steps);
         *self.resolve_mut(def, node, &place)? = value;
         Ok(())
     }
@@ -839,16 +831,16 @@ impl<'l, 'p> Machine<'l, 'p> {
                         // The value at the place may itself be a reference: follow it.
                         let mut target = place;
                         while let Value::Ref(next) = self.resolve(def, pat, &target)? {
-                            target = next.clone();
+                            target = *next;
                         }
                         let ctor = DefId::new(body.payload[p] as usize);
                         for (index, sub) in info.kids(pat).iter().enumerate().rev() {
-                            let mut next = target.clone();
-                            next.steps.push(Step::Payload {
+                            let step = Step::Payload {
                                 ctor,
                                 index: index as u32,
-                            });
-                            by_ref.push((*sub, next));
+                            };
+                            let path = self.paths.extend(target.path, step);
+                            by_ref.push((*sub, Place { path, ..target }));
                         }
                     }
                     _ => {}
@@ -899,25 +891,45 @@ impl<'l, 'p> Machine<'l, 'p> {
                 ));
             }
         };
-        let mut value = &frame.slots[place.local as usize];
-        for step in &place.steps {
-            value = match (value, step) {
-                (Value::Ctor(ctor), Step::Field(index)) => field(ctor, *index),
-                (Value::Ctor(ctor), Step::Payload { ctor: want, index }) if ctor.def == *want => {
-                    field(ctor, *index)
-                }
-                _ => None,
-            }
+        let local = place.local as usize;
+        self.paths
+            .walk(place.path, move |steps| follow(&frame.slots[local], steps))
             .ok_or_else(|| {
                 Bug::new(
                     Phase::Run,
                     "path-does-not-resolve",
                     "a reference no longer names a value",
                 )
-            })?;
-        }
-        Ok(value)
+            })
     }
+}
+
+/// Follows steps from a value to the part they name. `None` when a step does not fit.
+fn follow<'v>(mut value: &'v Value, steps: &[Step]) -> Option<&'v Value> {
+    for step in steps {
+        value = match (value, step) {
+            (Value::Ctor(ctor), Step::Field(index)) => field(ctor, *index)?,
+            (Value::Ctor(ctor), Step::Payload { ctor: want, index }) if ctor.def == *want => {
+                field(ctor, *index)?
+            }
+            _ => return None,
+        };
+    }
+    Some(value)
+}
+
+/// Follows steps from a value to the part they name, for writing.
+fn follow_mut<'v>(mut value: &'v mut Value, steps: &[Step]) -> Option<&'v mut Value> {
+    for step in steps {
+        value = match (value, step) {
+            (Value::Ctor(ctor), Step::Field(index)) => field_mut(ctor, *index)?,
+            (Value::Ctor(ctor), Step::Payload { ctor: want, index }) if ctor.def == *want => {
+                field_mut(ctor, *index)?
+            }
+            _ => return None,
+        };
+    }
+    Some(value)
 }
 
 /// A fault at a node of a body, with the node's span.

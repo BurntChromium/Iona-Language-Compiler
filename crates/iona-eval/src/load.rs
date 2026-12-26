@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use iona_base::{Code, Diagnostic};
 use iona_core::{Body, DefId, DefKind, Kind, Program};
 
 /// The key a value presents to a match: its constructor, or its integer.
@@ -89,6 +90,26 @@ impl Op {
             _ => return None,
         })
     }
+}
+
+/// Checks that every intrinsic a program declares has an implementation here. A declaration
+/// without one is a user error: the program could never call it, so it is reported before the
+/// run rather than faulting when called.
+pub fn check_intrinsics(program: &Program) -> Vec<Diagnostic> {
+    program
+        .defs
+        .iter()
+        .filter(|def| matches!(def.kind, DefKind::Intrinsic { .. }))
+        .filter(|def| Op::from_name(&def.name).is_none())
+        .map(|def| {
+            Diagnostic::new(
+                Code::UnknownName,
+                format!("no implementation of the intrinsic `{}`", def.name),
+            )
+            .with_primary(def.span, "this intrinsic is declared but not implemented")
+            .with_note("intrinsics are implemented by the runtime, and this interpreter implements only the prelude's")
+        })
+        .collect()
 }
 
 /// The whole program's tables.

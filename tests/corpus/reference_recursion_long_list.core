@@ -1,0 +1,14 @@
+; A recursion that passes a reference to the tail down at each level. Each level's reference
+; extends the path of the one above, so the walks cost the depth; the run must still finish.
+(data List (Nil) (Cons (head Int) (tail List)))
+(fn build ((n Int)) List
+  (match (call eq (copy n) 0)
+    ((True) (new Nil))
+    ((False) (new Cons (copy n) (call build (call sub (copy n) 1))))))
+(fn len ((l (ref view List))) Int
+  (match (move l)
+    ((Cons _ (bind t (ref view List))) (call add 1 (call len (view t))))
+    ((Nil) 0)))
+(fn main () Int
+  (let (bind l List) (call build 20000)
+    (call len (view l)))) ; expect: 20000

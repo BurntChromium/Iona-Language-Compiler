@@ -213,7 +213,7 @@ exit and no `if` (a match on `Bool`). Kinds, with their children in order:
 | `Method` | `SymbolId`, count | receiver, arguments | Infer fills `inst` and `evidence`; downstream treats it as a `Call` |
 | `Construct` | `DefId` of the constructor | fields | records and variants |
 | `LetIntro` | none | none | opens a scope |
-| `Let` | none | `LetIntro`, pattern, value, body | |
+| `Let` | none | `LetIntro`, value, pattern, body | The value is checked and evaluated before the pattern binds it. |
 | `Assign` | none | target path, value | `Write` of the target |
 | `Seq` | none | first, second | the first's value is unit |
 | `ArmIntro` | none | none | opens an arm |
@@ -1838,7 +1838,7 @@ compiler itself builds incrementally and each layer can be tested from its textu
 | --- | --- | --- |
 | `iona-base` | typed ids, arenas, CSR columns, the sharded interners, SipHash, diagnostic codes, the executor | nothing |
 | `iona-syntax` | lexer, parse tree, parser, Resolve | `iona-base` |
-| `iona-core` | the core arrays, Desugar, interned types and kinds, the core's textual form | `iona-syntax` |
+| `iona-core` | the core arrays, Desugar, interned types and kinds, the core's textual form | `iona-base` until `iona-syntax` exists, then `iona-syntax` |
 | `iona-check` | Infer (unification, rows, the trait solver), Own, Terminate, containment | `iona-core` |
 | `iona-sir` | SIR, its textual form and verifier, Lower, Monomorphize | `iona-check` |
 | `iona-mir` | MIR, its textual form and verifier, Build MIR, the optimizer, Emit | `iona-sir`, `iona-bc` |

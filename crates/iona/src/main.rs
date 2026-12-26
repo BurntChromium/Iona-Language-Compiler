@@ -70,6 +70,8 @@ fn run_file(path: &str) -> ExitCode {
         ),
     };
     let mut read = read(&mut map, &[file]);
+    let unimplemented = iona_eval::check_intrinsics(&read.program);
+    read.diagnostics.extend(unimplemented);
     sort_diagnostics(&mut read.diagnostics, &map);
     let mut stderr = String::new();
     for diagnostic in &read.diagnostics {

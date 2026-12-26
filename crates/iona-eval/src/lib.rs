@@ -16,8 +16,11 @@
 
 mod load;
 mod machine;
+mod path;
 mod print;
 mod value;
 
+pub use load::check_intrinsics;
 pub use machine::{Options, Outcome, Stop, run};
-pub use value::{Place, Step, Value};
+pub use path::Step;
+pub use value::{Place, Value};
