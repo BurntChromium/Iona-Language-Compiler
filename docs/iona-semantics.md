@@ -372,8 +372,7 @@ may alias, and a *view* closure's call is shown to kill nothing (item 4: reads d
   match whose arms do not cover every value is the diagnostic `non-exhaustive-match`, decided once
   when the body is read; a pattern nested past 256 levels, or a check over its budget, is
   `match-too-complex`, and a catch-all arm fixes both.
-- [ ] **10h. Build: finish the first-order back end.** What items 10 and 10g left open,
-  including the findings of the [architecture audit](audit.md) that are still open.
+- [ ] **10h. Build: finish the first-order back end.** What items 10 and 10g left open.
   - *`Unit` is found by its name* in two layers: the reader (`iona-core/src/reader/expr.rs:203`)
     and SIR lowering (`iona-sir/src/lower.rs:233` and `:266`). This breaks architecture rules 1
     and 7 and the [lang item](iona-implementation.md#what-the-compiler-provides) rule. Fix: the
@@ -382,17 +381,17 @@ may alias, and a *view* closure's call is shown to kill nothing (item 4: reads d
     a missing or duplicated marker as a diagnostic at the declaration. The reader's checker and
     SIR lowering read the ids, and the three name comparisons are deleted. `Bool`, `Option` and
     `Result` go through the same table when they arrive.
-  - *Operator semantics are written in more than one place* (audit 12): `iona-vm/src/arith.rs`,
+  - *Operator semantics are written in more than one place*: `iona-vm/src/arith.rs`,
     inline in `iona-vm/src/machine.rs`, and the emitter's constant folding in
     `iona-mir/src/emit/code.rs`. Fix: what each bytecode operator computes belongs with the
     instruction set, in `iona-bc`, which both the emitter and the VM already depend on. There
     should be one total function per operator, selected by `Op`. The VM's step and the
     emitter's folding both call it. The test oracles in `iona-mir/tests` stay independent, as
     oracles should, and say so.
-  - *The parallel move is quadratic* (audit 14): `parallel` in `iona-mir/src/emit/code.rs`
+  - *The parallel move is quadratic*: `parallel` in `iona-mir/src/emit/code.rs`
     scans the pending list for a ready move on each step, and rewrites the whole list when it
-    breaks a cycle. The audit treated it as bounded by the 256 registers, but a move can name a
-    stack slot, so the bound does not hold. Fix: the standard linear algorithm. Count the
+    breaks a cycle. It is not bounded by the 256 registers, since a move can name a stack
+    slot. Fix: the standard linear algorithm. Count the
     pending readers of each location, and keep a worklist of moves whose destination nobody
     still reads. When the worklist empties, only cycles remain, so each remaining source has
     exactly one reader. Break a cycle by copying a source to the scratch register and
