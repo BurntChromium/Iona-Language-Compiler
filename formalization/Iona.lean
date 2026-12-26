@@ -50,3 +50,6 @@ import Iona.Core.Locality
 import Iona.Core.Commute
 import Iona.Examples.Commute
 import Iona.Core.FootprintCore
+import Iona.Core.CallFootprint
+import Iona.Core.StaticIndep
+import Iona.Examples.StaticIndep

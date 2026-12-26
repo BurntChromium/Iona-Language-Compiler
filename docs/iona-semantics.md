@@ -227,12 +227,15 @@ One item is worked on at a time, in this order.
   types), is safe with every closure that meets it. A closure is its code and captured
   references, and invoking it is a call. It cannot be stored, and the model captures at
   most two references.
-- [ ] **4. Proof: reads.** A body reads only what its row declares, and its result
-  depends on nothing else. Commutation needs both.
+- [x] **4. Proof: reads.** Every access of a command is on a name it mentions or at a
+  caller path its row allows, and a call's accesses are bounded by its declared reads
+  and writes without consulting its body. Results depend only on what is accessed
+  (item 5). The static independence check built on this is conservative: two calls may
+  not share any name, including a reference both only read.
 - [x] **5. Proof: commutation (P4).** Two terms whose runs are independent (neither
   writes a path comparable with one the other reads or writes) give the same state in
   either order. A move, consume or binding counts as a write. Disjoint write sets are
-  not enough (`order_write_then_read`). Deciding independence from rows needs item 4.
+  not enough (`order_write_then_read`). Item 4 decides independence from rows.
   Host labels are not modelled, and calls with inline bodies conflict when they share
   callee names.
 - [ ] **6. Proof: splitting buffers (P2).** `[*]` abstraction of element indices,
