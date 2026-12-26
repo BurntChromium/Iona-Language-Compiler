@@ -57,6 +57,8 @@ pub(crate) enum Task {
 enum Head {
     Local(RLocal),
     Def(RDefId),
+    /// A constructor name that several sum types share: the candidate set, by resolver index.
+    Cands(u32),
     Nothing,
 }
 
@@ -454,6 +456,38 @@ fn expr(ds: &mut Ds<'_>, node: usize) {
     }
 }
 
+impl Ds<'_> {
+    /// The core constructors a shared name denotes, in binding order, as a list in the extra
+    /// entries. `None` when one of them is generic, which is not supported yet.
+    fn choice_list(&mut self, index: u32, span: Span) -> Option<u32> {
+        let res = self.res;
+        let mut cores = Vec::new();
+        for &def in res.candidates_of(index) {
+            match self.core_of(def) {
+                Some(core) => cores.push(core.raw()),
+                None => {
+                    self.unsupported(span, "a generic constructor", "14");
+                    return None;
+                }
+            }
+        }
+        Some(self.push_list(&cores))
+    }
+}
+
+/// The candidate set of a path's last name, when constructors share that name.
+fn shared_name(ds: &Ds<'_>, path: usize) -> Option<u32> {
+    let last = ds
+        .kids(path)
+        .into_iter()
+        .rev()
+        .find(|&k| ds.kind(k) == NodeKind::Name)?;
+    match ds.res_of(last) {
+        Res::Candidates(index) => Some(index),
+        _ => None,
+    }
+}
+
 /// Splits a path into its head and the names read from the head's value.
 fn path_info(ds: &Ds<'_>, path: usize) -> PathInfo {
     let generic = ds.has_child(path, NodeKind::TypeArgs);
@@ -480,6 +514,11 @@ fn path_info(ds: &Ds<'_>, path: usize) -> PathInfo {
                     break;
                 }
             },
+            Res::Candidates(index) => {
+                head = Head::Cands(index);
+                at = i;
+                break;
+            }
             _ => {
                 at = i;
                 break;
@@ -519,6 +558,10 @@ fn path_value(ds: &mut Ds<'_>, path: usize) {
                 ds.arity_check(c, 0, span);
                 ds.push_node(Kind::Construct, c.raw(), span, 0);
             }
+            None => ds.placeholder(span),
+        },
+        Head::Cands(index) => match ds.choice_list(index, span) {
+            Some(offset) => ds.push_node(Kind::CtorChoice, offset, span, 0),
             None => ds.placeholder(span),
         },
         Head::Nothing => {
@@ -595,6 +638,28 @@ fn app(ds: &mut Ds<'_>, node: usize) {
                     } else {
                         ds.arity_check(target, 0, callee_span);
                         ds.push_node(kind, target.raw(), callee_span, 0);
+                        let (last, middle) =
+                            info.members.split_last().expect("members are not empty");
+                        emit_members(ds, middle);
+                        method(ds, *last, arg_tasks, span);
+                    }
+                }
+                Head::Cands(index) => {
+                    let Some(offset) = ds.choice_list(index, callee_span) else {
+                        ds.placeholder(span);
+                        return;
+                    };
+                    if info.members.is_empty() {
+                        let mut seq = arg_tasks;
+                        seq.push(Task::Node {
+                            kind: Kind::CtorChoice,
+                            payload: offset,
+                            span,
+                            children: args.len(),
+                        });
+                        ds.push_seq(seq);
+                    } else {
+                        ds.push_node(Kind::CtorChoice, offset, callee_span, 0);
                         let (last, middle) =
                             info.members.split_last().expect("members are not empty");
                         emit_members(ds, middle);
@@ -871,6 +936,20 @@ fn stage_tasks(ds: &mut Ds<'_>, node: usize) -> Vec<Task> {
         seq.push(method_or_nothing(NO_CANDIDATE));
         return seq;
     }
+    if let Head::Cands(index) = info.head
+        && info.members.is_empty()
+    {
+        match ds.choice_list(index, span) {
+            Some(offset) => seq.push(Task::Node {
+                kind: Kind::CtorChoice,
+                payload: offset,
+                span,
+                children,
+            }),
+            None => seq.push(method_or_nothing(NO_CANDIDATE)),
+        }
+        return seq;
+    }
     let bare = names.len() == 1;
     let resolved = match info.head {
         Head::Def(def) if info.members.is_empty() => Some(def),
@@ -949,6 +1028,15 @@ fn record(ds: &mut Ds<'_>, node: usize) {
         return;
     };
     let info = path_info(ds, path);
+    if shared_name(ds, path).is_some() {
+        ds.unsupported(
+            ds.span(path),
+            "a record literal of a constructor name that several types share",
+            "14",
+        );
+        ds.placeholder(span);
+        return;
+    }
     let ctor = match info.head {
         Head::Def(def) if info.members.is_empty() => match ds.callee(def, ds.span(path)) {
             Some(Callee::Ctor(c)) => Some(c),
@@ -1409,6 +1497,25 @@ fn pat_ctor(ds: &mut Ds<'_>, node: usize) {
     let Some((&path, args)) = kids.split_first() else {
         return;
     };
+    if let Some(index) = shared_name(ds, path) {
+        match ds.choice_list(index, span) {
+            Some(offset) => {
+                let mut seq: Vec<Task> = args.iter().map(|&a| Task::Pat(a, None)).collect();
+                seq.push(Task::Node {
+                    kind: Kind::PCtorChoice,
+                    payload: offset,
+                    span,
+                    children: args.len(),
+                });
+                ds.push_seq(seq);
+            }
+            None => {
+                let local = ds.new_local("_");
+                push_pvar(ds, local, span, None);
+            }
+        }
+        return;
+    }
     let Some(ctor) = named_ctor(ds, path) else {
         let local = ds.new_local("_");
         push_pvar(ds, local, span, None);
@@ -1442,6 +1549,16 @@ fn pat_record(ds: &mut Ds<'_>, node: usize) {
     let Some((&path, fields)) = kids.split_first() else {
         return;
     };
+    if shared_name(ds, path).is_some() {
+        ds.unsupported(
+            span,
+            "a record pattern of a constructor name that several types share",
+            "14",
+        );
+        let local = ds.new_local("_");
+        push_pvar(ds, local, span, None);
+        return;
+    }
     let Some(ctor) = named_ctor(ds, path) else {
         let local = ds.new_local("_");
         push_pvar(ds, local, span, None);

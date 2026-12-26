@@ -289,7 +289,7 @@ fn collect_type(
     let ctor_public = public && !opaque;
     let kids = mx.kids(decl);
     if newtype {
-        constructor(mx, def, sym, span, ctor_public, opaque, tests);
+        constructor(mx, def, sym, span, ctor_public, opaque, false, tests);
         let value = mx.intern("value");
         field_def(mx, def, value, span, ctor_public, opaque);
     } else if kids
@@ -304,7 +304,7 @@ fn collect_type(
             }
         }
     } else {
-        constructor(mx, def, sym, span, ctor_public, opaque, tests);
+        constructor(mx, def, sym, span, ctor_public, opaque, false, tests);
         for &k in &kids {
             if mx.kind(k) == N::Field {
                 field_node(mx, def, k, ctor_public, opaque);
@@ -324,7 +324,10 @@ fn collect_type(
     Some(def)
 }
 
-/// A constructor named `sym`, owned by `owner`, that is a member of it.
+/// A constructor named `sym`, owned by `owner`, that is a member of it. `sum` marks a constructor
+/// of a sum type, which is set before the name is declared, since that decides whether it may
+/// share the name.
+#[allow(clippy::too_many_arguments)]
 fn constructor(
     mx: &mut Mx<'_, '_>,
     owner: DefId,
@@ -332,6 +335,7 @@ fn constructor(
     span: Span,
     public: bool,
     opaque: bool,
+    sum: bool,
     tests: Option<usize>,
 ) -> DefId {
     let def = mx.add_def(New {
@@ -342,6 +346,7 @@ fn constructor(
         opaque,
         parent: Some(owner),
     });
+    mx.cx.defs[def.0 as usize].sum_ctor = sum;
     declare(mx, tests, def);
     add_member(mx, owner, def);
     def
@@ -361,7 +366,7 @@ fn ctor_node(
     };
     let sym = mx.intern(mx.text(name));
     let span = mx.span(name);
-    let def = constructor(mx, owner, sym, span, public, opaque, tests);
+    let def = constructor(mx, owner, sym, span, public, opaque, true, tests);
     mx.set(name, Res::Def(def));
     if mx.kind(node) == N::CtorRecord {
         for k in mx.kids(node) {
@@ -559,7 +564,8 @@ pub(crate) fn declare(mx: &mut Mx<'_, '_>, tests: Option<usize>, def: DefId) {
 }
 
 /// Binds a name in a namespace of the module's scope (or of a `tests` block's). A second binding
-/// of the name in that namespace is a `duplicate-name`, and the first one stays.
+/// of the name in that namespace is a `duplicate-name`, and the first one stays, except that
+/// constructors of sum types may share a value name: each one joins [`Slots::ctors`].
 pub(crate) fn insert_binding(
     mx: &mut Mx<'_, '_>,
     tests: Option<usize>,
@@ -567,6 +573,8 @@ pub(crate) fn insert_binding(
     name: Sym,
     bound: Bound,
 ) {
+    let sum = mx.cx.defs[bound.def.0 as usize].sum_ctor;
+    let defs = &mx.cx.defs;
     let table: &mut HashMap<Sym, crate::ids::Slots> = match tests {
         Some(index) => match mx.st.tests.get_mut(index) {
             Some(table) => table,
@@ -575,13 +583,24 @@ pub(crate) fn insert_binding(
         None => &mut mx.st.scope,
     };
     let entry = table.entry(name).or_default();
-    let slot = match ns {
-        Ns::Value => &mut entry.value,
-        Ns::Type => &mut entry.ty,
+    let first = match ns {
+        Ns::Value => entry.value,
+        Ns::Type => entry.ty,
     };
-    match *slot {
-        None => *slot = Some(bound),
-        Some(first) => {
+    let joins = ns == Ns::Value
+        && sum
+        && entry.value.is_some_and(|f| defs[f.def.0 as usize].sum_ctor)
+        && !entry.ctors.iter().any(|c| c.def == bound.def);
+    match (first, ns) {
+        (None, Ns::Value) => {
+            entry.value = Some(bound);
+            if sum {
+                entry.ctors.push(bound);
+            }
+        }
+        (None, Ns::Type) => entry.ty = Some(bound),
+        (Some(_), _) if joins => entry.ctors.push(bound),
+        (Some(first), _) => {
             let text = mx.cx.names.get(name).to_string();
             mx.cx.diags.push(
                 Diagnostic::new(

@@ -121,6 +121,24 @@ impl Prog {
                 let lc = self.map.line_col(info.span.file, info.span.start);
                 format!("local:{}:{}", lc.line, lc.column)
             }
+            Res::Candidates(index) => {
+                let spans: Vec<String> = self
+                    .res
+                    .candidates_of(index)
+                    .iter()
+                    .map(|&def| {
+                        let d = self.res.def(def);
+                        let lc = self.map.line_col(d.span.file, d.span.start);
+                        format!(
+                            "{}:{}:{}",
+                            self.res.module_name(d.module),
+                            lc.line,
+                            lc.column
+                        )
+                    })
+                    .collect();
+                format!("candidates:{}", spans.join(","))
+            }
             Res::Nothing => "unresolved".to_string(),
         }
     }
@@ -820,4 +838,52 @@ fn the_standard_library_marks_every_lang_role_once() {
     for lang in Lang::ALL {
         assert!(p.res.lang(lang).is_some(), "no `{}` role", lang.word());
     }
+}
+
+// ----- Shared constructor names -----
+
+#[test]
+fn constructors_of_two_sum_types_may_share_a_name() {
+    let p = prog(&[(
+        "main.iona",
+        "type A {\n  | Other\n  | Only\n}\n\ntype B {\n  | Other\n  | Both Int\n}\n\nfn f (a : A) -> Int =\n  match a {\n    | Other -> 1\n    | Only -> 2\n  }\n\nfn g () -> Int =\n  match Both 1 {\n    | Other -> 3\n    | Both n -> n\n  }\n",
+    )]);
+    p.expect_clean();
+    // A shared name is a candidate set, in binding order; a name bound once is its definition.
+    assert_eq!(p.refers("main", 13, 7), "candidates:main:2:5,main:7:5");
+    assert_eq!(p.refers("main", 14, 7), "main:3:5");
+    assert_eq!(p.refers("main", 18, 9), "main:8:5");
+    assert_eq!(p.refers("main", 19, 7), "candidates:main:2:5,main:7:5");
+}
+
+#[test]
+fn a_constructor_may_not_share_a_name_with_a_record_constructor() {
+    let p = prog(&[("main.iona", "type R {\n  x : Int\n}\ntype A {\n  | R\n}\n")]);
+    p.expect(&["duplicate-name main.iona:5:5"]);
+}
+
+#[test]
+fn a_with_list_brings_in_every_exported_constructor_of_the_name() {
+    let p = prog(&[
+        (
+            "util.iona",
+            "pub type A {\n  | Other\n}\npub type B {\n  | Other Int\n}\n",
+        ),
+        (
+            "main.iona",
+            "import util with Other\n\nfn g (b : util.B) -> Int =\n  match b {\n    | Other 1 -> 1\n    | Other n -> n\n  }\n",
+        ),
+    ]);
+    p.expect_clean();
+    assert_eq!(p.refers("main", 5, 7), "candidates:util:2:5,util:5:5");
+}
+
+#[test]
+fn a_qualified_constructor_is_exact_even_when_its_name_is_shared() {
+    let p = prog(&[(
+        "main.iona",
+        "type A {\n  | Other\n}\ntype B {\n  | Other\n}\n\nfn f () -> Int =\n  match A.Other {\n    | A.Other -> 1\n  }\n",
+    )]);
+    p.expect_clean();
+    assert_eq!(p.refers("main", 10, 9), "main:2:5");
 }

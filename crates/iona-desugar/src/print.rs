@@ -2,7 +2,7 @@
 //! node prints as `(label child ...)`, with names where a node names something. Locals print as
 //! `name#index` so that shadowed names stay apart. The printer walks with an explicit stack.
 
-use iona_core::{Body, Kind, NO_CANDIDATE, Program};
+use iona_core::{Body, DefKind, Kind, NO_CANDIDATE, Program};
 
 enum Item {
     Visit(usize),
@@ -80,7 +80,27 @@ fn label(program: &Program, body: &Body, node: usize) -> String {
         Kind::PVar => format!("pvar {}", local(payload)),
         Kind::PLit => format!("plit {}", body.literals[payload as usize]),
         Kind::PCtor => format!("pctor {}", def(payload)),
+        Kind::CtorChoice => format!("construct-choice {}", choices(program, body, payload)),
+        Kind::PCtorChoice => format!("pctor-choice {}", choices(program, body, payload)),
     }
+}
+
+/// The candidate constructors listed at an offset of the extra entries, joined by `|`.
+fn choices(program: &Program, body: &Body, offset: u32) -> String {
+    let names: Vec<String> = body
+        .list(offset)
+        .iter()
+        .map(|&d| match program.defs.get(d as usize) {
+            Some(def) => match def.kind {
+                DefKind::Ctor { data, .. } => {
+                    format!("{}.{}", program.defs[data.index()].name, def.name)
+                }
+                _ => def.name.clone(),
+            },
+            None => "?".to_string(),
+        })
+        .collect();
+    names.join("|")
 }
 
 /// The bound locals listed at an offset of the extra entries.

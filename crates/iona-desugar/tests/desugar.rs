@@ -480,3 +480,29 @@ fn an_arity_mismatch_has_the_shared_message() {
         "`two` takes 2 arguments, but 1 was given"
     );
 }
+
+// ----- Shared constructor names -----
+
+const SHARED: &str = "type A {\n  | Other\n}\ntype B {\n  | Other Int\n}\n";
+
+#[test]
+fn a_shared_constructor_in_an_expression_is_a_choice_of_its_candidates() {
+    let text = format!("{SHARED}fn f () -> B = Other 1\n");
+    assert_eq!(diagnostics(&text), Vec::<String>::new());
+    assert_eq!(
+        body(&text, "f"),
+        "(construct-choice A.Other|B.Other (lit 1))"
+    );
+}
+
+#[test]
+fn a_shared_constructor_in_a_pattern_is_a_choice_of_its_candidates() {
+    let text = format!("{SHARED}fn g (b : B) -> Int =\n  match b {{\n    | Other n -> n\n  }}\n");
+    assert_eq!(diagnostics(&text), Vec::<String>::new());
+}
+
+#[test]
+fn a_record_literal_of_a_shared_constructor_is_not_supported_yet() {
+    let text = "type A {\n  | Other { x : Int }\n}\ntype B {\n  | Other { y : Int }\n}\nfn f () -> B = Other { y = 1 }\n";
+    assert_eq!(diagnostics(text), vec!["not-supported-yet 7:16"]);
+}

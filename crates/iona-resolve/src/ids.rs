@@ -36,6 +36,10 @@ pub enum Res {
     Nothing,
     Def(DefId),
     Local(LocalId),
+    /// Two or more constructors of sum types share the name, and the use does not say which
+    /// (`Type.Ctor` does). The index is into [`Resolution::candidates`](crate::Resolution); the
+    /// candidates are the constructors, in binding order. Inference picks one by the expected type.
+    Candidates(u32),
 }
 
 /// The table of interned names. A name is interned once; equal names have equal ids.
@@ -152,6 +156,9 @@ pub struct Def {
     pub opaque: bool,
     /// The type, trait, resource or impl the definition belongs to.
     pub parent: Option<DefId>,
+    /// A constructor of a sum type (a `|` constructor). Only these may share a name with another
+    /// constructor of a sum type; a record's or a distinct type's constructor may not.
+    pub sum_ctor: bool,
 }
 
 /// The standard library roles the compiler refers to. Each is found by its `lang` marker.
@@ -193,10 +200,15 @@ pub struct Bound {
 }
 
 /// The value and type bindings of one name in one scope.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Slots {
+    /// The first value binding of the name. A constructor of a sum type that shares the name with
+    /// others is in [`Slots::ctors`] as well.
     pub value: Option<Bound>,
     pub ty: Option<Bound>,
+    /// The constructors of sum types bound to the name in the value namespace, in binding order.
+    /// A use of the name names all of them when there are two or more.
+    pub ctors: Vec<Bound>,
 }
 
 /// A local binder.

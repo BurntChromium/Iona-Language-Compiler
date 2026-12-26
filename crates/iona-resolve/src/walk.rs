@@ -80,6 +80,20 @@ enum Cur {
 enum Found {
     Local(LocalId),
     Def(DefId),
+    /// Constructors of sum types that share the name, in binding order.
+    Ctors(Vec<DefId>),
+}
+
+/// What a value binding of a scope denotes: one definition, or the candidates when constructors
+/// share the name.
+fn found_value(slots: &Slots) -> Option<Found> {
+    if slots.ctors.len() >= 2 {
+        return Some(Found::Ctors(slots.ctors.iter().map(|b| b.def).collect()));
+    }
+    match slots.ctors.first() {
+        Some(only) => Some(Found::Def(only.def)),
+        None => slots.value.map(|b| Found::Def(b.def)),
+    }
 }
 
 enum Missing {
@@ -516,7 +530,21 @@ impl Walker<'_, '_, '_> {
         if let Some(local) = self.lookup_local(sym) {
             return Some(Found::Local(local));
         }
-        self.scoped_def(sym, Ns::Value).map(Found::Def)
+        self.scoped_found(sym, Ns::Value)
+    }
+
+    /// The binding of a candidate set's result, interned in the compiler-wide table.
+    fn candidates_res(&mut self, defs: Vec<DefId>) -> Res {
+        Res::Candidates(self.mx.cx.intern_candidates(defs))
+    }
+
+    /// What a found value resolves a name node to.
+    fn res_of_found(&mut self, found: Found) -> Res {
+        match found {
+            Found::Def(def) => Res::Def(def),
+            Found::Local(local) => Res::Local(local),
+            Found::Ctors(defs) => self.candidates_res(defs),
+        }
     }
 
     fn lookup_type(&self, sym: Sym) -> Option<DefId> {
@@ -532,18 +560,19 @@ impl Walker<'_, '_, '_> {
         {
             return Some(def);
         }
-        self.scoped_def(sym, Ns::Type)
+        match self.scoped_found(sym, Ns::Type)? {
+            Found::Def(def) => Some(def),
+            _ => None,
+        }
     }
 
     /// A module-level name: the test block's scope, then the module's, then the prelude's, which
-    /// a module of the standard library does not see.
-    fn scoped_def(&self, sym: Sym, ns: Ns) -> Option<DefId> {
-        let pick = |slots: &Slots| {
-            match ns {
-                Ns::Value => slots.value,
-                Ns::Type => slots.ty,
-            }
-            .map(|b| b.def)
+    /// a module of the standard library does not see. A value name that constructors share is
+    /// [`Found::Ctors`].
+    fn scoped_found(&self, sym: Sym, ns: Ns) -> Option<Found> {
+        let pick = |slots: &Slots| match ns {
+            Ns::Value => found_value(slots),
+            Ns::Type => slots.ty.map(|b| Found::Def(b.def)),
         };
         let cx = &*self.mx.cx;
         if let Some(index) = self.tests
@@ -568,7 +597,7 @@ impl Walker<'_, '_, '_> {
             return Some(found);
         }
         if ns == Ns::Type && sym == cx.int_sym {
-            return cx.int;
+            return cx.int.map(Found::Def);
         }
         None
     }
@@ -586,16 +615,19 @@ impl Walker<'_, '_, '_> {
 
     /// A name a module exports, in a namespace. A name the module declares but does not export is
     /// `Private`.
-    fn module_member(&self, module: ModId, sym: Sym, ns: Ns) -> Result<DefId, Missing> {
+    fn module_member(&self, module: ModId, sym: Sym, ns: Ns) -> Result<Found, Missing> {
         let state = &self.mx.cx.states[module.index()];
         let pick = |slots: &Slots| match ns {
+            Ns::Value => found_value(slots),
+            Ns::Type => slots.ty.map(|b| Found::Def(b.def)),
+        };
+        if let Some(found) = state.exports.get(&sym).and_then(pick) {
+            return Ok(found);
+        }
+        if let Some(bound) = state.scope.get(&sym).and_then(|slots| match ns {
             Ns::Value => slots.value,
             Ns::Type => slots.ty,
-        };
-        if let Some(bound) = state.exports.get(&sym).and_then(pick) {
-            return Ok(bound.def);
-        }
-        if let Some(bound) = state.scope.get(&sym).and_then(pick) {
+        }) {
             return Err(Missing::Private(bound.def));
         }
         Err(Missing::Absent)
@@ -640,9 +672,12 @@ impl Walker<'_, '_, '_> {
             if let Some(def) = self.lookup_type(head.sym) {
                 self.set(head.node, Res::Def(def));
                 self.cur_of(def)
-            } else if let Some(Found::Def(def)) = self.lookup_value(head.sym) {
+            } else if let Some(found @ (Found::Def(_) | Found::Ctors(_))) =
+                self.lookup_value(head.sym)
+            {
                 // A constructor followed by a method or field: the rest is left for inference.
-                self.set(head.node, Res::Def(def));
+                let res = self.res_of_found(found);
+                self.set(head.node, res);
                 return;
             } else {
                 self.report_missing(head, Ns::Type, None);
@@ -660,6 +695,11 @@ impl Walker<'_, '_, '_> {
                         cur @ Cur::Module(_) => cur,
                         _ => return,
                     }
+                }
+                Some(found @ Found::Ctors(_)) => {
+                    let res = self.res_of_found(found);
+                    self.set(head.node, res);
+                    return;
                 }
                 None => {
                     self.report_missing(head, Ns::Value, None);
@@ -679,12 +719,17 @@ impl Walker<'_, '_, '_> {
                         Ns::Value
                     };
                     match self.module_member(module, seg.sym, ns) {
-                        Ok(def) => {
+                        Ok(Found::Def(def)) => {
                             self.set(seg.node, Res::Def(def));
                             if last {
                                 return;
                             }
                             cur = self.cur_of(def);
+                        }
+                        Ok(found) => {
+                            let res = self.res_of_found(found);
+                            self.set(seg.node, res);
+                            return;
                         }
                         Err(Missing::Private(def)) => {
                             let text = self.mx.name_of(seg.sym).to_string();
@@ -728,6 +773,10 @@ impl Walker<'_, '_, '_> {
         if head.upper {
             match self.lookup_value(head.sym) {
                 Some(Found::Def(def)) => self.set(head.node, Res::Def(def)),
+                Some(found @ Found::Ctors(_)) => {
+                    let res = self.res_of_found(found);
+                    self.set(head.node, res);
+                }
                 _ => {
                     if role == Role::Ctor {
                         // A constructor of an error union's member, which inference finds by the
@@ -755,6 +804,10 @@ impl Walker<'_, '_, '_> {
         }
         match self.lookup_value(head.sym) {
             Some(Found::Local(local)) => self.set(head.node, Res::Local(local)),
+            Some(found @ Found::Ctors(_)) => {
+                let res = self.res_of_found(found);
+                self.set(head.node, res);
+            }
             Some(Found::Def(def)) => {
                 if self.mx.cx.defs[def.0 as usize].kind == DefKind::Module {
                     let text = self.mx.name_of(head.sym).to_string();
@@ -816,10 +869,11 @@ impl Walker<'_, '_, '_> {
             match cur {
                 Cur::Stop | Cur::Type(_) => return,
                 Cur::Module(module) => match self.module_member(module, seg.sym, Ns::Type) {
-                    Ok(def) => {
+                    Ok(Found::Def(def)) => {
                         self.set(seg.node, Res::Def(def));
                         cur = self.cur_of(def);
                     }
+                    Ok(_) => return,
                     Err(Missing::Private(def)) => {
                         let text = self.mx.name_of(seg.sym).to_string();
                         self.mx.private(seg.span, &text, def);

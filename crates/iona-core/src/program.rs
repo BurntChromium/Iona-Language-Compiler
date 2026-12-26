@@ -42,6 +42,11 @@ pub enum Kind {
     /// the value's type with that name when there is one, and otherwise the candidate. Only
     /// desugared programs contain it.
     PipeName,
+    /// A constructor application whose constructor name is shared by several sum types, so that
+    /// the constructor is not yet known. Payload: offset in [`Body::extra`] of the candidate list.
+    /// Children: the fields. Only desugared programs contain it; Infer picks the candidate of the
+    /// expected type and writes a [`Kind::Construct`] in its place.
+    CtorChoice,
     /// Marks the start of a `let`. No children, no effect at run time.
     LetIntro,
     /// `let`. Payload: offset in [`Body::extra`] of its bound locals. Children: the marker,
@@ -65,6 +70,10 @@ pub enum Kind {
     PLit,
     /// A constructor pattern. Payload: the constructor. Children: the sub-patterns.
     PCtor,
+    /// A constructor pattern whose constructor name is shared, as [`Kind::CtorChoice`] is for
+    /// expressions. Payload: offset in [`Body::extra`] of the candidate list. Children: the
+    /// sub-patterns. Infer replaces it with a [`Kind::PCtor`].
+    PCtorChoice,
 }
 
 /// How a path occurrence uses its place.

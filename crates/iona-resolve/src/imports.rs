@@ -121,6 +121,7 @@ fn bind_renamed(mx: &mut Mx<'_, '_>, renamed: usize, target: Option<ModId>, is_p
         return;
     };
     let (value, ty) = exported_pair(mx, target, source_sym);
+    let ctors = exported_ctors(mx, target, source_sym);
     if value.is_none() && ty.is_none() {
         let private = private_def(mx, target, source_sym);
         let qualifier = mx.module_name_of(target).to_string();
@@ -168,20 +169,37 @@ fn bind_renamed(mx: &mut Mx<'_, '_>, renamed: usize, target: Option<ModId>, is_p
         return;
     }
     let first = value.or(ty).map(|b| b.def);
-    for (bound, bound_ns) in [(value, Ns::Value), (ty, Ns::Type)] {
-        if let Some(b) = bound {
-            insert_binding(
-                mx,
-                None,
-                bound_ns,
-                bind_sym,
-                Bound {
-                    def: b.def,
-                    span: bind_span,
-                    exported: is_pub,
-                },
-            );
-        }
+    // Every exported constructor of the name comes with it, when constructors share the name.
+    let values: Vec<Bound> = if ctors.is_empty() {
+        value.into_iter().collect()
+    } else {
+        ctors
+    };
+    for b in values {
+        insert_binding(
+            mx,
+            None,
+            Ns::Value,
+            bind_sym,
+            Bound {
+                def: b.def,
+                span: bind_span,
+                exported: is_pub,
+            },
+        );
+    }
+    if let Some(b) = ty {
+        insert_binding(
+            mx,
+            None,
+            Ns::Type,
+            bind_sym,
+            Bound {
+                def: b.def,
+                span: bind_span,
+                exported: is_pub,
+            },
+        );
     }
     if let Some(first) = first {
         mx.set(source, Res::Def(first));
@@ -194,6 +212,14 @@ fn exported_pair(mx: &Mx<'_, '_>, target: ModId, name: Sym) -> (Option<Bound>, O
     match mx.cx.states[target.index()].exports.get(&name) {
         Some(slots) => (slots.value, slots.ty),
         None => (None, None),
+    }
+}
+
+/// The exported constructors of a name in a module, when two or more of them share it.
+fn exported_ctors(mx: &Mx<'_, '_>, target: ModId, name: Sym) -> Vec<Bound> {
+    match mx.cx.states[target.index()].exports.get(&name) {
+        Some(slots) if slots.ctors.len() >= 2 => slots.ctors.clone(),
+        _ => Vec::new(),
     }
 }
 
@@ -238,10 +264,14 @@ fn error_def(mx: &mut Mx<'_, '_>, name: Sym, span: iona_base::Span) -> DefId {
 pub(crate) fn exports(st: &mut ModState) {
     let mut table: HashMap<Sym, Slots> = HashMap::new();
     for (&sym, slots) in &st.scope {
-        let value = slots.value.filter(|b| b.exported);
+        let ctors: Vec<Bound> = slots.ctors.iter().copied().filter(|b| b.exported).collect();
+        let value = match ctors.first() {
+            Some(first) => Some(*first),
+            None => slots.value.filter(|b| b.exported),
+        };
         let ty = slots.ty.filter(|b| b.exported);
         if value.is_some() || ty.is_some() {
-            table.insert(sym, Slots { value, ty });
+            table.insert(sym, Slots { value, ty, ctors });
         }
     }
     st.exports = table;

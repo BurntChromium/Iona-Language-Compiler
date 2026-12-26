@@ -343,7 +343,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             Kind::Arm => self.arm_end(i),
             Kind::Match => self.match_end(i),
             // Only desugared programs contain these, and inference replaces each before Own runs.
-            Kind::Member | Kind::Method | Kind::PipeName => {
+            Kind::Member | Kind::Method | Kind::PipeName | Kind::CtorChoice | Kind::PCtorChoice => {
                 unreachable!("a selector reached Own before inference resolved it")
             }
         }

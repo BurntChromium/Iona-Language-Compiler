@@ -640,7 +640,7 @@ impl<'a> Lowering<'a> {
                     String::new(),
                 ));
             }
-            Kind::Member | Kind::Method | Kind::PipeName => {
+            Kind::Member | Kind::Method | Kind::PipeName | Kind::CtorChoice | Kind::PCtorChoice => {
                 return Err(bug(
                     "a selector was not resolved by inference before lowering",
                     String::new(),

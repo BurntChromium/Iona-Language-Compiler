@@ -90,6 +90,9 @@ pub struct Resolution {
     pub lang: [Option<DefId>; Lang::COUNT],
     /// The built-in type `Int`, which is declared in no module.
     pub int: Option<DefId>,
+    /// The candidate sets of [`Res::Candidates`], by index: the constructors of sum types that
+    /// share a name, in binding order.
+    pub candidates: Vec<Vec<DefId>>,
     /// The modules in dependency order. Empty if the import graph has a cycle.
     pub order: Vec<ModId>,
     /// The entry module, if the file could be read.
@@ -119,6 +122,13 @@ impl Resolution {
 
     pub fn def(&self, def: DefId) -> &Def {
         &self.defs[def.0 as usize]
+    }
+
+    /// The constructors of a candidate set.
+    pub fn candidates_of(&self, index: u32) -> &[DefId] {
+        self.candidates
+            .get(index as usize)
+            .map_or(&[], Vec::as_slice)
     }
 
     pub fn lang(&self, lang: Lang) -> Option<DefId> {
@@ -164,6 +174,8 @@ impl Resolution {
                         let lc = map.line_col(d.span.file, d.span.start);
                         format!("{}:{}:{}", self.module_name(d.module), lc.line, lc.column)
                     }
+                    Res::Candidates(_) => continue,
+                    Res::Nothing => continue,
                     Res::Local(local) => match self.local(module, local) {
                         Some(l) => {
                             let lc = map.line_col(l.span.file, l.span.start);
@@ -171,7 +183,6 @@ impl Resolution {
                         }
                         None => continue,
                     },
-                    Res::Nothing => continue,
                 };
                 let span = info.parsed.tokens[tree.tokens[node] as usize].span;
                 let lc = map.line_col(info.file, span.start);
@@ -210,6 +221,22 @@ pub(crate) struct Cx<'a> {
     /// The built-in type `Int`, which every module sees after the prelude.
     pub int: Option<DefId>,
     pub int_sym: Sym,
+    /// The candidate sets, and the index of each set already interned.
+    pub candidates: Vec<Vec<DefId>>,
+    pub candidate_ids: HashMap<Vec<DefId>, u32>,
+}
+
+impl Cx<'_> {
+    /// The index of a candidate set, interned so that equal sets share one entry.
+    pub(crate) fn intern_candidates(&mut self, defs: Vec<DefId>) -> u32 {
+        if let Some(&index) = self.candidate_ids.get(&defs) {
+            return index;
+        }
+        let index = self.candidates.len() as u32;
+        self.candidate_ids.insert(defs.clone(), index);
+        self.candidates.push(defs);
+        index
+    }
 }
 
 /// The context of one module being resolved: the program's context, the module's syntax, and
@@ -242,6 +269,7 @@ impl<'a> Mx<'_, 'a> {
             public: new.public,
             opaque: new.opaque,
             parent: new.parent,
+            sum_ctor: false,
         });
         id
     }
@@ -376,6 +404,7 @@ pub fn resolve_entry(
             public: false,
             opaque: false,
             parent: None,
+            sum_ctor: false,
         });
         let len = parsed.tree.len();
         mods.push(ModInfo {
@@ -412,6 +441,7 @@ pub fn resolve_entry(
             public: true,
             opaque: false,
             parent: None,
+            sum_ctor: false,
         });
         id
     });
@@ -429,6 +459,8 @@ pub fn resolve_entry(
         self_sym,
         int,
         int_sym,
+        candidates: Vec::new(),
+        candidate_ids: HashMap::new(),
     };
     if !program.cyclic {
         for &m in &program.order {
@@ -453,6 +485,7 @@ pub fn resolve_entry(
         diags,
         lang,
         states,
+        candidates,
         ..
     } = cx;
     Resolution {
@@ -466,6 +499,7 @@ pub fn resolve_entry(
         entry: program.entry,
         diagnostics: diags,
         int,
+        candidates,
     }
 }
 
