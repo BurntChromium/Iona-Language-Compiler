@@ -500,3 +500,18 @@ fn a_record_literal_of_a_shared_constructor_is_not_supported_yet() {
     let text = "type A {\n  | Other { x : Int }\n}\ntype B {\n  | Other { y : Int }\n}\nfn f () -> B = Other { y = 1 }\n";
     assert_eq!(diagnostics(text), vec!["not-supported-yet 7:16"]);
 }
+
+#[test]
+fn a_zero_parameter_function_given_a_value_is_reported_at_the_call() {
+    let text = "fn one () -> Int = 1\nfn main () -> Int = one (1)\n";
+    assert_eq!(diagnostics(text), vec!["wrong-argument-count 2:21"]);
+}
+
+#[test]
+fn a_zero_parameter_function_given_unit_and_a_value_is_reported_at_the_call() {
+    let text = "fn two () -> Int = 1\nfn main () -> Int = two ((), 1)\n";
+    assert_eq!(
+        diagnostics(text),
+        vec!["wrong-argument-count 2:21", "not-supported-yet 2:25"]
+    );
+}

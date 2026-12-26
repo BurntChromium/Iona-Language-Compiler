@@ -624,15 +624,20 @@ fn app(ds: &mut Ds<'_>, node: usize) {
                         Callee::Ctor(c) => (c, Kind::Construct),
                     };
                     if info.members.is_empty() {
-                        if ds.arity_check(target, args.len(), span) && kind == Kind::Call {
-                            ds.frame_check(args.len(), span);
+                        let kept = if passes_no_argument(ds, Some(ds.arity_of(target)), args) {
+                            &[]
+                        } else {
+                            args
+                        };
+                        if ds.arity_check(target, kept.len(), span) && kind == Kind::Call {
+                            ds.frame_check(kept.len(), span);
                         }
-                        let mut seq = arg_tasks;
+                        let mut seq: Vec<Task> = kept.iter().map(|&a| Task::Expr(a)).collect();
                         seq.push(Task::Node {
                             kind,
                             payload: target.raw(),
                             span,
-                            children: args.len(),
+                            children: kept.len(),
                         });
                         ds.push_seq(seq);
                     } else {
@@ -650,12 +655,17 @@ fn app(ds: &mut Ds<'_>, node: usize) {
                         return;
                     };
                     if info.members.is_empty() {
-                        let mut seq = arg_tasks;
+                        let kept = if passes_no_argument(ds, choice_arity(ds, index), args) {
+                            &[]
+                        } else {
+                            args
+                        };
+                        let mut seq: Vec<Task> = kept.iter().map(|&a| Task::Expr(a)).collect();
                         seq.push(Task::Node {
                             kind: Kind::CtorChoice,
                             payload: offset,
                             span,
-                            children: args.len(),
+                            children: kept.len(),
                         });
                         ds.push_seq(seq);
                     } else {
@@ -888,15 +898,38 @@ fn pipe(ds: &mut Ds<'_>, node: usize) {
     let Some((&first, stages)) = kids.split_first() else {
         return;
     };
-    let mut seq = vec![Task::Expr(first)];
-    for &stage in stages {
-        seq.extend(stage_tasks(ds, stage));
+    if stages.is_empty() {
+        ds.push_seq(vec![Task::Expr(first)]);
+        return;
+    }
+    let mut seq = Vec::new();
+    for (k, &stage) in stages.iter().enumerate() {
+        // Only the first stage's value is written here; later stages take the value before them.
+        seq.extend(stage_tasks(ds, stage, (k == 0).then_some(first)));
     }
     ds.push_seq(seq);
 }
 
-/// The tasks of one pipe stage, over the value before it.
-fn stage_tasks(ds: &mut Ds<'_>, node: usize) -> Vec<Task> {
+/// What a pipe stage calls, decided once its name is resolved.
+enum Stage {
+    /// A function or constructor of known definition. `arity` is its number of parameters.
+    Known {
+        kind: Kind,
+        callee: DefId,
+        arity: usize,
+    },
+    /// A shared constructor name, whose candidates Infer chooses between. `arity` is the one all
+    /// candidates share, when they share one.
+    Choice { offset: u32, arity: Option<usize> },
+    /// A name that may be a method of the value, which Infer decides: the candidate function, or
+    /// [`NO_CANDIDATE`] when the name is only a method.
+    Pipe { candidate: u32 },
+}
+
+/// The tasks of one pipe stage, over the value before it. `value` is the piped value when this is
+/// the first stage: its expression is written here, so that the stage can pass it or drop it. A
+/// later stage's value is on the stack already.
+fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) -> Vec<Task> {
     let mut stage = node;
     if ds.kind(stage) == NodeKind::Try {
         let span = ds.span(stage);
@@ -923,99 +956,149 @@ fn stage_tasks(ds: &mut Ds<'_>, node: usize) -> Vec<Task> {
     let text = ds.text(last);
     let name_span = ds.span(last);
     let symbol = ds.symbol(text);
-    let mut seq: Vec<Task> = args.iter().map(|&a| Task::Expr(a)).collect();
-    let children = 1 + args.len();
-    let method_or_nothing = |candidate: u32| Task::Pipe {
-        symbol,
-        candidate,
-        span,
-        children,
-    };
-    if info.generic {
+    let stage_target = if info.generic {
         ds.unsupported(span, "a generic function", "14");
-        seq.push(method_or_nothing(NO_CANDIDATE));
-        return seq;
-    }
-    if let Head::Cands(index) = info.head
+        Stage::Pipe {
+            candidate: NO_CANDIDATE,
+        }
+    } else if let Head::Cands(index) = info.head
         && info.members.is_empty()
     {
         match ds.choice_list(index, span) {
-            Some(offset) => seq.push(Task::Node {
-                kind: Kind::CtorChoice,
-                payload: offset,
-                span,
-                children,
-            }),
-            None => seq.push(method_or_nothing(NO_CANDIDATE)),
+            Some(offset) => Stage::Choice {
+                offset,
+                arity: choice_arity(ds, index),
+            },
+            None => Stage::Pipe {
+                candidate: NO_CANDIDATE,
+            },
         }
-        return seq;
-    }
-    let bare = names.len() == 1;
-    let resolved = match info.head {
-        Head::Def(def) if info.members.is_empty() => Some(def),
-        _ if bare => match ds.res_of(last) {
-            Res::Def(def) => Some(def),
+    } else {
+        let bare = names.len() == 1;
+        let resolved = match info.head {
+            Head::Def(def) if info.members.is_empty() => Some(def),
+            _ if bare => match ds.res_of(last) {
+                Res::Def(def) => Some(def),
+                _ => None,
+            },
             _ => None,
-        },
-        _ => None,
-    };
-    match resolved {
-        Some(def) if bare && ds.rdef_kind(def) == RKind::Function && ds.is_method_name(text) => {
-            let candidate = match ds.core_of(def) {
-                Some(core) => core.raw(),
-                None => NO_CANDIDATE,
-            };
-            seq.push(method_or_nothing(candidate));
-        }
-        Some(def) => match ds.callee(def, name_span) {
-            Some(Callee::Fun(f)) => {
-                if ds.arity_check(f, children, span) {
-                    ds.frame_check(children, span);
-                }
-                seq.push(Task::Node {
+        };
+        match resolved {
+            Some(def)
+                if bare && ds.rdef_kind(def) == RKind::Function && ds.is_method_name(text) =>
+            {
+                let candidate = match ds.core_of(def) {
+                    Some(core) => core.raw(),
+                    None => NO_CANDIDATE,
+                };
+                Stage::Pipe { candidate }
+            }
+            Some(def) => match ds.callee(def, name_span) {
+                Some(Callee::Fun(f)) => Stage::Known {
                     kind: Kind::Call,
-                    payload: f.raw(),
-                    span,
-                    children,
-                });
-            }
-            Some(Callee::Ctor(c)) => {
-                ds.arity_check(c, children, span);
-                seq.push(Task::Node {
+                    callee: f,
+                    arity: ds.arity_of(f),
+                },
+                Some(Callee::Ctor(c)) => Stage::Known {
                     kind: Kind::Construct,
-                    payload: c.raw(),
-                    span,
-                    children,
-                });
-            }
-            None => seq.push(method_or_nothing(NO_CANDIDATE)),
-        },
-        None => {
-            if bare {
-                if matches!(ds.res_of(last), Res::Local(_)) {
-                    ds.unsupported(name_span, "piping into a function value", "10f");
-                } else if !ds.is_method_name(text) {
+                    callee: c,
+                    arity: ds.arity_of(c),
+                },
+                None => Stage::Pipe {
+                    candidate: NO_CANDIDATE,
+                },
+            },
+            None => {
+                if bare {
+                    if matches!(ds.res_of(last), Res::Local(_)) {
+                        ds.unsupported(name_span, "piping into a function value", "10f");
+                    } else if !ds.is_method_name(text) {
+                        ds.diags.push(
+                            Diagnostic::new(
+                                Code::UnknownName,
+                                format!("cannot find a function or method named `{text}`"),
+                            )
+                            .with_primary(name_span, "not found in this scope"),
+                        );
+                    }
+                } else {
                     ds.diags.push(
                         Diagnostic::new(
                             Code::UnknownName,
-                            format!("cannot find a function or method named `{text}`"),
+                            format!("`{text}` is not a function in a pipe"),
                         )
-                        .with_primary(name_span, "not found in this scope"),
+                        .with_primary(name_span, "a qualified name in a pipe must name a function"),
                     );
                 }
-            } else {
-                ds.diags.push(
-                    Diagnostic::new(
-                        Code::UnknownName,
-                        format!("`{text}` is not a function in a pipe"),
-                    )
-                    .with_primary(name_span, "a qualified name in a pipe must name a function"),
-                );
+                Stage::Pipe {
+                    candidate: NO_CANDIDATE,
+                }
             }
-            seq.push(method_or_nothing(NO_CANDIDATE));
         }
+    };
+    let rule_arity = match stage_target {
+        Stage::Known { arity, .. } => Some(arity),
+        Stage::Choice { arity, .. } => arity,
+        Stage::Pipe { .. } => None,
+    };
+    let arg_nodes: Vec<usize> = value.into_iter().chain(args.iter().copied()).collect();
+    let drop_value = value.is_some() && passes_no_argument(ds, rule_arity, &arg_nodes);
+    let mut seq = Vec::new();
+    if let Some(value) = value.filter(|_| !drop_value) {
+        seq.push(Task::Expr(value));
+    }
+    seq.extend(args.iter().map(|&a| Task::Expr(a)));
+    // The value is on the stack unless the stage took none: a later stage always has one.
+    let children = args.len() + usize::from(value.is_none() || !drop_value);
+    match stage_target {
+        Stage::Known { kind, callee, .. } => {
+            if kind == Kind::Call {
+                if ds.arity_check(callee, children, span) {
+                    ds.frame_check(children, span);
+                }
+            } else {
+                ds.arity_check(callee, children, span);
+            }
+            seq.push(Task::Node {
+                kind,
+                payload: callee.raw(),
+                span,
+                children,
+            });
+        }
+        Stage::Choice { offset, .. } => seq.push(Task::Node {
+            kind: Kind::CtorChoice,
+            payload: offset,
+            span,
+            children,
+        }),
+        Stage::Pipe { candidate } => seq.push(Task::Pipe {
+            symbol,
+            candidate,
+            span,
+            children,
+        }),
     }
     seq
+}
+
+/// The one rule for `()`, decided here and nowhere else: a function or constructor with no
+/// parameters, given the single argument `()`, is called with no argument. `arity` is the
+/// callee's number of parameters, or `None` when it is not known. `args` are the argument nodes in
+/// order, the piped value first.
+fn passes_no_argument(ds: &Ds<'_>, arity: Option<usize>, args: &[usize]) -> bool {
+    arity == Some(0) && matches!(args, [only] if ds.kind(*only) == NodeKind::Unit)
+}
+
+/// The arity all candidates of a shared constructor name have, or `None` when they differ.
+fn choice_arity(ds: &Ds<'_>, index: u32) -> Option<usize> {
+    let mut arities = ds
+        .res
+        .candidates_of(index)
+        .iter()
+        .map(|&def| ds.core_of(def).map(|core| ds.arity_of(core)));
+    let first = arities.next()??;
+    arities.all(|a| a == Some(first)).then_some(first)
 }
 
 /// `Name { field = value, ... }`: a constructor over its fields in declared order. Values are
