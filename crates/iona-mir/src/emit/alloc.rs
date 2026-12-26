@@ -27,7 +27,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 use crate::cfg::Cfg;
-use crate::model::{BlockId, Callee, Function, Op, Term};
+use crate::model::{Callee, Function, Op, Term};
 
 /// Where a value lives for its whole life: a register of the frame, or a stack slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,16 +135,19 @@ pub fn plan(func: &Function, cfg: &Cfg) -> Plan {
     // that loop. No per-block liveness is computed.
     let mut start = vec![0u32; nv];
     let mut end = vec![0u32; nv];
+    // A hull must reach the last block of every loop the value is live across, even one laid
+    // out after a use (see `Loops::live_across_rpo`).
+    let across = cfg.loops.live_across_rpo(cfg);
     for v in 0..nv {
-        let d = BlockId(def_block[v]);
         let s2 = def_pos2[v];
         let mut e = s2;
-        for &(b, p2) in &uses[use_count[v] as usize..use_count[v + 1] as usize] {
+        for &(_, p2) in &uses[use_count[v] as usize..use_count[v + 1] as usize] {
             e = e.max(p2);
-            if let Some(h) = cfg.loops.outermost_not_containing(BlockId(b), d) {
-                let last = cfg.rpo[cfg.loops.last_rpo(h) as usize];
-                e = e.max(2 * term[last.ix()] + 1);
-            }
+        }
+        let pos = across[def_block[v] as usize];
+        if pos > 0 {
+            let last = cfg.rpo[pos as usize];
+            e = e.max(2 * term[last.ix()] + 1);
         }
         start[v] = s2;
         end[v] = e;

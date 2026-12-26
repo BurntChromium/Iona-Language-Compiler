@@ -116,9 +116,7 @@ impl Loops {
 
         // The loop tree: a loop's parent is the loop that directly contains its header.
         let parent = |x: usize| -> u32 {
-            if x == n {
-                root
-            } else if header[x] == NONE {
+            if x == n || header[x] == NONE {
                 root
             } else {
                 header[x]
@@ -148,8 +146,8 @@ impl Loops {
         let max_depth = depth.iter().copied().max().unwrap_or(0);
         let levels = (u32::BITS - max_depth.leading_zeros()).max(1) as usize;
         let mut up = vec![vec![root; n + 1]; levels];
-        for x in 0..=n {
-            up[0][x] = if x == n { root } else { parent(x) };
+        for (x, slot) in up[0].iter_mut().enumerate() {
+            *slot = parent(x);
         }
         for k in 1..levels {
             for x in 0..=n {
@@ -195,42 +193,46 @@ impl Loops {
         x
     }
 
-    fn lca(&self, mut a: usize, mut b: usize) -> usize {
-        if self.depth[a] < self.depth[b] {
-            std::mem::swap(&mut a, &mut b);
-        }
-        a = self.lift(a, self.depth[a] - self.depth[b]);
-        if a == b {
-            return a;
-        }
-        for k in (0..self.up.len()).rev() {
-            if self.up[k][a] != self.up[k][b] {
-                a = self.up[k][a] as usize;
-                b = self.up[k][b] as usize;
-            }
-        }
-        self.up[0][a] as usize
-    }
-
-    /// The header of the outermost loop that contains `use_block` and does not contain
-    /// `def_block`, or `None` if the use's loop contains the definition or the use is in no loop.
-    pub fn outermost_not_containing(
-        &self,
-        use_block: BlockId,
-        def_block: BlockId,
-    ) -> Option<BlockId> {
-        let u = self.node[use_block.ix()] as usize;
-        let d = self.node[def_block.ix()] as usize;
-        let l = self.lca(u, d);
-        if l == u {
-            return None;
-        }
-        let child = self.lift(u, self.depth[u] - self.depth[l] - 1);
-        Some(BlockId(child as u32))
-    }
-
     /// The reverse-postorder position of the last block of a loop, including its nested loops.
     pub fn last_rpo(&self, header: BlockId) -> u32 {
         self.last_rpo[header.ix()]
+    }
+
+    /// For each block `d`, the largest reverse-postorder position of a loop that a value defined
+    /// in `d` may be live across, or zero when there is none. These are the loops headed in
+    /// `d`'s dominator subtree and the outermost loop containing `d`.
+    ///
+    /// A value is live only in blocks its definition dominates, and those come after it in
+    /// reverse postorder. A loop reached from the definition can be laid out after a later use,
+    /// so the value's hull must reach past that loop's last block. Every loop that holds a live
+    /// block is in one of the two sets above, so one bottom-up pass over the dominator tree
+    /// gives every block's answer, in linear time apart from the binary lifting for the
+    /// outermost loop.
+    pub fn live_across_rpo(&self, cfg: &Cfg) -> Vec<u32> {
+        let n = self.node.len();
+        let mut sub: Vec<u32> = (0..n)
+            .map(|b| {
+                if self.node[b] as usize == b {
+                    self.last_rpo[b]
+                } else {
+                    0
+                }
+            })
+            .collect();
+        for &b in cfg.rpo.iter().skip(1).rev() {
+            let p = cfg.idom[b.ix()].ix();
+            sub[p] = sub[p].max(sub[b.ix()]);
+        }
+        (0..n)
+            .map(|d| {
+                let mut best = sub[d];
+                let x = self.node[d] as usize;
+                if x < n {
+                    let outer = self.lift(x, self.depth[x] - 1);
+                    best = best.max(self.last_rpo[outer]);
+                }
+                best
+            })
+            .collect()
     }
 }

@@ -920,13 +920,14 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
     }
 
     for inst in &func.insts {
-        if let Op::Store { base, value, .. } = inst.op {
-            if tainted[value.ix()] && !tainted[base.ix()] {
-                return Err(fail(
-                    inst.span,
-                    "a slot pointer is stored outside the function's slots".to_owned(),
-                ));
-            }
+        if let Op::Store { base, value, .. } = inst.op
+            && tainted[value.ix()]
+            && !tainted[base.ix()]
+        {
+            return Err(fail(
+                inst.span,
+                "a slot pointer is stored outside the function's slots".to_owned(),
+            ));
         }
     }
     for (b, block) in func.blocks.iter().enumerate() {
