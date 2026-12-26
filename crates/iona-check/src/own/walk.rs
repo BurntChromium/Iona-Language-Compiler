@@ -836,16 +836,15 @@ impl<'a, 'e> Walker<'a, 'e> {
                         }
                     }
                 }
-                if origins.is_empty() {
-                    self.vals.push(Val::Error);
-                } else {
-                    self.vals.push(Val::Ref {
-                        mode,
-                        origins: Rc::from(self.store.cap(origins)),
-                        span: call_span,
-                        local: None,
-                    });
-                }
+                // A reference with no origins refers to nothing. That is the value of a callee
+                // whose contract is still empty, as in a recursive component's first iteration:
+                // the component's contracts grow from there, so this is not an error.
+                self.vals.push(Val::Ref {
+                    mode,
+                    origins: Rc::from(self.store.cap(origins)),
+                    span: call_span,
+                    local: None,
+                });
             }
             _ => self.vals.push(Val::Value),
         }

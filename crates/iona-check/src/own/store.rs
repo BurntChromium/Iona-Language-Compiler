@@ -572,31 +572,40 @@ impl Store {
         if origins.len() <= ORIGIN_CAP {
             return origins;
         }
-        let mut by_root: Vec<(u32, Origin)> = Vec::new();
+        // Group the origins by root in one sort, so the cost is n log n in the number of origins.
+        // Each group keeps the position of its first origin, and the groups come out in that
+        // order, as the origins were listed.
         let mut any = false;
-        for o in &origins {
+        let mut tagged: Vec<(u32, usize, Origin)> = Vec::with_capacity(origins.len());
+        for (pos, o) in origins.iter().enumerate() {
             if o.node == ANY {
                 any = true;
                 continue;
             }
-            let root = self.root_of(o.node);
-            match by_root.iter_mut().find(|(r, _)| *r == root) {
-                Some((_, merged)) => {
-                    merged.node = self.lca(merged.node, o.node);
-                    merged.time = merged.time.min(o.time);
-                    merged.summary = true;
-                }
-                None => by_root.push((
-                    root,
-                    Origin {
-                        node: o.node,
-                        time: o.time,
-                        summary: true,
-                    },
-                )),
-            }
+            tagged.push((self.root_of(o.node), pos, *o));
         }
-        if any || by_root.len() > ORIGIN_CAP {
+        tagged.sort_unstable_by_key(|&(root, pos, _)| (root, pos));
+        let mut groups: Vec<(usize, Origin)> = Vec::new();
+        let mut i = 0;
+        while i < tagged.len() {
+            let root = tagged[i].0;
+            let first = tagged[i].1;
+            let mut merged = Origin {
+                node: tagged[i].2.node,
+                time: tagged[i].2.time,
+                summary: true,
+            };
+            i += 1;
+            while i < tagged.len() && tagged[i].0 == root {
+                let o = tagged[i].2;
+                merged.node = self.lca(merged.node, o.node);
+                merged.time = merged.time.min(o.time);
+                i += 1;
+            }
+            groups.push((first, merged));
+        }
+        groups.sort_unstable_by_key(|&(first, _)| first);
+        if any || groups.len() > ORIGIN_CAP {
             let time = origins.iter().map(|o| o.time).min().unwrap_or(0);
             return vec![Origin {
                 node: ANY,
@@ -604,7 +613,7 @@ impl Store {
                 summary: true,
             }];
         }
-        by_root.into_iter().map(|(_, o)| o).collect()
+        groups.into_iter().map(|(_, o)| o).collect()
     }
 
     fn lca(&self, mut a: u32, mut b: u32) -> u32 {
