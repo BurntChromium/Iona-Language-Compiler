@@ -1,0 +1,470 @@
+//! Declarations, in three passes over the modules. The first creates each definition the core
+//! has (data types, constructors, functions and intrinsics) and records the aliases. The second
+//! gives each constructor its fields and each function its signature. The third desugars the
+//! bodies. Generic declarations have no core definition: the standard library's are skipped
+//! silently, and a use of one is reported where it is written.
+
+use std::collections::HashMap;
+
+use iona_base::{Code, Diagnostic, Span};
+use iona_core::{DefKind, Disjoint, Named, Primitive};
+use iona_resolve::{DefId as RDefId, ModId, Res};
+use iona_syntax::NodeKind;
+
+use crate::types::translate;
+use crate::{CtorJob, DataJob, Ds, FnJob};
+
+/// Pass 1: creates the definitions of every module, and records the aliases.
+pub(crate) fn declare(ds: &mut Ds<'_>) {
+    let res = ds.res;
+    for index in 0..res.modules.len() {
+        ds.module = ModId(index as u32);
+        let tree = ds.tree();
+        let Some(root) = tree.root() else { continue };
+        for item in ds.kids(root) {
+            if ds.kind(item) != NodeKind::Item {
+                continue;
+            }
+            let Some(&decl) = ds.kids(item).last() else {
+                continue;
+            };
+            match ds.kind(decl) {
+                NodeKind::Fn => declare_fn(ds, decl),
+                NodeKind::TypeDecl | NodeKind::Newtype => declare_type(ds, decl),
+                NodeKind::Alias => declare_alias(ds, decl),
+                NodeKind::Trait => {
+                    let span = ds.span(decl);
+                    ds.unsupported(span, "a trait", "15");
+                }
+                NodeKind::Impl => {
+                    let span = ds.span(decl);
+                    ds.unsupported(span, "an impl", "15");
+                }
+                NodeKind::Resource => {
+                    let span = ds.span(decl);
+                    ds.unsupported(span, "a resource", "16");
+                }
+                NodeKind::Session => {
+                    let span = ds.span(decl);
+                    ds.unsupported(span, "a session", "18");
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The resolver definition a declaration's name refers to.
+fn name_def(ds: &Ds<'_>, decl: usize) -> Option<RDefId> {
+    let name = ds.child(decl, NodeKind::Name)?;
+    match ds.res_of(name) {
+        Res::Def(def) => Some(def),
+        _ => None,
+    }
+}
+
+/// Whether the user (not the standard library) is declaring this. Generic declarations of the
+/// standard library are skipped silently; the user's are reported.
+fn reports_generics(ds: &Ds<'_>) -> bool {
+    !ds.info().std
+}
+
+fn declare_alias(ds: &mut Ds<'_>, decl: usize) {
+    let Some(def) = name_def(ds, decl) else { return };
+    ds.aliases.insert(def, (ds.module, decl));
+}
+
+fn declare_type(ds: &mut Ds<'_>, decl: usize) {
+    let Some(rdef) = name_def(ds, decl) else { return };
+    let Some(name) = ds.child(decl, NodeKind::Name) else { return };
+    let text = ds.text(name);
+    let span = ds.span(name);
+    if ds.has_child(decl, NodeKind::Generics) {
+        if reports_generics(ds) {
+            ds.unsupported(span, "a generic data type", "14");
+        }
+        return;
+    }
+    let data = ds.new_def(text, span, DefKind::Data { ctors: Vec::new() });
+    ds.core[rdef.0 as usize] = Some(data);
+    let mut ctors = Vec::new();
+    let kids = ds.kids(decl);
+    let ctor_nodes: Vec<usize> = kids
+        .iter()
+        .copied()
+        .filter(|&k| matches!(ds.kind(k), NodeKind::Ctor | NodeKind::CtorRecord))
+        .collect();
+    if ds.kind(decl) == NodeKind::Newtype || ctor_nodes.is_empty() {
+        ctors.push(implicit_ctor(ds, rdef, data, decl, text, span, 0));
+    } else {
+        for (index, node) in ctor_nodes.into_iter().enumerate() {
+            let Some(name_node) = ds.child(node, NodeKind::Name) else { continue };
+            let ctor_text = ds.text(name_node);
+            let ctor_span = ds.span(name_node);
+            let def = ds.new_def(
+                ctor_text,
+                ctor_span,
+                ctor_kind(data, index as u32),
+            );
+            if let Res::Def(resolved) = ds.res_of(name_node) {
+                ds.core[resolved.0 as usize] = Some(def);
+            }
+            ctors.push(CtorJob {
+                def,
+                index: index as u32,
+                node,
+            });
+        }
+    }
+    let ids = ctors.iter().map(|c| c.def).collect();
+    ds.program.defs[data.index()].kind = DefKind::Data { ctors: ids };
+    ds.datas.push(DataJob {
+        module: ds.module,
+        ctors,
+    });
+    // The functions declared in the type's body.
+    for member in kids {
+        if ds.kind(member) != NodeKind::Member {
+            continue;
+        }
+        if let Some(function) = ds.child(member, NodeKind::Fn) {
+            declare_fn(ds, function);
+        }
+    }
+}
+
+/// The constructor of a record or of a distinct type, named after its type. It is the type's
+/// own member in the resolution, so its core id is recorded under that member.
+fn implicit_ctor(
+    ds: &mut Ds<'_>,
+    rdef: RDefId,
+    data: iona_core::DefId,
+    decl: usize,
+    text: &str,
+    span: Span,
+    index: u32,
+) -> CtorJob {
+    let def = ds.new_def(text, span, ctor_kind(data, index));
+    let sym = ds.res.def(rdef).name;
+    if let Some(&member) = ds.res.members.get(&(rdef, sym)) {
+        ds.core[member.0 as usize] = Some(def);
+    }
+    CtorJob {
+        def,
+        index,
+        node: decl,
+    }
+}
+
+fn ctor_kind(data: iona_core::DefId, index: u32) -> DefKind {
+    DefKind::Ctor {
+        data,
+        index,
+        fields: Vec::new().into(),
+        field_index: HashMap::new(),
+    }
+}
+
+/// Declares a function, or an intrinsic in the standard library. A body-less function outside
+/// the standard library was reported by resolution.
+fn declare_fn(ds: &mut Ds<'_>, decl: usize) {
+    let Some(rdef) = name_def(ds, decl) else { return };
+    let Some(name) = ds.child(decl, NodeKind::Name) else { return };
+    let text = ds.text(name);
+    let span = ds.span(name);
+    if ds.has_child(decl, NodeKind::Generics) {
+        if reports_generics(ds) {
+            ds.unsupported(span, "a generic function", "14");
+        }
+        return;
+    }
+    let has_body = ds.has_child(decl, NodeKind::Body);
+    let kind = if has_body {
+        DefKind::Fn {
+            params: Vec::new().into(),
+            ret: None,
+            ret_span: span,
+            disjoint: Vec::new().into(),
+            body: None,
+        }
+    } else {
+        if !ds.info().std {
+            return;
+        }
+        let Some(prim) = Primitive::from_name(text) else {
+            ds.diags.push(
+                Diagnostic::new(
+                    Code::UnknownName,
+                    format!("no intrinsic named `{text}`"),
+                )
+                .with_primary(span, "this intrinsic is not in the runtime's set"),
+            );
+            return;
+        };
+        DefKind::Intrinsic {
+            prim: Some(prim),
+            params: Vec::new().into(),
+            ret: None,
+            ret_span: span,
+        }
+    };
+    let def = ds.new_def(text, span, kind);
+    ds.core[rdef.0 as usize] = Some(def);
+    ds.fns.push(FnJob {
+        module: ds.module,
+        decl,
+        def,
+    });
+}
+
+/// Pass 2: the fields of each constructor, and the signature of each function.
+pub(crate) fn signatures(ds: &mut Ds<'_>) {
+    let datas = std::mem::take(&mut ds.datas);
+    for job in &datas {
+        ds.module = job.module;
+        for ctor in &job.ctors {
+            let (fields, field_index) = ctor_fields(ds, ctor);
+            let index = ctor.index;
+            let data = match &ds.program.defs[ctor.def.index()].kind {
+                DefKind::Ctor { data, .. } => *data,
+                _ => continue,
+            };
+            ds.program.defs[ctor.def.index()].kind = DefKind::Ctor {
+                data,
+                index,
+                fields: fields.into(),
+                field_index,
+            };
+        }
+    }
+    ds.datas = datas;
+    let fns = std::mem::take(&mut ds.fns);
+    for job in &fns {
+        ds.module = job.module;
+        signature(ds, job);
+    }
+    ds.fns = fns;
+}
+
+/// The fields of a constructor, from the node it is written in, and the index of the named ones.
+fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<String, u32>) {
+    let mut fields: Vec<Named> = Vec::new();
+    let mut field_index: HashMap<String, u32> = HashMap::new();
+    let node = ctor.node;
+    match ds.kind(node) {
+        NodeKind::Newtype => {
+            let ty = type_child(ds, node);
+            let span = ds.span(node);
+            let ty = ty.and_then(|t| translate(ds, t));
+            fields.push(Named {
+                name: "value".to_string(),
+                ty,
+                span,
+            });
+            field_index.insert("value".to_string(), 0);
+        }
+        NodeKind::Ctor => {
+            for k in ds.kids(node) {
+                if matches!(ds.kind(k), NodeKind::Kw | NodeKind::Name) {
+                    continue;
+                }
+                let span = ds.span(k);
+                let ty = translate(ds, k);
+                fields.push(Named {
+                    name: String::new(),
+                    ty,
+                    span,
+                });
+            }
+        }
+        NodeKind::CtorRecord | NodeKind::TypeDecl => {
+            for f in ds.kids(node) {
+                if ds.kind(f) != NodeKind::Field {
+                    continue;
+                }
+                let Some(name) = ds.child(f, NodeKind::Name) else { continue };
+                let text = ds.text(name).to_string();
+                let span = ds.span(f);
+                let ty_node = type_child(ds, f);
+                let ty = ty_node.and_then(|t| translate(ds, t));
+                if field_index.contains_key(&text) {
+                    let first = fields
+                        .iter()
+                        .find(|field| field.name == text)
+                        .map(|field| field.span)
+                        .unwrap_or(span);
+                    ds.diags.push(
+                        Diagnostic::new(
+                            Code::DuplicateName,
+                            format!("field `{text}` is declared twice"),
+                        )
+                        .with_primary(span, "declared again here")
+                        .with_secondary(first, "first declared here"),
+                    );
+                } else {
+                    field_index.insert(text.clone(), fields.len() as u32);
+                }
+                fields.push(Named {
+                    name: text,
+                    ty,
+                    span,
+                });
+            }
+        }
+        _ => {}
+    }
+    (fields, field_index)
+}
+
+/// The type child of a node: its last child that is not a name, keyword or generic list.
+fn type_child(ds: &Ds<'_>, node: usize) -> Option<usize> {
+    ds.kids(node).into_iter().rev().find(|&k| {
+        !matches!(
+            ds.kind(k),
+            NodeKind::Name
+                | NodeKind::Kw
+                | NodeKind::Derives
+                | NodeKind::Member
+                | NodeKind::Field
+                | NodeKind::Generics
+                | NodeKind::From
+        )
+    })
+}
+
+/// Writes the signature of one function: its parameters, its result and its `disjoint` clauses.
+fn signature(ds: &mut Ds<'_>, job: &FnJob) {
+    let decl = job.decl;
+    let mut params: Vec<Named> = Vec::new();
+    let mut param_locals = Vec::new();
+    if let Some(list) = ds.child(decl, NodeKind::Params) {
+        for param in ds.kids(list) {
+            if ds.kind(param) != NodeKind::Param {
+                continue;
+            }
+            let Some(name) = ds.child(param, NodeKind::Name) else { continue };
+            let text = ds.text(name).to_string();
+            let ty_node = type_child(ds, param);
+            let span = ty_node.map(|t| ds.span(t)).unwrap_or_else(|| ds.span(name));
+            let ty = ty_node.and_then(|t| translate(ds, t));
+            if let Res::Local(local) = ds.res_of(name) {
+                param_locals.push(local);
+            }
+            params.push(Named {
+                name: text,
+                ty,
+                span,
+            });
+        }
+    }
+    let name_span = ds
+        .child(decl, NodeKind::Name)
+        .map(|n| ds.span(n))
+        .unwrap_or_else(|| ds.span(decl));
+    let mut ret = None;
+    let mut ret_span = name_span;
+    if let Some(result) = ds.child(decl, NodeKind::Result) {
+        if ds.has_child(result, NodeKind::From) {
+            let span = ds.span(result);
+            ds.unsupported(span, "a reference result with `from` roots", "14");
+        }
+        if let Some(ty_node) = type_child(ds, result) {
+            ret_span = ds.span(ty_node);
+            ret = translate(ds, ty_node);
+        }
+    }
+    if ds.has_child(decl, NodeKind::Effects) {
+        let span = ds.span(decl);
+        ds.unsupported(span, "effects", "16");
+    }
+    let mut disjoint: Vec<Disjoint> = Vec::new();
+    if let Some(where_node) = ds.child(decl, NodeKind::Where) {
+        for constraint in ds.kids(where_node) {
+            match ds.kind(constraint) {
+                NodeKind::Disjoint => {
+                    let names: Vec<usize> = ds
+                        .kids(constraint)
+                        .into_iter()
+                        .filter(|&k| ds.kind(k) == NodeKind::Name)
+                        .collect();
+                    let [first_node, second_node] = names[..] else {
+                        continue;
+                    };
+                    let first = param_index(ds, &param_locals, first_node);
+                    let second = param_index(ds, &param_locals, second_node);
+                    if let (Some(first), Some(second)) = (first, second) {
+                        disjoint.push(Disjoint {
+                            first,
+                            second,
+                            span: ds.span(constraint),
+                        });
+                    }
+                }
+                NodeKind::ConstraintBound => {
+                    let span = ds.span(constraint);
+                    ds.unsupported(span, "a trait bound", "15");
+                }
+                _ => {
+                    let span = ds.span(constraint);
+                    ds.unsupported(span, "a type equality constraint", "14");
+                }
+            }
+        }
+    }
+    let def = job.def;
+    let kind = match std::mem::replace(
+        &mut ds.program.defs[def.index()].kind,
+        DefKind::Fn {
+            params: Vec::new().into(),
+            ret: None,
+            ret_span: name_span,
+            disjoint: Vec::new().into(),
+            body: None,
+        },
+    ) {
+        DefKind::Fn { .. } => DefKind::Fn {
+            params: params.into(),
+            ret,
+            ret_span,
+            disjoint: disjoint.into(),
+            body: None,
+        },
+        DefKind::Intrinsic { prim, .. } => DefKind::Intrinsic {
+            prim,
+            params: params.into(),
+            ret,
+            ret_span,
+        },
+        other => other,
+    };
+    ds.program.defs[def.index()].kind = kind;
+}
+
+/// The position among the parameters of the local a name in a `disjoint` clause refers to.
+fn param_index(ds: &Ds<'_>, param_locals: &[iona_resolve::LocalId], name: usize) -> Option<u32> {
+    let Res::Local(local) = ds.res_of(name) else {
+        return None;
+    };
+    param_locals.iter().position(|&l| l == local).map(|i| i as u32)
+}
+
+/// Pass 3: desugars the body of every function that has one.
+pub(crate) fn bodies(ds: &mut Ds<'_>) {
+    let fns = std::mem::take(&mut ds.fns);
+    for job in &fns {
+        ds.module = job.module;
+        if let Some(body_node) = ds.child(job.decl, NodeKind::Body) {
+            let Some(&expr) = ds.kids(body_node).first() else {
+                continue;
+            };
+            let body = crate::body::function(ds, job.decl, expr);
+            if let (Some(body), DefKind::Fn { body: slot, .. }) =
+                (body, &mut ds.program.defs[job.def.index()].kind)
+            {
+                *slot = Some(Box::new(body));
+            }
+        }
+    }
+    ds.fns = fns;
+}
+

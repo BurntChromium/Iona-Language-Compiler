@@ -9,6 +9,7 @@ iona-base = { path = "../iona-base" }
 iona-bc = { path = "../iona-bc" }
 iona-check = { path = "../iona-check" }
 iona-core = { path = "../iona-core" }
+iona-desugar = { path = "../iona-desugar" }
 iona-mir = { path = "../iona-mir" }
 iona-resolve = { path = "../iona-resolve" }
 iona-sir = { path = "../iona-sir" }

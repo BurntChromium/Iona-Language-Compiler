@@ -1,0 +1,441 @@
+//! Desugaring: the resolved surface program becomes one core [`Program`], the data the textual
+//! reader also produces. Type-independent sugar is written out as core nodes (`if`, `and`, `or`,
+//! `not`, comparisons, blocks, `let` patterns, records and pipes into functions); what needs a
+//! type is left as a node for inference: a field or method access ([`Kind::Member`],
+//! [`Kind::Method`]) and a pipe stage whose bare name may be a method ([`Kind::PipeName`]). Every
+//! node's type is [`Ty::Unknown`] and its use mode is unset, so the core is not yet typed.
+//!
+//! Desugaring never copies a subtree and never reorders evaluation: each operand is emitted once,
+//! in the order written. The work is a stack of tasks over the parse tree, so nesting costs heap,
+//! not Rust stack, and each node is visited once: linear in the program size.
+//!
+//! Anything the language has but this stage does not yet implement is one `not-supported-yet`
+//! diagnostic at the construct, naming the roadmap item that adds it. A program with resolution
+//! errors is not desugared.
+
+#![forbid(unsafe_code)]
+
+mod body;
+mod decls;
+mod print;
+mod types;
+
+use std::collections::{HashMap, HashSet};
+
+use iona_base::{Bug, Code, Diagnostic, Phase, SourceMap, Span};
+use iona_core::{
+    Body, DefId, DefKind, Lang as CoreLang, Named, Primitive, Program, SymbolId, Ty, TypeId,
+};
+use iona_resolve::{DefId as RDefId, DefKind as RKind, ModId, ModInfo, Res, Resolution};
+use iona_syntax::{NodeKind, Tree};
+
+pub use print::render_body;
+
+/// The result of desugaring: the program, and every diagnostic and bug found.
+pub struct Desugared {
+    pub program: Program,
+    pub diagnostics: Vec<Diagnostic>,
+    pub bugs: Vec<Bug>,
+}
+
+impl Desugared {
+    /// The first function of the program with this name.
+    pub fn function(&self, name: &str) -> Option<DefId> {
+        self.program
+            .defs
+            .iter()
+            .position(|def| def.name == name && matches!(def.kind, DefKind::Fn { .. }))
+            .map(DefId::new)
+    }
+
+    /// The body of the first function with this name, if it has one.
+    pub fn body(&self, name: &str) -> Option<&Body> {
+        let def = self.function(name)?;
+        match &self.program.defs[def.index()].kind {
+            DefKind::Fn { body, .. } => body.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// Desugars a resolved program. `map` holds the source the resolution was made from, so that
+/// names and literals can be read. A resolution with errors is not desugared.
+pub fn desugar(map: &SourceMap, res: &Resolution) -> Desugared {
+    let mut ds = Ds::new(map, res);
+    if res.has_errors() {
+        ds.bug(
+            "a resolution with errors is not desugared",
+            "the driver reports resolution errors before desugaring",
+        );
+        return ds.finish();
+    }
+    decls::declare(&mut ds);
+    if ds.setup_consts() {
+        decls::signatures(&mut ds);
+        decls::bodies(&mut ds);
+    }
+    ds.finish()
+}
+
+/// The core ids of the built-in types and constructors that desugaring writes into nodes.
+#[derive(Clone, Copy)]
+pub(crate) struct Consts {
+    pub int: TypeId,
+    pub unit: TypeId,
+    pub boolean: TypeId,
+    pub unknown: TypeId,
+    /// The one constructor of `Unit`.
+    pub unit_ctor: DefId,
+    /// `False` and `True`, in that order.
+    pub false_ctor: DefId,
+    pub true_ctor: DefId,
+}
+
+/// A declared function whose core definition exists, and what is still to be read from it.
+pub(crate) struct FnJob {
+    pub module: ModId,
+    pub decl: usize,
+    pub def: DefId,
+}
+
+/// A declared data type, and its constructors, to be given their fields.
+pub(crate) struct DataJob {
+    pub module: ModId,
+    pub ctors: Vec<CtorJob>,
+}
+
+/// One constructor of a data type: its definition, its index, and the node it is written in.
+pub(crate) struct CtorJob {
+    pub def: DefId,
+    pub index: u32,
+    pub node: usize,
+}
+
+/// The state of desugaring: the program being built, the diagnostics, the maps from resolver ids
+/// to core ids, and the state of the body being built.
+pub(crate) struct Ds<'r> {
+    pub map: &'r SourceMap,
+    pub res: &'r Resolution,
+    pub program: Program,
+    pub diags: Vec<Diagnostic>,
+    pub bugs: Vec<Bug>,
+    /// The core definition of each resolver definition, by resolver index.
+    pub core: Vec<Option<DefId>>,
+    /// The module and declaration node of each type alias.
+    pub aliases: HashMap<RDefId, (ModId, usize)>,
+    /// The names of the functions declared in a type, a trait or an impl: a bare pipe stage with
+    /// one of these names may be a method.
+    pub method_names: HashSet<iona_resolve::Sym>,
+    /// The selectors interned so far, by name.
+    pub symbols: HashMap<&'r str, SymbolId>,
+    /// The intrinsic definitions the operators call, created when first used.
+    pub prims: HashMap<Primitive, DefId>,
+    /// The core local of each resolver local, per module: indices are resolver local ids.
+    pub locals: Vec<Vec<u32>>,
+    pub fns: Vec<FnJob>,
+    pub datas: Vec<DataJob>,
+    pub consts: Option<Consts>,
+    /// The module whose syntax the current function reads.
+    pub module: ModId,
+    /// The body being built, and the tasks that remain for it.
+    pub body: Body,
+    pub tasks: Vec<body::Task>,
+}
+
+impl<'r> Ds<'r> {
+    fn new(map: &'r SourceMap, res: &'r Resolution) -> Self {
+        let locals = res
+            .states
+            .iter()
+            .map(|state| vec![u32::MAX; state.locals.len()])
+            .collect();
+        Ds {
+            map,
+            res,
+            program: Program::default(),
+            diags: Vec::new(),
+            bugs: Vec::new(),
+            core: vec![None; res.defs.len()],
+            aliases: HashMap::new(),
+            method_names: HashSet::new(),
+            symbols: HashMap::new(),
+            prims: HashMap::new(),
+            locals,
+            fns: Vec::new(),
+            datas: Vec::new(),
+            consts: None,
+            module: ModId(0),
+            body: Body::default(),
+            tasks: Vec::new(),
+        }
+    }
+
+    /// Records a bug: a condition the front end should have ruled out.
+    pub fn bug(&mut self, check: &'static str, detail: &str) {
+        self.bugs.push(Bug::new(Phase::Desugar, check, detail));
+    }
+
+    /// Reports a construct the compiler does not implement yet. `item` names the roadmap item.
+    pub fn unsupported(&mut self, span: Span, what: &str, item: &str) {
+        self.diags.push(
+            Diagnostic::new(
+                Code::NotSupportedYet,
+                format!("{what} is not supported yet (roadmap item {item})"),
+            )
+            .with_primary(span, "not supported yet")
+            .with_help(format!("it arrives with roadmap item {item}")),
+        );
+    }
+
+    /// The core id of a resolver definition, if it has one.
+    pub fn core_of(&self, def: RDefId) -> Option<DefId> {
+        self.core.get(def.0 as usize).copied().flatten()
+    }
+
+    /// The constants, which exist once the lang roles are found. Desugaring of signatures and
+    /// bodies runs only then.
+    pub fn k(&self) -> Consts {
+        self.consts
+            .expect("the constants exist once the lang roles are found")
+    }
+
+    /// Finds the lang roles of the standard library, and records the built-in types and
+    /// constructors. Returns false, with a bug, when a role is missing.
+    fn setup_consts(&mut self) -> bool {
+        let found = |lang| {
+            self.res
+                .lang(lang)
+                .and_then(|def| self.core_of(def))
+        };
+        let (Some(boolean), Some(unit)) = (
+            found(iona_resolve::Lang::Bool),
+            found(iona_resolve::Lang::Unit),
+        ) else {
+            self.bug(
+                "the standard library lacks a lang role",
+                "bool and unit are needed by desugaring",
+            );
+            return false;
+        };
+        self.program.lang.set(CoreLang::Bool, boolean);
+        self.program.lang.set(CoreLang::Unit, unit);
+        let ctors = |def: DefId| match &self.program.defs[def.index()].kind {
+            DefKind::Data { ctors } => ctors.clone(),
+            _ => Vec::new(),
+        };
+        let bool_ctors = ctors(boolean);
+        let unit_ctors = ctors(unit);
+        let (&[false_ctor, true_ctor], &[unit_ctor]) = (bool_ctors.as_slice(), unit_ctors.as_slice())
+        else {
+            self.bug(
+                "a lang role has the wrong shape",
+                "bool has two constructors and unit has one",
+            );
+            return false;
+        };
+        let consts = Consts {
+            int: self.program.types.intern(Ty::Int),
+            unit: self.program.types.intern(Ty::Data(unit)),
+            boolean: self.program.types.intern(Ty::Data(boolean)),
+            unknown: self.program.types.intern(Ty::Unknown),
+            unit_ctor,
+            false_ctor,
+            true_ctor,
+        };
+        self.consts = Some(consts);
+        true
+    }
+
+    /// Computes the capabilities and the entry point, and returns the result.
+    fn finish(mut self) -> Desugared {
+        if self.consts.is_some() {
+            iona_core::capability::compute(&mut self.program);
+            self.set_main();
+        }
+        Desugared {
+            program: self.program,
+            diagnostics: self.diags,
+            bugs: self.bugs,
+        }
+    }
+
+    /// Marks the entry module's `main`, when it is a function with no parameters.
+    fn set_main(&mut self) {
+        let Some(entry) = self.res.entry else { return };
+        let Some(sym) = self.res.names.find("main") else {
+            return;
+        };
+        let Some(bound) = self.res.states[entry.index()]
+            .scope
+            .get(&sym)
+            .and_then(|slots| slots.value)
+        else {
+            return;
+        };
+        if let Some(def) = self.core_of(bound.def)
+            && let DefKind::Fn { params, .. } = &self.program.defs[def.index()].kind
+            && params.is_empty()
+        {
+            self.program.main = Some(def);
+        }
+    }
+
+    // ----- Reading the syntax of the current module -----
+
+    pub fn info(&self) -> &'r ModInfo {
+        let res = self.res;
+        &res.modules[self.module.index()]
+    }
+
+    pub fn tree(&self) -> &'r Tree {
+        &self.info().parsed.tree
+    }
+
+    pub fn kind(&self, node: usize) -> NodeKind {
+        self.tree().kinds[node]
+    }
+
+    pub fn kids(&self, node: usize) -> Vec<usize> {
+        self.tree().children(node)
+    }
+
+    /// The first child of a kind.
+    pub fn child(&self, node: usize, kind: NodeKind) -> Option<usize> {
+        let tree = self.tree();
+        tree.children(node)
+            .into_iter()
+            .find(|&k| tree.kinds[k] == kind)
+    }
+
+    pub fn has_child(&self, node: usize, kind: NodeKind) -> bool {
+        self.child(node, kind).is_some()
+    }
+
+    pub fn token_kind(&self, node: usize) -> iona_syntax::TokenKind {
+        let info = self.info();
+        info.parsed.tokens[self.tree().tokens[node] as usize].kind
+    }
+
+    pub fn span(&self, node: usize) -> Span {
+        let info = self.info();
+        info.parsed.tokens[self.tree().tokens[node] as usize].span
+    }
+
+    /// The source text of a node's token.
+    pub fn text(&self, node: usize) -> &'r str {
+        let map = self.map;
+        let span = self.span(node);
+        map.text(self.info().file)
+            .get(span.start as usize..span.end as usize)
+            .unwrap_or("")
+    }
+
+    pub fn res_of(&self, node: usize) -> Res {
+        self.res.res(self.module, node)
+    }
+
+    /// The resolver definition a name node refers to.
+    pub fn rdef_kind(&self, def: RDefId) -> RKind {
+        self.res.def(def).kind
+    }
+
+    // ----- Core construction shared by the passes -----
+
+    /// Appends a core definition.
+    pub fn new_def(&mut self, name: &str, span: Span, kind: DefKind) -> DefId {
+        let id = DefId::new(self.program.defs.len());
+        self.program.defs.push(iona_core::Def {
+            name: name.to_string(),
+            span,
+            kind,
+        });
+        id
+    }
+
+    /// The symbol for a selector name, interned on first use.
+    pub fn symbol(&mut self, text: &'r str) -> SymbolId {
+        if let Some(&id) = self.symbols.get(text) {
+            return id;
+        }
+        let id = SymbolId::new(self.program.symbols.len());
+        self.program.symbols.push(text.to_string());
+        self.symbols.insert(text, id);
+        id
+    }
+
+    /// Whether the resolver's name is a method somewhere in the program.
+    pub fn is_method_name(&self, text: &str) -> bool {
+        self.res
+            .names
+            .find(text)
+            .is_some_and(|sym| self.method_names.contains(&sym))
+    }
+
+    /// Appends a length-prefixed list to the body's extra entries, and returns its offset.
+    pub fn push_list(&mut self, items: &[u32]) -> u32 {
+        let offset = self.body.extra.len() as u32;
+        self.body.extra.push(items.len() as u32);
+        self.body.extra.extend_from_slice(items);
+        offset
+    }
+
+    /// Allocates a core local with the given name, for a binder or a temporary.
+    pub fn new_local(&mut self, name: &str) -> u32 {
+        let id = self.body.local_names.len() as u32;
+        self.body.local_names.push(name.to_string());
+        id
+    }
+
+    /// The core local of a resolver local of the current module. It was bound earlier in the
+    /// body, so a missing entry is a compiler bug.
+    pub fn local_of(&mut self, local: iona_resolve::LocalId) -> Option<u32> {
+        let mapped = self.locals[self.module.index()]
+            .get(local.0 as usize)
+            .copied()
+            .unwrap_or(u32::MAX);
+        if mapped == u32::MAX {
+            self.bug(
+                "a local is used before its binder is desugared",
+                "the binder of a use precedes it in evaluation order",
+            );
+            None
+        } else {
+            Some(mapped)
+        }
+    }
+
+    /// Binds a resolver local of the current module to a new core local.
+    pub fn bind_local(&mut self, local: iona_resolve::LocalId, name: &str) -> u32 {
+        let core = self.new_local(name);
+        self.locals[self.module.index()][local.0 as usize] = core;
+        core
+    }
+
+    /// Literal integer value of a node, folded with an optional minus sign.
+    pub fn int_value(&self, node: usize, negative: bool) -> i64 {
+        let value = iona_syntax::int_value(self.text(node));
+        if negative {
+            (-(value as i128)) as i64
+        } else {
+            i64::try_from(value).unwrap_or(i64::MAX)
+        }
+    }
+
+    /// The number of parameters of a function, or of fields of a constructor.
+    pub fn arity_of(&self, def: DefId) -> usize {
+        match &self.program.defs[def.index()].kind {
+            DefKind::Fn { params, .. } | DefKind::Intrinsic { params, .. } => params.len(),
+            DefKind::Ctor { fields, .. } => fields.len(),
+            DefKind::Data { .. } => 0,
+        }
+    }
+
+    /// A named slot of a constructor or a function.
+    pub fn named(name: &str, ty: Option<TypeId>, span: Span) -> Named {
+        Named {
+            name: name.to_string(),
+            ty,
+            span,
+        }
+    }
+}

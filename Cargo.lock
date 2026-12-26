@@ -182,6 +182,7 @@ dependencies = [
  "iona-bc",
  "iona-check",
  "iona-core",
+ "iona-desugar",
  "iona-mir",
  "iona-resolve",
  "iona-sir",
@@ -230,6 +231,16 @@ name = "iona-core"
 version = "0.1.0"
 dependencies = [
  "iona-base",
+]
+
+[[package]]
+name = "iona-desugar"
+version = "0.1.0"
+dependencies = [
+ "iona-base",
+ "iona-core",
+ "iona-resolve",
+ "iona-syntax",
 ]
 
 [[package]]
