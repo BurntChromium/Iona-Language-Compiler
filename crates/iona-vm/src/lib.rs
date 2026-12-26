@@ -10,7 +10,6 @@
 
 #![forbid(unsafe_code)]
 
-mod arith;
 mod heap;
 mod machine;
 mod pointer;

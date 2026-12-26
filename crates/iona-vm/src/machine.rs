@@ -10,11 +10,11 @@
 //! the current instruction is the frame's `pc`. Each step copies the top frame, so there are no
 //! cached locals to keep in step with the stacks.
 
+use iona_bc::eval;
 use iona_bc::insn::Insn;
 use iona_bc::op::Op;
 use iona_bc::unit::{Function, StopCode};
 
-use crate::arith;
 use crate::heap::{Heap, Lookup, Refused};
 use crate::pointer::{self, NULL_INDEX, SLOT_INDEX};
 use crate::program::Program;
@@ -433,57 +433,39 @@ impl<'p> Machine<'p> {
                 };
                 self.set(base, insn.a, value);
             }
-            Op::Add => self.int2(base, insn, |x, y| x.wrapping_add(y)),
-            Op::Sub => self.int2(base, insn, |x, y| x.wrapping_sub(y)),
-            Op::Mul => self.int2(base, insn, |x, y| x.wrapping_mul(y)),
-            Op::Div => self.int2(base, insn, |x, y| arith::div(x as i64, y as i64) as u64),
-            Op::Rem => self.int2(base, insn, |x, y| arith::rem(x as i64, y as i64) as u64),
-            Op::And => self.int2(base, insn, |x, y| x & y),
-            Op::Or => self.int2(base, insn, |x, y| x | y),
-            Op::Xor => self.int2(base, insn, |x, y| x ^ y),
-            Op::Shl => self.int2(base, insn, arith::shl),
-            Op::Shr => self.int2(base, insn, arith::shr),
-            Op::Sar => self.int2(base, insn, |x, y| arith::sar(x as i64, y) as u64),
-            Op::AddO => self.overflow(base, insn, i64::overflowing_add),
-            Op::SubO => self.overflow(base, insn, i64::overflowing_sub),
-            Op::MulO => self.overflow(base, insn, i64::overflowing_mul),
-            Op::AddI => {
-                let x = self.get(base, insn.b) as i64;
-                self.set(base, insn.a, x.wrapping_add(insn.x) as u64);
-            }
-            Op::Neg => {
-                let x = self.get(base, insn.b) as i64;
-                self.set(base, insn.a, x.wrapping_neg() as u64);
-            }
-            Op::Not => {
-                let x = self.get(base, insn.b);
-                self.set(base, insn.a, !x);
-            }
-            Op::FAdd => self.float2(base, insn, |x, y| x + y),
-            Op::FSub => self.float2(base, insn, |x, y| x - y),
-            Op::FMul => self.float2(base, insn, |x, y| x * y),
-            Op::FDiv => self.float2(base, insn, |x, y| x / y),
-            Op::FNeg => {
-                let x = arith::float(self.get(base, insn.b));
-                self.set(base, insn.a, arith::bits(-x));
-            }
-            Op::I2F => {
-                let x = self.get(base, insn.b) as i64;
-                self.set(base, insn.a, arith::bits(x as f64));
-            }
-            Op::F2I => {
-                let x = arith::float(self.get(base, insn.b));
-                self.set(base, insn.a, (x as i64) as u64);
-            }
-            Op::Eq => self.int2(base, insn, |x, y| u64::from(x == y)),
-            Op::Ne => self.int2(base, insn, |x, y| u64::from(x != y)),
-            Op::Lt => self.int2(base, insn, |x, y| u64::from((x as i64) < (y as i64))),
-            Op::Le => self.int2(base, insn, |x, y| u64::from((x as i64) <= (y as i64))),
-            Op::Ltu => self.int2(base, insn, |x, y| u64::from(x < y)),
-            Op::Leu => self.int2(base, insn, |x, y| u64::from(x <= y)),
-            Op::FEq => self.fcmp(base, insn, |x, y| x == y),
-            Op::FLt => self.fcmp(base, insn, |x, y| x < y),
-            Op::FLe => self.fcmp(base, insn, |x, y| x <= y),
+            Op::Add => self.int2(base, insn, |x, y| eval::binary(Op::Add, x, y)),
+            Op::Sub => self.int2(base, insn, |x, y| eval::binary(Op::Sub, x, y)),
+            Op::Mul => self.int2(base, insn, |x, y| eval::binary(Op::Mul, x, y)),
+            Op::Div => self.int2(base, insn, |x, y| eval::binary(Op::Div, x, y)),
+            Op::Rem => self.int2(base, insn, |x, y| eval::binary(Op::Rem, x, y)),
+            Op::And => self.int2(base, insn, |x, y| eval::binary(Op::And, x, y)),
+            Op::Or => self.int2(base, insn, |x, y| eval::binary(Op::Or, x, y)),
+            Op::Xor => self.int2(base, insn, |x, y| eval::binary(Op::Xor, x, y)),
+            Op::Shl => self.int2(base, insn, |x, y| eval::binary(Op::Shl, x, y)),
+            Op::Shr => self.int2(base, insn, |x, y| eval::binary(Op::Shr, x, y)),
+            Op::Sar => self.int2(base, insn, |x, y| eval::binary(Op::Sar, x, y)),
+            Op::Eq => self.int2(base, insn, |x, y| eval::binary(Op::Eq, x, y)),
+            Op::Ne => self.int2(base, insn, |x, y| eval::binary(Op::Ne, x, y)),
+            Op::Lt => self.int2(base, insn, |x, y| eval::binary(Op::Lt, x, y)),
+            Op::Le => self.int2(base, insn, |x, y| eval::binary(Op::Le, x, y)),
+            Op::Ltu => self.int2(base, insn, |x, y| eval::binary(Op::Ltu, x, y)),
+            Op::Leu => self.int2(base, insn, |x, y| eval::binary(Op::Leu, x, y)),
+            Op::FAdd => self.int2(base, insn, |x, y| eval::binary(Op::FAdd, x, y)),
+            Op::FSub => self.int2(base, insn, |x, y| eval::binary(Op::FSub, x, y)),
+            Op::FMul => self.int2(base, insn, |x, y| eval::binary(Op::FMul, x, y)),
+            Op::FDiv => self.int2(base, insn, |x, y| eval::binary(Op::FDiv, x, y)),
+            Op::FEq => self.int2(base, insn, |x, y| eval::binary(Op::FEq, x, y)),
+            Op::FLt => self.int2(base, insn, |x, y| eval::binary(Op::FLt, x, y)),
+            Op::FLe => self.int2(base, insn, |x, y| eval::binary(Op::FLe, x, y)),
+            Op::AddO => self.overflow(base, insn, |x, y| eval::overflow(Op::AddO, x, y)),
+            Op::SubO => self.overflow(base, insn, |x, y| eval::overflow(Op::SubO, x, y)),
+            Op::MulO => self.overflow(base, insn, |x, y| eval::overflow(Op::MulO, x, y)),
+            Op::AddI => self.int1(base, insn, |x| eval::add_immediate(x, insn.x)),
+            Op::Neg => self.int1(base, insn, |x| eval::unary(Op::Neg, x)),
+            Op::Not => self.int1(base, insn, |x| eval::unary(Op::Not, x)),
+            Op::FNeg => self.int1(base, insn, |x| eval::unary(Op::FNeg, x)),
+            Op::I2F => self.int1(base, insn, |x| eval::unary(Op::I2F, x)),
+            Op::F2I => self.int1(base, insn, |x| eval::unary(Op::F2I, x)),
             Op::Ld8U => self.load(base, insn, 1, false)?,
             Op::Ld8S => self.load(base, insn, 1, true)?,
             Op::Ld16U => self.load(base, insn, 2, false)?,
@@ -690,30 +672,25 @@ impl<'p> Machine<'p> {
         self.object_slot(pointer)
     }
 
+    /// A one-operand word operator: `a` gets the operator applied to `b`.
+    fn int1(&mut self, base: usize, insn: Insn, op: impl Fn(u64) -> u64) {
+        let x = self.get(base, insn.b);
+        self.set(base, insn.a, op(x));
+    }
+
+    /// A two-operand word operator: `a` gets the operator applied to `b` and `x`.
     fn int2(&mut self, base: usize, insn: Insn, op: impl Fn(u64, u64) -> u64) {
         let x = self.get(base, insn.b);
         let y = self.get(base, insn.x as u8);
         self.set(base, insn.a, op(x, y));
     }
 
-    fn float2(&mut self, base: usize, insn: Insn, op: impl Fn(f64, f64) -> f64) {
-        let x = arith::float(self.get(base, insn.b));
-        let y = arith::float(self.get(base, insn.x as u8));
-        self.set(base, insn.a, arith::bits(op(x, y)));
-    }
-
-    fn fcmp(&mut self, base: usize, insn: Insn, op: impl Fn(f64, f64) -> bool) {
-        let x = arith::float(self.get(base, insn.b));
-        let y = arith::float(self.get(base, insn.x as u8));
-        self.set(base, insn.a, u64::from(op(x, y)));
-    }
-
     /// An overflow-reporting operator: the wrapped result in `a`, and the flag in `a + 1`.
-    fn overflow(&mut self, base: usize, insn: Insn, op: fn(i64, i64) -> (i64, bool)) {
-        let x = self.get(base, insn.b) as i64;
-        let y = self.get(base, insn.x as u8) as i64;
+    fn overflow(&mut self, base: usize, insn: Insn, op: impl Fn(u64, u64) -> (u64, bool)) {
+        let x = self.get(base, insn.b);
+        let y = self.get(base, insn.x as u8);
         let (value, flag) = op(x, y);
-        self.set(base, insn.a, value as u64);
+        self.set(base, insn.a, value);
         self.set(base, insn.a + 1, u64::from(flag));
     }
 

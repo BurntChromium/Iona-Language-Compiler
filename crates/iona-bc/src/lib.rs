@@ -11,6 +11,7 @@
 pub mod asm;
 pub mod codec;
 pub mod disasm;
+pub mod eval;
 pub mod insn;
 pub mod op;
 pub mod unit;

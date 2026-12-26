@@ -747,6 +747,7 @@ struct Coverage {
     leaks: u64,
 }
 
+// Deliberately independent of iona-bc's operator definitions: this oracle computes them itself.
 fn bin(op: &str, x: u64, y: u64) -> u64 {
     let (sx, sy) = (x as i64, y as i64);
     match op {

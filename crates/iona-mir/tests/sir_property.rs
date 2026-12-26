@@ -72,6 +72,7 @@ fn intrinsic(name: &str, args: &[Val]) -> Result<Val, String> {
     };
     let a = int(args.first().ok_or("no argument")?)?;
     let b = args.get(1).map(int).transpose()?.unwrap_or(0);
+    // Deliberately independent of iona-bc's operator definitions: this oracle computes them itself.
     Ok(Val::Int(match name {
         "add" => a.wrapping_add(b),
         "sub" => a.wrapping_sub(b),
