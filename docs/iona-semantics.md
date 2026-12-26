@@ -306,8 +306,11 @@ One item is worked on at a time, in this order.
   the split theorem to core paths. Done (`Iona/Buffer/Live`): under the kill rules, live parts
   form a tree, so two live parts are nested or separate; a write through a part is seen only
   through parts nested with it, which the kill rule reaches; and writes through parts that are
-  not nested commute. Remaining: these rules as commands of the core, and returned sums of
-  references, which need a context entry for a sum of references.
+  not nested commute. Also done (`Iona/Buffer/CoreSound`): the rules as commands of a small
+  language of integer buffers, with split, element access, resize and a pending sum of a
+  reference that must be matched at once, sound against a store. Remaining: joining this to the
+  core's paths and aliasing parameters, sums returned from calls, and elements that are not
+  integers.
 - [x] **8. Build: typed core and reference interpreter.** The core representation and
   interning of the [architecture](iona-architecture.md), a plain textual form of the
   typed core for tests (not the language's syntax), and an interpreter that runs it.
