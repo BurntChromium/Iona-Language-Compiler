@@ -41,6 +41,9 @@ Lean model and the implementation reference, and merges accepted work to `main`.
 - MIR: the textual form has module-level declarations (`module`, `layout`, `intrinsic`, `entry`) and annotated results, and the entry block takes no parameters. These are struck and restated in the MIR grammar of `iona-implementation.md`.
 - MIR: blocks have no span of their own, so an error about a block (unreachable, entry predecessor) points at the block's terminator.
 - MIR: the verifier also rejects a slot-derived pointer that a function returns, not only one that a tail call or loop back-edge passes. The handoff note did not state it; it follows from the frame being gone after return.
+- MIR: indirect and tail calls through a value are written with their signature after the arguments (`call %f(%a) : (i64) -> (i64)`), and the verifier checks arguments and results against it. The grammar is struck and restated in `iona-implementation.md`, MIR, Grammar.
+- MIR: control flow must be reducible; an irreducible function is rejected (`irreducible`). Slot escape is exact and local: a slot-derived pointer is never returned, tail-passed or carried on a back edge, and a load is tainted only from a slot-derived address in a function that stores a tainted pointer. Frames over 256 registers are rejected (`frame`). All three are in "Checks the verifier makes".
+- MIR: liveness is per value, not per block. A hull ends at the last loop in the definition's dominator subtree or the outermost loop containing the definition, so it covers loops laid out after a use. The bound is conservative, not exact.
 - MIR: the bytecode unit's `interface_hash` is 0 and entries carry no atoms until linking and effect rows exist; intrinsic hashes are FNV-1a of the name and signature.
 
 ## Notes for later stages

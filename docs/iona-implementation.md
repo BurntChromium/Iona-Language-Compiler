@@ -807,7 +807,8 @@ input.
 - **Layout** is decided once per type when MIR is built and recorded in the layout table. A
   small non-recursive value (up to a fixed width, initially four words) is *flattened* into
   several SSA values and passed as several arguments. Anything else lives in memory: a
-  stack slot if it does not escape, or a heap object.
+~~  stack slot if it does not escape, or a heap object.~~
+  stack slot if it does not escape (the verifier checks the escape rule; see [Checks the verifier makes](#checks-the-verifier-makes)), or a heap object.
 - Blocks take parameters instead of phi nodes. A function is a list of blocks; the first is
   the entry and its parameters are the function's.
 - **Alias classes.** Each memory access carries the root it goes through: a distinct owned
@@ -844,9 +845,12 @@ op       = "const" mty LITERAL
          | "free" VALUE
          | "retain" VALUE
          | "release" VALUE "," GLOBAL             (* GLOBAL: the drop function for when the count reaches zero *)
-         | "call" callee "(" [ VALUE { "," VALUE } ] ")" [ "!" eclass ]
+~~         | "call" callee "(" [ VALUE { "," VALUE } ] ")" [ "!" eclass ]~~
+         | "call" callee "(" [ VALUE { "," VALUE } ] ")" [ ":" sig ] [ "!" eclass ]   (* the sig is required when the callee is a VALUE *)
          | "intrinsic" INTRINSIC "(" [ VALUE { "," VALUE } ] ")" ;
-callee   = GLOBAL | VALUE ;
+~~callee   = GLOBAL | VALUE ;~~
+callee   = GLOBAL | VALUE ;   (* a VALUE callee is a function's code, from "func", and is called through the signature written after the arguments *)
+sig      = "(" [ mty { "," mty } ] ")" "->" "(" [ mty { "," mty } ] ")" ;
 mem      = VALUE "+" OFFSET [ "@" ALIAS ] ;
 width    = "u8" | "i8" | "u16" | "i16" | "u32" | "i32" | "64" ;
 
@@ -867,7 +871,8 @@ term     = "jump" target
          | "branch" VALUE "," target "," target
          | "switch" VALUE "[" { INTEGER ":" target } "]" "default" target
          | "return" [ VALUE { "," VALUE } ]
-         | "tail" callee "(" [ VALUE { "," VALUE } ] ")"
+~~         | "tail" callee "(" [ VALUE { "," VALUE } ] ")"~~
+         | "tail" callee "(" [ VALUE { "," VALUE } ] ")" [ ":" sig ]   (* the sig is required when the callee is a VALUE *)
          | "unreachable" ;
 target   = BLOCK "(" [ VALUE { "," VALUE } ] ")" ;
 ```
@@ -895,6 +900,32 @@ instances; see [Speculation](#speculation)),
 closures (an `alloc` and stores; a call through one is `call VALUE`), checked buffer access
 (intrinsics returning a result), and tags (a load). Twenty-one instruction forms in all,
 three of which carry an operator from a family of about thirty.
+
+### Checks the verifier makes
+
+These rules are part of the MIR definition. The verifier enforces them, and the emitter relies
+on them.
+
+- **Reducible control flow.** Every loop has one entry, its header, which dominates the loop's
+  blocks. A function whose control flow is irreducible is rejected, with the diagnostic code
+  `irreducible`, at the terminator of the block whose edge makes the flow irreducible.
+- **Slot escape.** A slot-derived pointer is an address from `slot`, or a pointer computed from
+  one through `ptr.add`, a block parameter, or a pointer result of a call given one. Such a
+  pointer may be stored only to a slot-derived address. It may not be returned, passed by a
+  tail call, or carried on a back edge. A loaded value is slot-derived only when its address is
+  slot-derived and the function stores a slot-derived pointer somewhere; a load from any other
+  address is never slot-derived. Passing a slot-derived pointer to an ordinary call is allowed.
+  The rule is local to the function, so a callee may store a pointer parameter it received into
+  the heap, and the static rule does not see that. The VM catches it at run time, while the
+  slot's frame still exists.
+- **Signatures.** An indirect call or tail call is written with its signature after the
+  arguments, as in `call %f(%a) : (i64) -> (i64)`. The verifier checks the arguments against
+  the signature's parameter types, takes the result types from it, so an indirect call needs no
+  result annotation, and requires an indirect tail call to return the function's results. An
+  intrinsic's arguments are checked against its declared types.
+- **Frame size.** A function's registers, its parameters, four scratch registers, and the widest
+  call window or return or tail argument list, must fit in 256. A larger frame is rejected, with
+  the diagnostic code `frame`.
 
 ### Building MIR from SIR
 
