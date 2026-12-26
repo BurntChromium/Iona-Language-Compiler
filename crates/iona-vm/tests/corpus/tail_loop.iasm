@@ -1,0 +1,26 @@
+# A tail-recursive loop of 300000 iterations at a small stack limit. Each iteration reuses the
+# frame, so three frames are enough for the whole run.
+# limit: frames 3
+# limit: registers 64
+# limit: slot-bytes 16
+# expect: 45000150000
+const count 300000
+entry main main
+fn sumto(n, acc) -> 1 regs 5
+  loadi r2, 0
+  eq r3, n, r2
+  jf r3, step
+  ret acc, 1
+step:
+  add r2, acc, n
+  addi r3, n, -1
+  mov r0, r3
+  mov r1, r2
+  tail r0, sumto
+end
+fn main() -> 1 regs 3
+  loadk r0, count
+  loadi r1, 0
+  call r0, sumto
+  ret r0, 1
+end

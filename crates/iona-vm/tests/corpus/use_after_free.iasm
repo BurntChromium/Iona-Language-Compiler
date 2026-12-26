@@ -1,0 +1,10 @@
+# Reading an object after it was freed.
+# expect-fault: invalid-access:use-after-free
+layout cell 8 8
+entry main main
+fn main() -> 1 regs 3
+  alloc r1, cell
+  free r1
+  ld64 r0, r1[0]
+  ret r0, 1
+end

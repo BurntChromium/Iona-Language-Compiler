@@ -1,0 +1,17 @@
+# A record on the heap: fields written and read back through the pointer, then freed.
+# expect: 42
+# expect-leaks: 0
+layout pair 16 8 ptrs 8
+entry main main
+fn main() -> 1 regs 6
+  alloc r1, pair
+  loadi r2, 40
+  st64 r1[0], r2
+  loadi r3, 2
+  st64 r1[1], r3
+  ld64 r4, r1[0]
+  ld64 r5, r1[1]
+  add r0, r4, r5
+  free r1
+  ret r0, 1
+end

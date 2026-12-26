@@ -1,0 +1,22 @@
+# Total arithmetic: wrapping, division and remainder by zero, the minimum divided by -1,
+# and shifts taking their count modulo 64.
+# expect: -9223372036854775808 0 9223372036854775807 -9223372036854775808 0 2
+const max 9223372036854775807
+const min -9223372036854775808
+entry main main
+fn main() -> 6 regs 16
+  loadk r8, max
+  loadi r9, 1
+  add r0, r8, r9
+  loadi r10, 0
+  div r1, r8, r10
+  rem r2, r8, r10
+  loadk r11, min
+  loadi r12, -1
+  div r3, r11, r12
+  rem r4, r11, r12
+  loadi r13, 65
+  loadi r14, 1
+  shl r5, r14, r13
+  ret r0, 6
+end

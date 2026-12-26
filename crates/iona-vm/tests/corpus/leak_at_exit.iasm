@@ -1,0 +1,10 @@
+# An object never freed is reported as live at exit.
+# expect: 7
+# expect-leaks: 1
+layout cell 8 8
+entry main main
+fn main() -> 1 regs 3
+  alloc r1, cell
+  loadi r0, 7
+  ret r0, 1
+end

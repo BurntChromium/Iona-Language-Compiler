@@ -1,0 +1,9 @@
+# A loop with no exit is interrupted when its budget is spent.
+# limit: budget 1000
+# expect-stop: interrupted
+# expect-resource: budget
+entry main main
+fn main() -> 0 regs 1
+spin:
+  jmp spin
+end

@@ -1,0 +1,6 @@
+# Code the compiler proved dead, reached anyway.
+# expect-fault: unreachable
+entry main main
+fn main() -> 1 regs 1
+  unreachable
+end

@@ -1,0 +1,12 @@
+# Freeing an object that still has a second reference. The object is then live at exit.
+# expect-fault: shared-free
+# expect-leaks: 1
+layout cell 8 8
+entry main main
+fn main() -> 1 regs 3
+  alloc r1, cell
+  retain r1
+  free r1
+  loadi r0, 0
+  ret r0, 1
+end

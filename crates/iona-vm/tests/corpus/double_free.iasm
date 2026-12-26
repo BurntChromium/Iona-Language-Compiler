@@ -1,0 +1,11 @@
+# Freeing an object twice.
+# expect-fault: double-free
+layout cell 8 8
+entry main main
+fn main() -> 1 regs 3
+  alloc r1, cell
+  free r1
+  free r1
+  loadi r0, 0
+  ret r0, 1
+end

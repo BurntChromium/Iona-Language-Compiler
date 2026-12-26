@@ -1,0 +1,8 @@
+# An intrinsic is verified but has no provider in this VM.
+# expect-fault: no-intrinsic
+intrinsic print 0x1234
+entry main main
+fn main() -> 0 regs 1
+  intr r0, print
+  ret r0, 0
+end

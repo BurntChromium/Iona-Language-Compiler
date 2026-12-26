@@ -1,0 +1,8 @@
+# A dynamic call whose value is not a function.
+# expect-fault: bad-call
+entry main main
+fn main() -> 1 regs 3
+  loadi r1, 99
+  callr r0, r1
+  ret r0, 1
+end

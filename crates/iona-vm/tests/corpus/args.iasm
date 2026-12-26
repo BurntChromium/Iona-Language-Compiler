@@ -1,0 +1,8 @@
+# Arguments arrive in the first registers.
+# args: 3 4
+# expect: 7
+entry main main
+fn main(a, b) -> 1 regs 3
+  add r2, a, b
+  ret r2, 1
+end

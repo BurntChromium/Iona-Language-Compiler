@@ -1,0 +1,21 @@
+# Recursion 50000 deep: far beyond what a native stack of a few megabytes holds in this shape,
+# and it runs on the frame stack. The depth 50000 needs an EXT word, since it is not a 16-bit value.
+# expect: 50000
+entry main main
+fn count(n) -> 1 regs 4
+  loadi r1, 0
+  eq r2, n, r1
+  jt r2, base
+  addi r3, n, -1
+  call r3, count
+  addi r3, r3, 1
+  ret r3, 1
+base:
+  loadi r3, 0
+  ret r3, 1
+end
+fn main() -> 1 regs 2
+  loadi r0, 50000
+  call r0, count
+  ret r0, 1
+end

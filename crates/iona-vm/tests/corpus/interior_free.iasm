@@ -1,0 +1,12 @@
+# Pointer arithmetic moves into the object, and freeing an interior pointer is not allowed.
+# expect-fault: invalid-access:interior
+layout cell 16 8
+entry main main
+fn main() -> 1 regs 4
+  alloc r1, cell
+  loadi r2, 8
+  padd r3, r1, r2
+  free r3
+  loadi r0, 0
+  ret r0, 1
+end

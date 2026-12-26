@@ -1,0 +1,8 @@
+# A load through the null pointer.
+# expect-fault: invalid-access:null
+entry main main
+fn main() -> 1 regs 3
+  loadi r0, 0
+  ld64 r1, r0[0]
+  ret r1, 1
+end

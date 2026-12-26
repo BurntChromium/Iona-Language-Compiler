@@ -1,0 +1,13 @@
+# A call through a function value: func gives the index, callr calls it.
+# expect: 42
+entry main main
+fn main() -> 1 regs 4
+  func r2, inc
+  loadi r0, 41
+  callr r0, r2
+  ret r0, 1
+end
+fn inc(x) -> 1 regs 2
+  addi r1, x, 1
+  ret r1, 1
+end

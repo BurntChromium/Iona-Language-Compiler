@@ -1,0 +1,13 @@
+# The overflow operators return the wrapped value and a flag in the next register.
+# expect: -9223372036854775808 1 5 0
+const max 9223372036854775807
+entry main main
+fn main() -> 4 regs 8
+  loadk r2, max
+  loadi r3, 1
+  addo r0, r2, r3
+  loadi r4, 2
+  loadi r5, 3
+  addo r2, r4, r5
+  ret r0, 4
+end

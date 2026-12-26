@@ -1,0 +1,13 @@
+# Unbounded recursion stops at the configured frame limit, not at a native stack overflow.
+# limit: frames 1000
+# expect-stop: stack-exhausted
+# expect-resource: frames
+entry main main
+fn forever() -> 0 regs 1
+  call r0, forever
+  ret r0, 0
+end
+fn main() -> 0 regs 1
+  call r0, forever
+  ret r0, 0
+end

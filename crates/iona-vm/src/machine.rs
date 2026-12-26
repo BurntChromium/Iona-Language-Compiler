@@ -1,0 +1,763 @@
+//! The interpreter: one task's registers, slots and frames, and the loop that runs them.
+//!
+//! **The loop never recurses on the Rust stack.** A call pushes a [`Frame`] onto the task's frame
+//! stack and the loop continues in the callee. A return pops one. A tail call replaces the
+//! current frame's code and reuses its registers and slot area, so a tail-recursive loop runs in
+//! constant stack. A `RELEASE` that reaches zero pushes a frame for the drop function, which
+//! returns to the instruction after the `RELEASE`, and then the object's storage is freed.
+//!
+//! **Choice (not in the design).** A task's state is held in one [`Frame`] per active call, and
+//! the current instruction is the frame's `pc`. Each step copies the top frame, so there are no
+//! cached locals to keep in step with the stacks.
+
+use iona_bc::insn::Insn;
+use iona_bc::op::Op;
+use iona_bc::unit::{Function, StopCode};
+
+use crate::arith;
+use crate::heap::{Heap, Refused};
+use crate::pointer::{self, NULL_HANDLE, SLOT_HANDLE};
+use crate::program::Program;
+use crate::report::{Access, Fault, Limits, Outcome, Run, Stop, TRACE_LIMIT, TraceFrame};
+
+/// One active call. The top frame is the one running; the others are suspended at their `pc`,
+/// which is the instruction after their call.
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    function: u32,
+    /// The index of the instruction to run next, in the verified code.
+    pc: u32,
+    /// The first register of the frame.
+    base: usize,
+    /// The first byte of the frame's slot area.
+    slot_base: usize,
+    /// The object a drop function is dropping: freed when the frame returns.
+    release: Option<u32>,
+}
+
+/// Why a run ends early.
+enum Halt {
+    Stop(Stop),
+    Fault(Fault),
+}
+
+impl From<Fault> for Halt {
+    fn from(fault: Fault) -> Halt {
+        Halt::Fault(fault)
+    }
+}
+
+impl From<Access> for Halt {
+    fn from(access: Access) -> Halt {
+        Halt::Fault(Fault::InvalidAccess(access))
+    }
+}
+
+/// Why a run cannot start, before any instruction runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunError {
+    /// The unit has no entry point of this name.
+    NoEntry(String),
+    /// The entry point takes a different number of arguments.
+    Arity { expected: usize, found: usize },
+}
+
+impl std::fmt::Display for RunError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RunError::NoEntry(name) => write!(f, "no entry point `{name}`"),
+            RunError::Arity { expected, found } => {
+                write!(f, "the entry point takes {expected} arguments, not {found}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for RunError {}
+
+/// Where a load or store lands.
+enum Place {
+    Object { slot: usize, at: usize },
+    Slots { at: usize },
+}
+
+/// The state of one run.
+struct Machine<'p> {
+    program: &'p Program,
+    limits: &'p Limits,
+    heap: Heap,
+    regs: Vec<u64>,
+    slots: Vec<u8>,
+    frames: Vec<Frame>,
+    budget: u64,
+}
+
+/// Runs the entry point `entry` of a loaded program with `args`, under `limits`.
+///
+/// A program that stops or faults still returns a [`Run`]: the outcome, the trace of frames, and
+/// the objects live at the end. The only errors here are ones that stop the run before it starts.
+pub fn run(program: &Program, entry: &str, args: &[u64], limits: &Limits) -> Result<Run, RunError> {
+    let function = program
+        .entry(entry)
+        .ok_or_else(|| RunError::NoEntry(entry.to_owned()))?;
+    let params = usize::from(program.verified.unit.functions[function as usize].params);
+    if args.len() != params {
+        return Err(RunError::Arity {
+            expected: params,
+            found: args.len(),
+        });
+    }
+    let mut machine = Machine {
+        program,
+        limits,
+        heap: Heap::new(limits.heap_bytes),
+        regs: Vec::new(),
+        slots: Vec::new(),
+        frames: Vec::new(),
+        budget: limits.budget,
+    };
+    let result = machine.enter(function, 0, None).and_then(|()| {
+        machine.regs[..args.len()].copy_from_slice(args);
+        machine.execute()
+    });
+    let outcome = match result {
+        Ok(values) => Outcome::Returned(values),
+        Err(Halt::Stop(stop)) => Outcome::Stopped(stop),
+        Err(Halt::Fault(fault)) => Outcome::Faulted(fault),
+    };
+    let (trace, elided) = match outcome {
+        Outcome::Returned(_) => (Vec::new(), 0),
+        _ => machine.trace(),
+    };
+    let leaks = machine.heap.live(&program.verified.unit.layouts);
+    Ok(Run {
+        outcome,
+        trace,
+        elided,
+        leaks,
+    })
+}
+
+fn stop(code: StopCode, resource: &'static str, limit: u64) -> Halt {
+    Halt::Stop(Stop {
+        code,
+        resource,
+        limit,
+    })
+}
+
+fn internal(message: &'static str) -> Halt {
+    Halt::Fault(Fault::Internal(message))
+}
+
+/// Reads a little-endian word of `bytes`, which is at most eight bytes long.
+fn read_le(bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .rev()
+        .fold(0u64, |acc, &byte| (acc << 8) | u64::from(byte))
+}
+
+/// The bytes of a word's low `width` bytes, little endian.
+fn le_bytes(value: u64, width: usize) -> [u8; 8] {
+    let mut out = value.to_le_bytes();
+    for byte in out.iter_mut().skip(width) {
+        *byte = 0;
+    }
+    out
+}
+
+impl<'p> Machine<'p> {
+    fn function(&self, index: u32) -> Result<&'p Function, Halt> {
+        self.program
+            .verified
+            .unit
+            .functions
+            .get(index as usize)
+            .ok_or_else(|| internal("a function index is out of range"))
+    }
+
+    fn top(&mut self) -> Result<&mut Frame, Halt> {
+        self.frames
+            .last_mut()
+            .ok_or_else(|| internal("no frame is running"))
+    }
+
+    fn get(&self, base: usize, register: u8) -> u64 {
+        self.regs[base + usize::from(register)]
+    }
+
+    fn set(&mut self, base: usize, register: u8, value: u64) {
+        self.regs[base + usize::from(register)] = value;
+    }
+
+    /// Grows the register stack to hold `count` registers from `base`, zero filled.
+    fn reserve_registers(&mut self, base: usize, count: usize) -> Result<(), Halt> {
+        let end = base + count;
+        if end > self.limits.registers {
+            return Err(stop(
+                StopCode::StackExhausted,
+                "registers",
+                self.limits.registers as u64,
+            ));
+        }
+        if self.regs.len() < end {
+            self.regs.resize(end, 0);
+        }
+        Ok(())
+    }
+
+    /// Grows the slot area by `bytes`, zero filled. The area's length is the current top.
+    fn reserve_slots(&mut self, bytes: usize) -> Result<(), Halt> {
+        let end = self.slots.len() + bytes;
+        if end > self.limits.slot_bytes {
+            return Err(stop(
+                StopCode::StackExhausted,
+                "slot bytes",
+                self.limits.slot_bytes as u64,
+            ));
+        }
+        self.slots.resize(end, 0);
+        Ok(())
+    }
+
+    /// Spends one unit of the budget. Calls and backward jumps spend it, so a runaway loop ends.
+    fn tick(&mut self) -> Result<(), Halt> {
+        if self.budget == 0 {
+            return Err(stop(StopCode::Interrupted, "budget", self.limits.budget));
+        }
+        self.budget -= 1;
+        Ok(())
+    }
+
+    /// Pushes a frame for `callee`, whose registers start at `base`. The caller's `pc` is already
+    /// the instruction after its call.
+    fn enter(&mut self, callee: u32, base: usize, release: Option<u32>) -> Result<(), Halt> {
+        if self.frames.len() >= self.limits.frames {
+            return Err(stop(
+                StopCode::StackExhausted,
+                "frames",
+                self.limits.frames as u64,
+            ));
+        }
+        let program = self.program;
+        let function = self.function(callee)?;
+        let code = program
+            .verified
+            .functions
+            .get(callee as usize)
+            .ok_or_else(|| internal("a function has no code"))?;
+        let params = usize::from(function.params);
+        let regs = usize::from(function.regs);
+        self.reserve_registers(base, regs)?;
+        for register in &mut self.regs[base + params..base + regs] {
+            *register = 0;
+        }
+        let slot_base = self.slots.len();
+        self.reserve_slots(code.slot_bytes as usize)?;
+        self.frames.push(Frame {
+            function: callee,
+            pc: code.first,
+            base,
+            slot_base,
+            release,
+        });
+        Ok(())
+    }
+
+    /// Replaces the running frame's code with `callee`'s, reusing its registers and slot area.
+    /// The arguments are moved from `args` (a register of the frame) to the first registers.
+    fn tail(&mut self, callee: u32, args: u8) -> Result<(), Halt> {
+        let program = self.program;
+        let function = self.function(callee)?;
+        let code = program
+            .verified
+            .functions
+            .get(callee as usize)
+            .ok_or_else(|| internal("a function has no code"))?;
+        let frame = *self
+            .frames
+            .last()
+            .ok_or_else(|| internal("no frame is running"))?;
+        let base = frame.base;
+        let params = usize::from(function.params);
+        let regs = usize::from(function.regs);
+        let from = base + usize::from(args);
+        self.reserve_registers(from, params)?;
+        for i in 0..params {
+            self.regs[base + i] = self.regs[from + i];
+        }
+        self.reserve_registers(base, regs)?;
+        for register in &mut self.regs[base + params..base + regs] {
+            *register = 0;
+        }
+        self.slots.truncate(frame.slot_base);
+        self.reserve_slots(code.slot_bytes as usize)?;
+        let top = self.top()?;
+        top.function = callee;
+        top.pc = code.first;
+        Ok(())
+    }
+
+    /// The function a dynamic call names, checked to take and return what the caller expects.
+    fn dynamic_target(&self, value: u64, results: Option<u16>) -> Result<u32, Halt> {
+        let index = u32::try_from(value).map_err(|_| Fault::BadCall { value })?;
+        let function = self
+            .program
+            .verified
+            .unit
+            .functions
+            .get(index as usize)
+            .ok_or(Fault::BadCall { value })?;
+        if results.is_some_and(|wanted| wanted != function.results) {
+            return Err(Fault::BadCall { value }.into());
+        }
+        Ok(index)
+    }
+
+    fn jump(&mut self, target: usize, here: usize) -> Result<(), Halt> {
+        if target <= here {
+            self.tick()?;
+        }
+        self.top()?.pc = target as u32;
+        Ok(())
+    }
+
+    /// The object a counted operation or a store works on, from a pointer to its start.
+    fn object_slot(&self, pointer: u64) -> Result<usize, Halt> {
+        let handle = pointer::handle(pointer);
+        match handle {
+            NULL_HANDLE => Err(Access::Null.into()),
+            SLOT_HANDLE => Err(Access::NotHeap.into()),
+            _ => match self.heap.slot_of(handle) {
+                Some(slot) => Ok(slot),
+                None if self.heap.was_freed(handle) => Err(Access::UseAfterFree.into()),
+                None => Err(Access::UnknownHandle.into()),
+            },
+        }
+    }
+
+    /// Checks a pointer of `width` bytes at element `index` (scaled by `width`) and says where
+    /// the bytes are. Every load and store goes through here.
+    fn locate(&self, pointer: u64, index: u64, width: usize) -> Result<Place, Halt> {
+        let delta = index.checked_mul(width as u64).ok_or(Access::OffsetRange)?;
+        let at = u64::from(pointer::offset(pointer)) + delta;
+        let width = width as u64;
+        match pointer::handle(pointer) {
+            NULL_HANDLE => Err(Access::Null.into()),
+            SLOT_HANDLE => {
+                if at + width > self.slots.len() as u64 {
+                    return Err(Access::AboveTop.into());
+                }
+                Ok(Place::Slots { at: at as usize })
+            }
+            _ => {
+                let slot = self.object_slot(pointer)?;
+                let size = self.heap.object(slot).bytes.len() as u64;
+                if at + width > size {
+                    return Err(Access::OutOfBounds {
+                        offset: at,
+                        width,
+                        size,
+                    }
+                    .into());
+                }
+                Ok(Place::Object {
+                    slot,
+                    at: at as usize,
+                })
+            }
+        }
+    }
+
+    /// Runs instructions until the entry frame returns, or the run halts.
+    fn execute(&mut self) -> Result<Vec<u64>, Halt> {
+        loop {
+            if let Some(values) = self.step()? {
+                return Ok(values);
+            }
+        }
+    }
+
+    /// Runs one instruction. Returns the entry point's results when it returns from the entry.
+    fn step(&mut self) -> Result<Option<Vec<u64>>, Halt> {
+        let program = self.program;
+        let frame = *self
+            .frames
+            .last()
+            .ok_or_else(|| internal("no frame is running"))?;
+        let insn: Insn = *program
+            .verified
+            .code
+            .get(frame.pc as usize)
+            .ok_or_else(|| internal("the program counter is outside the code"))?;
+        let here = frame.pc as usize;
+        let base = frame.base;
+        let next = frame.pc + 1;
+        self.top()?.pc = next;
+        let c = insn.x as u8;
+        match insn.op {
+            Op::Mov => {
+                let value = self.get(base, insn.b);
+                self.set(base, insn.a, value);
+            }
+            Op::LoadK | Op::LoadI | Op::Func => {
+                let value = match insn.op {
+                    Op::LoadK => *program
+                        .verified
+                        .unit
+                        .constants
+                        .get(insn.x as usize)
+                        .ok_or_else(|| internal("a constant index is out of range"))?,
+                    _ => insn.x as u64,
+                };
+                self.set(base, insn.a, value);
+            }
+            Op::Add => self.int2(base, insn, |x, y| x.wrapping_add(y)),
+            Op::Sub => self.int2(base, insn, |x, y| x.wrapping_sub(y)),
+            Op::Mul => self.int2(base, insn, |x, y| x.wrapping_mul(y)),
+            Op::Div => self.int2(base, insn, |x, y| arith::div(x as i64, y as i64) as u64),
+            Op::Rem => self.int2(base, insn, |x, y| arith::rem(x as i64, y as i64) as u64),
+            Op::And => self.int2(base, insn, |x, y| x & y),
+            Op::Or => self.int2(base, insn, |x, y| x | y),
+            Op::Xor => self.int2(base, insn, |x, y| x ^ y),
+            Op::Shl => self.int2(base, insn, arith::shl),
+            Op::Shr => self.int2(base, insn, arith::shr),
+            Op::Sar => self.int2(base, insn, |x, y| arith::sar(x as i64, y) as u64),
+            Op::AddO => self.overflow(base, insn, i64::overflowing_add),
+            Op::SubO => self.overflow(base, insn, i64::overflowing_sub),
+            Op::MulO => self.overflow(base, insn, i64::overflowing_mul),
+            Op::AddI => {
+                let x = self.get(base, insn.b) as i64;
+                self.set(base, insn.a, x.wrapping_add(insn.x) as u64);
+            }
+            Op::Neg => {
+                let x = self.get(base, insn.b) as i64;
+                self.set(base, insn.a, x.wrapping_neg() as u64);
+            }
+            Op::Not => {
+                let x = self.get(base, insn.b);
+                self.set(base, insn.a, !x);
+            }
+            Op::FAdd => self.float2(base, insn, |x, y| x + y),
+            Op::FSub => self.float2(base, insn, |x, y| x - y),
+            Op::FMul => self.float2(base, insn, |x, y| x * y),
+            Op::FDiv => self.float2(base, insn, |x, y| x / y),
+            Op::FNeg => {
+                let x = arith::float(self.get(base, insn.b));
+                self.set(base, insn.a, arith::bits(-x));
+            }
+            Op::I2F => {
+                let x = self.get(base, insn.b) as i64;
+                self.set(base, insn.a, arith::bits(x as f64));
+            }
+            Op::F2I => {
+                let x = arith::float(self.get(base, insn.b));
+                self.set(base, insn.a, (x as i64) as u64);
+            }
+            Op::Eq => self.int2(base, insn, |x, y| u64::from(x == y)),
+            Op::Ne => self.int2(base, insn, |x, y| u64::from(x != y)),
+            Op::Lt => self.int2(base, insn, |x, y| u64::from((x as i64) < (y as i64))),
+            Op::Le => self.int2(base, insn, |x, y| u64::from((x as i64) <= (y as i64))),
+            Op::Ltu => self.int2(base, insn, |x, y| u64::from(x < y)),
+            Op::Leu => self.int2(base, insn, |x, y| u64::from(x <= y)),
+            Op::FEq => self.fcmp(base, insn, |x, y| x == y),
+            Op::FLt => self.fcmp(base, insn, |x, y| x < y),
+            Op::FLe => self.fcmp(base, insn, |x, y| x <= y),
+            Op::Ld8U => self.load(base, insn, 1, false)?,
+            Op::Ld8S => self.load(base, insn, 1, true)?,
+            Op::Ld16U => self.load(base, insn, 2, false)?,
+            Op::Ld16S => self.load(base, insn, 2, true)?,
+            Op::Ld32U => self.load(base, insn, 4, false)?,
+            Op::Ld32S => self.load(base, insn, 4, true)?,
+            Op::Ld64 => self.load(base, insn, 8, false)?,
+            Op::St8 => self.store(base, insn, 1)?,
+            Op::St16 => self.store(base, insn, 2)?,
+            Op::St32 => self.store(base, insn, 4)?,
+            Op::St64 => self.store(base, insn, 8)?,
+            Op::PAdd => {
+                let pointer = self.get(base, insn.b);
+                let delta = self.get(base, c) as i64;
+                let moved = i64::from(pointer::offset(pointer)) + delta;
+                let offset = u32::try_from(moved).map_err(|_| Access::OffsetRange)?;
+                self.set(
+                    base,
+                    insn.a,
+                    pointer::make(pointer::handle(pointer), offset),
+                );
+            }
+            Op::Slot => {
+                let offsets = &program
+                    .verified
+                    .functions
+                    .get(frame.function as usize)
+                    .ok_or_else(|| internal("a function has no code"))?
+                    .slot_offsets;
+                let offset = *offsets
+                    .get(insn.x as usize)
+                    .ok_or_else(|| internal("a slot index is out of range"))?;
+                let at = frame.slot_base as u64 + u64::from(offset);
+                let at = u32::try_from(at).map_err(|_| Access::OffsetRange)?;
+                self.set(base, insn.a, pointer::make(SLOT_HANDLE, at));
+            }
+            Op::Alloc => {
+                let layout = program
+                    .verified
+                    .unit
+                    .layouts
+                    .get(insn.x as usize)
+                    .ok_or_else(|| internal("a layout index is out of range"))?;
+                let handle = match self.heap.alloc(insn.x as u32, layout.size) {
+                    Ok(handle) => handle,
+                    Err(Refused::Bytes { limit }) => {
+                        return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
+                    }
+                    Err(Refused::Handles) => {
+                        return Err(stop(
+                            StopCode::HeapExhausted,
+                            "handles",
+                            u64::from(u32::MAX),
+                        ));
+                    }
+                };
+                self.set(base, insn.a, pointer::make(handle, 0));
+            }
+            Op::Free => {
+                let pointer = self.get(base, insn.a);
+                let handle = pointer::handle(pointer);
+                let slot = match handle {
+                    NULL_HANDLE => return Err(Access::Null.into()),
+                    SLOT_HANDLE => return Err(Access::NotHeap.into()),
+                    _ => match self.heap.slot_of(handle) {
+                        Some(slot) => slot,
+                        None if self.heap.was_freed(handle) => return Err(Fault::DoubleFree.into()),
+                        None => return Err(Access::UnknownHandle.into()),
+                    },
+                };
+                if pointer::offset(pointer) != 0 {
+                    return Err(Access::Interior.into());
+                }
+                let count = self.heap.object(slot).count;
+                if count != 1 {
+                    return Err(Fault::SharedFree { count }.into());
+                }
+                self.heap.free(slot);
+            }
+            Op::Retain => {
+                let pointer = self.get(base, insn.a);
+                let slot = self.counted(pointer)?;
+                let object = self.heap.object_mut(slot);
+                object.count = object.count.checked_add(1).ok_or(Fault::CountOverflow)?;
+            }
+            Op::Release => {
+                let pointer = self.get(base, insn.a);
+                let slot = self.counted(pointer)?;
+                let object = self.heap.object_mut(slot);
+                if object.count == 0 {
+                    return Err(Access::Dropped.into());
+                }
+                object.count -= 1;
+                if object.count == 0 {
+                    // The drop function runs in a frame above this one, and returns to the
+                    // instruction after this `RELEASE`.
+                    let regs = usize::from(self.function(frame.function)?.regs);
+                    let new_base = base + regs;
+                    self.enter(insn.x as u32, new_base, Some(pointer::handle(pointer)))?;
+                    self.regs[new_base] = pointer;
+                }
+            }
+            Op::Jmp => self.jump(insn.x as usize, here)?,
+            Op::Jt => {
+                if self.get(base, insn.a) != 0 {
+                    self.jump(insn.x as usize, here)?;
+                }
+            }
+            Op::Jf => {
+                if self.get(base, insn.a) == 0 {
+                    self.jump(insn.x as usize, here)?;
+                }
+            }
+            Op::Switch => {
+                let table = program
+                    .verified
+                    .tables
+                    .get(insn.x as usize)
+                    .ok_or_else(|| internal("a table index is out of range"))?;
+                let selector = self.get(base, insn.a);
+                let target = match usize::try_from(selector)
+                    .ok()
+                    .and_then(|i| table.targets.get(i))
+                {
+                    Some(&target) => target,
+                    None => table.default,
+                };
+                self.jump(target as usize, here)?;
+            }
+            Op::Call => {
+                self.tick()?;
+                self.enter(insn.x as u32, base + usize::from(insn.a), None)?;
+            }
+            Op::CallR => {
+                let value = self.get(base, insn.b);
+                let callee = self.dynamic_target(value, None)?;
+                self.tick()?;
+                self.enter(callee, base + usize::from(insn.a), None)?;
+            }
+            Op::Tail => {
+                self.tick()?;
+                self.tail(insn.x as u32, insn.a)?;
+            }
+            Op::TailR => {
+                let value = self.get(base, insn.b);
+                let results = self.function(frame.function)?.results;
+                let callee = self.dynamic_target(value, Some(results))?;
+                self.tick()?;
+                self.tail(callee, insn.a)?;
+            }
+            Op::Ret => return self.ret(base, insn.a, insn.b),
+            Op::Unreachable => return Err(Fault::Unreachable.into()),
+            Op::Intr => {
+                let name = program
+                    .verified
+                    .unit
+                    .intrinsics
+                    .get(insn.x as usize)
+                    .map_or_else(String::new, |intrinsic| intrinsic.name.clone());
+                return Err(Fault::NoIntrinsic(name).into());
+            }
+            Op::Ext => return Err(internal("an extension word reached the interpreter")),
+        }
+        Ok(None)
+    }
+
+    /// Returns `count` values from `from` in the frame to the caller, or ends the run.
+    fn ret(&mut self, base: usize, from: u8, count: u8) -> Result<Option<Vec<u64>>, Halt> {
+        let count = usize::from(count);
+        for i in 0..count {
+            self.regs[base + i] = self.regs[base + usize::from(from) + i];
+        }
+        let frame = self
+            .frames
+            .pop()
+            .ok_or_else(|| internal("no frame to return from"))?;
+        self.slots.truncate(frame.slot_base);
+        if let Some(handle) = frame.release {
+            self.finish_drop(handle)?;
+        }
+        if self.frames.is_empty() {
+            return Ok(Some(self.regs[base..base + count].to_vec()));
+        }
+        Ok(None)
+    }
+
+    /// Frees an object whose drop function has returned. A drop that stored a reference to the
+    /// object has resurrected it, which is a fault.
+    fn finish_drop(&mut self, handle: u32) -> Result<(), Halt> {
+        let slot = self
+            .heap
+            .slot_of(handle)
+            .ok_or_else(|| internal("a dropped object is no longer live"))?;
+        if self.heap.object(slot).count != 0 {
+            return Err(Fault::DropResurrected.into());
+        }
+        self.heap.free(slot);
+        Ok(())
+    }
+
+    /// The live object a counted operation applies to, which must be named by its start.
+    fn counted(&self, pointer: u64) -> Result<usize, Halt> {
+        if pointer::offset(pointer) != 0 {
+            return Err(Access::Interior.into());
+        }
+        self.object_slot(pointer)
+    }
+
+    fn int2(&mut self, base: usize, insn: Insn, op: impl Fn(u64, u64) -> u64) {
+        let x = self.get(base, insn.b);
+        let y = self.get(base, insn.x as u8);
+        self.set(base, insn.a, op(x, y));
+    }
+
+    fn float2(&mut self, base: usize, insn: Insn, op: impl Fn(f64, f64) -> f64) {
+        let x = arith::float(self.get(base, insn.b));
+        let y = arith::float(self.get(base, insn.x as u8));
+        self.set(base, insn.a, arith::bits(op(x, y)));
+    }
+
+    fn fcmp(&mut self, base: usize, insn: Insn, op: impl Fn(f64, f64) -> bool) {
+        let x = arith::float(self.get(base, insn.b));
+        let y = arith::float(self.get(base, insn.x as u8));
+        self.set(base, insn.a, u64::from(op(x, y)));
+    }
+
+    /// An overflow-reporting operator: the wrapped result in `a`, and the flag in `a + 1`.
+    fn overflow(&mut self, base: usize, insn: Insn, op: fn(i64, i64) -> (i64, bool)) {
+        let x = self.get(base, insn.b) as i64;
+        let y = self.get(base, insn.x as u8) as i64;
+        let (value, flag) = op(x, y);
+        self.set(base, insn.a, value as u64);
+        self.set(base, insn.a + 1, u64::from(flag));
+    }
+
+    fn load(&mut self, base: usize, insn: Insn, width: usize, signed: bool) -> Result<(), Halt> {
+        let pointer = self.get(base, insn.b);
+        let place = self.locate(pointer, insn.x as u64, width)?;
+        let raw = match place {
+            Place::Object { slot, at } => read_le(&self.heap.object(slot).bytes[at..at + width]),
+            Place::Slots { at } => read_le(&self.slots[at..at + width]),
+        };
+        let value = if signed {
+            let shift = 64 - 8 * width as u32;
+            ((raw << shift) as i64 >> shift) as u64
+        } else {
+            raw
+        };
+        self.set(base, insn.a, value);
+        Ok(())
+    }
+
+    fn store(&mut self, base: usize, insn: Insn, width: usize) -> Result<(), Halt> {
+        let pointer = self.get(base, insn.a);
+        let value = self.get(base, insn.b);
+        let place = self.locate(pointer, insn.x as u64, width)?;
+        let bytes = le_bytes(value, width);
+        match place {
+            Place::Object { slot, at } => {
+                self.heap.object_mut(slot).bytes[at..at + width].copy_from_slice(&bytes[..width]);
+            }
+            Place::Slots { at } => {
+                self.slots[at..at + width].copy_from_slice(&bytes[..width]);
+            }
+        }
+        Ok(())
+    }
+
+    /// The trace of the running frames, newest first, and how many frames were left out.
+    fn trace(&self) -> (Vec<TraceFrame>, usize) {
+        let unit = &self.program.verified.unit;
+        let mut frames = Vec::new();
+        for frame in self.frames.iter().rev().take(TRACE_LIMIT) {
+            let insn = frame.pc.saturating_sub(1);
+            let name = unit
+                .functions
+                .get(frame.function as usize)
+                .map_or_else(String::new, |f| f.name.clone());
+            frames.push(TraceFrame {
+                function: name,
+                span: self.span_at(frame.function, insn),
+            });
+        }
+        (frames, self.frames.len().saturating_sub(TRACE_LIMIT))
+    }
+
+    /// The span of the last instruction at or before `insn` in `function`, if the function has
+    /// one. The verifier sorts the spans by instruction, and a function's instructions are
+    /// contiguous, so the last span at or before `insn` is the function's when it has one there.
+    fn span_at(&self, function: u32, insn: u32) -> Option<iona_bc::unit::Span> {
+        let spans = &self.program.verified.spans;
+        let after = spans.partition_point(|&(at, _)| at <= insn);
+        let (_, debug) = *spans.get(after.checked_sub(1)?)?;
+        let entry = self.program.verified.unit.debug.get(debug as usize)?;
+        (entry.function == function).then(|| entry.span.clone())
+    }
+}
