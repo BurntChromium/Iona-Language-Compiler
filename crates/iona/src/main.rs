@@ -10,7 +10,7 @@ use iona_base::{
 };
 use iona_vm::Limits;
 
-const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona resolve <file>\n       iona desugar <file>\n       iona run <file>";
+const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona resolve <file>\n       iona desugar <file>\n       iona check <file>\n       iona run <file>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -20,6 +20,7 @@ fn main() -> ExitCode {
         ["parse", path] => parse_file(path),
         ["resolve", path] => resolve_file(path),
         ["desugar", path] => desugar_file(path),
+        ["check", path] => check_file(path),
         ["run", path] => run_file(path),
         _ => {
             eprintln!("{USAGE}");
@@ -121,6 +122,37 @@ fn desugar_file(path: &str) -> ExitCode {
     sort_diagnostics(&mut diagnostics, &map);
     report(&map, &diagnostics, &bugs);
     ExitCode::from(exit_status(&diagnostics, !bugs.is_empty()))
+}
+
+/// Resolves, desugars and infers the types of a program, reporting its diagnostics. Exit status:
+/// 0 when the program type checks, 1 when it has errors, and 101 for a compiler bug.
+fn check_file(path: &str) -> ExitCode {
+    let mut map = SourceMap::new();
+    let entry = std::path::Path::new(path);
+    let mut read = |p: &std::path::Path| std::fs::read_to_string(p);
+    let resolution = iona_resolve::resolve_entry(&mut map, entry, &mut read);
+    let mut diagnostics = resolution.diagnostics.clone();
+    let mut bugs = Vec::new();
+    if !resolution.has_errors() {
+        let mut desugared = iona_desugar::desugar(&map, &resolution);
+        diagnostics.extend(desugared.diagnostics);
+        bugs.extend(desugared.bugs);
+        if !has_errors_or_bugs(&diagnostics, &bugs) {
+            diagnostics.extend(iona_infer::infer(&mut desugared.program));
+        }
+    }
+    sort_diagnostics(&mut diagnostics, &map);
+    report(&map, &diagnostics, &bugs);
+    ExitCode::from(exit_status(&diagnostics, !bugs.is_empty()))
+}
+
+/// Whether a stage before inference has reported an error or a compiler bug, so that inference is
+/// not run on a program it cannot read.
+fn has_errors_or_bugs(diagnostics: &[iona_base::Diagnostic], bugs: &[iona_base::Bug]) -> bool {
+    !bugs.is_empty()
+        || diagnostics
+            .iter()
+            .any(|d| d.severity() == iona_base::Severity::Error)
 }
 
 /// Reads a file, reports its diagnostics, and runs its `main`.

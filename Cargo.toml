@@ -13,6 +13,7 @@ default-members = [
     "crates/iona-sir",
     "crates/iona-resolve",
     "crates/iona-desugar",
+    "crates/iona-infer",
     "crates/iona-syntax",
     "crates/iona-check",
 ]
