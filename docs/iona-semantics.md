@@ -329,7 +329,13 @@ One item is worked on at a time, in this order.
   after item 10 so that they are built once. A closure is either reusable, capturing only
   references and copyable values, or one-shot, which may own what it captures. Its function
   type records the call kind, with room for further kinds, and a reusable closure is accepted
-  where a one-shot one is expected. One-shot owning captures need a proof first.
+  where a one-shot one is expected. One-shot owning captures are modelled in
+`Iona/Closure/OneShot`: creation moves the captures and invocation is a call. Item 3 lets the
+program choose a closure's reference arguments, so it does not cover a function that receives a
+closure whose captures it cannot see. There the captured origins must be hidden parameter roots
+of the receiving function, which may alias its other parameters, so that the alias kill applies.
+That is the many-parameter form of item P1a and is not proven; capability-aware copy and drop of
+closures is not modelled either.
 - [ ] **10g. Build: pattern compilation.** Nested patterns, catch-all arms and constructor or
   literal patterns in `let` compile to single-level matches, without duplicating arm bodies.
   Today the reader and `Own` accept them and lowering reports them as not supported.
