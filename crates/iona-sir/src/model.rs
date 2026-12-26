@@ -328,6 +328,9 @@ pub struct Function {
     /// The source span of each statement, parallel to `stmts`. A statement with no source, such as
     /// a glue statement or a statement of textual SIR, has none.
     pub spans: Vec<Option<Span>>,
+    /// Whether each statement is in tail position: nothing that matters runs after it on its path
+    /// before the function returns. Decided once, by [`Module::seal`], and read by the back end.
+    pub tail: Vec<bool>,
 }
 
 impl Function {
@@ -351,6 +354,7 @@ impl Function {
             operands: Vec::new(),
             steps: Vec::new(),
             spans: Vec::new(),
+            tail: Vec::new(),
         }
     }
 
@@ -451,6 +455,11 @@ impl Module {
     /// The fields of a constructor.
     pub fn fields_of(&self, ctor: CtorId) -> &[Field] {
         &self.fields[self.ctors[ctor.ix()].fields.ix()]
+    }
+
+    /// Whether a type is a heap object: a data type with a field in some constructor.
+    pub fn is_heap(&self, ty: TyId) -> bool {
+        matches!(self.ty(ty), Ty::Data(d) if !self.is_tag_type(d))
     }
 
     /// Whether a type is a reference: `ref[mode] T`, which owns nothing.

@@ -10,8 +10,6 @@
 //! innermost region. Nothing is copied: a body is placed once, and each test is one match with
 //! its selected constructor and a default arm, so the code is linear in the patterns' size.
 
-use std::collections::HashSet;
-
 use super::*;
 
 /// Which walk of an arm's pattern is running.
@@ -54,55 +52,6 @@ pub(super) struct ChainArm {
     done: usize,
     /// The levels opened by the arm's tests and binds, outermost first.
     levels: Vec<Level>,
-}
-
-/// Whether a match can be one switch. A match of constructors is flat when each names a constructor
-/// once, with catch-alls for its fields only. An integer match is flat when its literals are
-/// distinct and at most one catch-all comes last. Any other match is a chain.
-pub(super) fn is_flat(body: &Body, kids: &[usize]) -> bool {
-    let arms = &kids[1..];
-    let Some(&first) = arms.first() else {
-        return true;
-    };
-    let kind_of = |arm: usize| body.kind[body.children(arm)[1]];
-    match kind_of(first) {
-        Kind::PCtor => {
-            let mut seen: HashSet<u32> = HashSet::with_capacity(arms.len());
-            for &arm in arms {
-                let pattern = body.children(arm)[1];
-                if body.kind[pattern] != Kind::PCtor {
-                    return false;
-                }
-                let subs = body.children(pattern);
-                if subs.iter().any(|&s| body.kind[s] != Kind::PVar) {
-                    return false;
-                }
-                let c = body.payload[pattern];
-                if !seen.insert(c) {
-                    return false;
-                }
-            }
-            true
-        }
-        Kind::PLit => {
-            let mut seen: HashSet<i64> = HashSet::with_capacity(arms.len());
-            for (k, &arm) in arms.iter().enumerate() {
-                let pattern = body.children(arm)[1];
-                match body.kind[pattern] {
-                    Kind::PLit => {
-                        let v = body.literals[body.payload[pattern] as usize];
-                        if !seen.insert(v) {
-                            return false;
-                        }
-                    }
-                    Kind::PVar if k + 1 == arms.len() => {}
-                    _ => return false,
-                }
-            }
-            true
-        }
-        _ => false,
-    }
 }
 
 impl<'a> Lowering<'a> {

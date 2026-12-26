@@ -1204,5 +1204,6 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
     };
     p.items()?;
     p.finish()?;
+    p.m.seal();
     Ok(p.m)
 }

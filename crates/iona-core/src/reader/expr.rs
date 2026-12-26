@@ -188,6 +188,7 @@ pub(super) fn check_fn<'a>(
         return Ok(None);
     }
     checker.body.local_count = checker.local_ty.len() as u32;
+    checker.body.decide_routes();
     Ok(Some(checker.body))
 }
 

@@ -80,8 +80,6 @@ struct Plan {
     dests: HashMap<usize, Vec<LocalId>>,
 }
 
-/// Whether a statement only clears a frame flag: a release of a local that holds no heap value.
-/// Nothing observable follows a tail call, so such a release may come after one.
 /// The operation an intrinsic primitive lowers to, or `None` when the argument count is not the
 /// primitive's. This is the one place that decides what each intrinsic computes; the reader has
 /// already checked the names and signatures, and every later layer carries the primitive.
@@ -117,61 +115,6 @@ fn intrinsic_op(prim: Primitive, args: &[ValueId]) -> Option<Op> {
     }
 }
 
-fn is_plain_release(m: &sir::Module, f: &sir::Function, stmt: Stmt) -> bool {
-    match stmt {
-        Stmt::Release(l) => !is_heap(m, f.locals[l.ix()].ty),
-        _ => false,
-    }
-}
-
-/// The statements in tail position: those after which, on their path, nothing that matters runs
-/// before the function returns. A tail call's result is the function's, so nothing that matters
-/// may follow it. A region's paths continue into what follows it, and an exit continues at the
-/// end of its block, so a statement before an exit to a block that ends the function is in tail
-/// position too.
-fn tail_statements(m: &sir::Module, f: &sir::Function) -> Vec<bool> {
-    let mut tail = vec![false; f.stmts.len()];
-    // Whether the end of each block is in tail position, once its `Block` statement is seen. An
-    // exit reaches the end of its block, which is seen before any exit to it.
-    let mut block_end = vec![false; f.regions.len()];
-    let mut work = vec![(sir::RegionId(0), true)];
-    while let Some((id, cont)) = work.pop() {
-        let stmts = f.regions[id.ix()].stmts;
-        let start = stmts.ix().start;
-        // What runs after the statement being visited, walking the region backwards.
-        let mut after = cont;
-        for k in (0..stmts.count()).rev() {
-            let g = start + k;
-            match f.stmts[g] {
-                Stmt::Assign { .. } => {
-                    tail[g] = after;
-                    after = false;
-                }
-                Stmt::Block(b) => {
-                    block_end[b.ix()] = after;
-                    work.push((b, after));
-                    after = false;
-                }
-                Stmt::Match { arms, .. } => {
-                    for arm in f.arms_of(arms) {
-                        work.push((arm.body, after));
-                    }
-                    after = false;
-                }
-                Stmt::Exit(target) => after = block_end[target.ix()],
-                Stmt::Unreachable => {}
-                Stmt::Replace { .. } | Stmt::Drop(_) => after = false,
-                Stmt::Release(_) => {
-                    if !is_plain_release(m, f, f.stmts[g]) {
-                        after = false;
-                    }
-                }
-            }
-        }
-    }
-    tail
-}
-
 /// Lowers one function. The SIR must have been verified.
 pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, BuildError> {
     let name = cx.sym(cx.sir.name(f.name));
@@ -188,7 +131,7 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
             Store::Ssa
         });
     }
-    let tail = tail_statements(cx.sir, f);
+    let tail = f.tail.clone();
     let mut targets = vec![false; f.regions.len()];
     for stmt in &f.stmts {
         if let Stmt::Exit(id) = *stmt {
@@ -379,7 +322,7 @@ struct Lower<'c, 'a> {
     frames: Vec<WFrame>,
     /// Whether each region is named by an exit, so that it is a labelled block with a join.
     targets: Vec<bool>,
-    /// Whether each statement is in tail position (see `tail_statements`).
+    /// Whether each statement is in tail position, as the SIR sealed it.
     tail: Vec<bool>,
     /// Whether the current block already ends in a tail call, so no jump or return follows.
     done: bool,

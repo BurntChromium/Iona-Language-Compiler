@@ -6,7 +6,7 @@
 //! node's first child is at `index + 1 - size` and each child's subtree ends where the next
 //! begins. Nothing in the body stores child indices.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use iona_base::Span;
@@ -136,9 +136,28 @@ pub struct Body {
     /// Own's residue: the `Assign` nodes whose target holds a value, so the old value is dropped
     /// (`replace`); the others fill an empty target. Sorted.
     pub assigns_full: Vec<u32>,
+    /// For each match node: whether it lowers as one switch (`true`) or as a chain of tests. Decided
+    /// once, by [`Body::decide_routes`], after the body is checked; the lowering reads it.
+    pub flat: Vec<bool>,
 }
 
 impl Body {
+    /// Decides each match's route: a match is flat when it lowers as one switch, and a chain
+    /// otherwise. Called once, after the body is checked.
+    pub fn decide_routes(&mut self) {
+        for i in 0..self.len() {
+            if self.kind[i] == Kind::Match {
+                self.flat[i] = is_flat(self, i);
+            }
+        }
+    }
+
+    /// Whether a pattern is a catch-all: a variable (a `_` is one), which matches any value. The
+    /// exhaustiveness check, the route and the lowering all read the catch-all through this.
+    pub fn is_catch_all(&self, pattern: usize) -> bool {
+        self.kind[pattern] == Kind::PVar
+    }
+
     /// The top nodes of the children of `i`, left to right. A node's children are the subtrees
     /// that end just before it.
     pub fn children(&self, i: usize) -> Vec<usize> {
@@ -184,6 +203,7 @@ impl Body {
         self.origin.push(origin);
         self.ty.push(ty);
         self.mode.push(mode);
+        self.flat.push(false);
         index
     }
 
@@ -280,5 +300,55 @@ impl Program {
     /// Renders a type for a message.
     pub fn show_type(&self, ty: TypeId) -> String {
         self.types.show(ty, &self.defs)
+    }
+}
+
+/// Whether a match can be one switch. A match of constructors is flat when each names a constructor
+/// once, with catch-alls for its fields only. An integer match is flat when its literals are
+/// distinct and at most one catch-all comes last. Any other match is a chain.
+fn is_flat(body: &Body, i: usize) -> bool {
+    let kids = body.children(i);
+    let arms = &kids[1..];
+    let Some(&first) = arms.first() else {
+        return true;
+    };
+    let kind_of = |arm: usize| body.kind[body.children(arm)[1]];
+    match kind_of(first) {
+        Kind::PCtor => {
+            let mut seen: HashSet<u32> = HashSet::with_capacity(arms.len());
+            for &arm in arms {
+                let pattern = body.children(arm)[1];
+                if body.kind[pattern] != Kind::PCtor {
+                    return false;
+                }
+                let subs = body.children(pattern);
+                if subs.iter().any(|&s| body.kind[s] != Kind::PVar) {
+                    return false;
+                }
+                let c = body.payload[pattern];
+                if !seen.insert(c) {
+                    return false;
+                }
+            }
+            true
+        }
+        Kind::PLit => {
+            let mut seen: HashSet<i64> = HashSet::with_capacity(arms.len());
+            for (k, &arm) in arms.iter().enumerate() {
+                let pattern = body.children(arm)[1];
+                match body.kind[pattern] {
+                    Kind::PLit => {
+                        let v = body.literals[body.payload[pattern] as usize];
+                        if !seen.insert(v) {
+                            return false;
+                        }
+                    }
+                    _ if k + 1 == arms.len() && body.is_catch_all(pattern) => {}
+                    _ => return false,
+                }
+            }
+            true
+        }
+        _ => false,
     }
 }

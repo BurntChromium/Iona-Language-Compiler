@@ -57,7 +57,7 @@ pub fn repr(m: &sir::Module, ty: sir::TyId) -> Ty {
 
 /// Whether a type is a heap object: a data type with a field in some constructor.
 pub fn is_heap(m: &sir::Module, ty: sir::TyId) -> bool {
-    matches!(m.ty(ty), sir::Ty::Data(d) if !m.is_tag_type(d))
+    m.is_heap(ty)
 }
 
 pub use crate::layout::field_offset;

@@ -21,7 +21,7 @@ use iona_core::{
 
 mod chain;
 
-use chain::{ChainArm, deref_of, is_flat};
+use chain::{ChainArm, deref_of};
 
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
@@ -54,6 +54,7 @@ pub fn lower(program: &Program, map: &SourceMap) -> Result<Module, LowerError> {
         let f = lw.function(body, params, def.name.as_str(), fid)?;
         lw.m.fns[fid.0 as usize] = f;
     }
+    lw.m.seal();
     Ok(lw.m)
 }
 
@@ -888,7 +889,8 @@ impl<'a> Lowering<'a> {
             }
             CoreTy::Int => (None, MatchMode::Move, None),
         };
-        let chain = !is_flat(body, kids);
+        // The reader decided the route once; a chain is every match that is not one switch.
+        let chain = !body.flat[i];
         self.frames.push(Frame::Match(MatchFrame {
             node: i,
             dst,
@@ -1041,11 +1043,9 @@ impl<'a> Lowering<'a> {
                 }
                 let mut binders = Vec::with_capacity(subs.len());
                 for &sub in &subs {
+                    // The route decided a switch only for variable sub-patterns.
                     if body.kind[sub] != Kind::PVar {
-                        return Err(LowerError::Unsupported {
-                            what: "a nested pattern",
-                            span: body.origin[sub],
-                        });
+                        return Err(bug("a switch arm has a nested pattern", String::new()));
                     }
                     let core = body.payload[sub];
                     let ty = self.ty(body.ty[sub])?;
@@ -1073,10 +1073,11 @@ impl<'a> Lowering<'a> {
             }
             Kind::PVar => {
                 if data.is_some() {
-                    return Err(LowerError::Unsupported {
-                        what: "a catch-all arm of a constructor match",
-                        span: body.origin[pattern],
-                    });
+                    // A constructor match with a catch-all is a chain, so the switch never sees one.
+                    return Err(bug(
+                        "a switch has a catch-all constructor arm",
+                        String::new(),
+                    ));
                 }
                 let core = body.payload[pattern];
                 let int = self.int_ty;
@@ -1486,6 +1487,7 @@ impl<'a> Lowering<'a> {
             operands: std::mem::take(&mut self.operands),
             steps: std::mem::take(&mut self.steps),
             spans,
+            tail: Vec::new(),
         }
     }
 }

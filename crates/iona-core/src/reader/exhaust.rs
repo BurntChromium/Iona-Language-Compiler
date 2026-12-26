@@ -61,7 +61,7 @@ pub(super) fn check_body(program: &Program, body: &Body) -> Vec<Diagnostic> {
                     .map(|arm| body.children(arm)[1])
                     .collect();
                 // A catch-all arm matches every value, so nothing needs checking.
-                if arms.iter().any(|&p| body.kind[p] == Kind::PVar) {
+                if arms.iter().any(|&p| body.is_catch_all(p)) {
                     continue;
                 }
                 let span = body.origin[node];
