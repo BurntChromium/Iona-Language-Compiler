@@ -1,0 +1,34 @@
+// Merge sort of N pseudo-random numbers in a functional list, then a position-weighted checksum
+// of the sorted list, which fails to match when any element is out of place.
+type IList { | Nil | Cons Int IList }
+type Halves { left : IList, right : IList }
+
+fn gen (n : Int) (seed : Int) (acc : IList) -> IList =
+  if n == 0 { acc } else { gen (n - 1) ((seed * 1103515245 + 12345) % 2147483648) (Cons (seed % 100000) acc) }
+
+fn split (xs : IList) (l : IList) (r : IList) -> Halves = match xs {
+  | Nil -> Halves { left = l, right = r }
+  | Cons h t -> split t (Cons h r) l
+}
+
+fn merge (a : IList) (b : IList) -> IList = match a {
+  | Nil -> b
+  | Cons x xs -> match b {
+    | Nil -> Cons x xs
+    | Cons y ys -> if x <= y { Cons x (merge xs (Cons y ys)) } else { Cons y (merge (Cons x xs) ys) }
+  }
+}
+
+fn sort (xs : IList) (n : Int) -> IList =
+  if n < 2 { xs } else {
+    match split xs Nil Nil {
+      | Halves l r -> merge (sort l ((n + 1) / 2)) (sort r (n / 2))
+    }
+  }
+
+fn checksum (xs : IList) (i : Int) (acc : Int) -> Int = match xs {
+  | Nil -> acc
+  | Cons h t -> checksum t (i + 1) ((acc + h * i) % 1000000007)
+}
+
+fn main () -> Int = checksum (sort (gen 100000 7 Nil) 100000) 1 0

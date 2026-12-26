@@ -17,7 +17,7 @@ pub mod print;
 pub mod program;
 pub mod report;
 
-pub use heap::{Heap, Object};
+pub use heap::{Heap, HeapStats, Object};
 pub use machine::{RunError, run, run_consuming};
 pub use print::render;
 pub use program::{LoadError, Program, load};

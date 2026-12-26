@@ -2,6 +2,8 @@
 
 use iona_bc::unit::{Span, StopCode};
 
+use crate::heap::HeapStats;
+
 /// The limits of a run. Each is a run parameter, not a property of the language, and a stop
 /// names the limit that was reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +134,8 @@ pub struct Run {
     pub elided: usize,
     /// Objects live when the run ended, whatever the outcome.
     pub leaks: Vec<Leak>,
+    /// The heap's counters over the run: allocations, and the peaks of live objects and bytes.
+    pub heap: HeapStats,
 }
 
 /// The most frames a trace keeps.

@@ -1,0 +1,16 @@
+// A list of N numbers built by a loop of tail calls, reversed, and summed.
+type IList { | Nil | Cons Int IList }
+
+fn upto (n : Int) (acc : IList) -> IList = if n == 0 { acc } else { upto (n - 1) (Cons n acc) }
+
+fn reverse (xs : IList) (acc : IList) -> IList = match xs {
+  | Nil -> acc
+  | Cons h t -> reverse t (Cons h acc)
+}
+
+fn total (xs : IList) (acc : Int) -> Int = match xs {
+  | Nil -> acc
+  | Cons h t -> total t (acc + h)
+}
+
+fn main () -> Int = total (reverse (upto 2000000 Nil) Nil) 0
