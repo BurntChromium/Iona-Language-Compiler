@@ -1,16 +1,23 @@
 //! The Iona compiler driver.
 
+use std::io::IsTerminal;
 use std::process::ExitCode;
 
-use iona_base::Code;
+use iona_base::{
+    Code, Options, Severity, SourceMap, color_enabled, exit_status, render, render_bug,
+    sort_diagnostics,
+};
+use iona_core::read;
+use iona_eval::{Outcome, run};
 
-const USAGE: &str = "usage: iona explain <code>";
+const USAGE: &str = "usage: iona explain <code>\n       iona run <file>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         ["explain", name] => explain(name),
+        ["run", path] => run_file(path),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(1)
@@ -32,6 +39,67 @@ fn explain(name: &str) -> ExitCode {
                 known.join(", ")
             );
             ExitCode::from(1)
+        }
+    }
+}
+
+/// Reads a file, reports its diagnostics, and runs its `main`.
+///
+/// Exit status: 0 when `main` returns, 1 when the program has errors, 2 when the run stops,
+/// and 101 for a compiler bug, as [`iona_base::exit_status`] gives.
+fn run_file(path: &str) -> ExitCode {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("iona: cannot read `{path}`: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    let mut map = SourceMap::new();
+    let file = match map.add(path, text) {
+        Ok(file) => file,
+        Err(error) => {
+            eprintln!("iona: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    let options = Options {
+        color: color_enabled(
+            std::io::stderr().is_terminal(),
+            std::env::var_os("NO_COLOR").is_some(),
+        ),
+    };
+    let mut read = read(&mut map, &[file]);
+    sort_diagnostics(&mut read.diagnostics, &map);
+    let mut stderr = String::new();
+    for diagnostic in &read.diagnostics {
+        stderr.push_str(&render(diagnostic, &map, &options));
+    }
+    for bug in &read.bugs {
+        stderr.push_str(&render_bug(bug, &map, &options));
+    }
+    let has_errors = read
+        .diagnostics
+        .iter()
+        .any(|d| d.severity() == Severity::Error);
+    eprint!("{stderr}");
+    if !read.bugs.is_empty() || has_errors {
+        let status = exit_status(&read.diagnostics, !read.bugs.is_empty());
+        return ExitCode::from(status);
+    }
+
+    match run(&read.program, iona_eval::Options::default()) {
+        Outcome::Value(text) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Outcome::Stop(stop) => {
+            eprintln!("iona: the run stopped: {}", stop.name());
+            ExitCode::from(2)
+        }
+        Outcome::Bug(bug) => {
+            eprint!("{}", render_bug(&bug, &map, &options));
+            ExitCode::from(101)
         }
     }
 }
