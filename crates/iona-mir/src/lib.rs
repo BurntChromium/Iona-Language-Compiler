@@ -12,6 +12,7 @@
 pub mod build;
 pub mod cfg;
 pub mod emit;
+pub mod layout;
 pub mod loops;
 pub mod model;
 pub mod parse;

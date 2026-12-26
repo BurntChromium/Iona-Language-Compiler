@@ -60,10 +60,7 @@ pub fn is_heap(m: &sir::Module, ty: sir::TyId) -> bool {
     matches!(m.ty(ty), sir::Ty::Data(d) if !m.is_tag_type(d))
 }
 
-/// The byte offset of field `index` in a heap object: word 0 is the tag.
-pub fn field_offset(index: usize) -> u32 {
-    8 * (index as u32 + 1)
-}
+pub use crate::layout::field_offset;
 
 /// The index of a constructor's spine field: its last field of the data type itself, if any.
 pub fn spine(m: &sir::Module, ctor: sir::CtorId) -> Option<usize> {

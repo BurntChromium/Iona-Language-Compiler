@@ -652,7 +652,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                     self.cx.ctor_layout[ctor.ix()].expect("a heap constructor has a layout");
                 let n = self.e.op1(self.block, Ty::Ptr, Op::Alloc(layout));
                 let tag = self.const_i64(u64::from(c.tag));
-                self.store(n, 0, tag);
+                self.store(n, crate::layout::TAG_OFFSET, tag);
                 for (k, v) in vals.into_iter().enumerate() {
                     self.store(n, field_offset(k), v);
                 }

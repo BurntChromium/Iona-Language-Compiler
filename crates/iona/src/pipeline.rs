@@ -6,9 +6,11 @@
 
 use iona_base::{SourceMap, Span};
 use iona_bc::codec::{decode, encode};
+use iona_bc::unit::StopCode;
 use iona_bc::verify::verify as verify_unit;
 use iona_core::Program;
 use iona_mir::build::build;
+use iona_mir::layout::{TAG_OFFSET, field_offset};
 use iona_mir::{emit, verify};
 use iona_sir::{Ctor, Module, Ty as SirTy, TyId};
 use iona_vm::{Heap, Limits, Outcome, Run, load, run_consuming};
@@ -68,10 +70,14 @@ pub fn run_module(module: &Module, limits: &Limits) -> Result<Ran, Failure> {
     let ret = main.ret;
     let (run, text) = run_consuming(&loaded, "main", &[], limits, |heap, words| {
         let mut out = String::new();
-        render(module, heap, words, ret, &mut out);
-        out
+        render(module, heap, words, ret, &mut out).map(|()| out)
     })
     .map_err(|e| Failure::Bug(format!("run: {e:?}")))?;
+    let text = match text {
+        Some(Ok(text)) => Some(text),
+        Some(Err(message)) => return Err(Failure::Bug(message)),
+        None => None,
+    };
     if !run.leaks.is_empty() && matches!(run.outcome, Outcome::Returned(_)) {
         return Err(Failure::Bug(format!(
             "the run leaked {} objects",
@@ -84,26 +90,32 @@ pub fn run_module(module: &Module, limits: &Limits) -> Result<Ran, Failure> {
             run,
         }),
         Outcome::Stopped(stop) => {
-            let name = surface_stop_name(stop.code.name());
+            let name = surface_stop_name(stop.code);
             Ok(Ran::Stop { name, run })
         }
         Outcome::Faulted(fault) => Err(Failure::Fault(format!("{fault:?}"))),
     }
 }
 
-/// The surface name of a VM stop. The VM names the frame limit `stack-exhausted`.
-fn surface_stop_name(vm: &str) -> &'static str {
-    match vm {
-        "stack-exhausted" => "stack-depth-exceeded",
-        "heap-exhausted" => "heap-exhausted",
-        _ => "interrupted",
+/// The surface name of a stop. The VM's frame limit is the surface's stack-depth limit.
+fn surface_stop_name(code: StopCode) -> &'static str {
+    match code {
+        StopCode::StackExhausted => "stack-depth-exceeded",
+        StopCode::HeapExhausted => "heap-exhausted",
+        StopCode::Interrupted => "interrupted",
     }
 }
 
 /// Prints a returned value of type `ty` from the words the run returned, and frees the heap
 /// objects it reads, so that the result is not a leak. The walk is iterative, so a deep structure
-/// cannot overflow the stack.
-pub fn render(module: &Module, heap: &mut Heap, words: &[u64], ty: TyId, out: &mut String) {
+/// cannot overflow the stack. A heap object whose tag names no constructor of its type is a bug.
+pub fn render(
+    module: &Module,
+    heap: &mut Heap,
+    words: &[u64],
+    ty: TyId,
+    out: &mut String,
+) -> Result<(), String> {
     enum Item {
         Value(u64, TyId),
         Text(&'static str),
@@ -120,7 +132,7 @@ pub fn render(module: &Module, heap: &mut Heap, words: &[u64], ty: TyId, out: &m
                     let ctors = module.ctors_of(data);
                     if module.is_tag_type(data) {
                         // A tag type's value is its constructor's tag.
-                        out.push_str(module.name(ctors[ctor_position(ctors, word)].name));
+                        out.push_str(module.name(ctor_of_tag(ctors, word)?.name));
                         continue;
                     }
                     let Some(slot) = heap.resolve(word) else {
@@ -128,17 +140,16 @@ pub fn render(module: &Module, heap: &mut Heap, words: &[u64], ty: TyId, out: &m
                         continue;
                     };
                     // The object's tag names its constructor, and its fields follow the tag word.
-                    let (tag, field_words) = {
+                    let (ctor, field_words) = {
                         let object = heap.object(slot);
-                        let tag = read_word(&object.bytes, 0);
-                        let ctor = &ctors[ctor_position(ctors, tag)];
+                        let ctor =
+                            ctor_of_tag(ctors, read_word(&object.bytes, TAG_OFFSET as usize))?;
                         let words: Vec<u64> = (0..ctor.fields.len as usize)
-                            .map(|i| read_word(&object.bytes, 8 * (i + 1)))
+                            .map(|i| read_word(&object.bytes, field_offset(i) as usize))
                             .collect();
-                        (tag, words)
+                        (ctor, words)
                     };
                     heap.free(slot);
-                    let ctor = &ctors[ctor_position(ctors, tag)];
                     if field_words.is_empty() {
                         out.push_str(module.name(ctor.name));
                         continue;
@@ -156,15 +167,17 @@ pub fn render(module: &Module, heap: &mut Heap, words: &[u64], ty: TyId, out: &m
             },
         }
     }
+    Ok(())
 }
 
-/// The position, in its data type, of the constructor with a tag. A tag the type lacks is a
-/// value the program could not have built, so the first constructor stands in for it.
-fn ctor_position(ctors: &[Ctor], tag: u64) -> usize {
-    ctors
-        .iter()
-        .position(|c| u64::from(c.tag) == tag)
-        .unwrap_or(0)
+/// The constructor a tag names. A tag is its constructor's index in the data type, so the tag is
+/// the index, and a tag the type lacks is a value the program could not have built.
+fn ctor_of_tag(ctors: &[Ctor], tag: u64) -> Result<&Ctor, String> {
+    usize::try_from(tag)
+        .ok()
+        .and_then(|index| ctors.get(index))
+        .filter(|ctor| u64::from(ctor.tag) == tag)
+        .ok_or_else(|| format!("a value has tag {tag}, which its type does not have"))
 }
 
 fn read_word(bytes: &[u8], at: usize) -> u64 {

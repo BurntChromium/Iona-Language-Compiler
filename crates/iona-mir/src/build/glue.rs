@@ -9,6 +9,7 @@
 
 use crate::build::emit::Emit;
 use crate::build::{Ctx, field_offset, repr, spine};
+use crate::layout::TAG_OFFSET;
 use crate::model::{BinOp, Callee, Case, Effect, FuncId, Function, Op, Term, Ty, Width};
 use iona_sir as sir;
 
@@ -103,7 +104,7 @@ pub fn drop_fn(cx: &mut Ctx<'_>, data: sir::DataId) -> Function {
         Op::Load {
             width: Width::W64,
             base: p,
-            offset: 0,
+            offset: TAG_OFFSET,
             alias: None,
         },
     );
@@ -255,7 +256,7 @@ pub fn copy_into_fn(cx: &mut Ctx<'_>, data: sir::DataId) -> Function {
         Op::Load {
             width: Width::W64,
             base: s,
-            offset: 0,
+            offset: TAG_OFFSET,
             alias: None,
         },
     );
