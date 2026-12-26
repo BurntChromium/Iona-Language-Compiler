@@ -1,0 +1,14 @@
+module indirect_result
+fn add(%a: i64) -> (i64) {
+  ^entry():
+    return %a
+}
+fn main() -> (i64) {
+  ^entry():
+    %x = const i64 40;
+    %f = func add;
+    %r: f64 = call %f(%x) : (i64) -> (i64);
+    return %x
+}
+# reject: type
+# at: %r: f64 = call %f(%x) : (i64) -> (i64);

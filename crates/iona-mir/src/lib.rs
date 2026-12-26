@@ -10,8 +10,8 @@
 #![forbid(unsafe_code)]
 
 pub mod cfg;
-pub mod loops;
 pub mod emit;
+pub mod loops;
 pub mod model;
 pub mod parse;
 pub mod print;

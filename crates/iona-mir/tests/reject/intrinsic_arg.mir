@@ -1,0 +1,10 @@
+module intrinsic_arg
+intrinsic log(f64) -> ()
+fn main() -> (i64) {
+  ^entry():
+    %x = const i64 1;
+    intrinsic log(%x);
+    return %x
+}
+# reject: type
+# at: intrinsic log(%x);

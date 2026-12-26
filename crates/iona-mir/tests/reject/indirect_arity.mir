@@ -1,0 +1,15 @@
+module indirect_arity
+fn add(%a: i64, %b: i64) -> (i64) {
+  ^entry():
+    %c = add %a, %b;
+    return %c
+}
+fn main() -> (i64) {
+  ^entry():
+    %x = const i64 40;
+    %f = func add;
+    %r = call %f(%x) : (i64, i64) -> (i64);
+    return %r
+}
+# reject: arity
+# at: %r = call %f(%x) : (i64, i64) -> (i64);

@@ -26,7 +26,7 @@
 
 use crate::cfg::Cfg;
 use crate::model::{
-    BlockId, Callee, Effect, Function, Module, Op, SpanId, Target, Term, Ty, ValueId,
+    BlockId, Callee, Effect, Function, Module, Op, Signature, SpanId, Target, Term, Ty, ValueId,
 };
 
 /// The class of a verification error. Each has a short name for tests and reports.
@@ -120,8 +120,8 @@ fn operands(func: &Function, op: &Op, out: &mut Vec<ValueId>) {
         Op::Free(x) | Op::Retain(x) => out.push(x),
         Op::Release { value, .. } => out.push(value),
         Op::Call { callee, args, .. } => {
-            if let Callee::Indirect(v) = callee {
-                out.push(v);
+            if let Callee::Indirect { value, .. } = callee {
+                out.push(value);
             }
             out.extend_from_slice(func.list(args));
         }
@@ -130,12 +130,12 @@ fn operands(func: &Function, op: &Op, out: &mut Vec<ValueId>) {
 }
 
 /// The largest number of registers an operation's window needs, for the frame check.
-fn window_width(op: &Op, sigs: &[Sig], intrinsics: &[Sig]) -> usize {
+fn window_width(op: &Op, sigs: &[Sig], intrinsics: &[Sig], local: &[Signature]) -> usize {
     match *op {
         Op::Call { callee, args, .. } => {
             let results = match callee {
                 Callee::Direct(g) => sigs[g.ix()].results.len(),
-                Callee::Indirect(_) => 0,
+                Callee::Indirect { sig, .. } => local[sig.ix()].results.len(),
             };
             args.count().max(results)
         }
@@ -239,26 +239,9 @@ fn fix_results(
             } => sigs[g.ix()].results.clone(),
             Op::Intrinsic { id, .. } => intrinsics[id.ix()].results.clone(),
             Op::Call {
-                callee: Callee::Indirect(_),
+                callee: Callee::Indirect { sig, .. },
                 ..
-            } => {
-                let results = function.list(inst.results).to_vec();
-                for v in results {
-                    if !function.values[v.ix()].annotated {
-                        return Err(VerifyError {
-                            code: Code::ResultType,
-                            function: Some(f as u32),
-                            span: inst.span,
-                            offset: None,
-                            message: format!(
-                                "a result of a call through a function value needs a type, as in `%{}: i64 = call ...`",
-                                module.symbols[function.values[v.ix()].name.ix()]
-                            ),
-                        });
-                    }
-                }
-                continue;
-            }
+            } => function.sigs[sig.ix()].results.clone(),
             _ => continue,
         };
         let results = function.list(inst.results).to_vec();
@@ -507,24 +490,13 @@ impl<'a> Checker<'a> {
                 match callee {
                     Callee::Direct(g) => {
                         let sig = &self.sigs[g.ix()];
-                        self.check_args(args, &sig.params, span, "a call")?;
-                        if results.len() != sig.results.len() {
-                            return self.err(
-                                Code::Arity,
-                                span,
-                                format!(
-                                    "a call gives {} results, not {}",
-                                    sig.results.len(),
-                                    results.len()
-                                ),
-                            );
-                        }
-                        for (v, ty) in results.iter().zip(&sig.results) {
-                            self.expect_ty(*v, *ty, span)?;
-                        }
-                        Ok(())
+                        self.check_call(args, &sig.params, &sig.results, results, span)
                     }
-                    Callee::Indirect(v) => self.expect_ty(v, Ty::I64, span),
+                    Callee::Indirect { value, sig } => {
+                        self.expect_ty(value, Ty::I64, span)?;
+                        let sig = &self.func.sigs[sig.ix()];
+                        self.check_call(args, &sig.params, &sig.results, results, span)
+                    }
                 }
             }
             Op::Intrinsic { id, args } => {
@@ -547,6 +519,29 @@ impl<'a> Checker<'a> {
                 Ok(())
             }
         }
+    }
+
+    /// A call's arguments against its parameters, and its results against its result types.
+    fn check_call(
+        &self,
+        args: &[ValueId],
+        params: &[Ty],
+        rets: &[Ty],
+        results: &[ValueId],
+        span: Option<SpanId>,
+    ) -> Result<(), VerifyError> {
+        self.check_args(args, params, span, "a call")?;
+        if results.len() != rets.len() {
+            return self.err(
+                Code::Arity,
+                span,
+                format!("a call gives {} results, not {}", rets.len(), results.len()),
+            );
+        }
+        for (v, ty) in results.iter().zip(rets) {
+            self.expect_ty(*v, *ty, span)?;
+        }
+        Ok(())
     }
 
     fn check_args(
@@ -645,9 +640,18 @@ impl<'a> Checker<'a> {
                         }
                         self.check_args(args, &sig.params, span, "a tail call")
                     }
-                    Callee::Indirect(v) => {
-                        self.use_at(v, block, AT_TERMINATOR, span)?;
-                        self.expect_ty(v, Ty::I64, span)
+                    Callee::Indirect { value, sig } => {
+                        self.use_at(value, block, AT_TERMINATOR, span)?;
+                        self.expect_ty(value, Ty::I64, span)?;
+                        let sig = &self.func.sigs[sig.ix()];
+                        if sig.results != self.func.results {
+                            return self.err(
+                                Code::Signature,
+                                span,
+                                "an indirect tail call must give the function's results".to_owned(),
+                            );
+                        }
+                        self.check_args(args, &sig.params, span, "a tail call")
                     }
                 }
             }
@@ -686,7 +690,7 @@ fn check_function(
     let params = func.params().len();
     let mut window = params.max(func.results.len());
     for inst in &func.insts {
-        window = window.max(window_width(&inst.op, sigs, intrinsics));
+        window = window.max(window_width(&inst.op, sigs, intrinsics, &func.sigs));
     }
     for block in &func.blocks {
         match block.term {
@@ -816,11 +820,12 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
     // function stores a tainted pointer.
     let mut edges: Vec<(u32, u32, bool)> = Vec::new();
     let mut sources: Vec<u32> = Vec::new();
-    let ptr_result = |edges: &mut Vec<(u32, u32, bool)>, from: ValueId, result: ValueId, load: bool| {
-        if func.values[result.ix()].ty == Ty::Ptr {
-            edges.push((from.0, result.0, load));
-        }
-    };
+    let ptr_result =
+        |edges: &mut Vec<(u32, u32, bool)>, from: ValueId, result: ValueId, load: bool| {
+            if func.values[result.ix()].ty == Ty::Ptr {
+                edges.push((from.0, result.0, load));
+            }
+        };
     for inst in &func.insts {
         let results = func.list(inst.results);
         match inst.op {
@@ -850,7 +855,9 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
         };
         match block.term {
             Term::Jump(t) => pass(&t),
-            Term::Branch { then, otherwise, .. } => {
+            Term::Branch {
+                then, otherwise, ..
+            } => {
                 pass(&then);
                 pass(&otherwise);
             }
@@ -889,7 +896,8 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
             }
         }
         while let Some(v) = work.pop() {
-            for &(to, load) in &adjacent[start[v as usize] as usize..start[v as usize + 1] as usize] {
+            for &(to, load) in &adjacent[start[v as usize] as usize..start[v as usize + 1] as usize]
+            {
                 if (with_loads || !load) && !tainted[to as usize] {
                     tainted[to as usize] = true;
                     work.push(to);
@@ -927,9 +935,12 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
         let targets_of = |term: &Term| -> Vec<Target> {
             match term {
                 Term::Jump(t) => vec![*t],
-                Term::Branch { then, otherwise, .. } => vec![*then, *otherwise],
+                Term::Branch {
+                    then, otherwise, ..
+                } => vec![*then, *otherwise],
                 Term::Switch { cases, default, .. } => {
-                    let mut out: Vec<Target> = func.cases[cases.ix()].iter().map(|c| c.target).collect();
+                    let mut out: Vec<Target> =
+                        func.cases[cases.ix()].iter().map(|c| c.target).collect();
                     out.push(*default);
                     out
                 }
@@ -958,7 +969,10 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
                 }
             }
             Term::Return(values) if func.list(values).iter().any(|v| tainted[v.ix()]) => {
-                return Err(fail(span, "the function returns a pointer into its own slots".to_owned()));
+                return Err(fail(
+                    span,
+                    "the function returns a pointer into its own slots".to_owned(),
+                ));
             }
             _ => {}
         }

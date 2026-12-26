@@ -8,6 +8,8 @@
 
 mod common;
 
+use iona_mir::{Code, parse, verify};
+
 use iona_vm::Outcome;
 
 fn result(run: &iona_vm::Run) -> Vec<u64> {
@@ -206,4 +208,30 @@ fn main() -> (i64) {
 ";
     let run = common::run_source("wide.mir", src, "main", &[]).expect("runs");
     assert_eq!(result(&run), vec![1_234_567_890_123]);
+}
+
+/// A function with `params` parameters and nothing else. Its frame needs the parameters, four
+/// scratch registers, and a window as wide as the parameters.
+fn wide_frame(params: usize) -> String {
+    let mut src = String::from("module frame\nfn main(");
+    for k in 0..params {
+        if k > 0 {
+            src.push_str(", ");
+        }
+        src.push_str(&format!("%a{k}: i64"));
+    }
+    src.push_str(") -> (i64) {\n  ^entry():\n    %z = const i64 0;\n    return %z\n}\n");
+    src
+}
+
+/// The frame must hold the parameters, four scratch registers and a window: `2 * params + 4`
+/// registers, within 256. A function with 120 parameters (244 registers) verifies; with 130
+/// (264 registers) it is rejected as a frame error.
+#[test]
+fn frame_size_is_checked() {
+    let fits = verify(parse("frame.mir", &wide_frame(120)).expect("parses"));
+    assert!(fits.is_ok(), "{:?}", fits.err());
+    let error = verify(parse("frame.mir", &wide_frame(130)).expect("parses"))
+        .expect_err("the frame is too large");
+    assert_eq!(error.code, Code::Frame, "{error}");
 }

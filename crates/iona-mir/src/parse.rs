@@ -16,8 +16,8 @@ use std::collections::HashMap;
 
 use crate::model::{
     BinOp, Block, BlockId, Callee, Case, Effect, Entry, FuncId, Function, Inst, IntrinsicDecl,
-    IntrinsicId, Layout, LayoutId, Module, Op, OvfOp, Range, SlotDef, SlotId, Span, SpanId, Sym,
-    Target, Term, Ty, UnOp, ValueDef, ValueId, Width,
+    IntrinsicId, Layout, LayoutId, Module, Op, OvfOp, Range, SigId, Signature, SlotDef, SlotId,
+    Span, SpanId, Sym, Target, Term, Ty, UnOp, ValueDef, ValueId, Width,
 };
 
 /// A syntax or name error, at a byte offset of the source.
@@ -501,6 +501,7 @@ impl<'a> Parser<'a> {
                 lists: Vec::new(),
                 cases: Vec::new(),
                 aliases: Vec::new(),
+                sigs: Vec::new(),
             },
             header_params: Range::default(),
         };
@@ -815,6 +816,7 @@ impl<'a> Parser<'a> {
             "tail" => {
                 let callee = self.callee(ctx)?;
                 let args = self.value_args(ctx)?;
+                let callee = self.with_signature(ctx, callee)?;
                 Ok(Term::Tail {
                     callee,
                     args: push_list(&mut ctx.func.lists, &args),
@@ -828,7 +830,10 @@ impl<'a> Parser<'a> {
     fn callee(&mut self, ctx: &mut FnCtx) -> Res<Callee> {
         let tok = self.peek();
         match tok.kind {
-            Kind::Value => Ok(Callee::Indirect(self.value_use(ctx)?)),
+            Kind::Value => Ok(Callee::Indirect {
+                value: self.value_use(ctx)?,
+                sig: SigId(u32::MAX),
+            }),
             Kind::Ident => {
                 self.bump();
                 let name = self.intern(self.text(tok));
@@ -840,6 +845,27 @@ impl<'a> Parser<'a> {
                 }
             }
             _ => self.error(tok.start, "expected a function or a function value"),
+        }
+    }
+
+    /// Reads the signature that an indirect call must be written with: `: (tys) -> (tys)`.
+    /// A direct callee takes none.
+    fn with_signature(&mut self, ctx: &mut FnCtx, callee: Callee) -> Res<Callee> {
+        match callee {
+            Callee::Direct(_) => Ok(callee),
+            Callee::Indirect { value, .. } => {
+                self.expect_punct(b':')?;
+                self.expect_punct(b'(')?;
+                let params = self.ty_list(b')')?;
+                self.expect_punct(b')')?;
+                self.expect_kind(Kind::Arrow, "`->`")?;
+                self.expect_punct(b'(')?;
+                let results = self.ty_list(b')')?;
+                self.expect_punct(b')')?;
+                ctx.func.sigs.push(Signature { params, results });
+                let sig = SigId(ctx.func.sigs.len() as u32 - 1);
+                Ok(Callee::Indirect { value, sig })
+            }
         }
     }
 
@@ -1075,6 +1101,7 @@ impl<'a> Parser<'a> {
             "call" => {
                 let callee = self.callee(ctx)?;
                 let args = self.value_args(ctx)?;
+                let callee = self.with_signature(ctx, callee)?;
                 let effect = self.effect(ctx)?;
                 let args = push_list(&mut ctx.func.lists, &args);
                 Ok((

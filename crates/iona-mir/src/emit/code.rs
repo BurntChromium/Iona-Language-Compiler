@@ -515,7 +515,7 @@ impl<'a> Selector<'a> {
             Op::Call { callee, args, .. } => {
                 let window = self.plan.window[index] as usize;
                 let args = func.list(args);
-                if let Callee::Indirect(v) = callee {
+                if let Callee::Indirect { value: v, .. } = callee {
                     let r = self.operand(v, self.scratch(0));
                     if r != self.scratch(0) {
                         self.push(BcOp::Mov, self.scratch(0), r, 0);
@@ -529,7 +529,7 @@ impl<'a> Selector<'a> {
                 self.parallel(&moves);
                 match callee {
                     Callee::Direct(g) => self.push(BcOp::Call, window as u8, 0, i64::from(g.0)),
-                    Callee::Indirect(_) => {
+                    Callee::Indirect { .. } => {
                         let fp = self.scratch(0);
                         self.push(BcOp::CallR, window as u8, fp, 0);
                     }
@@ -659,7 +659,7 @@ impl<'a> Selector<'a> {
             }
             Term::Tail { callee, args } => {
                 let args = func.list(args);
-                if let Callee::Indirect(v) = callee {
+                if let Callee::Indirect { value: v, .. } = callee {
                     let r = self.operand(v, self.scratch(0));
                     if r != self.scratch(0) {
                         self.push(BcOp::Mov, self.scratch(0), r, 0);
@@ -673,7 +673,7 @@ impl<'a> Selector<'a> {
                 self.parallel(&moves);
                 match callee {
                     Callee::Direct(g) => self.push(BcOp::Tail, lo, 0, i64::from(g.0)),
-                    Callee::Indirect(_) => {
+                    Callee::Indirect { .. } => {
                         let fp = self.scratch(0);
                         self.push(BcOp::TailR, lo, fp, 0);
                     }

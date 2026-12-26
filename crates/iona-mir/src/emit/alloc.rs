@@ -317,7 +317,7 @@ pub fn inst_operands(func: &Function, op: &Op, out: &mut Vec<crate::model::Value
         Op::Free(x) | Op::Retain(x) => out.push(x),
         Op::Release { value, .. } => out.push(value),
         Op::Call { callee, args, .. } => {
-            if let Callee::Indirect(v) = callee {
+            if let Callee::Indirect { value: v, .. } = callee {
                 out.push(v);
             }
             out.extend_from_slice(func.list(args));
@@ -352,7 +352,7 @@ pub fn term_operands(func: &Function, term: &Term, out: &mut Vec<crate::model::V
         }
         Term::Return(values) => out.extend_from_slice(func.list(values)),
         Term::Tail { callee, args } => {
-            if let Callee::Indirect(v) = callee {
+            if let Callee::Indirect { value: v, .. } = callee {
                 out.push(v);
             }
             out.extend_from_slice(func.list(args));

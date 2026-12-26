@@ -142,10 +142,22 @@ fn value(module: &Module, function: &Function, v: ValueId) -> String {
     format!("%{}", module.name(function.values[v.ix()].name))
 }
 
+/// The signature of an indirect call, written after its arguments. A direct call has none.
+fn signature(function: &Function, callee: Callee) -> String {
+    match callee {
+        Callee::Direct(_) => String::new(),
+        Callee::Indirect { sig, .. } => {
+            let sig = &function.sigs[sig.ix()];
+            let tys = |tys: &[Ty]| tys.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ");
+            format!(" : ({}) -> ({})", tys(&sig.params), tys(&sig.results))
+        }
+    }
+}
+
 fn callee(module: &Module, function: &Function, callee: Callee) -> String {
     match callee {
         Callee::Direct(f) => module.name(module.functions[f.ix()].name).to_owned(),
-        Callee::Indirect(v) => value(module, function, v),
+        Callee::Indirect { value: v, .. } => value(module, function, v),
     }
 }
 
@@ -218,9 +230,10 @@ fn print_op(module: &Module, function: &Function, op: &Op, out: &mut String) {
         } => {
             write!(
                 out,
-                "call {}({})",
+                "call {}({}){}",
                 callee(module, function, c),
-                args(module, function, function.list(a))
+                args(module, function, function.list(a)),
+                signature(function, c)
             )
             .unwrap();
             match effect {
@@ -305,9 +318,10 @@ fn print_term(module: &Module, function: &Function, term: &Term, out: &mut Strin
         }
         Term::Tail { callee: c, args: a } => write!(
             out,
-            "tail {}({})",
+            "tail {}({}){}",
             callee(module, function, *c),
-            args(module, function, function.list(*a))
+            args(module, function, function.list(*a)),
+            signature(function, *c)
         )
         .unwrap(),
         Term::Unreachable => out.push_str("unreachable"),

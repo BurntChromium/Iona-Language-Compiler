@@ -100,7 +100,8 @@ impl Loops {
             while let Some(x) = work.pop() {
                 for &y in cfg.preds_of(BlockId(x as u32)) {
                     let y = find(&mut uf, y.ix());
-                    if y != w && cfg.is_dfs_ancestor(wid, BlockId(y as u32)) && mark[y] != w as u32 {
+                    if y != w && cfg.is_dfs_ancestor(wid, BlockId(y as u32)) && mark[y] != w as u32
+                    {
                         mark[y] = w as u32;
                         body.push(y);
                         work.push(y);
@@ -213,7 +214,11 @@ impl Loops {
 
     /// The header of the outermost loop that contains `use_block` and does not contain
     /// `def_block`, or `None` if the use's loop contains the definition or the use is in no loop.
-    pub fn outermost_not_containing(&self, use_block: BlockId, def_block: BlockId) -> Option<BlockId> {
+    pub fn outermost_not_containing(
+        &self,
+        use_block: BlockId,
+        def_block: BlockId,
+    ) -> Option<BlockId> {
         let u = self.node[use_block.ix()] as usize;
         let d = self.node[def_block.ix()] as usize;
         let l = self.lca(u, d);

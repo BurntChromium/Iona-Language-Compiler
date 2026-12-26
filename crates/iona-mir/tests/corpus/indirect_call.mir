@@ -1,0 +1,16 @@
+module indirect_call
+entry main main
+fn add(%a: i64, %b: i64) -> (i64) {
+  ^entry():
+    %c = add %a, %b;
+    return %c
+}
+fn main() -> (i64) {
+  ^entry():
+    %x = const i64 40;
+    %y = const i64 2;
+    %f = func add;
+    %r = call %f(%x, %y) : (i64, i64) -> (i64) !pure;
+    return %r
+}
+# expect: 42

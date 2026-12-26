@@ -49,6 +49,10 @@ index_id!(
     IntrinsicId
 );
 index_id!(
+    /// A signature of an indirect call, by its position in [`Function::sigs`].
+    SigId
+);
+index_id!(
     /// An interned name, by its position in [`Module::symbols`].
     Sym
 );
@@ -373,7 +377,18 @@ pub enum Effect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Callee {
     Direct(FuncId),
-    Indirect(ValueId),
+    /// A function value, with the signature the call is checked against.
+    Indirect {
+        value: ValueId,
+        sig: SigId,
+    },
+}
+
+/// The types of an indirect call's arguments and results.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Signature {
+    pub params: Vec<Ty>,
+    pub results: Vec<Ty>,
 }
 
 /// An operation. Each variant carries its operands; result types are on the values.
@@ -535,6 +550,8 @@ pub struct Function {
     pub cases: Vec<Case>,
     /// The alias classes named by effects.
     pub aliases: Vec<Sym>,
+    /// The signatures of indirect calls, which [`Callee::Indirect`] names by position.
+    pub sigs: Vec<Signature>,
 }
 
 impl Function {
