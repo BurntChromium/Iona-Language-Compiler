@@ -10,6 +10,7 @@ iona-bc = { path = "../iona-bc" }
 iona-check = { path = "../iona-check" }
 iona-core = { path = "../iona-core" }
 iona-mir = { path = "../iona-mir" }
+iona-resolve = { path = "../iona-resolve" }
 iona-sir = { path = "../iona-sir" }
 iona-syntax = { path = "../iona-syntax" }
 iona-vm = { path = "../iona-vm" }

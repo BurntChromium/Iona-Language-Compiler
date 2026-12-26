@@ -1,0 +1,6 @@
+// The two truth values. The compiler reads the type marked `lang "bool"`: its constructors are
+// `False` and `True`, in that order.
+lang "bool" pub type Bool {
+  | False
+  | True
+}

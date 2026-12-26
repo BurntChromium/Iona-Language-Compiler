@@ -1,0 +1,5 @@
+// A value that may be missing.
+pub type Option[A] {
+  | Some A
+  | None
+}
