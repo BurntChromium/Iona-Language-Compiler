@@ -395,30 +395,13 @@ may alias, and a *view* closure's call is shown to kill nothing (item 4: reads d
   when the body is read; a pattern nested past 256 levels, or a check over its budget, is
   `match-too-complex`, and a catch-all arm fixes both.
 - [ ] **10h. Build: finish the first-order back end.** What items 10 and 10g left open.
-  - *`Unit` is found by its name* in two layers: the reader (`iona-core/src/reader/expr.rs:203`)
-    and SIR lowering (`iona-sir/src/lower.rs:233` and `:266`). This breaks architecture rules 1
-    and 7 and the [lang item](iona-implementation.md#what-the-compiler-provides) rule. Fix: the
-    prelude marks `Unit` and its constructor as lang items in their declaration. The reader
-    resolves the marked items once into a lang table on `Program` (definition ids), and reports
-    a missing or duplicated marker as a diagnostic at the declaration. The reader's checker and
-    SIR lowering read the ids, and the three name comparisons are deleted. `Bool`, `Option` and
-    `Result` go through the same table when they arrive.
-  - *Operator semantics are written in more than one place*: `iona-vm/src/arith.rs`,
-    inline in `iona-vm/src/machine.rs`, and the emitter's constant folding in
-    `iona-mir/src/emit/code.rs`. Fix: what each bytecode operator computes belongs with the
-    instruction set, in `iona-bc`, which both the emitter and the VM already depend on. There
-    should be one total function per operator, selected by `Op`. The VM's step and the
-    emitter's folding both call it. The test oracles in `iona-mir/tests` stay independent, as
-    oracles should, and say so.
-  - *The parallel move is quadratic*: `parallel` in `iona-mir/src/emit/code.rs`
-    scans the pending list for a ready move on each step, and rewrites the whole list when it
-    breaks a cycle. It is not bounded by the 256 registers, since a move can name a stack
-    slot. Fix: the standard linear algorithm. Count the
-    pending readers of each location, and keep a worklist of moves whose destination nobody
-    still reads. When the worklist empties, only cycles remain, so each remaining source has
-    exactly one reader. Break a cycle by copying a source to the scratch register and
-    redirecting its reader, found through an index from location to move rather than by a
-    scan. Each move is queued once.
+  - ~~*`Unit` is found by its name*~~ Done. `Unit` and `Bool`, which was also found by name, are
+    marked `lang` in the prelude, and the reader resolves them once into a table on `Program`.
+    Other library types go through the same table when they arrive.
+  - ~~*Operator semantics are written in more than one place*~~ Done: `iona-bc` defines what each
+    operator computes and the VM calls it. The emitter does not fold constants, contrary to what
+    this item first said, so there was no third copy.
+  - ~~*The parallel move is quadratic*~~ Done.
   - *Deep trees exhaust the VM stack.* The generated drop and copy functions walk a list along
     its spine (the last field of its own type) in constant frames, but recurse through any
     other field of the type, so a deep tree reaches the stack limit. Fix: the glue keeps an
