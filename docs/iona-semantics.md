@@ -220,7 +220,7 @@ One item is worked on at a time, in this order.
 - [x] **1. Proof: joins.** After a match, a reference the arms disagree on is dead and
   an owned entry must agree. Without this, a reference bound inside an arm makes the
   match ill typed.
-- [ ] **2. Proof: a reference with several origins.** `if c then a.x else b.y` as a
+- [x] **2. Proof: a reference with several origins.** `if c then a.x else b.y` as a
   reference: it carries a set of paths and dies when any of them would kill it.
 - [ ] **3. Proof: closures that capture references.** A non-escaping function value,
   passed to a function such as `map` and called there, any number of times.
