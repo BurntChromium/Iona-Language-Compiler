@@ -312,10 +312,13 @@ One item is worked on at a time, in this order.
   interning of the [architecture](iona-architecture.md), a plain textual form of the
   typed core for tests (not the language's syntax), and an interpreter that runs it.
   It follows the IR specification.
+  The interpreter is a bridge until the back end runs programs. It stays minimal, and test
+  programs state only what they expect, so they move to the VM unchanged.
 - [ ] **9. Build: ownership checker.** The `Own` pass over the typed core, one case
   per Lean rule, with differential tests against the model.
 - [ ] **10. Build: SIR, verifier, MIR and bytecode.** Explicit ownership actions and
   drops, checked and lowered to the back end.
+  Once the VM passes the test programs, delete item 8's interpreter: one way to run programs.
 - [ ] **11. Build: automatic parallelism.** Scheduling of commuting subterms, including parts of a split buffer.
 - [ ] **12. Build: type and effect inference,** then generics by monomorphization.
 - [ ] **13. Build: sessions and tasks,** from the literature. Channels carry values by
