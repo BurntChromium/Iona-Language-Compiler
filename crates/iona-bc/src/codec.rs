@@ -29,7 +29,7 @@ const LAYOUTS: u8 = 3;
 /// Tag 4. `count: u32`, then `count` words of `u64`.
 const CONSTANTS: u8 = 4;
 /// Tag 5. `count: u32`, then per function `name: u32, params: u16, results: u16, regs: u16,
-/// n: u16, n × (name: u32, size: u32, align: u32), code_len: u32` (in words).
+/// n: u32, n × (name: u32, size: u32, align: u32), code_len: u32` (in words).
 const FUNCTIONS: u8 = 5;
 /// Tag 6. All functions' instruction words, in the order of the function records.
 const CODE: u8 = 6;
@@ -163,7 +163,7 @@ pub fn encode(unit: &Unit) -> Vec<u8> {
                 w.u16(function.params);
                 w.u16(function.results);
                 w.u16(function.regs);
-                w.u16(function.slots.len() as u16);
+                w.u32(function.slots.len() as u32);
                 for slot in &function.slots {
                     w.string(&slot.name);
                     w.u32(slot.size);
@@ -449,7 +449,7 @@ pub fn decode(bytes: &[u8]) -> Result<Unit, DecodeError> {
             let params = r.u16()?;
             let results = r.u16()?;
             let regs = r.u16()?;
-            let slot_count = r.u16()?;
+            let slot_count = r.count()?;
             let mut slots = Vec::new();
             for _ in 0..slot_count {
                 let slot_name = string_at(&strings, r.u32()?, &r)?;

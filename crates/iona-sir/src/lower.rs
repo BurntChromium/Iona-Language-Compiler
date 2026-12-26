@@ -978,9 +978,20 @@ impl<'a> Lowering<'a> {
         let mut arms = std::mem::take(&mut frame.arms);
         if let Some(data) = frame.data {
             let range = self.m.datas[data.0 as usize].ctors;
+            // Which of the type's constructors the arms name: one pass over the arms, then one
+            // over the constructors, so the cost is linear in both.
+            let mut covered = vec![false; range.len as usize];
+            for a in &arms {
+                if let ArmKey::Ctor(c) = a.key
+                    && c.0 >= range.start
+                    && c.0 < range.start + range.len
+                {
+                    covered[(c.0 - range.start) as usize] = true;
+                }
+            }
             for k in range.start..range.start + range.len {
                 let cid = CtorId(k);
-                if !arms.iter().any(|a| a.key == ArmKey::Ctor(cid)) {
+                if !covered[(k - range.start) as usize] {
                     let fields = self.m.ctors[k as usize].fields;
                     let region = self.new_region();
                     let mut binders = Vec::with_capacity(fields.len as usize);
@@ -1105,7 +1116,7 @@ impl<'a> Lowering<'a> {
             .map_err(|_| {
                 bug(
                     "a reference node has no roots from Own",
-                    format!("node {node}"),
+                    format!("node {node} of kind {:?}", body.kind[node]),
                 )
             })?;
         let roots = match &body.node_roots[index].roots {

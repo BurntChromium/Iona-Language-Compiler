@@ -190,3 +190,21 @@ fn a_return_window_past_the_frame_is_rejected() {
     let unit = assemble("fn f() -> 2 regs 3\n  ret r1, 2\nend\n").expect("assembles");
     verify(unit).expect("the same return fits a frame of three");
 }
+
+#[test]
+fn a_function_with_more_slots_than_a_sixteen_bit_count_round_trips() {
+    // The slot count is a 32-bit field: a count of 65536 must not wrap to zero.
+    let mut unit =
+        assemble("fn f() -> 1 regs 2\n  loadi r0, 7\n  ret r0, 1\nend\n").expect("assembles");
+    unit.functions[0].slots = (0..65_536u32)
+        .map(|i| iona_bc::unit::Slot {
+            name: format!("s{i}"),
+            size: 8,
+            align: 8,
+        })
+        .collect();
+    let bytes = encode(&unit);
+    let back = decode(&bytes).expect("decodes");
+    assert_eq!(back.functions[0].slots.len(), 65_536);
+    assert_eq!(back, unit);
+}

@@ -16,6 +16,9 @@
 //! The verifier does not recompute which references die along paths: that is Own's job, and the
 //! roots are its result. It checks what lowering can break.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crate::model::{
     Arm, ArmKey, CtorId, Function, GlobalDef, GlobalId, LocalId, LocalKind, MatchMode, Module,
     Operand, Place, Range, RefMode, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
@@ -175,6 +178,9 @@ struct Checker<'a> {
     frames: Vec<Frame>,
     /// Set when an unreachable statement ends the function on every path.
     dead: bool,
+    /// Each local's flat roots, once computed: they do not change within a function, and a
+    /// local with many roots would otherwise be flattened again at every use.
+    flat: RefCell<Vec<Option<Rc<[LocalId]>>>>,
 }
 
 fn err(code: Code, f: &Function, m: &Module, message: impl Into<String>) -> VerifyError {
@@ -245,6 +251,7 @@ impl<'a> Checker<'a> {
             clock: 0,
             open: vec![false; f.regions.len()],
             stamp: vec![0; f.locals.len()],
+            flat: RefCell::new(vec![None; f.locals.len()]),
             stamp_now: 0,
             frames: Vec::new(),
             dead: false,
@@ -344,7 +351,17 @@ impl<'a> Checker<'a> {
 
     /// The roots of a reference local, as owned locals or reference parameters. A reference
     /// parameter is its own root, and a binder takes the roots of what it matches through.
-    fn flat_roots(&self, l: LocalId) -> Vec<LocalId> {
+    /// The locals a reference local ultimately borrows from, sorted and without repeats.
+    fn flat_roots(&self, l: LocalId) -> Rc<[LocalId]> {
+        if let Some(cached) = &self.flat.borrow()[l.ix()] {
+            return cached.clone();
+        }
+        let roots: Rc<[LocalId]> = Rc::from(self.compute_flat_roots(l));
+        self.flat.borrow_mut()[l.ix()] = Some(roots.clone());
+        roots
+    }
+
+    fn compute_flat_roots(&self, l: LocalId) -> Vec<LocalId> {
         let mut out = Vec::new();
         let mut stack = vec![l];
         while let Some(x) = stack.pop() {
@@ -360,6 +377,9 @@ impl<'a> Checker<'a> {
                 Roots::Unknown => out.extend(self.all_roots()),
             }
         }
+        // Sorted and without repeats, so a containment check is a search, not a scan.
+        out.sort_unstable();
+        out.dedup();
         out
     }
 
@@ -379,8 +399,8 @@ impl<'a> Checker<'a> {
     /// copied into, or the result of a call with it as an argument.
     fn check_roots_carried(&self, src: LocalId, dst: LocalId) -> Result<(), VerifyError> {
         let have = self.flat_roots(dst);
-        for root in self.flat_roots(src) {
-            if !have.contains(&root) {
+        for &root in self.flat_roots(src).iter() {
+            if have.binary_search(&root).is_err() {
                 return Err(self.e(
                     Code::Root,
                     format!(
@@ -411,7 +431,7 @@ impl<'a> Checker<'a> {
     /// Checks that a reference local is valid: no root was consumed since it was made.
     fn check_live(&self, r: LocalId) -> Result<(), VerifyError> {
         let made = self.states[r.ix()].made;
-        for root in self.flat_roots(r) {
+        for &root in self.flat_roots(r).iter() {
             if self.states[root.ix()].consumed > made {
                 return Err(self.e(
                     Code::DeadReference,
@@ -607,8 +627,8 @@ impl<'a> Checker<'a> {
                 }
                 let need = self.flat_roots(place.local);
                 let have = self.flat_roots(dst);
-                for root in need {
-                    if !have.contains(&root) {
+                for &root in need.iter() {
+                    if have.binary_search(&root).is_err() {
                         return Err(self.e(
                             Code::Root,
                             format!(
@@ -664,12 +684,15 @@ impl<'a> Checker<'a> {
                     return Err(self.e(Code::Type, "a call has the wrong number of arguments"));
                 }
                 if let (Some(dst), Ty::Ref(..)) = (dst, self.m.ty(ret)) {
-                    let roots = self.result_roots(global);
+                    let roots = self.result_roots(global).map(|mut list| {
+                        list.sort_unstable();
+                        list
+                    });
                     for (k, op) in ops.iter().enumerate() {
                         // Only an argument the callee's result may refer to flows into it.
                         let flows = match &roots {
                             None => true,
-                            Some(list) => list.contains(&self.param_local(global, k)),
+                            Some(list) => list.binary_search(&self.param_local(global, k)).is_ok(),
                         };
                         if let Operand::Move(p) | Operand::Copy(p) = *op
                             && !p.deref
@@ -1087,23 +1110,25 @@ impl<'a> Checker<'a> {
         if !dead {
             frame.live += 1;
         }
-        // The locals this arm changed, each once, with their states at its end.
+        // The locals this arm changed, each once, with their states at its end. A local whose
+        // state at the end is the state the arm started from was not changed: a local a nested
+        // match declared, and released, is back where it was. Leaving it out keeps each join to
+        // the changes of its own arms, so a deep nest does not re-record every inner local.
         self.stamp_now += 1;
-        let mut changed: Vec<LocalId> = Vec::new();
-        for &(l, _) in &self.log[base..] {
-            if self.stamp[l.ix()] != self.stamp_now {
+        let mut ends: Vec<(LocalId, LState)> = Vec::new();
+        if !dead {
+            // The first log entry of a local since the arm began holds the state it started from.
+            for &(l, ref start) in &self.log[base..] {
+                if self.stamp[l.ix()] == self.stamp_now {
+                    continue;
+                }
                 self.stamp[l.ix()] = self.stamp_now;
-                changed.push(l);
+                let end_state = &self.states[l.ix()];
+                if end_state != start {
+                    ends.push((l, end_state.clone()));
+                }
             }
         }
-        let ends: Vec<(LocalId, LState)> = if dead {
-            Vec::new()
-        } else {
-            changed
-                .into_iter()
-                .map(|l| (l, self.states[l.ix()].clone()))
-                .collect()
-        };
         self.undo_to(base);
         let Some(Frame::Match(frame)) = self.frames.last_mut() else {
             unreachable!("an arm ends inside a match");
@@ -1188,7 +1213,7 @@ impl<'a> Checker<'a> {
             ));
         }
         if self.is_ref(self.f.locals[0].ty) {
-            for root in self.flat_roots(result) {
+            for &root in self.flat_roots(result).iter() {
                 if self.f.locals[root.ix()].kind != LocalKind::Param {
                     return Err(self.e(
                         Code::Return,

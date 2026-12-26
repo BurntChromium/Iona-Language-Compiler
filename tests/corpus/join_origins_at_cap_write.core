@@ -1,0 +1,4 @@
+; A reference joined from eight locals is at the origin cap and keeps each root, so a write to a
+; local outside the join does not kill it.
+(data Pick (P0) (P1) (P2) (P3) (P4) (P5) (P6) (P7))
+(fn main () Int (let (bind a0 Int) 1 (let (bind a1 Int) 1 (let (bind a2 Int) 1 (let (bind a3 Int) 1 (let (bind a4 Int) 1 (let (bind a5 Int) 1 (let (bind a6 Int) 1 (let (bind a7 Int) 1 (let (bind z Int) 2 (let (bind r (ref view Int)) (match (new P7) ((P0) (view a0)) ((P1) (view a1)) ((P2) (view a2)) ((P3) (view a3)) ((P4) (view a4)) ((P5) (view a5)) ((P6) (view a6)) ((P7) (view a7))) (seq (assign z 5) (copy r))))))))))))) ; expect: 1
