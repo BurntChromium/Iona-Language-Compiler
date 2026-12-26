@@ -405,3 +405,62 @@ is currently not possible for the frame error).
 - `cargo test` and `cargo clippy --all-targets -D warnings` were not run.
 - Timings are single runs of the debug profile on this machine.
 - Line counts of functions are approximate, from a heuristic, except where a line number is given.
+
+## Status
+
+Each line gives the commit that fixed the finding, or why it was not fixed.
+
+- **1 (intrinsics).** Fixed in `a68e2e3`. One closed table (`iona-core/src/intrinsic.rs`) decides
+  the names and signatures; the reader checks each declaration against it, and MIR's operation
+  choice is one exhaustive match.
+- **2 (implementation limits).** Fixed in `4952352`. The frame bound is one definition in
+  `iona_base::limits`, and each over-limit program gets a `frame` diagnostic or runs. Found and
+  fixed along the way: a zero-argument tail call used a register outside its frame, and reference
+  types nested about 20000 deep overflowed the stack in SIR lowering. Not covered: a slot area
+  past its limit and heap-handle exhaustion, which the VM reports as a stop (exit 2) and not as a
+  bug; both were probed and not added to the limits test.
+- **3 (quadratic match-arm path).** Fixed in `da22ac5`. The distinctness check is a hash set. 32000
+  literal arms went from 3.55 s to 0.43 s in debug.
+- **4 (quadratic tag-type path).** Fixed in `da22ac5`. A data type's tag fact is sealed once, when
+  its constructors are known.
+- **5 (heap layout facts).** Fixed in `ac6b320`. `iona_mir::layout` owns the tag offset and the
+  field offset; the builder, the glue and the driver read them from there.
+- **6 (stop names and constructor lookup).** Fixed in `ac6b320`. An exhaustive match names each
+  stop, and a tag with no constructor is an error, not a silent 0. Open: the verifier codes
+  (`iona-mir/src/verify.rs`, `iona-sir/src/verify.rs`, `iona-bc/src/verify.rs`) are internal bug
+  classes and are not shown as user codes. Whether any should be shown is a design decision.
+- **7 (match route).** Fixed in `b5531a7`. The reader decides each match's route once (`Body::flat`),
+  with one catch-all predicate; the flat lowering's shape errors are now compiler bugs.
+- **8 (tail position).** Fixed in `b5531a7`. The SIR seals a tail column per function
+  (`iona-sir/src/tail.rs`); the MIR builder reads it, and its own derivation and release rule are gone.
+- **9 (call window and frame size).** Fixed in `0379430`. The window width is `Inst::window_width`,
+  and the frame rule is one definition in `iona_base::limits`.
+- **10 (capability and reference test).** Fixed in `0379430`. `Module::is_ref` is the one reference
+  test, and `Module::is_heap` is the one heap test. Two representations of owned-ness remain (the
+  core's `Program::is_owned` and the SIR column); they carry the same fact and are left as they are.
+  The SIR verifier restates the owned-field rule as a check, which is intended.
+- **11 (postorder helper).** Fixed in `0379430`. `Body::children` is the one helper.
+- **12 (operator semantics).** Not fixed. The semantics live in `iona-vm/src/arith.rs`,
+  `machine.rs` and `iona-mir/src/emit/code.rs`. Merging them is not trivial: the emitter folds
+  constants with the same rules the VM runs, so a shared definition needs a design decision on
+  where it lives.
+- **13 (driver duplication and dead code).** Fixed in `e5f6672`. The benchmark calls
+  `pipeline::read_and_check`, and `Program::show_type` is removed.
+- **14 (quadratic parallel move).** Not fixed. It is bounded by the 256-register frame, so it is
+  not a practical cost; left as is.
+- **15 (tests that pin internals).** Fixed in `4952352` (`iona-mir/tests/generated.rs`) and `db5ba76`
+  (`iona-core/tests/reader.rs`, `iona-bc/tests/format.rs`).
+- **16 (exit codes and messages).** Fixed in `e5f6672`. An unsupported form exits 3, no longer 101
+  (a bug). Stage names are printed once, by the pipeline.
+- **D1.** Fixed in `5783bc7`. The check's comment states the residue it writes back.
+- **D2.** No change needed in this revision. The replacement paragraph is complete and matches
+  `iona-check/src/own/store.rs` (`cap`): the root grouping, the lowest common ancestor and the
+  earliest time. The unfinished sentence the audit quotes is not in the file.
+- **D3.** Fixed in `4952352`. The frame doc is struck through and restated.
+- **D4.** Fixed in `5783bc7`. The workspace table lists the crates that exist and their contents.
+  The architecture's pass table describes the design; the implementation reference now says which
+  passes are not implemented.
+- **D5.** Fixed in `5783bc7`. The docs say no crate contains `unsafe` code, and the shared
+  interner is marked as not implemented.
+- **D6.** No drift. `iona-check/src/own/store.rs` is a trie per root with an undo log, which is
+  what the architecture doc says.
