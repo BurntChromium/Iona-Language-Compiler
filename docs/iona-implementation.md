@@ -1374,8 +1374,10 @@ One pass over each SIR instance:
   block that ends the function is in tail position; an unreachable statement does not count.
   Such a call becomes
   `tail`, unless an argument is a reference rooted in a local of this frame, which would point
-  into this frame's slots. A drop or a release after the call takes it out of tail position, so
-  it is an ordinary call. The implementation emits `tail` for every tail call; a self call that
+  into this frame's slots. ~~A drop or a release after the call takes it out of tail position, so
+  it is an ordinary call.~~ An owned value that is still live at a call in tail position, and that no argument
+  borrows from, is dropped before the call, so the call stays a tail call: loops are tail calls,
+  and must run in constant space. The implementation emits `tail` for every tail call; a self call that
   becomes a jump to a loop header is a later optimization;
 - `speculate` becomes a trail enter, the region, and a branch on the result's tag: to a commit
   and the `Ok` arm, or to an abort and the `Err` arm; in a logged instance, each store is preceded by a log call, each `free` becomes
