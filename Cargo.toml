@@ -10,6 +10,7 @@ default-members = [
     "crates/iona-vm",
     "crates/iona-core",
     "crates/iona-eval",
+    "crates/iona-mir",
 ]
 
 [workspace.package]

@@ -230,6 +230,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "iona-mir"
+version = "0.1.0"
+dependencies = [
+ "iona-bc",
+ "iona-vm",
+]
+
+[[package]]
 name = "iona-vm"
 version = "0.1.0"
 dependencies = [
