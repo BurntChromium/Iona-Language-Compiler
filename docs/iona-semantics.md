@@ -110,6 +110,8 @@ Only the kind of a reference parameter is written
   is expected, is bound to a fresh local whose scope is the enclosing block item, and the
   reference is taken to that local. The scope's end drops the local and kills every reference
   into it, so such a reference cannot outlive the item.
+  Evaluation stays left to right: when an operand needs a temporary, the operands before it
+  that are not literals are bound first, in order.
 
 A later use of a moved value is therefore an error at that use, which points at the move and
 says why it moved.
@@ -432,7 +434,7 @@ judgment. Not proven: calls with more than two reference arguments.
   ([Resolution](iona-implementation.md#resolution)), including the members of a type's body,
   `Type.member` paths, aliases, `pub`, `opaque` and the private scope of `tests`. Lang items are
   found by their `lang` marker, as item 10h finds them in the textual core form.
-- [ ] **13. Build: desugaring to the core.** `if`, `and`, `or`, `?`, pipes into functions, blocks
+- [x] **13. Build: desugaring to the core.** `if`, `and`, `or`, `?`, pipes into functions, blocks
   and `let` patterns become core forms, each operand mentioned once
   ([rules](iona-implementation.md#rules-beyond-the-grammar)). Method calls and pipes into methods
   stay for item 14. The textual core form stays as the test language of the layers below.
@@ -460,6 +462,8 @@ judgment. Not proven: calls with more than two reference arguments.
     peak live bytes and allocations) over a few programs, each with a Python program of the same
     behavior written as idiomatic Python, not as a transliteration. Both sets grow as features
     land.
+  - *First slice done:* `iona run` takes surface programs. Left from it: a piped `()` into a
+    function with no parameters (`unit () |> f`) is still an arity error.
   - *One type checker.* The textual core reader only parses and resolves; its output is typed by
     the same pass as surface programs, since annotated code is the easy case of inference. This
     is done before generics, together with splitting the large files of the ownership, inference

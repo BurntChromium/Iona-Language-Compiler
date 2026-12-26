@@ -369,10 +369,12 @@ Each is checked by the layer named, with a diagnostic at the construct.
   included, and only then among the functions in scope. A qualified name (`list.sum`) is always
   a function. A `?` after a stage applies to the stage's call.
 - **Application.** Every function takes all its arguments: there is no partial application. A
-  negative argument needs parentheses (`f (-x)`), since `f -x` is a subtraction. `.` binds
+  A function or constructor with no parameters is
+  called with `()` (`f ()`), which passes no argument. A negative argument needs parentheses (`f (-x)`), since `f -x` is a subtraction. `.` binds
   tighter than application, so `f x.y` is `f (x.y)`.
 - **Blocks.** A block's items are `let`s and expressions; every item but the last has type `()`,
-  and the last is the block's value. `let` takes only a pattern that cannot fail.
+  and the last is the block's value.
+  A block that ends in a `let` has the value `()`. `let` takes only a pattern that cannot fail.
 - **`if`** without `else` has a branch of type `()`.
 - **Writes.** The left side of `:=` is a field path or a local reference with `edit` access, and
   the write's value is `()`. It is non-associative, and written as an item or a body.
