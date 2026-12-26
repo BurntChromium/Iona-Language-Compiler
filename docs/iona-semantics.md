@@ -308,14 +308,15 @@ One item is worked on at a time, in this order.
   through parts nested with it, which the kill rule reaches; and writes through parts that are
   not nested commute. Remaining: these rules as commands of the core, and returned sums of
   references, which need a context entry for a sum of references.
-- [ ] **8. Build: typed core and reference interpreter.** The core representation and
+- [x] **8. Build: typed core and reference interpreter.** The core representation and
   interning of the [architecture](iona-architecture.md), a plain textual form of the
   typed core for tests (not the language's syntax), and an interpreter that runs it.
   It follows the IR specification.
   The interpreter is a bridge until the back end runs programs. It stays minimal, and test
   programs state only what they expect, so they move to the VM unchanged.
-- [ ] **9. Build: ownership checker.** The `Own` pass over the typed core, one case
-  per Lean rule, with differential tests against the model.
+- [x] **9. Build: ownership checker.** The `Own` pass over the typed core, one case
+  per Lean rule, with differential tests against the model. The tests cover what the model
+  has; records, scope end and recursion are checked only by the compiler's own tests.
 - [ ] **10. Build: SIR, verifier, MIR and bytecode,** for the first-order core, built from
   the back end up so that each piece runs and is tested from its textual form.
   - [ ] **10a.** `Own` records the drops and reference roots that lowering reads.
