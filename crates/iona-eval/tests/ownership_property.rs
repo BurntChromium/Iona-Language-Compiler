@@ -4,6 +4,8 @@
 //! compiler bug: the checker may reject more than it must, but it must not accept a program
 //! that the interpreter cannot run.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use iona_base::{Severity, SourceMap};
 use iona_core::read;
 use iona_eval::{Options, Outcome, check_intrinsics, run};
@@ -15,6 +17,9 @@ const HEADER: &str = "(data Point (P (x Int) (y Int)))
 (fn get ((p (ref view Point))) (ref view Int) (view p.x))
 (fn pair ((a (ref edit Int)) (b (ref view Int))) Int (disjoint a b)
   (seq (assign a 1) (copy b)))
+(fn both ((a (ref edit Point)) (b (ref edit Point))) Int (seq (assign a.x 1) (copy b.x)))
+(fn bothd ((a (ref edit Point)) (b (ref edit Point))) Int (disjoint a b)
+  (seq (assign a.x 1) (copy b.x)))
 ";
 
 /// A xorshift generator: small, deterministic, and std only.
@@ -55,6 +60,8 @@ struct Gen {
     rng: Rng,
     next_name: usize,
     scope: Vec<(String, Kind)>,
+    /// The shapes the program under construction contains, for the tally.
+    features: BTreeSet<&'static str>,
 }
 
 impl Gen {
@@ -124,7 +131,7 @@ impl Gen {
                 _ => self.literal(),
             };
         }
-        match self.rng.below(10) {
+        match self.rng.below(13) {
             0 | 1 => {
                 let a = self.int_expr(depth - 1);
                 let b = self.int_expr(depth - 1);
@@ -241,6 +248,78 @@ impl Gen {
                 };
                 format!("(call pair (edit {target}) (view {source}))")
             }
+            9 => {
+                let points = self.names_of(&[Kind::Point]);
+                let (Some(a), Some(b)) = (self.pick(&points), self.pick(&points)) else {
+                    return self.literal();
+                };
+                let (name, feature) = if self.rng.chance(50) {
+                    ("both", "reference parameters that may alias")
+                } else {
+                    ("bothd", "disjoint reference parameters")
+                };
+                self.features.insert(feature);
+                self.features.insert("write through a reference parameter");
+                if a == b {
+                    self.features.insert("same variable passed twice");
+                }
+                format!("(call {name} (edit {a}) (edit {b}))")
+            }
+            10 => {
+                // A local moved in one arm of a match, with a reference to it taken before the
+                // match and used in the other arm, in either order.
+                let points = self.names_of(&[Kind::Point]);
+                let ints = self.names_of(&[Kind::Int]);
+                let (owner, path, moved) = if !points.is_empty() && self.rng.chance(50) {
+                    let x = self.pick(&points).unwrap_or_default();
+                    (
+                        x.clone(),
+                        format!("{x}.x"),
+                        format!("(let (bind {{t}} Point) (move {x}) (copy {{t}}.x))"),
+                    )
+                } else if let Some(x) = self.pick(&ints) {
+                    (
+                        x.clone(),
+                        x.clone(),
+                        format!("(let (bind {{t}} Int) (move {x}) (copy {{t}}))"),
+                    )
+                } else {
+                    return self.literal();
+                };
+                let _ = owner;
+                let (r, t) = (self.fresh(), self.fresh());
+                let moving = moved.replace("{t}", &t);
+                let viewing = format!("(copy {r})");
+                self.features
+                    .insert("move in one arm, reference to it in another");
+                let (a_true, a_false) = if self.rng.chance(50) {
+                    (moving, viewing)
+                } else {
+                    (viewing, moving)
+                };
+                let join = format!("(match (new False) ((True) {a_true}) ((False) {a_false}))");
+                if self.rng.chance(60) {
+                    // Reads the reference after the join: dead whenever an arm moved the local.
+                    let z = self.fresh();
+                    format!(
+                        "(let (bind {r} (ref view Int)) (view {path}) (let (bind {z} Int) {join} (copy {r})))"
+                    )
+                } else {
+                    format!("(let (bind {r} (ref view Int)) (view {path}) {join})")
+                }
+            }
+            11 => {
+                // A callee writes to a place while a view of it is live.
+                let points = self.names_of(&[Kind::Point]);
+                let Some(x) = self.pick(&points) else {
+                    return self.literal();
+                };
+                let r = self.fresh();
+                self.features.insert("callee write under a live view");
+                format!(
+                    "(let (bind {r} (ref view Int)) (view {x}.x) (seq (call bump (edit {x})) (copy {r})))"
+                )
+            }
             _ => match self.rng.below(3) {
                 0 => match self.pick(&self.names_of(&[Kind::Int])) {
                     Some(name) => format!("(move {name})"),
@@ -301,8 +380,10 @@ impl Gen {
 
     /// A whole program: a fixed prefix of owned locals, then a random body of type `Int`.
     fn program(&mut self) -> String {
+        self.features.clear();
         self.scope = vec![
             ("p".to_string(), Kind::Point),
+            ("q".to_string(), Kind::Point),
             ("o".to_string(), Kind::Opt),
             ("n".to_string(), Kind::Int),
         ];
@@ -310,9 +391,10 @@ impl Gen {
         format!(
             "{HEADER}(fn main () Int
   (let (bind p Point) (new P 1 2)
-    (let (bind o Opt) (new Some 3)
-      (let (bind n Int) 4
-        {body}))))
+    (let (bind q Point) (new P 5 6)
+      (let (bind o Opt) (new Some 3)
+        (let (bind n Int) 4
+          {body})))))
 "
         )
     }
@@ -320,6 +402,8 @@ impl Gen {
 
 #[derive(Default, Debug)]
 struct Tally {
+    /// Accepted programs that contain each shape.
+    features: BTreeMap<&'static str, usize>,
     generated: usize,
     unreadable: usize,
     unreadable_by: std::collections::BTreeMap<String, usize>,
@@ -331,7 +415,7 @@ struct Tally {
     bugs: Vec<String>,
 }
 
-fn check_one(text: &str, tally: &mut Tally) {
+fn check_one(text: &str, features: &BTreeSet<&'static str>, tally: &mut Tally) {
     let mut map = SourceMap::new();
     let file = map
         .add("generated.core".to_string(), text)
@@ -360,6 +444,9 @@ fn check_one(text: &str, tally: &mut Tally) {
         return;
     }
     tally.accepted += 1;
+    for feature in features {
+        *tally.features.entry(feature).or_default() += 1;
+    }
     match run(&read.program, Options::default()) {
         Outcome::Value(_) => tally.ran_to_value += 1,
         Outcome::Stop(_) => tally.ran_to_stop += 1,
@@ -375,10 +462,11 @@ fn every_accepted_program_runs_without_a_bug() {
             rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
             next_name: 0,
             scope: Vec::new(),
+            features: BTreeSet::new(),
         };
         let text = generator.program();
         tally.generated += 1;
-        check_one(&text, &mut tally);
+        check_one(&text, &generator.features, &mut tally);
     }
     eprintln!("ownership property: {tally:?}");
     assert!(
@@ -390,4 +478,17 @@ fn every_accepted_program_runs_without_a_bug() {
         tally.accepted > 0,
         "the generator produced no accepted program"
     );
+    for feature in [
+        "reference parameters that may alias",
+        "disjoint reference parameters",
+        "same variable passed twice",
+        "write through a reference parameter",
+        "move in one arm, reference to it in another",
+        "callee write under a live view",
+    ] {
+        assert!(
+            tally.features.get(feature).is_some_and(|&n| n > 0),
+            "no accepted program has: {feature}"
+        );
+    }
 }
