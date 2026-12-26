@@ -39,10 +39,18 @@ enum Loc {
     Addr(ValueId, u32),
 }
 
-/// What the statement walk is in: a region, or a match's arms.
+/// What the statement walk is in: a region, a match's arms, or a labelled block that an exit names.
 enum WFrame {
     Region { id: sir::RegionId, pos: u32 },
     Arms(ArmsFrame),
+    Block(BlockFrame),
+}
+
+/// A labelled block: the join its paths reach, made by the first path that reaches it. A join no
+/// path reaches is never made, since the verifier rejects a block that nothing enters.
+struct BlockFrame {
+    id: sir::RegionId,
+    join: Option<BlockId>,
 }
 
 struct ArmsFrame {
@@ -53,7 +61,8 @@ struct ArmsFrame {
     /// The matched object, for a heap scrutinee. Its fields are read in each arm.
     obj: Option<ValueId>,
     arm_blocks: Vec<BlockId>,
-    join: BlockId,
+    /// The join, made by the first arm that reaches it.
+    join: Option<BlockId>,
     dests: Vec<LocalId>,
     join_params: Vec<ValueId>,
     /// The next arm to start.
@@ -103,7 +112,11 @@ fn tail_statements(m: &sir::Module, f: &sir::Function) -> Vec<bool> {
                         work.push((arm.body, last));
                     }
                 }
-                Stmt::Replace { .. } | Stmt::Drop(_) | Stmt::Release(_) | Stmt::Unreachable => {}
+                Stmt::Replace { .. }
+                | Stmt::Drop(_)
+                | Stmt::Release(_)
+                | Stmt::Unreachable
+                | Stmt::Exit(_) => {}
             }
         }
     }
@@ -127,6 +140,12 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
         });
     }
     let tail = tail_statements(cx.sir, f);
+    let mut targets = vec![false; f.regions.len()];
+    for stmt in &f.stmts {
+        if let Stmt::Exit(id) = *stmt {
+            targets[id.ix()] = true;
+        }
+    }
     let mut lw = Lower {
         cx,
         f,
@@ -136,12 +155,55 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
         cur: vec![None; f.locals.len()],
         block: BlockId(0),
         frames: Vec::new(),
+        targets,
         tail,
         done: false,
     };
     lw.body()?;
     let Lower { cx, e, .. } = lw;
     Ok(e.finish(&mut |t| cx.fresh(t)))
+}
+
+/// The locals a labelled block fills without declaring them: a local of an enclosing region that
+/// a region inside an exit target assigns. Such a local is stored in a slot.
+fn forced_slots(f: &sir::Function) -> Vec<bool> {
+    let mut forced = vec![false; f.locals.len()];
+    let mut inside = vec![false; f.regions.len()];
+    let mut work: Vec<sir::RegionId> = Vec::new();
+    for stmt in &f.stmts {
+        if let Stmt::Exit(id) = *stmt {
+            work.push(id);
+        }
+    }
+    // Every region under an exit target, each once.
+    while let Some(id) = work.pop() {
+        if std::mem::replace(&mut inside[id.ix()], true) {
+            continue;
+        }
+        for stmt in f.region_stmts(id) {
+            match *stmt {
+                Stmt::Block(b) => work.push(b),
+                Stmt::Match { arms, .. } => work.extend(f.arms_of(arms).iter().map(|a| a.body)),
+                _ => {}
+            }
+        }
+    }
+    for (r, region_inside) in inside.iter().enumerate() {
+        if !region_inside {
+            continue;
+        }
+        for stmt in f.region_stmts(sir::RegionId(r as u32)) {
+            let dst = match *stmt {
+                Stmt::Assign { dst, .. } | Stmt::Replace { dst, .. } => dst,
+                _ => continue,
+            };
+            let declared = f.locals[dst.local.ix()].region.ix();
+            if !inside[declared] {
+                forced[dst.local.ix()] = true;
+            }
+        }
+    }
+    forced
 }
 
 /// The first pass: fills, borrows and releases per local, match destinations, and storage.
@@ -178,9 +240,17 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
                 fills[old.ix()] += 1;
             }
             Stmt::Release(l) => released[l.ix()] = true,
-            Stmt::Drop(_) | Stmt::Block(_) | Stmt::Match { .. } | Stmt::Unreachable => {}
+            Stmt::Drop(_)
+            | Stmt::Block(_)
+            | Stmt::Match { .. }
+            | Stmt::Unreachable
+            | Stmt::Exit(_) => {}
         }
     }
+
+    // A local that a labelled block fills and that the block does not declare is stored in a slot:
+    // its value reaches the code after the block by any of the block's exits, not by one join.
+    let forced = forced_slots(f);
 
     // Destinations: a local that every arm of a match fills once, and that is filled nowhere
     // else, is passed to the join block instead of being stored. The counting is per match.
@@ -216,7 +286,7 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
         let mut chosen = Vec::new();
         for &l in &cands {
             let i = l.ix();
-            if count[i] == want && fills[i] == want && !borrowed[i] && !released[i] {
+            if count[i] == want && fills[i] == want && !borrowed[i] && !released[i] && !forced[i] {
                 chosen.push(l);
                 is_dest[i] = true;
             }
@@ -239,7 +309,7 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
         .collect();
     let released: Vec<bool> = (0..n).map(|l| released[l] && !is_ref[l]).collect();
     let slot = (0..n)
-        .map(|l| borrowed[l] || released[l] || (fills[l] > 1 && !is_dest[l]))
+        .map(|l| borrowed[l] || released[l] || forced[l] || (fills[l] > 1 && !is_dest[l]))
         .collect();
     Plan {
         slot,
@@ -258,6 +328,8 @@ struct Lower<'c, 'a> {
     cur: Vec<Option<ValueId>>,
     block: BlockId,
     frames: Vec<WFrame>,
+    /// Whether each region is named by an exit, so that it is a labelled block with a join.
+    targets: Vec<bool>,
     /// Whether each statement is in tail position (see `tail_statements`).
     tail: Vec<bool>,
     /// Whether the current block already ends in a tail call, so no jump or return follows.
@@ -618,7 +690,14 @@ impl<'c, 'a> Lower<'c, 'a> {
                 }
             }
             Stmt::Release(l) => self.release(l)?,
-            Stmt::Block(id) => self.frames.push(WFrame::Region { id, pos: 0 }),
+            Stmt::Block(id) => {
+                if self.targets[id.ix()] {
+                    self.frames
+                        .push(WFrame::Block(BlockFrame { id, join: None }));
+                }
+                self.frames.push(WFrame::Region { id, pos: 0 });
+            }
+            Stmt::Exit(id) => self.exit(id)?,
             Stmt::Match { scrut, mode, arms } => self.start_match(gidx, scrut, mode, arms)?,
             Stmt::Unreachable => {
                 self.e.term(self.block, Term::Unreachable);
@@ -768,13 +847,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         }
         let arm_list: Vec<Arm> = self.f.arms_of(arms).to_vec();
         let arm_blocks: Vec<BlockId> = arm_list.iter().map(|_| self.e.block()).collect();
-        let join = self.e.block();
         let dests = self.dests.get(&gidx).cloned().unwrap_or_default();
-        let mut join_params = Vec::with_capacity(dests.len());
-        for &dl in &dests {
-            let ty = repr(self.sir(), self.ty_of(dl));
-            join_params.push(self.e.param(join, ty));
-        }
         if arm_list.len() == 1 {
             self.e.jump(self.block, arm_blocks[0], &[]);
         } else {
@@ -806,9 +879,9 @@ impl<'c, 'a> Lower<'c, 'a> {
             mode,
             obj,
             arm_blocks,
-            join,
+            join: None,
             dests,
-            join_params,
+            join_params: Vec::new(),
             next: 0,
         }));
         self.start_arm(0)
@@ -856,16 +929,15 @@ impl<'c, 'a> Lower<'c, 'a> {
     /// An arm has ended in the current block: it jumps to the join with the destinations, and the
     /// next arm starts, or the join becomes current.
     fn arm_end(&mut self) -> Result<(), BuildError> {
-        let Some(WFrame::Arms(frame)) = self.frames.last_mut() else {
+        let index = self.frames.len() - 1;
+        let Some(WFrame::Arms(frame)) = self.frames.last() else {
             unreachable!("an arm ends inside a match");
         };
-        let join = frame.join;
         let dests = frame.dests.clone();
-        let join_params = frame.join_params.clone();
         let next = frame.next;
         let count = self.f.arms_of(frame.arms).len();
         if !self.done {
-            frame.live = true;
+            let join = self.join_at(index);
             let mut args = Vec::with_capacity(dests.len());
             for &d in &dests {
                 match self.cur[d.ix()] {
@@ -874,6 +946,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                 }
             }
             self.e.jump(self.block, join, &args);
+            if let Some(WFrame::Arms(frame)) = self.frames.last_mut() {
+                frame.live = true;
+            }
         }
         self.done = false;
         if next < count {
@@ -884,15 +959,38 @@ impl<'c, 'a> Lower<'c, 'a> {
         };
         if !frame.live {
             // Every arm ended on an unreachable path: so does the code after the match.
-            self.e.term(join, Term::Unreachable);
             self.done = true;
             return self.unwind_dead();
         }
+        let join = frame.join.expect("a live arm made the join");
         self.block = join;
-        for (&d, &p) in dests.iter().zip(&join_params) {
+        for (&d, &p) in dests.iter().zip(&frame.join_params) {
             self.cur[d.ix()] = Some(p);
         }
         Ok(())
+    }
+
+    /// The join of the arms frame at `index`, made with its destination parameters the first time
+    /// a path reaches it.
+    fn join_at(&mut self, index: usize) -> BlockId {
+        let Some(WFrame::Arms(frame)) = self.frames.get(index) else {
+            unreachable!("the frame is an arms frame");
+        };
+        if let Some(join) = frame.join {
+            return join;
+        }
+        let dests = frame.dests.clone();
+        let join = self.e.block();
+        let mut params = Vec::with_capacity(dests.len());
+        for &dl in &dests {
+            let ty = repr(self.sir(), self.ty_of(dl));
+            params.push(self.e.param(join, ty));
+        }
+        if let Some(WFrame::Arms(frame)) = self.frames.get_mut(index) {
+            frame.join = Some(join);
+            frame.join_params = params;
+        }
+        join
     }
 
     /// An unreachable statement ended the path: the regions it is in are left without their ends,
@@ -905,9 +1003,66 @@ impl<'c, 'a> Lower<'c, 'a> {
                     self.frames.pop();
                 }
                 Some(WFrame::Arms(_)) => return self.arm_end(),
+                Some(WFrame::Block(_)) => {
+                    if self.block_end(false)? {
+                        return Ok(());
+                    }
+                }
                 None => return Ok(()),
             }
         }
+    }
+
+    /// A path leaves the labelled block `target`: it jumps to the block's join, and its path is
+    /// then dead, as an unreachable path is.
+    fn exit(&mut self, target: sir::RegionId) -> Result<(), BuildError> {
+        let index = self
+            .frames
+            .iter()
+            .rposition(|f| matches!(f, WFrame::Block(b) if b.id == target));
+        let Some(index) = index else {
+            return self.err("an exit names a block that is not open");
+        };
+        let join = self.join_block_at(index);
+        self.e.jump(self.block, join, &[]);
+        self.done = true;
+        Ok(())
+    }
+
+    /// The join of the labelled block at `index`, made the first time a path reaches it.
+    fn join_block_at(&mut self, index: usize) -> BlockId {
+        let Some(WFrame::Block(frame)) = self.frames.get(index) else {
+            unreachable!("the frame is a block");
+        };
+        if let Some(join) = frame.join {
+            return join;
+        }
+        let join = self.e.block();
+        if let Some(WFrame::Block(frame)) = self.frames.get_mut(index) {
+            frame.join = Some(join);
+        }
+        join
+    }
+
+    /// The end of a labelled block, by its region's end (`fallthrough`) or by a dead path. If a
+    /// path reached its join, the join becomes current and the code after the block runs; the
+    /// return says whether it did. Otherwise the path after the block is dead too.
+    fn block_end(&mut self, fallthrough: bool) -> Result<bool, BuildError> {
+        let index = self.frames.len() - 1;
+        if fallthrough && !self.done {
+            let join = self.join_block_at(index);
+            self.e.jump(self.block, join, &[]);
+        }
+        let Some(WFrame::Block(frame)) = self.frames.pop() else {
+            unreachable!("the frame is a block");
+        };
+        self.done = false;
+        let Some(join) = frame.join else {
+            self.done = true;
+            return Ok(false);
+        };
+        self.block = join;
+        Ok(true)
     }
 
     /// The whole function: its entry block, its statements, and its return.
@@ -950,13 +1105,20 @@ impl<'c, 'a> Lower<'c, 'a> {
                 self.e.span = f.spans[gidx].map(|s| self.cx.span_of(s));
                 self.stmt(gidx, stmt)?;
                 self.e.span = None;
-                if stmt == Stmt::Unreachable {
+                if matches!(stmt, Stmt::Unreachable | Stmt::Exit(_)) {
                     self.unwind_dead()?;
                 }
             } else {
                 self.frames.pop();
-                if matches!(self.frames.last(), Some(WFrame::Arms(_))) {
-                    self.arm_end()?;
+                match self.frames.last() {
+                    Some(WFrame::Arms(_)) => self.arm_end()?,
+                    Some(WFrame::Block(_)) => {
+                        let live = self.block_end(true)?;
+                        if !live {
+                            self.unwind_dead()?;
+                        }
+                    }
+                    _ => {}
                 }
             }
         }

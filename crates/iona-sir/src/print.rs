@@ -215,7 +215,8 @@ fn print_stmt(
             out.push_str(";\n");
         }
         Stmt::Block(id) => {
-            out.push_str("block {\n");
+            // Every block is labelled by its region, so an `exit` in its text names it.
+            out.push_str(&format!("block r{} {{\n", id.0));
             tasks.push(Task::Region {
                 id,
                 depth: depth + 1,
@@ -223,6 +224,9 @@ fn print_stmt(
         }
         Stmt::Unreachable => {
             out.push_str("unreachable;\n");
+        }
+        Stmt::Exit(id) => {
+            out.push_str(&format!("exit r{};\n", id.0));
         }
         Stmt::Match { scrut, mode, arms } => {
             out.push_str("match ");

@@ -121,16 +121,26 @@ struct MatchFrame {
     next: u32,
     base: usize,
     /// For each finished arm that is live: the locals it changed, with their states at its end.
-    diffs: Vec<(LocalId, u32, LState)>,
+    diffs: Vec<(LocalId, LState)>,
     /// The number of arms that finished on a path that reaches the match's end.
     live: u32,
-    /// The arm that is running, for the diff of the arm that ends.
-    arm_index: u32,
+}
+
+/// A labelled block that some `Exit` names. Each path that leaves it, and its fall-through when
+/// it ends, contributes the changes it made; the block's end joins them.
+struct BlockFrame {
+    id: RegionId,
+    base: usize,
+    /// For each path that reaches the block's end: the locals it changed, with their states.
+    diffs: Vec<(LocalId, LState)>,
+    /// The number of paths that reach the block's end.
+    live: u32,
 }
 
 enum Frame {
     Region { id: RegionId, pos: u32 },
     Match(MatchFrame),
+    Block(BlockFrame),
 }
 
 /// Verifies every function of a module. Returns the first error.
@@ -178,6 +188,8 @@ struct Checker<'a> {
     frames: Vec<Frame>,
     /// Set when an unreachable statement ends the function on every path.
     dead: bool,
+    /// Whether each region is named by an `Exit`, so that its block needs a frame.
+    targets: Vec<bool>,
     /// Each local's flat roots, once computed: they do not change within a function, and a
     /// local with many roots would otherwise be flattened again at every use.
     flat: RefCell<Vec<Option<Rc<[LocalId]>>>>,
@@ -255,6 +267,15 @@ impl<'a> Checker<'a> {
             stamp_now: 0,
             frames: Vec::new(),
             dead: false,
+            targets: {
+                let mut targets = vec![false; f.regions.len()];
+                for stmt in &f.stmts {
+                    if let Stmt::Exit(id) = *stmt {
+                        targets[id.ix()] = true;
+                    }
+                }
+                targets
+            },
         }
     }
 
@@ -810,7 +831,6 @@ impl<'a> Checker<'a> {
             unreachable!("an arm starts inside a match");
         };
         frame.next = index + 1;
-        frame.arm_index = index;
         let arm: Arm = self.f.arms[frame.arms.ix().start + index as usize];
         let clock = self.clock;
         for &b in self.f.binders_of(&arm) {
@@ -903,18 +923,25 @@ impl<'a> Checker<'a> {
                 Ok(())
             }
             Stmt::Block(id) => {
-                self.enter_region(id)?;
-                Ok(())
+                if self.targets[id.ix()] {
+                    self.frames.push(Frame::Block(BlockFrame {
+                        id,
+                        base: self.log.len(),
+                        diffs: Vec::new(),
+                        live: 0,
+                    }));
+                }
+                self.enter_region(id)
             }
+            Stmt::Exit(id) => self.exit(id),
             Stmt::Match { scrut, mode, arms } => self.match_stmt(scrut, mode, arms),
             Stmt::Unreachable => self.dead_path(),
         }
     }
 
-    /// The path ends at an unreachable statement. The regions it is in, up to the arm it ends in,
-    /// are closed without the check that they are empty: the path never reaches their end. The arm
-    /// then contributes nothing to its match. A match that every arm leaves this way ends its
-    /// enclosing path too, and a function that ends this way has no result to check.
+    /// The path ends at an unreachable statement. The regions it is in are closed without the check
+    /// that they are empty, up to the arm or block the path ends in: an arm then contributes nothing
+    /// to its match, and a block takes the path as dead.
     fn dead_path(&mut self) -> Result<(), VerifyError> {
         loop {
             match self.frames.last() {
@@ -923,15 +950,121 @@ impl<'a> Checker<'a> {
                     self.open[id.ix()] = false;
                     self.frames.pop();
                 }
-                Some(Frame::Match(_)) => unreachable!("a path ends inside a region of an arm"),
+                Some(Frame::Match(_)) => return self.arm_done(true),
+                Some(Frame::Block(_)) => return self.block_done(false),
                 None => {
                     self.dead = true;
                     return Ok(());
                 }
             }
-            if matches!(self.frames.last(), Some(Frame::Match(_))) {
-                return self.arm_done(true);
+        }
+    }
+
+    /// A path leaves the labelled block `target` by an exit. Its state is recorded for the block's
+    /// end, and the path then ends as an unreachable path does, so the arms and blocks it leaves
+    /// are closed without their checks. The regions it leaves may hold references, but no owned
+    /// value: an exit must not drop anything.
+    fn exit(&mut self, target: RegionId) -> Result<(), VerifyError> {
+        let Some(index) = self
+            .frames
+            .iter()
+            .rposition(|f| matches!(f, Frame::Block(b) if b.id == target))
+        else {
+            return Err(self.e(Code::Scope, "an exit names a block that is not open"));
+        };
+        for frame in &self.frames[index + 1..] {
+            if let Frame::Region { id, .. } = frame {
+                for &l in self.f.region_locals(*id) {
+                    let ty = self.ty_of(l);
+                    if self.m.is_owned(ty) && self.states[l.ix()].st != St::Empty {
+                        return Err(self.e(
+                            Code::Scope,
+                            format!(
+                                "`{}` still holds a value where the path exits its block",
+                                self.local_name(l)
+                            ),
+                        ));
+                    }
+                }
             }
+        }
+        let Frame::Block(block) = &self.frames[index] else {
+            unreachable!("the found frame is a block");
+        };
+        let base = block.base;
+        let ends = self.changes_since(base);
+        let Frame::Block(block) = &mut self.frames[index] else {
+            unreachable!("the found frame is a block");
+        };
+        block.diffs.extend(ends);
+        block.live += 1;
+        self.dead_path()
+    }
+
+    /// The end of a labelled block, reached by its region's end (`fallthrough`) or by a path that
+    /// ended dead. Its paths are joined, and the statements after it run, unless none reaches it.
+    fn block_done(&mut self, fallthrough: bool) -> Result<(), VerifyError> {
+        let Some(Frame::Block(mut block)) = self.frames.pop() else {
+            unreachable!("the frame is a block");
+        };
+        if fallthrough {
+            let ends = self.changes_since(block.base);
+            block.diffs.extend(ends);
+            block.live += 1;
+        }
+        self.undo_to(block.base);
+        if block.live == 0 {
+            return self.dead_path();
+        }
+        self.join_paths(block.diffs, block.live);
+        Ok(())
+    }
+
+    /// The locals changed since the log position `base`, each once, with their current states.
+    /// A local whose state is the one it had at `base` was not changed (a local a nested match
+    /// declared and released is back where it was), so it is left out: each join then costs the
+    /// changes of its own paths, and a deep nest does not re-record every inner local.
+    fn changes_since(&mut self, base: usize) -> Vec<(LocalId, LState)> {
+        self.stamp_now += 1;
+        let mut ends = Vec::new();
+        // The first log entry of a local since `base` holds the state it had at `base`.
+        for i in base..self.log.len() {
+            let l = self.log[i].0;
+            if self.stamp[l.ix()] == self.stamp_now {
+                continue;
+            }
+            self.stamp[l.ix()] = self.stamp_now;
+            if self.states[l.ix()] != self.log[i].1 {
+                ends.push((l, self.states[l.ix()].clone()));
+            }
+        }
+        ends
+    }
+
+    /// Joins the paths that reach a point: per local, the paths that changed it and the state at
+    /// the point (which the caller has restored) for the `live` paths that did not.
+    fn join_paths(&mut self, mut diffs: Vec<(LocalId, LState)>, live: u32) {
+        diffs.sort_by_key(|(l, _)| *l);
+        let mut i = 0;
+        while i < diffs.len() {
+            let l = diffs[i].0;
+            let mut j = i;
+            let mut joined: Option<LState> = None;
+            while j < diffs.len() && diffs[j].0 == l {
+                let s = &diffs[j].1;
+                joined = Some(match joined {
+                    None => s.clone(),
+                    Some(acc) => join_lstate(&acc, s),
+                });
+                j += 1;
+            }
+            let mut result = joined.expect("a group has a path");
+            if ((j - i) as u32) < live {
+                // Some live path did not change the local, so it keeps the state at the point.
+                result = join_lstate(&result, &self.states[l.ix()]);
+            }
+            self.set(l, result);
+            i = j;
         }
     }
 
@@ -979,9 +1112,18 @@ impl<'a> Checker<'a> {
         let kinds = self.m.ctors_of(data).len();
         let mut covered = vec![false; kinds];
         let arm_list = self.f.arms_of(arms).to_vec();
-        for arm in &arm_list {
+        let mut has_default = false;
+        for (i, arm) in arm_list.iter().enumerate() {
             let ArmKey::Ctor(ctor) = arm.key else {
-                return Err(self.e(Code::Match, "a literal or default arm on a data type"));
+                // A default arm takes the constructors the others do not name, and comes last.
+                if arm.key == ArmKey::Default && i + 1 == arm_list.len() {
+                    if !self.f.binders_of(arm).is_empty() {
+                        return Err(self.e(Code::Type, "a default arm binds nothing"));
+                    }
+                    has_default = true;
+                    continue;
+                }
+                return Err(self.e(Code::Match, "a literal arm on a data type"));
             };
             let c = self.m.ctors[ctor.ix()];
             if c.data != data {
@@ -994,7 +1136,7 @@ impl<'a> Checker<'a> {
             covered[slot] = true;
             self.check_binders(scrut, mode, arm)?;
         }
-        if covered.iter().any(|&c| !c) {
+        if covered.iter().any(|&c| !c) && !has_default {
             return Err(self.e(Code::Match, "the arms do not cover every constructor"));
         }
         if let MatchMode::Move = mode {
@@ -1010,7 +1152,6 @@ impl<'a> Checker<'a> {
             base,
             diffs: Vec::new(),
             live: 0,
-            arm_index: 0,
         }));
         self.start_arm(0)
     }
@@ -1057,7 +1198,6 @@ impl<'a> Checker<'a> {
             base,
             diffs: Vec::new(),
             live: 0,
-            arm_index: 0,
         }));
         self.start_arm(0)
     }
@@ -1104,38 +1244,23 @@ impl<'a> Checker<'a> {
             unreachable!("an arm ends inside a match");
         };
         let base = frame.base;
-        let arm_index = frame.arm_index;
         let arm_count = self.f.arms_of(frame.arms).len() as u32;
         let next = frame.next;
         if !dead {
             frame.live += 1;
         }
-        // The locals this arm changed, each once, with their states at its end. A local whose
-        // state at the end is the state the arm started from was not changed: a local a nested
-        // match declared, and released, is back where it was. Leaving it out keeps each join to
-        // the changes of its own arms, so a deep nest does not re-record every inner local.
-        self.stamp_now += 1;
-        let mut ends: Vec<(LocalId, LState)> = Vec::new();
-        if !dead {
-            // The first log entry of a local since the arm began holds the state it started from.
-            for &(l, ref start) in &self.log[base..] {
-                if self.stamp[l.ix()] == self.stamp_now {
-                    continue;
-                }
-                self.stamp[l.ix()] = self.stamp_now;
-                let end_state = &self.states[l.ix()];
-                if end_state != start {
-                    ends.push((l, end_state.clone()));
-                }
-            }
-        }
+        // The locals this arm changed, with their states at its end; then the arm's changes are
+        // rolled back, so the next arm starts from the state the match started from.
+        let ends = if dead {
+            Vec::new()
+        } else {
+            self.changes_since(base)
+        };
         self.undo_to(base);
         let Some(Frame::Match(frame)) = self.frames.last_mut() else {
             unreachable!("an arm ends inside a match");
         };
-        for (l, state) in ends {
-            frame.diffs.push((l, arm_index, state));
-        }
+        frame.diffs.extend(ends);
         if next < arm_count {
             return self.start_arm(next);
         }
@@ -1145,35 +1270,11 @@ impl<'a> Checker<'a> {
             unreachable!("the frame is a match");
         };
         let live = frame.live;
-        let mut diffs = frame.diffs;
-        diffs.sort_by_key(|(l, _, _)| *l);
-        let mut i = 0;
-        while i < diffs.len() {
-            let l = diffs[i].0;
-            let mut j = i;
-            let mut joined: Option<LState> = None;
-            let mut count = 0;
-            while j < diffs.len() && diffs[j].0 == l {
-                let s = &diffs[j].2;
-                joined = Some(match joined {
-                    None => s.clone(),
-                    Some(acc) => join_lstate(&acc, s),
-                });
-                count += 1;
-                j += 1;
-            }
-            let mut result = joined.expect("a group has an arm");
-            if count < live {
-                // Some live arm did not change the local, so it keeps the state at the match.
-                result = join_lstate(&result, &self.states[l.ix()]);
-            }
-            self.set(l, result);
-            i = j;
-        }
         if live == 0 {
             // Every arm ended on an unreachable path, so the path after the match does too.
             return self.dead_path();
         }
+        self.join_paths(frame.diffs, live);
         Ok(())
     }
 
@@ -1194,12 +1295,16 @@ impl<'a> Checker<'a> {
                     } else {
                         self.leave_region(id)?;
                         self.frames.pop();
-                        if matches!(self.frames.last(), Some(Frame::Match(_))) {
-                            self.arm_done(false)?;
+                        match self.frames.last() {
+                            Some(Frame::Match(_)) => self.arm_done(false)?,
+                            Some(Frame::Block(_)) => self.block_done(true)?,
+                            _ => {}
                         }
                     }
                 }
-                Frame::Match(_) => unreachable!("a match frame is popped by its last arm"),
+                Frame::Match(_) | Frame::Block(_) => {
+                    unreachable!("a match or block frame is popped by its last path")
+                }
             }
         }
         if self.dead {
