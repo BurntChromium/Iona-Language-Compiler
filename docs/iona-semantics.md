@@ -445,6 +445,13 @@ judgment. Not proven: calls with more than two reference arguments.
   reference summarized there ends that reference too). Either one is made more precise if it
   rejects programs people write ([The origin cap](iona-implementation.md#the-origin-cap),
   [Recursive types in the trie](iona-implementation.md#recursive-types-in-the-trie)).
+  - *`Int` operators* (`+ - * / %` and the comparisons) are built in here, so that programs can
+    be written before traits exist. Item 15's operator trait families replace them.
+  - *Benchmarks.* End-to-end compiler benchmarks over surface programs (source to result, and
+    each stage), with the linear-scaling check. Runtime benchmarks of the VM (time, and memory:
+    peak live bytes and allocations) over a few programs, each with a Python program of the same
+    behavior written as idiomatic Python, not as a transliteration. Both sets grow as features
+    land.
 - [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
   bounds and `where` clauses, associated types,
   [higher-kinded types and GATs](iona-implementation.md#higher-kinded-types-and-gats), trait
@@ -452,6 +459,9 @@ judgment. Not proven: calls with more than two reference arguments.
   [arithmetic modes](iona-implementation.md#arithmetic-modes), `derives` through the generic shape
   of a data type ([Deriving](iona-implementation.md#what-the-compiler-provides)), and generic code
   instantiated by monomorphization.
+- [ ] **15a. Build: buffers,** and on them `Vec`, strings and string literals
+  ([Data representation](iona-implementation.md#data-representation)). The proof (7a) is
+  finished first.
 - [ ] **16. Build: effects and resources.** Effect rows, `!!` inferred per strongly connected
   component, and containment of each inferred row in the declared one. `resource` declarations,
   index domains through `Index` with their literals parsed at compile time, `commute`, and grants
