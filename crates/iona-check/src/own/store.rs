@@ -481,6 +481,12 @@ impl Store {
         }
     }
 
+    /// Binds a pattern's local. A binder is unique to its arm and out of scope after it, so a
+    /// rollback need not restore it, and nothing is recorded for it.
+    pub fn bind_local(&mut self, id: u32, entry: Entry) {
+        self.locals[id as usize] = Some(entry);
+    }
+
     pub fn mark(&self) -> usize {
         self.undo.len()
     }

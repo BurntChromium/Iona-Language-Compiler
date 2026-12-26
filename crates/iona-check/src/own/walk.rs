@@ -751,7 +751,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                         },
                         Val::Error => Entry::Dead(None),
                     };
-                    self.store.set_local(local, entry);
+                    self.store.bind_local(local, entry);
                 }
                 Kind::PCtor => {
                     let ctor = DefId::new(self.body.payload[n] as usize);
@@ -866,10 +866,40 @@ impl<'a, 'e> Walker<'a, 'e> {
             }
         }
         self.store.events.truncate(frame.events_start);
-        for arm in &frame.arms {
-            for event in &arm.events {
-                self.store.apply(event.clone());
+        // Kill slots are maxima, so an event repeated on one target with one payload set adds
+        // nothing once the latest of them is applied. Coalescing keeps a nest of matches from
+        // copying every inner kill to every level above it.
+        let mut latest: std::collections::HashMap<(u32, u8, usize), Event> =
+            std::collections::HashMap::new();
+        for event in frame.arms.iter().flat_map(|a| a.events.iter()) {
+            let (key, time) = match event {
+                Event::Consume {
+                    node, time, kind, ..
+                } => ((*node, 0u8, *kind as usize), *time),
+                Event::Write {
+                    node,
+                    time,
+                    payloads,
+                    ..
+                } => {
+                    let tag = payloads
+                        .as_ref()
+                        .map_or(0, |p| Rc::as_ptr(p) as *const u8 as usize);
+                    ((*node, 1u8, tag), *time)
+                }
+            };
+            let keep = match latest.get(&key) {
+                Some(old) => event_time(old) < time,
+                None => true,
+            };
+            if keep {
+                latest.insert(key, event.clone());
             }
+        }
+        let mut applied: Vec<Event> = latest.into_values().collect();
+        applied.sort_by_key(event_time);
+        for event in applied {
+            self.store.apply(event);
         }
         let result = merge_vals(
             frame.arms.iter().map(|a| a.result.clone()).collect(),
@@ -1094,6 +1124,12 @@ fn merge_entries(entries: Vec<Option<Entry>>) -> Option<Entry> {
         });
     }
     Some(Entry::Dead(None))
+}
+
+fn event_time(event: &Event) -> u32 {
+    match event {
+        Event::Consume { time, .. } | Event::Write { time, .. } => *time,
+    }
 }
 
 /// The value two arms leave an expression with.

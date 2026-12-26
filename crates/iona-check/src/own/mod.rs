@@ -58,6 +58,10 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
     }
 
     let mut contracts = vec![Contract::default(); n];
+    // One flag per function, shared by every component: a component clears only its own
+    // members when it ends, so the total work stays proportional to the program.
+    let mut queued = vec![false; n];
+    let mut in_component = vec![false; n];
     for component in strongly_connected(&callees) {
         let members: Vec<usize> = component.into_iter().filter(|&i| has_body(i)).collect();
         if members.is_empty() {
@@ -66,9 +70,9 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         // Iterate the component until no contract grows. Each contract only grows, and its
         // paths are bounded by the cut at a repeated type, so this terminates.
         let mut queue: VecDeque<usize> = members.iter().copied().collect();
-        let mut queued = vec![false; n];
         for &m in &members {
             queued[m] = true;
+            in_component[m] = true;
         }
         while let Some(f) = queue.pop_front() {
             queued[f] = false;
@@ -77,7 +81,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
             if merged != contracts[f] {
                 contracts[f] = merged;
                 for &caller in &callers[f] {
-                    if members.contains(&caller) && !queued[caller] {
+                    if in_component[caller] && !queued[caller] {
                         queued[caller] = true;
                         queue.push_back(caller);
                     }
@@ -87,6 +91,9 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         for &m in &members {
             let (_, found) = check_function(&env, program, m, &contracts, true);
             diags.extend(found);
+        }
+        for &m in &members {
+            in_component[m] = false;
         }
     }
     diags
