@@ -23,8 +23,34 @@ Lean model and the implementation reference, and merges accepted work to `main`.
    which answers an IsoRev failure: facts recomputed, data not passed along, and whether the
    result is clean, modular and easy to maintain.
 
+## Where the work stopped (2026-12-26)
+
+Done and on `main`: roadmap 8, 9, 10 (10a to 10e), 10g; the one-shot closure model; a buffer
+core model (part of 7a); the [architecture audit](audit.md) and its fixes; the
+[syntax constraints](syntax-constraints.md). Programs in the textual core form are
+ownership-checked, compiled through SIR and MIR to bytecode and run on the VM with a leak
+check. The ownership checker agrees with the Lean oracle on 20,000 generated programs.
+
+Audit result: the IsoRev failures had started to reappear (intrinsics matched by name, facts
+derived twice, two quadratic paths, two ways to reach "compiler bug" from a valid program).
+Those are fixed. Left open: operator semantics are written both in the VM and beside the
+emitter (finding 12), and a parallel move is quadratic but bounded by 256 registers (14).
+
+Not done, and why:
+- **10f** waits for the closure answer below.
+- **11** needs a decision first: the VM has one heap and one thread, so parallel execution
+  means redesigning the heap (locks per object, per-task heaps with transfer, or `unsafe`).
+  Buffers are also not built in the compiler.
+- **12** depends on what users annotate and how use modes are inferred, which is where the
+  syntax commitment starts.
+- **7a** remains: core paths, sums returned from calls, non-integer elements.
+
 ## Waiting for the user
 
+- **How use modes are inferred** ([syntax constraints](syntax-constraints.md)): the first
+  thing syntax design needs.
+- **Parallel execution (roadmap 11).** Is it wanted before the front end, and what heap design?
+  The supervisor's suggestion is to leave it until after syntax: nothing else depends on it.
 - **Closures passed to functions (roadmap 10f).** When a function such as `map` calls a
   closure it cannot see into, what may it assume about the closure's captured references?
   - *Assume the worst*: they may alias its reference parameters. No annotations and nothing
