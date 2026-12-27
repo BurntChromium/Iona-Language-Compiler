@@ -1,14 +1,15 @@
-// A list of N numbers built by a loop of tail calls, reversed, and summed.
-type IList { | Nil | Cons Int IList }
+// A list of N numbers built by a loop of tail calls, reversed, and summed. The list is a generic
+// type, applied to Int, and reverse is one generic function, copied for Int by monomorphization.
+type List[A] { | Nil | Cons A List[A] }
 
-fn upto (n : Int) (acc : IList) -> IList = if n == 0 { acc } else { upto (n - 1) (Cons n acc) }
+fn upto (n : Int) (acc : List[Int]) -> List[Int] = if n == 0 { acc } else { upto (n - 1) (Cons n acc) }
 
-fn reverse (xs : IList) (acc : IList) -> IList = match xs {
+fn reverse[A] (xs : List[A]) (acc : List[A]) -> List[A] = match xs {
   | Nil -> acc
   | Cons h t -> reverse t (Cons h acc)
 }
 
-fn total (xs : IList) (acc : Int) -> Int = match xs {
+fn total (xs : List[Int]) (acc : Int) -> Int = match xs {
   | Nil -> acc
   | Cons h t -> total t (acc + h)
 }

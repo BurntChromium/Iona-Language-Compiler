@@ -135,14 +135,19 @@ fn generic_checking_grows_about_linearly() {
         );
         return;
     }
-    let s = best(prepared(&program(BASE)));
-    let l = best(prepared(&program(BASE * FACTOR)));
-    let ratio = l.as_secs_f64() / s.as_secs_f64();
-    println!("generic {s:>10.3?}  {l:>10.3?}  ratio {ratio:>6.2}");
-    assert!(
-        ratio <= RATIO_LIMIT,
-        "generic checking ratio {ratio:.2} at {FACTOR}x the size exceeds {RATIO_LIMIT}"
-    );
+    // A ratio over the limit is measured once more: a loaded machine can slow the small run alone.
+    // The check fails only when the second measurement is over the limit too.
+    let mut ratio = 0.0;
+    for attempt in 1..=2 {
+        let s = best(prepared(&program(BASE)));
+        let l = best(prepared(&program(BASE * FACTOR)));
+        ratio = l.as_secs_f64() / s.as_secs_f64();
+        println!("generic {s:>10.3?}  {l:>10.3?}  ratio {ratio:>6.2}  (attempt {attempt})");
+        if ratio <= RATIO_LIMIT {
+            return;
+        }
+    }
+    panic!("generic checking ratio {ratio:.2} at {FACTOR}x the size exceeds {RATIO_LIMIT}");
 }
 
 #[test]
@@ -157,6 +162,80 @@ fn the_generated_generic_program_checks_at_a_small_size() {
                 .iter()
                 .map(|d| d.code.name())
                 .collect::<Vec<_>>()
+        );
+    }
+}
+
+/// The lower and monomorphize phases of a checked program, with the source map they read names from:
+/// the copies are checked before the clock starts, and each timed run gets one.
+fn checked(files: &HashMap<String, String>, copies: usize) -> (SourceMap, Vec<Program>) {
+    let (map, resolution) = resolve(files);
+    let programs = (0..copies)
+        .map(|_| {
+            let mut out = desugar(&map, &resolution);
+            assert!(out.diagnostics.is_empty() && out.bugs.is_empty());
+            let mut diagnostics = iona_infer::infer(&mut out.program);
+            diagnostics.extend(iona_check::check(&mut out.program));
+            assert!(diagnostics.is_empty(), "the generated program checks");
+            out.program
+        })
+        .collect();
+    (map, programs)
+}
+
+/// The fastest of the timings of lowering to SIR and monomorphizing, each run on its own copy.
+fn best_mono(map: &SourceMap, copies: Vec<Program>) -> Duration {
+    copies
+        .into_iter()
+        .map(|mut program| {
+            let start = Instant::now();
+            let (module, origins) =
+                black_box(iona_sir::lower_with_defs(black_box(&program), map).expect("it lowers"));
+            let mono = black_box(iona_sir::monomorphize(&mut program, &module, &origins));
+            let elapsed = start.elapsed();
+            assert!(mono.is_ok(), "the generated program monomorphizes");
+            elapsed
+        })
+        .min()
+        .expect("RUNS is nonzero")
+}
+
+#[test]
+fn monomorphization_grows_about_linearly() {
+    if cfg!(debug_assertions) {
+        println!(
+            "note: the monomorphization check is skipped in a debug build; \
+             run `cargo test -p iona-bench --release`"
+        );
+        return;
+    }
+    // As for checking: a ratio over the limit is measured once more before the check fails.
+    let mut ratio = 0.0;
+    for attempt in 1..=2 {
+        let (map, small) = checked(&program(BASE), RUNS);
+        let s = best_mono(&map, small);
+        let (map, large) = checked(&program(BASE * FACTOR), RUNS);
+        let l = best_mono(&map, large);
+        ratio = l.as_secs_f64() / s.as_secs_f64();
+        println!("mono    {s:>10.3?}  {l:>10.3?}  ratio {ratio:>6.2}  (attempt {attempt})");
+        if ratio <= RATIO_LIMIT {
+            return;
+        }
+    }
+    panic!("monomorphization ratio {ratio:.2} at {FACTOR}x the size exceeds {RATIO_LIMIT}");
+}
+
+#[test]
+fn the_generated_generic_program_monomorphizes_and_verifies_at_a_small_size() {
+    let (map, copies) = checked(&program(16), 1);
+    for mut program in copies {
+        let (module, origins) = iona_sir::lower_with_defs(&program, &map).expect("it lowers");
+        let mono =
+            iona_sir::monomorphize(&mut program, &module, &origins).expect("it monomorphizes");
+        iona_sir::verify(&mono).expect("the monomorphic module verifies");
+        assert!(
+            mono.fns.iter().all(|f| f.type_names.is_empty()),
+            "no generic function is left"
         );
     }
 }

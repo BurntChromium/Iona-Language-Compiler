@@ -152,8 +152,14 @@ fn every_phase_grows_about_linearly() {
         let mut small_set = Prepared::new(case, case.base, &phases);
         let mut large_set = Prepared::new(case, case.base * FACTOR, &phases);
         for &phase in &phases {
-            let small = measure(case, case.base, phase, &mut small_set, RUNS_SMALL);
-            let large = measure(case, case.base * FACTOR, phase, &mut large_set, RUNS_LARGE);
+            let mut small = measure(case, case.base, phase, &mut small_set, RUNS_SMALL);
+            let mut large = measure(case, case.base * FACTOR, phase, &mut large_set, RUNS_LARGE);
+            // A ratio over the limit is measured once more before it counts as a failure, since a
+            // loaded machine can slow one of the two runs alone.
+            if large.as_secs_f64() / small.as_secs_f64() > RATIO_LIMIT {
+                small = measure(case, case.base, phase, &mut small_set, RUNS_SMALL);
+                large = measure(case, case.base * FACTOR, phase, &mut large_set, RUNS_LARGE);
+            }
             let ratio = large.as_secs_f64() / small.as_secs_f64();
             println!(
                 "{:<22} {:<7} N={:<7} {:>10.3?}  8N={:<8} {:>10.3?}  ratio {:>6.2}",
