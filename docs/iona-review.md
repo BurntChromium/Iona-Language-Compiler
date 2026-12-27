@@ -106,3 +106,12 @@ Three use-after-free faults were found by probing and fixed before merging (join
 values, and whole-element writes under a reference into the element). The matrix in
 `crates/iona/tests/element_kills.rs` crosses each kind of invalidation with each way of holding a
 reference. Since the proofs do not model the match-at-once step, this is where I would look next.
+
+## Vec and index syntax
+
+- A bracket that starts with an uppercase name or `{`, or has a comma, is read as type arguments;
+  otherwise it is an index. So `v[Foo]` with a constructor is not an index. This departs from the
+  roadmap's "after a field, the receiver's type decides", because the parser chooses from tokens.
+- `push` kills element references even when the vector does not grow.
+- A fifth soundness bug, older than Vec: generic accessors typed references with their declared
+  `T`, so kills missed them. 70 of 360 matrix cells failed before the fix.

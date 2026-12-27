@@ -544,6 +544,8 @@ judgment. Not proven: calls with more than two reference arguments.
   - *Second slice done:* element reads (`buf_at`, `buf_at_edit`) through references in returned
     sums, matched at once, including forwarding accessors. References as type arguments exist
     only there. Left: the rest of the list above but element reads.
+  - *Third slice done:* `Vec[T]` in `std.vec` as library code, and `v[i]` for `v.get i`. Left:
+    slices, `Frozen`, strings.
 - [ ] **16. Build: effects and resources.** Effect rows, `!!` inferred per strongly connected
   component, and containment of each inferred row in the declared one. `resource` declarations,
   index domains through `Index` with their literals parsed at compile time, `commute`, and grants
