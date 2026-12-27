@@ -8,6 +8,8 @@
 //! methods, methods with their own type parameters, or implementations for generic types. Each is
 //! reported where it is written.
 
+use std::collections::HashSet;
+
 use iona_base::{Code, Diagnostic, Span};
 use iona_core::{Bound, DefId, DefKind, Owner, Ty, TypeId};
 use iona_resolve::{DefKind as RKind, ModId, Res};
@@ -707,16 +709,21 @@ fn break_cycles(ds: &mut Ds<'_>, jobs: &[TraitJob]) {
 /// definition, each once. Supertraits are followed transitively, so the bounds are the trait's
 /// closure under its supertraits.
 fn push_bound(ds: &mut Ds<'_>, def: DefId, param: u32, trait_def: DefId, span: Span) {
+    // The bounds already held on the parameter are looked up in a set, so that each supertrait is
+    // visited once, and the work is linear in the size of the closure. A search of the list for
+    // each visit made a chain of supertraits cubic.
+    let mut held: HashSet<DefId> = ds.program.defs[def.index()]
+        .bounds
+        .iter()
+        .filter(|b| b.param == param)
+        .map(|b| b.trait_def)
+        .collect();
     let mut todo = vec![trait_def];
     while let Some(next) = todo.pop() {
-        let bounds = &mut ds.program.defs[def.index()].bounds;
-        if bounds
-            .iter()
-            .any(|b| b.param == param && b.trait_def == next)
-        {
+        if !held.insert(next) {
             continue;
         }
-        bounds.push(Bound {
+        ds.program.defs[def.index()].bounds.push(Bound {
             param,
             trait_def: next,
             span,
