@@ -49,8 +49,8 @@ pub fn desugar(map: &SourceMap, res: &Resolution) -> Desugared {
         return ds.finish();
     }
     decls::declare(&mut ds);
-    traits::impl_heads(&mut ds);
     if ds.setup_consts() {
+        traits::impl_heads(&mut ds);
         decls::signatures(&mut ds);
         traits::check_impls(&mut ds);
         decls::bodies(&mut ds);

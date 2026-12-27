@@ -259,3 +259,13 @@ fn a_method_both_inherent_and_from_a_trait_is_ambiguous() {
         &["ambiguous-method 11:39"],
     );
 }
+
+#[test]
+fn an_implementation_for_a_generic_type_is_not_supported_yet() {
+    rejected(
+        "generic_impl",
+        "type Box[A] {\n  | Full A\n  | Empty\n}\ntrait Show {\n  fn show (self : view Self) -> Int\n}\n\
+         impl Show for Box[Int] {\n  fn show (self : view Box[Int]) -> Int = 1\n}\nfn main () -> Int = 0\n",
+        &["not-supported-yet 8:15"],
+    );
+}
