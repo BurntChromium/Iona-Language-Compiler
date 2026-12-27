@@ -517,6 +517,7 @@ judgment. Not proven: calls with more than two reference arguments.
   - *Second slice done:* generic implementations, supertraits, default method bodies; calls with
     bounds are tail calls. Left: associated types, trait type parameters, operator traits,
     `derives`.
+  - *Third slice done:* operator traits (`Eq`, `Ord`, `Add` and the rest), in `wrap` mode only.
 - [ ] **15a. Build: buffers,** and on them `Vec`, strings and string literals
   ([Data representation](iona-implementation.md#data-representation)). The proof (7a) is
   finished first.

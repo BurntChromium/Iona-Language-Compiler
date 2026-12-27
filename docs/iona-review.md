@@ -66,3 +66,15 @@ Choices made where the docs were silent. Say if any is wrong.
 - Before monomorphization the SIR verifier does not check the argument types of a call through a
   bound; it checks them afterwards.
 - A generic implementation must be for a data type applied to distinct parameters.
+
+## Operators
+
+- Method names are `Eq.eq`, `Ord.lt`, `Ord.le`, `Add.add`, `Sub.sub`, `Mul.mul`, `Div.div`,
+  `Rem.rem`, `Neg.neg`. `!=`, `>` and `>=` are negations of `eq`, `le` and `lt`, so a user type
+  whose order is not total gets surprising `>`. `Ord` does not require `Eq`.
+- Comparisons take `view Self`; arithmetic takes `Self` by value.
+- `Bool` has no `==` yet.
+- Since `Int` now has a method `add`, `x |> add 7` means `Int`'s `add` even if a function `add`
+  is in scope (methods come first).
+- A record literal in an `if` condition needs parentheses, and without them the message only
+  says a line end or `}` was expected.
