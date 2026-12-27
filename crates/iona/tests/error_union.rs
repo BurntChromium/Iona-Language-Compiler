@@ -179,6 +179,18 @@ fn a_union_in_a_field_is_refused() {
 }
 
 #[test]
+fn a_union_in_an_alias_is_refused() {
+    let text = format!(
+        "{ERRS}type Errs = IoError | ParseError\nfn bad (n : Int) -> Result[Int, Errs] = Err NotFound\nfn main () -> Int = 0\n"
+    );
+    let errors = errors_of("alias", &text).expect("the program is read");
+    assert!(
+        errors.contains(&("type-mismatch".to_owned(), line_of(&text, "type Errs"))),
+        "got {errors:?}"
+    );
+}
+
+#[test]
 fn a_union_as_a_type_argument_is_refused() {
     let text = format!(
         "{ERRS}fn bad (x : Option[IoError | ParseError]) -> Int = 0\nfn main () -> Int = 0\n"
