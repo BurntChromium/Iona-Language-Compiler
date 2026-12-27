@@ -552,7 +552,8 @@ judgment. Not proven: calls with more than two reference arguments.
     `derives`.
   - *Third slice done:* operator traits (`Eq`, `Ord`, `Add` and the rest), in `wrap` mode only.
   - *Fourth slice done:* associated types of kind `Type`. Left: trait type parameters, bounds on
-    projections, projections in data fields, running generic code that uses one, `derives`.
+    projections, projections in data fields, ~~running generic code that uses one,~~ matching on
+    a value of projection type in generic code, `derives`.
 - [ ] **15a. Build: buffers,** and on them `Vec`, strings and string literals
   ([Data representation](iona-implementation.md#data-representation)). The proof (7a) is
   finished first.
