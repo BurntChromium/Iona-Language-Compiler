@@ -78,6 +78,8 @@ struct Plan {
     slot: Vec<bool>,
     /// Whether each local is released and has heap parts, so that it has a flag beside its slot.
     released: Vec<bool>,
+    /// Whether each local's value has heap parts.
+    heap: Vec<bool>,
     /// The destinations of each match, by its index in the function's statements.
     dests: HashMap<usize, Vec<LocalId>>,
 }
@@ -144,6 +146,7 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
         f,
         e,
         store,
+        heap: plan.heap,
         dests: plan.dests,
         cur: vec![None; f.locals.len()],
         block: BlockId(0),
@@ -253,18 +256,19 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
     // its value reaches the code after the block by any of the block's exits, not by one join.
     let forced = forced_slots(f);
 
-    // Whether a local's value has anything to release: its type has heap parts. This is the one
-    // place that decides it. A scalar, a tag and a reference own nothing, so a release of one does
-    // nothing, and it needs neither a flag nor a slot. Storing a reference in a slot would also be
-    // storing a pointer into the frame, which the MIR verifier forbids when the reference borrows
-    // a slot local. A record or enum with a heap field is heap, so it keeps its flag.
-    let drops: Vec<bool> = f
+    // Whether each local's value has heap parts: its type has a heap field or is one. This is
+    // decided once per local, here, and the lowering reads it from the plan. A scalar, a tag and a
+    // reference own nothing, so a release of one does nothing, and it needs neither a flag nor a
+    // slot. Storing a reference in a slot would also be storing a pointer into the frame, which the
+    // MIR verifier forbids when the reference borrows a slot local. A record or enum with a heap
+    // field is heap, so it keeps its flag.
+    let heap: Vec<bool> = f
         .locals
         .iter()
         .map(|local| is_heap(sir, local.ty))
         .collect();
-    for (l, &drop) in drops.iter().enumerate() {
-        released[l] &= drop;
+    for (l, &h) in heap.iter().enumerate() {
+        released[l] &= h;
     }
 
     // Destinations: a local that every arm of a match fills once, and that is filled nowhere
@@ -320,6 +324,7 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
     Plan {
         slot,
         released,
+        heap,
         dests,
     }
 }
@@ -329,6 +334,8 @@ struct Lower<'c, 'a> {
     f: &'a sir::Function,
     e: Emit,
     store: Vec<Store>,
+    /// Whether each local's value has heap parts, as the plan decided.
+    heap: Vec<bool>,
     dests: HashMap<usize, Vec<LocalId>>,
     /// The SSA value of each SSA local, set at its fill.
     cur: Vec<Option<ValueId>>,
@@ -358,6 +365,16 @@ impl<'c, 'a> Lower<'c, 'a> {
     }
 
     /// The type a place has, after its dereference and field steps.
+    /// Whether a place's value has heap parts. A whole local is decided once, by the plan; any
+    /// other place has the type of its field or referent, which is asked of the type.
+    fn place_is_heap(&self, p: Place, ty: sir::TyId) -> bool {
+        if p.path.len == 0 && !p.deref {
+            self.heap[p.local.ix()]
+        } else {
+            is_heap(self.sir(), ty)
+        }
+    }
+
     fn place_ty(&self, p: Place) -> sir::TyId {
         let mut ty = self.ty_of(p.local);
         if let (true, STy::Ref(_, target)) = (p.deref, self.sir().ty(ty)) {
@@ -679,7 +696,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             Stmt::Drop(p) => {
                 let ty = self.place_ty(p);
                 let loc = self.place_loc(p)?;
-                if is_heap(self.sir(), ty) {
+                if self.place_is_heap(p, ty) {
                     let v = self.value_of(loc, Ty::Ptr);
                     self.consume(p, loc, ty)?;
                     self.drop_value(ty, v)?;
