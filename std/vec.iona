@@ -1,0 +1,34 @@
+import std.unit with Unit
+// A growable sequence: a buffer with a fill mark, grown by doubling when it is full. Push is
+// amortised constant time. Element references come from `get` and `get_mut`; any call that may
+// grow the buffer kills them, which the checker sees from the buffer's contracts.
+import std.internals.buffers with Buf, buf_new, buf_push, buf_pop, buf_len, buf_capacity, buf_grow, buf_at, buf_at_edit
+import std.option with Option, Some, None
+import std.result with Result, Ok, Err
+
+pub type Vec[T] {
+  buf : Buf[T]
+
+  // An empty vector, with no room yet.
+  pub fn new () -> Vec[T] = Vec { buf = buf_new 0 }
+
+  pub fn len (self : view Self) -> Int = buf_len self.buf
+
+  // The element at an index below the length, if there is one.
+  pub fn get (self : view Self) (i : Int) -> Option[view T] = buf_at self.buf i
+
+  // The element at an index below the length, for writing, if there is one.
+  pub fn get_mut (self : edit Self) (i : Int) -> Option[edit T] = buf_at_edit self.buf i
+
+  // Adds an element at the end. A full buffer doubles its capacity first.
+  pub fn push (self : edit Self) (x : T) -> Unit = match buf_push self.buf x {
+    | Ok u -> ()
+    | Err y -> {
+        buf_grow self.buf (2 * buf_capacity self.buf + 1)
+        self.push y
+      }
+  }
+
+  // Removes the last element, if there is one.
+  pub fn pop (self : edit Self) -> Option[T] = buf_pop self.buf
+}
