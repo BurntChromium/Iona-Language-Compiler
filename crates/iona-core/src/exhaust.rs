@@ -1,6 +1,6 @@
 //! Exhaustiveness of matches and irrefutability of `let` patterns. Both are decided once, here,
-//! on a body whose patterns are final: the textual reader calls it, and so does inference. No
-//! other layer checks them.
+//! on a body whose patterns are final: inference calls it once every body is typed, for both
+//! front ends. No other layer checks them.
 //!
 //! A match is exhaustive when no value escapes every arm. That is the usefulness of a wildcard row
 //! against the arms (Maranget's algorithm): a column whose constructors are all named is split by

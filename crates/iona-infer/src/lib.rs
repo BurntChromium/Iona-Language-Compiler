@@ -4,8 +4,12 @@
 //! node, the type of every binder and each missing result type. It resolves each field read
 //! ([`Kind::Member`]) to a field access by its index, and each constructor name that several sum
 //! types share ([`Kind::CtorChoice`], [`Kind::PCtorChoice`]) to the constructor the expected type
-//! picks. The result is the form the textual reader gives, and nothing else: no node of it has an
+//! picks. The result is the same form for both front ends, and nothing else: no node of it has an
 //! unknown type, and no later pass sees a selector.
+//!
+//! A textual program is typed by the same rules, but its types are written in full, so its
+//! comparisons are exact: [`Program::form`] sets this once, before any unification. Its occurrences
+//! carry the use modes the form writes, and its field reads are resolved here by name.
 //!
 //! Types are unified over the union-find table in [`vars`]. Declared types enter it as terms, and
 //! a private function's result without a written type is a variable that its body binds. Bodies
@@ -149,7 +153,7 @@ fn dedupe(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
         .collect()
 }
 
-/// The main declaration of the entry module, checked as the textual reader checks it.
+/// The main declaration of the entry module, which both front ends leave for this check.
 fn entry(program: &Program, diags: &mut Vec<Diagnostic>) {
     let Some(main) = program.entry_main else {
         return;
