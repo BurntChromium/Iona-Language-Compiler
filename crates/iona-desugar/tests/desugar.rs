@@ -196,9 +196,15 @@ fn caller_with_params(n: usize, args: usize) -> String {
 }
 
 #[test]
-fn a_trait_is_not_supported_yet() {
+fn a_trait_function_without_self_is_not_supported_yet() {
     let text = "trait Show {\n  fn show (x : Int) -> Int\n}\nfn main () -> Int = 1\n";
-    assert_eq!(diagnostics(text), vec!["not-supported-yet 1:1"]);
+    assert_eq!(diagnostics(text), vec!["not-supported-yet 2:6"]);
+}
+
+#[test]
+fn a_trait_method_and_its_implementation_are_clean() {
+    let text = "type Point { x : Int }\ntrait Show {\n  fn show (self : view Self) -> Int\n}\nimpl Show for Point {\n  fn show (self : view Point) -> Int = self.x\n}\nfn main () -> Int = 1\n";
+    assert_eq!(diagnostics(text), Vec::<String>::new());
 }
 
 #[test]

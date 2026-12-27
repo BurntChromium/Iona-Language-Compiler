@@ -18,6 +18,7 @@
 mod body;
 mod decls;
 mod tests;
+mod traits;
 mod types;
 
 use std::collections::{HashMap, HashSet};
@@ -48,8 +49,10 @@ pub fn desugar(map: &SourceMap, res: &Resolution) -> Desugared {
         return ds.finish();
     }
     decls::declare(&mut ds);
+    traits::impl_heads(&mut ds);
     if ds.setup_consts() {
         decls::signatures(&mut ds);
+        traits::check_impls(&mut ds);
         decls::bodies(&mut ds);
         tests::bodies(&mut ds);
     }
@@ -142,6 +145,10 @@ pub(crate) struct Ds<'r> {
     /// Whether the type being translated sits in the error position of `Result`, where an error
     /// union may be written. Set by [`types::translate`]'s caller for that argument alone.
     pub union_here: bool,
+    /// The implementations declared, until their traits and types are read.
+    pub impls: Vec<traits::ImplJob>,
+    /// The head type of each implementation, by its resolver definition, once it is read.
+    pub impl_heads: HashMap<RDefId, DefId>,
 }
 
 impl<'r> Ds<'r> {
@@ -173,6 +180,8 @@ impl<'r> Ds<'r> {
             body: Body::default(),
             tasks: Vec::new(),
             union_here: false,
+            impls: Vec::new(),
+            impl_heads: HashMap::new(),
         }
     }
 

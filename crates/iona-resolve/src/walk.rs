@@ -36,6 +36,8 @@ enum Role {
     Stage,
     /// A type.
     Type,
+    /// The name of a trait, in a bound or an implementation.
+    Trait,
     /// A constructor named in a pattern.
     Ctor,
     /// A pattern.
@@ -111,6 +113,8 @@ pub(crate) struct Walker<'x, 'w, 'a> {
     owners: Vec<DefId>,
     group: HashMap<(bool, Sym), Span>,
     tasks: Vec<Task>,
+    /// Whether the type path being resolved names a trait, so that a name not in scope is an unknown trait.
+    naming_trait: bool,
 }
 
 /// Walks the bodies of the module, setting the res of every name it decides.
@@ -125,6 +129,7 @@ pub(crate) fn walk_module(mx: &mut Mx<'_, '_>) {
         owners: Vec::new(),
         group: HashMap::new(),
         tasks: Vec::new(),
+        naming_trait: false,
     };
     let info = walker.mx.info;
     if let Some(root) = info.parsed.tree.root() {
@@ -223,7 +228,6 @@ impl Walker<'_, '_, '_> {
             | N::Item
             | N::Derives
             | N::Where
-            | N::ConstraintBound
             | N::ConstraintEq
             | N::Effects
             | N::Member
@@ -237,7 +241,6 @@ impl Walker<'_, '_, '_> {
             | N::TyFn
             | N::TyTuple
             | N::TyDual
-            | N::TraitRef
             | N::SStep
             | N::SChoice
             | N::SArm
@@ -290,6 +293,14 @@ impl Walker<'_, '_, '_> {
                 self.scoped(node, Role::Type, owner);
             }
             N::Alias | N::Session | N::AssocType | N::ResOp => self.scoped(node, Role::Type, None),
+            N::TraitRef => self.push_children(node, Role::Trait),
+            N::ConstraintBound => {
+                let kids = info_kids(self, node);
+                for (at, &kid) in kids.iter().enumerate().rev() {
+                    let role = if at == 0 { Role::Type } else { Role::Trait };
+                    self.tasks.push(Task::Visit(kid, role));
+                }
+            }
             N::Trait => {
                 let owner = self
                     .mx
@@ -303,7 +314,20 @@ impl Walker<'_, '_, '_> {
                     });
                 self.scoped(node, Role::Type, owner);
             }
-            N::Impl | N::Resource => {
+            N::Impl => {
+                let owner = self
+                    .mx
+                    .st
+                    .node_defs
+                    .get(&(node as u32))
+                    .copied()
+                    .and_then(|t| {
+                        let self_sym = self.mx.cx.self_sym;
+                        self.mx.cx.members.get(&(t, self_sym)).copied()
+                    });
+                self.scoped(node, Role::Type, owner);
+            }
+            N::Resource => {
                 let owner = self.mx.st.node_defs.get(&(node as u32)).copied();
                 self.scoped(node, Role::Type, owner);
             }
@@ -654,8 +678,10 @@ impl Walker<'_, '_, '_> {
         if segs.is_empty() {
             return;
         }
-        if role == Role::Type {
+        if role == Role::Type || role == Role::Trait {
+            self.naming_trait = role == Role::Trait;
             self.type_path(&segs);
+            self.naming_trait = false;
         } else {
             self.value_path(&segs, role);
         }
@@ -965,6 +991,15 @@ impl Walker<'_, '_, '_> {
             Ns::Value => format!("cannot find value `{text}` in this scope"),
             Ns::Type => format!("cannot find type `{text}` in this scope"),
         };
+        if ns == Ns::Type && self.naming_trait {
+            let diagnostic = Diagnostic::new(
+                Code::UnknownTrait,
+                format!("`{text}` is not a trait in scope"),
+            )
+            .with_primary(seg.span, "no trait of this name is in scope");
+            self.mx.cx.diags.push(diagnostic);
+            return;
+        }
         // A name that is a method of some type is called on a value, not as a function.
         let method_of = (ns == Ns::Value && scope.is_none())
             .then(|| self.method_owner(seg.sym))
@@ -1092,4 +1127,9 @@ impl Walker<'_, '_, '_> {
         let names: Vec<&str> = candidates.iter().map(|&sym| cx.names.get(sym)).collect();
         closest(text, names.into_iter()).map(str::to_string)
     }
+}
+
+/// The children of a node in the walker\x27s tree.
+fn info_kids(walker: &Walker<'_, '_, '_>, node: usize) -> Vec<usize> {
+    walker.mx.info.parsed.tree.children(node)
 }

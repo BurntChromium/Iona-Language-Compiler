@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use iona_base::{Code, Diagnostic, Span};
-use iona_core::{DefKind, Disjoint, Named, SymbolId};
+use iona_core::{DefId, DefKind, Disjoint, Named, SymbolId};
 use iona_resolve::{DefId as RDefId, ModId, Res};
 use iona_syntax::NodeKind;
 
@@ -36,14 +36,8 @@ pub(crate) fn declare(ds: &mut Ds<'_>) {
                 NodeKind::Fn => declare_fn(ds, decl, &[]),
                 NodeKind::TypeDecl | NodeKind::Newtype => declare_type(ds, decl),
                 NodeKind::Alias => declare_alias(ds, decl),
-                NodeKind::Trait => {
-                    let span = ds.span(decl);
-                    ds.unsupported(span, "a trait", "15");
-                }
-                NodeKind::Impl => {
-                    let span = ds.span(decl);
-                    ds.unsupported(span, "an impl", "15");
-                }
+                NodeKind::Trait => crate::traits::declare_trait(ds, decl),
+                NodeKind::Impl => crate::traits::declare_impl(ds, decl),
                 NodeKind::Resource => {
                     let span = ds.span(decl);
                     ds.unsupported(span, "a resource", "16");
@@ -77,7 +71,7 @@ fn module_items(ds: &Ds<'_>, root: usize) -> Vec<usize> {
 }
 
 /// The resolver definition a declaration's name refers to.
-fn name_def(ds: &Ds<'_>, decl: usize) -> Option<RDefId> {
+pub(crate) fn name_def(ds: &Ds<'_>, decl: usize) -> Option<RDefId> {
     let name = ds.child(decl, NodeKind::Name)?;
     match ds.res_of(name) {
         Res::Def(def) => Some(def),
@@ -233,7 +227,7 @@ fn declare_type(ds: &mut Ds<'_>, decl: usize) {
 }
 
 /// Whether a function's first parameter is named `self`: such a function is a method.
-fn has_self_parameter(ds: &Ds<'_>, function: usize) -> bool {
+pub(crate) fn has_self_parameter(ds: &Ds<'_>, function: usize) -> bool {
     let Some(list) = ds.child(function, NodeKind::Params) else {
         return false;
     };
@@ -519,10 +513,7 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
                         });
                     }
                 }
-                NodeKind::ConstraintBound => {
-                    let span = ds.span(constraint);
-                    ds.unsupported(span, "a trait bound", "15");
-                }
+                NodeKind::ConstraintBound => crate::traits::add_bounds(ds, constraint, job.def),
                 _ => {
                     let span = ds.span(constraint);
                     ds.unsupported(span, "a type equality constraint", "14");
@@ -607,4 +598,15 @@ pub(crate) fn bodies(ds: &mut Ds<'_>) {
         }
     }
     ds.fns = fns;
+}
+
+/// Declares a method of an implementation, a function of the implementation's type body in effect:
+/// it is owned by the implementation, and it has no parameters of its own.
+pub(crate) fn declare_method(ds: &mut Ds<'_>, decl: usize, implementation: DefId) {
+    declare_fn(ds, decl, &[]);
+    if let Some(rdef) = name_def(ds, decl)
+        && let Some(method) = ds.core_of(rdef)
+    {
+        ds.program.defs[method.index()].owner = Some(iona_core::Owner::Impl(implementation));
+    }
 }

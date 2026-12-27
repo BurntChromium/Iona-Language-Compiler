@@ -535,6 +535,17 @@ fn collect_impl(mx: &mut Mx<'_, '_>, decl: usize) -> Option<DefId> {
         parent: None,
     });
     mx.st.node_defs.insert(decl as u32, def);
+    // The implementation's `Self` is its head type, which desugaring gives it once the head is read.
+    let self_sym = mx.cx.self_sym;
+    let self_param = mx.add_def(New {
+        kind: DefKind::TypeParam,
+        name: self_sym,
+        span,
+        public: false,
+        opaque: false,
+        parent: Some(def),
+    });
+    add_member(mx, def, self_param);
     for k in mx.kids(decl) {
         match mx.kind(k) {
             N::Fn => {

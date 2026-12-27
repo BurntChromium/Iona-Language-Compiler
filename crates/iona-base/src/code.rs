@@ -348,6 +348,48 @@ codes! {
         "field appears once, so the value or the pattern has all of them.\n\n",
         "For example, `Point { x = 1 }` is rejected when `Point` also has a field `y`.\n",
     );
+    UnknownTrait => "unknown-trait", Error, concat!(
+        "A name used as a trait is not one. A bound (`where T : Name`) or an implementation (`impl Name for T`)\n",
+        "names a trait, and the name is either undeclared or is the name of something else.\n\n",
+        "For example, `impl Shower for Point` is rejected when no trait `Shower` is in scope.\n",
+    );
+    MissingMethod => "missing-method", Error, concat!(
+        "An implementation does not define a method its trait declares. Each method of the trait must be\n",
+        "given once in the implementation, with the trait's signature.\n\n",
+        "For example, an `impl Show for Point` that does not define `show` is rejected when `Show` declares it.\n",
+    );
+    ExtraMethod => "extra-method", Error, concat!(
+        "An implementation defines a method its trait does not declare. A method of an implementation must\n",
+        "be one of the trait's, since a call to a method is resolved through the trait.\n\n",
+        "For example, an `impl Show for Point` that defines `width`, which `Show` does not declare, is rejected.\n",
+    );
+    SignatureMismatch => "signature-mismatch", Error, concat!(
+        "An implementation's method has a different signature from the trait's. The parameters and the\n",
+        "result must be the trait's with `Self` replaced by the type the implementation is for.\n\n",
+        "For example, `fn show (self : view Point) -> Int` does not implement a `show` that returns `String`.\n",
+    );
+    DuplicateImpl => "duplicate-impl", Error, concat!(
+        "A trait is implemented twice for the same type. Coherence needs at most one implementation of a\n",
+        "trait for each type, so that every use of the trait at a type has one meaning.\n\n",
+        "For example, two `impl Show for Point` are rejected; the second is reported.\n",
+    );
+    OrphanImpl => "orphan-impl", Error, concat!(
+        "An implementation is written in a module that defines neither its trait nor its type. An\n",
+        "implementation lives with its trait or with its type, so a module that imports both cannot\n",
+        "receive a second implementation from elsewhere.\n\n",
+        "For example, a module that implements the standard library's trait for a type of another module is rejected.\n",
+    );
+    TraitNotImplemented => "trait-not-implemented", Error, concat!(
+        "A type is used where a trait is required, and it does not implement the trait. A generic function\n",
+        "that bounds a type parameter by a trait can be called only at types that implement it, and a\n",
+        "method of a trait can be called only on a type that implements the trait.\n\n",
+        "For example, `show_all (Point { x = 1 })` is rejected when `Point` has no `impl Show`.\n",
+    );
+    AmbiguousMethod => "ambiguous-method", Error, concat!(
+        "A method name is declared by two traits that the type implements, so a call does not say which one\n",
+        "is meant. The name of a method must be unique among the traits a type implements.\n\n",
+        "For example, `x.show ()` is rejected when both `Show` and `Describe` declare `show` and `x` implements both.\n",
+    );
 }
 
 impl fmt::Display for Code {

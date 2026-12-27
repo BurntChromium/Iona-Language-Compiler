@@ -74,6 +74,20 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                             ds.unsupported(span, "a type argument of a type parameter", "15");
                             return None;
                         }
+                        // A trait's `Self` is its parameter 0; an implementation's `Self` is its head type.
+                        if let Some(parent) = ds.res.def(def).parent {
+                            match ds.rdef_kind(parent) {
+                                RKind::Trait => {
+                                    let name = ds.symbol("Self");
+                                    break ds.program.types.intern(Ty::Param { index: 0, name });
+                                }
+                                RKind::Impl => match ds.impl_heads.get(&parent) {
+                                    Some(&head) => break ds.program.types.intern(Ty::Data(head)),
+                                    None => return None,
+                                },
+                                _ => {}
+                            }
+                        }
                         let &index = ds.tparams.get(&def)?;
                         let text = ds.text(last);
                         let name = ds.symbol(text);
