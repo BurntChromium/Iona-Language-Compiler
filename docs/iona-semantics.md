@@ -481,6 +481,8 @@ judgment. Not proven: calls with more than two reference arguments.
     memoizing, so a chain costs its length squared. The parser's nesting limit bounds it.
   - *Methods and pipes done:* `x.f` calls a method that takes only `self`. `edit self` on a
     temporary is allowed and the write is dropped with it.
+  - *`Never`* ([rules](iona-implementation.md#rules-beyond-the-grammar)): the unconstrained
+    type parameter. Not yet built.
   - *One type checker:* done. Left from it: the check of an `intrinsic` declaration against the
     table runs for textual programs only; it should cover the standard library too.
   - *Later, in the optimizer:* where a copy of a large value is only read, pass a reference
@@ -499,6 +501,8 @@ judgment. Not proven: calls with more than two reference arguments.
 - [ ] **15a. Build: buffers,** and on them `Vec`, strings and string literals
   ([Data representation](iona-implementation.md#data-representation)). The proof (7a) is
   finished first.
+  - *Index syntax:* `v[i]` desugars to `v.get i`, so it gives an `Option`. A `[` after a local
+    is an index; after a field, the receiver's type decides between an index and type arguments.
 - [ ] **16. Build: effects and resources.** Effect rows, `!!` inferred per strongly connected
   component, and containment of each inferred row in the declared one. `resource` declarations,
   index domains through `Index` with their literals parsed at compile time, `commute`, and grants

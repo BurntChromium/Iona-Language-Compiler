@@ -390,6 +390,11 @@ Each is checked by the layer named, with a diagnostic at the construct.
 - **Lang items.** `lang "role"` marks a standard library declaration that the compiler refers
   to ([Lang items](#what-the-compiler-provides)). Only the standard library may write it, each
   role is marked once, and a missing role is a diagnostic at the library.
+- **`Never`** is the type with no values, declared as `lang "never" pub type Never {}`: the mark
+  gives it no constructors (unmarked, that body is a record with no fields). A type parameter
+  that nothing constrains, after everything else is solved, is `Never`, if it has no bounds: no
+  value of it is ever made or used, so `Nil.len` needs no annotation. A parameter with bounds
+  still does.
 - **Tests.** The block of a `test` has type `Bool`. A name declared inside `tests` is visible only
   inside it.
 - **Evaluation order is left to right as written,** for arguments, operands, record fields,
