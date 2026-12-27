@@ -3,21 +3,17 @@
 use super::*;
 
 impl<'a, 'e> Walker<'a, 'e> {
-    /// The contract of a call to a definition: its own, and for a trait method, those of every
-    /// implementation, since the call runs one of them.
+    /// The contract of a call to a definition. For a trait method this already includes those of
+    /// its implementations, since the call runs one of them: the driver folds them in once, when
+    /// each implementation's contract changes.
     fn callee_contract(&self, def: usize) -> Contract {
-        self.env
-            .implementations(def)
-            .iter()
-            .fold(self.contracts[def].clone(), |acc, &imp| {
-                acc.union(&self.contracts[imp])
-            })
+        self.contracts[def].clone()
     }
 
     /// Records what a call says about the size of its arguments, for Terminate. A call within the
     /// component gets the matrix of its arguments against the caller's parameters, and a trait
-    /// method call also gets an unknown edge to each of its implementations in the component. The
-    /// call then writes the places its callee may write, which the calls after it see.
+    /// method call is noted once, so Terminate can route it through the method's vertex. The call
+    /// then writes the places its callee may write, which the calls after it see.
     pub(super) fn record_call(&mut self, i: usize) {
         let body = self.body;
         let callee = body.payload[i] as usize;
@@ -71,13 +67,11 @@ impl<'a, 'e> Walker<'a, 'e> {
                 .any(|(param, path)| *param == origin.param && origin.overlaps(path))
     }
 
-    /// Records the matrices of a call: the call's own, when the callee is in the component, and an
-    /// unknown edge to each implementation of a trait method in the component.
+    /// Records the matrices of a call: the call's own, when the callee is in the component, and a
+    /// note of a trait method call, whose implementations Terminate reaches through the method.
     fn record_matrices(&mut self, callee: usize, args: &[usize]) {
-        for &implementation in self.env.implementations(callee) {
-            if self.scc[implementation] {
-                self.calls.push((implementation, Matrix::Unknown));
-            }
+        if !self.env.implementations(callee).is_empty() {
+            self.method_calls.push(callee);
         }
         if self.scc[callee] {
             let matrix = self.call_matrix(callee, args);
@@ -118,19 +112,13 @@ impl<'a, 'e> Walker<'a, 'e> {
         let call_span = body.origin[i];
         let def = &self.env.program.defs[def_index];
         let (name, ret, disjoint, contract) = match &def.kind {
-            DefKind::Fn { ret, disjoint, .. } => {
+            DefKind::Fn { ret, .. } => {
                 // A trait method may run any of its implementations, and each may declare
                 // disjointness the method does not: the caller must satisfy all of them.
-                let mut pairs: Vec<Disjoint> = disjoint.to_vec();
-                for &imp in self.env.implementations(def_index) {
-                    if let DefKind::Fn { disjoint, .. } = &self.env.program.defs[imp].kind {
-                        pairs.extend(disjoint.iter().cloned());
-                    }
-                }
                 (
                     def.name.clone(),
                     *ret,
-                    Rc::from(pairs),
+                    self.env.declared_disjoint(def_index),
                     self.callee_contract(def_index),
                 )
             }

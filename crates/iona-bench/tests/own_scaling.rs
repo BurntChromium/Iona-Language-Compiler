@@ -14,7 +14,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use iona_base::SourceMap;
-use iona_bench::surface::{field_path, reference_lets, stage};
+use iona_bench::surface::{field_path, many_impls, reference_lets, stage};
 
 const RATIO_LIMIT: f64 = 20.0;
 const RUNS_SMALL: usize = 3;
@@ -75,9 +75,10 @@ fn the_use_mode_pass_grows_about_linearly() {
         return;
     }
     // All shapes run in this one test, so that no two of them time each other in parallel.
-    let shapes: [(&str, Generator); 2] = [
+    let shapes: [(&str, Generator); 3] = [
         ("reference_lets", reference_lets),
         ("field_path", field_path),
+        ("many_impls", many_impls),
     ];
     let mut failures = Vec::new();
     for (name, generate) in shapes {

@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::store::{CONTENTS, ELEMENT, Step};
-use iona_core::{DefId, DefKind, Lang, Named, Program, RefMode, Ty, TypeId};
+use iona_core::{DefId, DefKind, Disjoint, Lang, Named, Program, RefMode, Ty, TypeId};
 
 /// Which references a type holds, as far as the reference rules need: whether any part of a value
 /// of the type is a reference, and whether any such reference may be written.
@@ -25,11 +25,17 @@ pub struct Env<'a> {
     /// method runs one of them, which one is decided only when the call is instantiated, so its
     /// effects are those of all of them.
     implementations: HashMap<usize, Vec<usize>>,
+    /// The trait methods each implementation method implements: the inverse of `implementations`.
+    implements: HashMap<usize, Vec<usize>>,
+    /// The disjointness a call to each trait method requires, computed once per method: its own,
+    /// then those of its implementations.
+    disjoint: RefCell<HashMap<usize, Rc<[Disjoint]>>>,
 }
 
 impl<'a> Env<'a> {
     pub fn new(program: &'a Program) -> Self {
         let mut implementations: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut implements: HashMap<usize, Vec<usize>> = HashMap::new();
         for def in &program.defs {
             let DefKind::Impl {
                 trait_def, methods, ..
@@ -46,6 +52,10 @@ impl<'a> Env<'a> {
                         .entry(required.index())
                         .or_default()
                         .push(implemented.index());
+                    implements
+                        .entry(implemented.index())
+                        .or_default()
+                        .push(required.index());
                 }
             }
         }
@@ -54,12 +64,49 @@ impl<'a> Env<'a> {
             payloads: RefCell::new(HashMap::new()),
             ref_facts: RefCell::new(HashMap::new()),
             implementations,
+            implements,
+            disjoint: RefCell::new(HashMap::new()),
         }
     }
 
     /// The implementations of a trait method, or none when the definition is not one.
     pub fn implementations(&self, method: usize) -> &[usize] {
         self.implementations.get(&method).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every trait method with implementations, with those implementations.
+    pub fn trait_methods(&self) -> impl Iterator<Item = (usize, &[usize])> {
+        self.implementations
+            .iter()
+            .map(|(&method, impls)| (method, impls.as_slice()))
+    }
+
+    /// The trait methods an implementation method implements, or none when it implements none.
+    pub fn implemented_methods(&self, implementation: usize) -> &[usize] {
+        self.implements
+            .get(&implementation)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The disjointness a call to a definition requires: its own, and for a trait method, those of
+    /// each implementation, since the call may run any of them. Computed once per definition.
+    pub fn declared_disjoint(&self, def: usize) -> Rc<[Disjoint]> {
+        if let Some(pairs) = self.disjoint.borrow().get(&def) {
+            return Rc::clone(pairs);
+        }
+        let mut pairs: Vec<Disjoint> = Vec::new();
+        let mut add = |index: usize| {
+            if let DefKind::Fn { disjoint, .. } = &self.program.defs[index].kind {
+                pairs.extend(disjoint.iter().cloned());
+            }
+        };
+        add(def);
+        for &imp in self.implementations(def) {
+            add(imp);
+        }
+        let pairs: Rc<[Disjoint]> = Rc::from(pairs);
+        self.disjoint.borrow_mut().insert(def, Rc::clone(&pairs));
+        pairs
     }
 
     pub fn ty(&self, ty: TypeId) -> Ty {

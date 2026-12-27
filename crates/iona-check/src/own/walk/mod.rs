@@ -39,6 +39,9 @@ pub struct Residue {
     /// The call matrices of the calls within the body's component, each with the callee's
     /// definition index. Terminate reads them; only the reporting pass fills them.
     pub calls: Vec<(usize, Matrix)>,
+    /// The trait methods the body calls, each once per call, with an implementation: Terminate
+    /// reaches their implementations through the method, not from each call.
+    pub method_calls: Vec<usize>,
 }
 
 /// Where a value comes from, as far as termination is concerned: a parameter, and the path of
@@ -187,6 +190,8 @@ pub struct Walker<'a, 'e> {
     writes: Vec<(u32, Rc<[u32]>)>,
     unknown_write: bool,
     calls: Vec<(usize, Matrix)>,
+    /// The trait methods with implementations that the body calls, one entry per call.
+    method_calls: Vec<usize>,
     /// Whether each node's value is the body's result; see [`sums::result_nodes`].
     results: Vec<bool>,
     /// Whether each node is a match's scrutinee; see [`sums::scrutinees`].
@@ -246,6 +251,7 @@ pub fn check_body(
         returns,
         assigns_full,
         calls: walker.calls,
+        method_calls: walker.method_calls,
     };
     (walker.contract, walker.diags, residue)
 }
@@ -294,6 +300,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             writes: Vec::new(),
             unknown_write: false,
             calls: Vec::new(),
+            method_calls: Vec::new(),
             scope_drops: Vec::new(),
             node_roots: Vec::new(),
             assigns_full: Vec::new(),

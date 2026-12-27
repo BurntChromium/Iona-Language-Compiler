@@ -71,6 +71,9 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
     let n = program.defs.len();
     let has_body =
         |index: usize| matches!(&program.defs[index].kind, DefKind::Fn { body: Some(_), .. });
+    // The call graph has one vertex per trait method, with an edge to each of its
+    // implementations, so a call is one edge however many implementations there are. A caller is
+    // checked after the method, and so after each implementation.
     let mut callees: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (index, def) in program.defs.iter().enumerate() {
         if let DefKind::Fn {
@@ -80,19 +83,19 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
             for i in 0..body.len() {
                 if body.kind[i] == Kind::Call {
                     let callee = body.payload[i] as usize;
-                    if callee < n && has_body(callee) {
+                    if callee < n && (has_body(callee) || !env.implementations(callee).is_empty()) {
                         callees[index].push(callee);
-                    }
-                    // A trait method's effects are those of its implementations, so a caller is
-                    // checked after each of them.
-                    if callee < n {
-                        callees[index].extend_from_slice(env.implementations(callee));
                     }
                 }
             }
-            callees[index].sort_unstable();
-            callees[index].dedup();
         }
+    }
+    for (method, implementations) in env.trait_methods() {
+        callees[method].extend_from_slice(implementations);
+    }
+    for targets in &mut callees {
+        targets.sort_unstable();
+        targets.dedup();
     }
     let mut callers: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (index, targets) in callees.iter().enumerate() {
@@ -140,9 +143,24 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
                         queue.push_back(caller);
                     }
                 }
+                // A trait method's contract is the union of its implementations' contracts, kept
+                // up to date as each implementation's grows, so a call reads it in one step.
+                for &method in env.implemented_methods(f) {
+                    let union = contracts[method].union(&contracts[f]);
+                    if union != contracts[method] {
+                        contracts[method] = union;
+                        for &caller in &callers[method] {
+                            if in_component[caller] && !queued[caller] {
+                                queued[caller] = true;
+                                queue.push_back(caller);
+                            }
+                        }
+                    }
+                }
             }
         }
         let mut calls: Vec<(usize, usize, Matrix)> = Vec::new();
+        let mut method_calls: Vec<(usize, usize)> = Vec::new();
         for &m in &members {
             let checked = check_function(&env, program, m, &contracts, &in_component, true);
             diags.extend(checked.diags);
@@ -153,9 +171,32 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
                     .iter()
                     .map(|(callee, matrix)| (m, *callee, matrix.clone())),
             );
+            method_calls.extend(
+                checked
+                    .residue
+                    .method_calls
+                    .iter()
+                    .map(|&method| (m, method)),
+            );
             residue.push((m, checked.residue));
         }
-        terminate::check_component(program, &members, calls, &mut diags);
+        // The implementations in this component, each with the trait methods it implements.
+        let method_edges: Vec<(usize, usize)> = members
+            .iter()
+            .flat_map(|&m| {
+                env.implemented_methods(m)
+                    .iter()
+                    .map(move |&method| (method, m))
+            })
+            .collect();
+        terminate::check_component(
+            program,
+            &members,
+            calls,
+            &method_calls,
+            &method_edges,
+            &mut diags,
+        );
         for &m in &members {
             in_component[m] = false;
         }

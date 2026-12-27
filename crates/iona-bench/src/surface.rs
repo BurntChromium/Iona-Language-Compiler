@@ -62,6 +62,38 @@ pub fn reference_lets(n: usize) -> String {
     text
 }
 
+/// A surface program with one trait of `n` implementations, one record type each, and `n` generic
+/// functions, each calling the trait method twice on a view of its parameter. Every call of the
+/// method is a call of a trait method with `n` implementations, so the ownership check's work at
+/// the calls grows with the product of the two counts.
+pub fn many_impls(n: usize) -> String {
+    let mut text = String::from("trait Shape {\n  fn area (self : view Self) -> Int\n}\n");
+    for k in 0..n {
+        writeln!(text, "type S{k} {{ x : Int }}").unwrap();
+        writeln!(
+            text,
+            "impl Shape for S{k} {{\n  fn area (self : view S{k}) -> Int = self.x\n}}"
+        )
+        .unwrap();
+        writeln!(
+            text,
+            "fn c{k}[A] (v : view A) -> Int where A : Shape = v.area + v.area"
+        )
+        .unwrap();
+    }
+    text.push_str("fn main () -> Int = {\n  let s0 = 0\n");
+    for k in 0..n {
+        writeln!(
+            text,
+            "  let s{next} = s{k} + c{k} (S{k} {{ x = {k} }})",
+            next = k + 1
+        )
+        .unwrap();
+    }
+    writeln!(text, "  s{n}\n}}").unwrap();
+    text
+}
+
 /// A surface program with a path `n + 1` fields deep: `n + 1` record types, each holding the one before
 /// it, and a function that reads the path from the last type down to an `Int`. The path's root is `n`
 /// nodes from its top, so reading it must not walk the path once per node.

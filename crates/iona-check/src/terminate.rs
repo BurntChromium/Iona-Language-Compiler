@@ -154,9 +154,11 @@ pub fn check_component(
     program: &Program,
     members: &[usize],
     calls: Vec<(usize, usize, Matrix)>,
+    method_calls: &[(usize, usize)],
+    method_edges: &[(usize, usize)],
     diags: &mut Vec<Diagnostic>,
 ) {
-    if calls.is_empty() {
+    if calls.is_empty() && method_calls.is_empty() {
         return;
     }
     let position: HashMap<usize, usize> = members
@@ -164,10 +166,30 @@ pub fn check_component(
         .enumerate()
         .map(|(i, &def)| (def, i))
         .collect();
-    let mut closure = Closure::new(members.len());
+    // A trait method called in the component has a vertex of its own, after the members, with an
+    // unknown edge to each of its implementations in the component. A call to the method is then
+    // one edge, not one per implementation. The vertex is not a member, so it is never reported.
+    let mut method_vertex: HashMap<usize, usize> = HashMap::new();
+    for &(method, _) in method_edges {
+        let next = members.len() + method_vertex.len();
+        method_vertex.entry(method).or_insert(next);
+    }
+    let mut closure = Closure::new(members.len() + method_vertex.len());
     for (caller, callee, matrix) in calls {
         if let (Some(&from), Some(&to)) = (position.get(&caller), position.get(&callee)) {
             closure.insert(from, to, matrix);
+        }
+    }
+    for &(caller, method) in method_calls {
+        if let (Some(&from), Some(&to)) = (position.get(&caller), method_vertex.get(&method)) {
+            closure.insert(from, to, Matrix::Unknown);
+        }
+    }
+    for &(method, implementation) in method_edges {
+        if let (Some(&from), Some(&to)) =
+            (method_vertex.get(&method), position.get(&implementation))
+        {
+            closure.insert(from, to, Matrix::Unknown);
         }
     }
     while let Some(index) = closure.work.pop() {
@@ -200,7 +222,7 @@ pub fn check_component(
         .failing
         .iter()
         .enumerate()
-        .filter(|(_, bad)| **bad)
+        .filter(|(i, bad)| **bad && *i < members.len())
         .map(|(i, _)| members[i])
         .collect();
     failing.sort_unstable();
