@@ -110,17 +110,7 @@ pub(super) fn pat_ctor(ds: &mut Ds<'_>, node: usize) {
         push_pvar(ds, local, span, None);
         return;
     };
-    let expected = ds.arity_of(ctor);
-    if expected != args.len() {
-        let name = ds.program.defs[ctor.index()].name.clone();
-        ds.diags.push(
-            Diagnostic::new(
-                Code::WrongArgumentCount,
-                format!("`{name}` has {expected} fields, not {}", args.len()),
-            )
-            .with_primary(span, format!("matched with {} patterns", args.len())),
-        );
-    }
+    ds.arity_check(ctor, args.len(), span);
     let mut seq: Vec<Task> = args.iter().map(|&a| Task::Pat(a, None)).collect();
     seq.push(Task::Node {
         kind: Kind::PCtor,
