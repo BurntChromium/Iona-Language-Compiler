@@ -917,6 +917,31 @@ impl<'a> Checker<'a> {
         self.enter_region(arm.body)
     }
 
+    /// Checks that a statement marked as a tail call is a call to a function that assigns the
+    /// whole result. The lowering decides the marks; the verifier only checks that they are legal.
+    fn check_tail(&self, stmt: Stmt) -> Result<(), VerifyError> {
+        let Stmt::Assign {
+            dst,
+            rv: Rvalue::Call(global, _),
+        } = stmt
+        else {
+            return Err(self.e(
+                Code::Return,
+                "a tail mark is on a statement that is not a call",
+            ));
+        };
+        let whole_result = dst.local == LocalId(0) && dst.path.len == 0 && !dst.deref;
+        let is_fn = matches!(self.m.globals[global.ix()].def, GlobalDef::Fn(_));
+        if whole_result && is_fn {
+            Ok(())
+        } else {
+            Err(self.e(
+                Code::Return,
+                "a tail call must assign the whole result from a function",
+            ))
+        }
+    }
+
     /// Handles a statement of an open region.
     fn stmt(&mut self, stmt: Stmt) -> Result<(), VerifyError> {
         match stmt {
@@ -1380,7 +1405,11 @@ impl<'a> Checker<'a> {
                 Frame::Region { id, pos } => {
                     let stmts = self.f.regions[id.ix()].stmts;
                     if (pos as usize) < stmts.count() {
-                        let stmt = self.f.stmts[stmts.ix().start + pos as usize];
+                        let flat = stmts.ix().start + pos as usize;
+                        let stmt = self.f.stmts[flat];
+                        if self.f.tail.get(flat).copied().unwrap_or(false) {
+                            self.check_tail(stmt)?;
+                        }
                         if let Some(Frame::Region { pos, .. }) = self.frames.last_mut() {
                             *pos += 1;
                         }

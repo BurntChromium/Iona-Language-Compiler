@@ -126,3 +126,12 @@ fn a_tail_call_passing_a_reference_to_a_local_is_not_made_early() {
     );
     check("ref_local", &text, "8", 1000);
 }
+
+#[test]
+fn a_self_tail_loop_allocates_nothing() {
+    let text = "fn loop (n : Int) (a : Int) -> Int = if n == 0 { a } else { loop (n - 1) (a + n) }\n\
+         fn main () -> Int = loop 1000 0\n";
+    let (got, heap) = run("loop", text);
+    assert_eq!(got, "500500");
+    assert_eq!(heap.allocations, 0);
+}
