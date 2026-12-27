@@ -333,10 +333,24 @@ impl Body {
 
     /// The entries of a variable-length payload at `offset` in [`Body::extra`].
     pub fn list(&self, offset: u32) -> &[u32] {
-        let offset = offset as usize;
-        let count = self.extra[offset] as usize;
-        &self.extra[offset + 1..offset + 1 + count]
+        read_list(&self.extra, offset)
     }
+}
+
+/// Appends a count-prefixed list to an extra table, and returns its offset. [`read_list`] reads it
+/// back. Every extra table of the compiler uses this layout.
+pub fn push_list(extra: &mut Vec<u32>, items: &[u32]) -> u32 {
+    let offset = extra.len() as u32;
+    extra.push(items.len() as u32);
+    extra.extend_from_slice(items);
+    offset
+}
+
+/// The entries of the count-prefixed list at `offset` in an extra table.
+pub fn read_list(extra: &[u32], offset: u32) -> &[u32] {
+    let offset = offset as usize;
+    let count = extra[offset] as usize;
+    &extra[offset + 1..offset + 1 + count]
 }
 
 /// A declared `(disjoint a b)` of a function: the indices of two of its reference parameters,

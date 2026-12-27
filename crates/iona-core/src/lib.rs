@@ -26,7 +26,7 @@ pub use lang::{Lang, LangItems};
 pub use program::{
     Body, Def, DefKind, Disjoint, FUNCTION_SCOPE, Form, Kind, MatchDrop, MoveWhy, NO_CANDIDATE,
     NO_INST, Named, NodeRoots, PIPED_SEQ, Program, RefRoots, ScopeDrop, UseMode, copyable_in,
-    is_owned_in, occurrence_result,
+    is_owned_in, occurrence_result, push_list, read_list,
 };
 pub use reader::{Read, read};
 pub use types::{RefMode, Ty, Types};

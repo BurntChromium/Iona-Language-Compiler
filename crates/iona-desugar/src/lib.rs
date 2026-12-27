@@ -352,10 +352,7 @@ impl<'r> Ds<'r> {
 
     /// Appends a length-prefixed list to the body's extra entries, and returns its offset.
     pub fn push_list(&mut self, items: &[u32]) -> u32 {
-        let offset = self.body.extra.len() as u32;
-        self.body.extra.push(items.len() as u32);
-        self.body.extra.extend_from_slice(items);
-        offset
+        iona_core::push_list(&mut self.body.extra, items)
     }
 
     /// Allocates a core local with the given name, for a binder or a temporary.

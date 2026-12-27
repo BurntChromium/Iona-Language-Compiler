@@ -192,10 +192,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
 
     /// Appends a list payload to `extra` and returns its offset.
     pub fn push_list(&mut self, items: &[u32]) -> u32 {
-        let offset = self.body.extra.len() as u32;
-        self.body.extra.push(items.len() as u32);
-        self.body.extra.extend_from_slice(items);
-        offset
+        crate::push_list(&mut self.body.extra, items)
     }
 
     pub fn fail(&mut self, diagnostic: Diagnostic) {

@@ -22,7 +22,7 @@ use std::collections::HashMap;
 
 use crate::model::{
     CtorDesc, DescTy, Entry, FieldDesc, FuncId, Function, Layout, LayoutId, Module as Mir, Span,
-    SpanId, Sym, Ty, TypeDesc, TypeDescId,
+    SpanId, Sym, Ty, TypeDesc,
 };
 use iona_sir as sir;
 
@@ -147,7 +147,7 @@ fn desc_ty(m: &sir::Module, ty: sir::TyId) -> DescTy {
     match m.ty(ty) {
         sir::Ty::Int => DescTy::Int,
         sir::Ty::Ref(..) => DescTy::Ref,
-        sir::Ty::Data(d) => DescTy::Data(TypeDescId(d.0)),
+        sir::Ty::Data(d) => DescTy::Data(d.0),
         sir::Ty::Param { .. } | sir::Ty::Apply(..) => {
             unreachable!("the back end sees no type parameter: build checks the module first")
         }

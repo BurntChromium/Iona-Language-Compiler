@@ -616,22 +616,12 @@ pub struct IntrinsicDecl {
     pub results: Vec<Ty>,
 }
 
-/// A source span: a byte range of a named file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Span {
-    pub file: Sym,
-    pub start: u32,
-    pub end: u32,
-}
+/// A MIR span: the shared span definition, naming its file by MIR's symbol.
+pub type Span = iona_sir::SpanOf<Sym>;
 
-/// The type of a value, as the printer needs it. It mirrors [`iona_bc::unit::DescTy`], and the
-/// emitter copies it into the unit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DescTy {
-    Int,
-    Data(TypeDescId),
-    Ref,
-}
+/// The type of a value, as the printer needs it: the back end's type, which the emitter takes as it
+/// is. A `Data` type is an index into [`Module::types`].
+pub use iona_bc::unit::DescTy;
 
 /// A field of a constructor: its name and its type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

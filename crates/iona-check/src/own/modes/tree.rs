@@ -158,9 +158,8 @@ impl Tree {
             }
             if node.kind == Kind::Match && nodes[node.kids[0] as usize].kind.is_place() {
                 for &arm in &node.kids[1..] {
-                    let offset = nodes[arm as usize].payload as usize;
-                    let count = body.extra[offset] as usize;
-                    for &local in &body.extra[offset + 1..offset + 1 + count] {
+                    let offset = nodes[arm as usize].payload;
+                    for &local in body.list(offset) {
                         arm_binder[local as usize] = true;
                     }
                 }
@@ -184,9 +183,7 @@ impl Tree {
 
     /// The entries of a variable-length payload.
     pub fn list(&self, offset: u32) -> &[u32] {
-        let offset = offset as usize;
-        let count = self.extra[offset] as usize;
-        &self.extra[offset + 1..offset + 1 + count]
+        iona_core::read_list(&self.extra, offset)
     }
 
     /// Appends a temporary that holds the value of `value`, bound to a binder of type `ty`, and
@@ -254,10 +251,7 @@ impl Tree {
 
     /// Appends a list to the extra table, and returns its offset.
     pub fn push_list(&mut self, entries: &[u32]) -> u32 {
-        let offset = self.extra.len() as u32;
-        self.extra.push(entries.len() as u32);
-        self.extra.extend_from_slice(entries);
-        offset
+        iona_core::push_list(&mut self.extra, entries)
     }
 
     /// The nodes in postorder, from the root: each node after its children. Iterative.

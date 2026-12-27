@@ -264,14 +264,18 @@ pub enum ArmKey {
     Default,
 }
 
-/// A source span: a byte range of a named file, named as MIR names its spans. A stop reports the
-/// span of the statement that caused it.
+/// A span: a byte range of a file. Each layer that keeps spans names the file by its own symbol,
+/// so one definition serves both SIR and MIR, each with its symbol type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Span {
-    pub file: Sym,
+pub struct SpanOf<F> {
+    pub file: F,
     pub start: u32,
     pub end: u32,
 }
+
+/// A SIR span, named by SIR's symbol for its file. A stop reports the span of the statement that
+/// caused it.
+pub type Span = SpanOf<Sym>;
 
 /// A place: a local, or the target of a reference local (`deref`), followed by field steps. The
 /// steps are a run of [`Function::steps`], each a field index of the record reached so far.

@@ -197,8 +197,8 @@ fn check_descriptors(module: &Module) -> Result<(), VerifyError> {
         message,
     };
     let check_ty = |ty: crate::model::DescTy| match ty {
-        crate::model::DescTy::Data(id) if id.ix() >= module.types.len() => {
-            Err(fail(format!("type {} is not in the module", id.0)))
+        crate::model::DescTy::Data(id) if id as usize >= module.types.len() => {
+            Err(fail(format!("type {id} is not in the module")))
         }
         _ => Ok(()),
     };
