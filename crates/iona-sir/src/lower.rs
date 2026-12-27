@@ -226,6 +226,10 @@ struct Lowering<'a> {
     marks: Vec<tailcall::Mark>,
     /// The callees with a shared block planned at some node.
     planned: std::collections::HashSet<usize>,
+    /// The lets in scope where a callee's shared block is wrapped: the lets of the enclosing
+    /// scopes, which every site shares. A let pushed after it belongs to one site and is released
+    /// there.
+    common_lets: HashMap<usize, usize>,
 }
 
 impl<'a> Lowering<'a> {
@@ -276,6 +280,7 @@ impl<'a> Lowering<'a> {
             wrap_at: HashMap::new(),
             marks: Vec::new(),
             planned: std::collections::HashSet::new(),
+            common_lets: HashMap::new(),
         }
     }
 

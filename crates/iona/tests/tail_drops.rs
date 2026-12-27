@@ -135,3 +135,18 @@ fn a_self_tail_loop_allocates_nothing() {
     assert_eq!(got, "500500");
     assert_eq!(heap.allocations, 0);
 }
+
+#[test]
+fn a_block_let_at_one_tail_site_is_released_there() {
+    // The block's `z` is in scope at one site only: the shared block of `f` must not release it.
+    let text = "type L { | Nil | Cons Int L }\n\
+         fn f (k : Int) -> Int = if k == 0 { 0 } else {\n\
+           let v = Cons 1 Nil\n\
+           match k % 2 {\n\
+             | 0 -> { let z = 5; f (k - z + 4) }\n\
+             | _ -> f (k - 1)\n\
+           }\n\
+         }\n\
+         fn main () -> Int = f 10\n";
+    check("block_let_site", text, "0", 8);
+}

@@ -179,10 +179,24 @@ impl Lowering<'_> {
                 node,
             );
         }
-        for l in inner {
+        // The lets of this site's own scopes are released here: another site does not have them.
+        // Only the lets enclosing the block are released by the block.
+        let common = self
+            .common_lets
+            .get(&callee)
+            .copied()
+            .unwrap_or(0)
+            .min(self.lets.len());
+        let own: Vec<LocalId> = self.lets[common..]
+            .iter()
+            .rev()
+            .copied()
+            .filter(|l| !moved.contains(l))
+            .collect();
+        for l in inner.into_iter().chain(own) {
             self.emit(Stmt::Release(l), node);
         }
-        self.note_released(s);
+        self.note_released(s, common);
         let region = self.shared[s].region;
         self.emit(Stmt::Exit(RegionId(region as u32)), node);
         Ok(true)
@@ -244,10 +258,11 @@ impl Lowering<'_> {
         Ok(true)
     }
 
-    /// Adds the lets in scope to a shared block's released locals. A let already recorded has
-    /// its enclosing lets recorded too, so the walk stops there: each let is visited once.
-    fn note_released(&mut self, s: usize) {
-        let mut k = self.lets.len();
+    /// Adds the lets enclosing a shared block to its released locals: the first `common` of the
+    /// lets in scope. A let already recorded has its enclosing lets recorded too, so the walk stops
+    /// there: each let is visited once.
+    fn note_released(&mut self, s: usize, common: usize) {
+        let mut k = common;
         while k > 0 {
             k -= 1;
             let l = self.lets[k];
@@ -266,6 +281,7 @@ impl Lowering<'_> {
     /// plus the depth of the tree for each callee.
     pub(super) fn plan_shared(&mut self, body: &Body) {
         self.wrap_at.clear();
+        self.common_lets.clear();
         self.planned.clear();
         let Some(root) = body.root() else {
             return;
@@ -343,7 +359,10 @@ impl Lowering<'_> {
 
     /// Marks where a node's statements begin, when a shared block wraps the node.
     pub(super) fn note_mark(&mut self, node: usize) {
-        if self.wrap_at.contains_key(&node) {
+        if let Some(callees) = self.wrap_at.get(&node).cloned() {
+            for callee in callees {
+                self.common_lets.insert(callee, self.lets.len());
+            }
             let region = self.cur();
             let index = self.bufs[region].stmts.len();
             self.marks.push(Mark {
