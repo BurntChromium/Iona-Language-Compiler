@@ -17,6 +17,7 @@
 
 mod body;
 mod decls;
+mod effects;
 mod tests;
 mod traits;
 mod types;

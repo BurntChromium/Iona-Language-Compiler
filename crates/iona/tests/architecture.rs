@@ -171,6 +171,8 @@ const RAISERS: &[(Code, &[(&str, &str)])] = &[
     (Code::PatersonCondition, &[("iona-desugar", "")]),
     (Code::SupertraitCycle, &[("iona-desugar", "")]),
     (Code::NotSupportedYet, &[("iona-desugar", "")]),
+    (Code::InferredRowWithoutBody, &[("iona-desugar", "")]),
+    (Code::UndeclaredEffect, &[("iona-infer", "")]),
     (Code::PolymorphicRecursion, &[("iona-infer", "")]),
     (Code::UnboundedType, &[("iona-desugar", "")]),
     (Code::MissingField, &[("iona-desugar", "")]),

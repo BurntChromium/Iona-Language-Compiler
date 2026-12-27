@@ -10,8 +10,8 @@
 #![forbid(unsafe_code)]
 
 pub mod call;
-mod effects;
 pub mod capability;
+mod effects;
 pub mod exhaust;
 mod ids;
 mod intrinsic;
@@ -21,6 +21,7 @@ mod reader;
 mod sexp;
 mod types;
 
+pub use effects::{Atom, AtomId, Declared, EffectRow, Effects};
 pub use ids::{DefId, LocalId, NodeId, SymbolId, TypeId};
 pub use intrinsic::{Primitive, Row, Scalar, TABLE as INTRINSICS, check_declaration};
 pub use lang::{Lang, LangItems};
@@ -30,6 +31,5 @@ pub use program::{
     ScopeDrop, TestCase, UseMode, copyable_in, is_owned_in, occurrence_result, push_list,
     read_list,
 };
-pub use effects::{Atom, AtomId, Declared, EffectRow, Effects};
 pub use reader::{Read, read};
 pub use types::{RefMode, Ty, Types};

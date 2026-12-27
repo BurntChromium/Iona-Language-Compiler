@@ -27,6 +27,7 @@
 
 mod check;
 mod decl;
+mod effects;
 mod order;
 mod vars;
 
@@ -148,13 +149,21 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
     let (order, component) = order::bottom_up(&bodies, &slot_of, &methods);
     st.slot_of = slot_of;
     st.component = component;
-    for k in order {
+    for &k in &order {
         let def = bodies[k].0;
         check::body(&mut st, program, &mut bodies[k].1, def, k as u32);
     }
 
     check::finish(&mut st, program, &bodies);
     decl::write_results(&mut st, program, &mut bodies);
+    effects::check(
+        program,
+        &bodies,
+        &order,
+        &st.component,
+        &st.slot_of,
+        &mut st.diags,
+    );
     decl::impl_supers(program, &mut st.diags);
     for (def, body) in bodies {
         if let DefKind::Fn { body: slot, .. } = &mut program.defs[def.index()].kind {

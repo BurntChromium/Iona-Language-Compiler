@@ -320,6 +320,21 @@ codes! {
         "For example, `fn f () = f ()` has no value to take its result type from. Write the result \
          type, such as `-> Int`.\n",
     );
+    InferredRowWithoutBody => "inferred-row-without-body", Error, concat!(
+        "A function without a body declares `!!`. The row of `!!` is inferred from the body, and a ",
+        "function without one, such as an intrinsic or a trait's required method, has no body to ",
+        "infer it from. Its row is the one it declares.\n\n",
+        "For example, `fn read_all () -> Int !!` with no body is rejected. Write the row, such as ",
+        "`! {fs.read}`, or leave it out for no effects.\n",
+    );
+    UndeclaredEffect => "undeclared-effect", Error, concat!(
+        "A function performs an effect that its row does not declare. The row of a function that ",
+        "writes one is checked against the labels it declares: every label a call brings in must be ",
+        "allowed by a label of the declared row. The label on the call says which effect it ",
+        "performs, and the label on the declaration names the row it has.\n\n",
+        "For example, a function declared with no effects that calls a function performing ",
+        "`fs.read` is rejected at that call. Declare the label, or remove the call.\n",
+    );
     NotSupportedYet => "not-supported-yet", Error, concat!(
         "The program uses a language feature that the compiler does not implement yet. The message ",
         "names the roadmap item that adds it, and the rest of the program is still checked.\n\n",

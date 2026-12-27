@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use iona_base::{Code, Diagnostic, Span};
-use iona_core::{DefId, DefKind, Disjoint, Named, SymbolId};
+use iona_core::{Declared, DefId, DefKind, Disjoint, EffectRow, Effects, Named, SymbolId};
 use iona_resolve::{DefId as RDefId, ModId, Res};
 use iona_syntax::NodeKind;
 
@@ -486,10 +486,15 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
             ret = translate(ds, ty_node);
         }
     }
-    if ds.has_child(decl, NodeKind::Effects) {
-        let span = ds.span(decl);
-        ds.unsupported(span, "effects", "16");
-    }
+    // A body-less function's row is what it declares; a function with a body gets its row from
+    // inference, which is the only pass that sets it.
+    let has_body = ds.has_child(decl, NodeKind::Body);
+    let declared = crate::effects::declared(ds, decl, has_body);
+    let row = match &declared {
+        Declared::Written(row) if !has_body => row.clone(),
+        _ => EffectRow::default(),
+    };
+    ds.program.defs[job.def.index()].effects = Effects { declared, row };
     let mut disjoint: Vec<Disjoint> = Vec::new();
     if let Some(where_node) = ds.child(decl, NodeKind::Where) {
         for constraint in ds.kids(where_node) {
