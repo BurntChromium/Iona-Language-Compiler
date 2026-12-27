@@ -6,7 +6,7 @@
 
 use iona::pipeline::{self, Failure, Ran};
 use iona_base::{Code, Severity, SourceMap};
-use iona_core::read;
+use iona_infer::read_textual;
 use iona_vm::Limits;
 
 #[derive(Debug, PartialEq)]
@@ -25,7 +25,7 @@ fn outcome(text: &str) -> Outcome {
     let file = map
         .add("limits.core".to_string(), text)
         .expect("a generated file");
-    let mut read = read(&mut map, &[file]);
+    let mut read = read_textual(&mut map, &[file]);
     if !read.bugs.is_empty() {
         return Outcome::Bug(format!("the reader: {:?}", read.bugs));
     }

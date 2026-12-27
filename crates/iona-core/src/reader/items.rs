@@ -102,17 +102,18 @@ pub(super) fn read_all(trees: &[Tree<'_>], all_parsed: bool, out: &mut Read) {
     if !all_parsed || stopped.iter().any(|&s| s) {
         return;
     }
+    // The signature of `main` is inference's to check, as it is for a surface program.
     match names.values.get("main") {
         None => diags.push(Diagnostic::new(
             Code::UnknownName,
             "the program has no `main` function",
         )),
         Some(&main) => {
-            let def = &program.defs[main.index()];
-            match &def.kind {
-                DefKind::Fn { params, .. } if params.is_empty() => program.main = Some(main),
-                DefKind::Fn { .. } => diags.push(crate::call::main_takes_parameters(def.span)),
-                _ => diags.push(crate::call::main_not_function(def.span)),
+            program.entry_main = Some(main);
+            if let DefKind::Fn { params, .. } = &program.defs[main.index()].kind
+                && params.is_empty()
+            {
+                program.main = Some(main);
             }
         }
     }

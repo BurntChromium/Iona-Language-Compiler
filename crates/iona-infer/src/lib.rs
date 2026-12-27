@@ -26,8 +26,8 @@ mod decl;
 mod order;
 mod vars;
 
-use iona_base::{Diagnostic, Span};
-use iona_core::{Body, DefId, DefKind, Program, Ty};
+use iona_base::{Diagnostic, FileId, SourceMap, Span};
+use iona_core::{Body, DefId, DefKind, Form, Program, Ty};
 
 pub use vars::Var;
 use vars::Vars;
@@ -81,6 +81,8 @@ pub(crate) struct State {
 /// [`Ty::Unknown`], which is only ever read to report those errors.
 pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
     let mut st = State::default();
+    // A textual program's types are written in full, so its comparisons are exact; set once here.
+    st.vars.exact = program.form == Form::Textual;
     entry(program, &mut st.diags);
     st.sigs = decl::signatures(program, &mut st.vars);
 
@@ -119,6 +121,15 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
         }
     }
     dedupe(st.diags)
+}
+
+/// Reads textual `.core` files: the reader makes the program, and inference types it. Every caller
+/// that reads `.core` goes through this function, so the two passes always run together and in
+/// this order.
+pub fn read_textual(map: &mut SourceMap, files: &[FileId]) -> iona_core::Read {
+    let mut out = iona_core::read(map, files);
+    out.diagnostics.extend(infer(&mut out.program));
+    out
 }
 
 /// Keeps the first of each diagnostic that has the same code, message and primary span. A

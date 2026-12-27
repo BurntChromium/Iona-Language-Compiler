@@ -27,6 +27,10 @@ pub enum Term {
 /// unions link one representative under another.
 #[derive(Default)]
 pub struct Vars {
+    /// Whether the program is textual. Its types are written in full, so every comparison is exact:
+    /// loose unification is off, and the mode of a reference is compared. Set once, before any
+    /// unification.
+    pub exact: bool,
     parent: Vec<u32>,
     term: Vec<Option<Term>>,
     /// The deferred items waiting for each representative to be bound, by item index.
@@ -119,6 +123,7 @@ impl Vars {
     /// place and at boundaries that Own checks, looks through a reference on either side: the
     /// reference's mode is the later pass's to decide, so it is not compared at all.
     pub fn unify(&mut self, a: Var, b: Var, loose: bool) -> bool {
+        let loose = loose && !self.exact;
         let mut ok = true;
         self.stack.clear();
         self.stack.push((a, b));
@@ -148,7 +153,10 @@ impl Vars {
                     (Term::Err, _) | (_, Term::Err) => {}
                     (Term::Int, Term::Int) => {}
                     (Term::Data(d), Term::Data(e)) => ok &= d == e,
-                    (Term::Ref(_, p), Term::Ref(_, q)) => self.stack.push((p, q)),
+                    (Term::Ref(m, p), Term::Ref(n, q)) => {
+                        ok &= !self.exact || m == n;
+                        self.stack.push((p, q));
+                    }
                     (Term::Ref(_, p), _) if loose => self.stack.push((p, y)),
                     (_, Term::Ref(_, q)) if loose => self.stack.push((x, q)),
                     _ => ok = false,

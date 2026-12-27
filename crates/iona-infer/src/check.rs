@@ -10,7 +10,9 @@
 //! the types of their constructor's fields.
 
 use iona_base::{Code, Diagnostic, Span};
-use iona_core::{Body, DefId, DefKind, Kind, Lang, PIPED_SEQ, Primitive, Program};
+use iona_core::{
+    Body, DefId, DefKind, Kind, Lang, PIPED_SEQ, Primitive, Program, RefMode, UseMode,
+};
 
 use crate::vars::{Term, Var};
 use crate::{BodyVars, Member, State, decl};
@@ -173,27 +175,47 @@ fn forward(
             st.vars.unify(tv[i], int, false);
         }
         Kind::Local => match locals[body.payload[i] as usize] {
-            Some(local) => {
-                st.vars.unify(tv[i], local, false);
-            }
+            Some(local) => match body.mode[i] {
+                None => {
+                    st.vars.unify(tv[i], local, false);
+                }
+                Some(mode) => {
+                    // A written occurrence without fields: its type follows from its mode.
+                    let place = deref_one(st, local);
+                    let result = occurrence(st, mode, local, place, false);
+                    st.vars.unify(tv[i], result, false);
+                }
+            },
             None => {
                 let error = st.vars.with_term(Term::Err);
                 st.vars.unify(tv[i], error, false);
             }
         },
         Kind::Member => {
+            // A written path's top field read has the type its mode gives the place it reads, so
+            // the place is a variable of its own, and the node is the occurrence of it.
+            let mode = body.mode[i];
+            let result = if mode.is_some() {
+                st.vars.new_var()
+            } else {
+                tv[i]
+            };
             let index = st.members.len();
             st.members.push(Member {
                 body: slot,
                 node: i as u32,
                 symbol: body.payload[i],
                 base: tv[kids[0]],
-                result: tv[i],
+                result,
                 span,
                 field: None,
                 done: false,
             });
             try_member(st, program, index);
+            if let Some(mode) = mode {
+                let out = occurrence(st, mode, result, result, true);
+                st.vars.unify(tv[i], out, false);
+            }
         }
         Kind::Method => {
             not_supported(st, span, "a method call", "14");
@@ -242,11 +264,17 @@ fn forward(
         Kind::LetIntro | Kind::ArmIntro | Kind::Assign => {
             let unit = unit_var(st, program);
             if body.kind[i] == Kind::Assign {
+                // A bare local names the place its reference points at, so that is the target's type;
+                // a field read is a place already.
+                let target = kids[0];
+                if body.kind[target] == Kind::Local {
+                    tv[target] = deref_one(st, tv[target]);
+                }
                 expect_type(
                     st,
                     program,
                     tv[kids[1]],
-                    tv[kids[0]],
+                    tv[target],
                     body.origin[kids[1]],
                     Some((body.origin[kids[0]], "the place written to is here")),
                     true,
@@ -484,7 +512,12 @@ fn check_pattern(
             }
             Kind::PLit => {
                 let int = st.vars.with_term(Term::Int);
-                let base = strip(st, exp);
+                // A written match looks through one reference, as a match by reference does.
+                let base = if st.vars.exact {
+                    deref_one(st, exp)
+                } else {
+                    strip(st, exp)
+                };
                 expect_type(st, program, int, base, at, None, false, None);
                 st.vars.unify(tv[node], exp, false);
             }
@@ -629,6 +662,28 @@ fn choose_pattern(
         body.payload[node] = ctor.raw();
     }
     chosen
+}
+
+/// The type a reference's place has: the type it refers to, or the type itself when it is not a
+/// reference.
+fn deref_one(st: &mut State, var: Var) -> Var {
+    match st.vars.term(var) {
+        Some(Term::Ref(_, inner)) => inner,
+        _ => var,
+    }
+}
+
+/// The type a path occurrence produces, from its mode, as variables. The same rule as
+/// `iona_core::occurrence_result`: `root` is the root local's declared type, `place` the place the
+/// occurrence names, and `has_fields` whether the path has fields.
+fn occurrence(st: &mut State, mode: UseMode, root: Var, place: Var, has_fields: bool) -> Var {
+    let root_is_ref = matches!(st.vars.term(root), Some(Term::Ref(..)));
+    match (root_is_ref, mode) {
+        (true, UseMode::Move) if !has_fields => root,
+        (_, UseMode::Move | UseMode::Copy) => place,
+        (_, UseMode::View) => st.vars.with_term(Term::Ref(RefMode::View, place)),
+        (_, UseMode::Edit) => st.vars.with_term(Term::Ref(RefMode::Edit, place)),
+    }
 }
 
 /// The type behind any references. A reference chain is followed by a loop.

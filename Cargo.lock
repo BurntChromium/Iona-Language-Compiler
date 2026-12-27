@@ -227,6 +227,7 @@ version = "0.1.0"
 dependencies = [
  "iona-base",
  "iona-core",
+ "iona-infer",
 ]
 
 [[package]]

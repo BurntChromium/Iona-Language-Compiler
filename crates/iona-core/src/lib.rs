@@ -24,8 +24,9 @@ pub use ids::{DefId, LocalId, NodeId, SymbolId, TypeId};
 pub use intrinsic::{Primitive, Row, Scalar, TABLE as INTRINSICS};
 pub use lang::{Lang, LangItems};
 pub use program::{
-    Body, Def, DefKind, Disjoint, FUNCTION_SCOPE, Kind, MatchDrop, MoveWhy, NO_CANDIDATE, Named,
-    NodeRoots, PIPED_SEQ, Program, RefRoots, ScopeDrop, UseMode, is_owned_in, occurrence_result,
+    Body, Def, DefKind, Disjoint, FUNCTION_SCOPE, Form, Kind, MatchDrop, MoveWhy, NO_CANDIDATE,
+    Named, NodeRoots, PIPED_SEQ, Program, RefRoots, ScopeDrop, UseMode, is_owned_in,
+    occurrence_result,
 };
 pub use reader::{Read, read};
 pub use types::{RefMode, Ty, Types};

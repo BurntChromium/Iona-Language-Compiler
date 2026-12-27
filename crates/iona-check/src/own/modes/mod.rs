@@ -1,7 +1,7 @@
-//! Use modes for surface bodies. A surface body comes from inference with no use modes: each path
+//! Use modes for surface programs. A surface body comes from inference with no use modes: each path
 //! occurrence and each match has its mode decided here, by the rules of the spec's "Use modes", and
-//! a match by reference has its binders retyped to references. A textual body already carries its
-//! modes, and is left as it is.
+//! a match by reference has its binders retyped to references. A textual program already carries its
+//! modes, and is left as it is: the form of the program, decided once when it is read, says which.
 //!
 //! The pass has three steps per body, each linear in the body: the body is read into a tree
 //! ([`tree`]), each node's context and each temporary the contexts call for are decided top-down
@@ -13,7 +13,7 @@ mod decide;
 mod tree;
 
 use iona_base::Diagnostic;
-use iona_core::{Body, DefKind, Lang, Program, Ty, TypeId, Types};
+use iona_core::{Body, DefKind, Form, Lang, Program, Ty, TypeId, Types};
 
 /// What the pass needs from the program: the type table, which it extends with reference types,
 /// the definitions it reads callees from, the owned flag of each type, and the unit type.
@@ -29,6 +29,9 @@ pub(super) struct Cx<'a> {
 /// a move out of a reference, and a construct the pass does not lower yet. A body the pass changes
 /// is written back as a body; any other body is left as it was read.
 pub(super) fn decide_program(program: &mut Program) -> Vec<Diagnostic> {
+    if program.form == Form::Textual {
+        return Vec::new();
+    }
     let Some(unit_def) = program.lang.get(Lang::Unit) else {
         return Vec::new();
     };
@@ -49,9 +52,6 @@ pub(super) fn decide_program(program: &mut Program) -> Vec<Diagnostic> {
                 continue;
             };
             let mut tree = tree::Tree::from_body(body, params);
-            if !tree.is_surface() {
-                continue;
-            }
             let mut cx = Cx {
                 types: &mut program.types,
                 defs,

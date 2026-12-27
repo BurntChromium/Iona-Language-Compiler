@@ -1,14 +1,15 @@
-//! The reader: S-expression text to the core.
+//! The reader: the core's textual form to the core, as a parse tree of names and syntax.
 //!
-//! TEMPORARY. This is a stand-in for `Infer`. It derives every node's type from binder
-//! annotations and from signatures, by synthesis alone, with no unification and no
-//! inference variables. It reports mismatches and unknown or duplicate names. It does not
-//! check ownership, match exhaustiveness, or whether a view is written through: those belong
-//! to the later passes, and must not be added here. It is deleted when `Infer` exists.
+//! The reader parses, resolves names to ids, and checks the syntax-level rules: the shape of each
+//! form, the arity of each call, constructor and pattern, duplicate names, and the declarations
+//! the textual form states (lang items, intrinsics against the runtime's table, and `disjoint`
+//! clauses on written reference types). It derives no type. Every node's type is left for
+//! inference, which reads the explicit use modes, reference annotations and binder types the form
+//! writes, and checks them strictly.
 //!
-//! Three passes over all files: declare every name, resolve every signature, then check every
-//! body. A syntax error stops the reader for its file, and an error in one function does not
-//! stop the others.
+//! Three passes over all files: declare every name, resolve every signature, then read every body.
+//! A syntax error stops the reader for its file, and an error in one function does not stop the
+//! others.
 
 mod expr;
 mod items;
@@ -19,7 +20,7 @@ use std::collections::HashMap;
 use iona_base::{Bug, Diagnostic, FileId, SourceMap};
 
 use crate::ids::DefId;
-use crate::program::Program;
+use crate::program::{Form, Program};
 use crate::sexp::{self, Tree};
 
 /// The prelude's text, read before every program.
@@ -49,6 +50,7 @@ fn read_with_prelude(map: &mut SourceMap, prelude_text: &str, files: &[FileId]) 
     let map: &SourceMap = map;
 
     let mut out = Read::default();
+    out.program.form = Form::Textual;
     let mut trees = Vec::new();
     for &file in &all {
         match sexp::parse(file, map.text(file)) {

@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use iona::pipeline::{self, Failure, Ran};
 use iona_base::{Severity, SourceMap};
-use iona_core::read;
+use iona_infer::read_textual;
 use iona_vm::Limits;
 
 const HEADER: &str = "(data Flag (On) (Off))
@@ -153,7 +153,7 @@ fn check(case: &Case, tally: &mut Tally) {
     let file = map
         .add("sweep.core".to_string(), &case.text)
         .expect("a generated file");
-    let mut read = read(&mut map, &[file]);
+    let mut read = read_textual(&mut map, &[file]);
     if let Some(first) = read
         .diagnostics
         .iter()

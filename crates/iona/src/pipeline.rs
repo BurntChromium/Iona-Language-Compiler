@@ -96,7 +96,7 @@ pub fn has_errors(diagnostics: &[iona_base::Diagnostic]) -> bool {
 /// Reads a textual `.core` file and checks it. The ownership check runs only on a program that read
 /// without errors or compiler bugs, and the diagnostics come back sorted for output.
 pub fn read_and_check(map: &mut SourceMap, file: FileId) -> Read {
-    let mut read = iona_core::read(map, &[file]);
+    let mut read = iona_infer::read_textual(map, &[file]);
     let read_clean = read.bugs.is_empty() && !has_errors(&read.diagnostics);
     if read_clean {
         read.diagnostics

@@ -1,13 +1,16 @@
-//! The body checker. Each function body is checked with an explicit stack of tasks, so the
-//! depth of the input never reaches the Rust stack. A task either expands into subtasks or
-//! finishes a node. Children finish before their parent, and each finished node is appended to
-//! the body at once, so the arrays come out in postorder with no reordering.
+//! The body reader. Each function body is read with an explicit stack of tasks, so the depth of
+//! the input never reaches the Rust stack. A task either expands into subtasks or finishes a node.
+//! Children finish before their parent, and each finished node is appended to the body at once,
+//! so the arrays come out in postorder with no reordering.
 //!
-//! A result is `Option<TypeId>`: `None` is the error type. A parent of an error child reports
-//! nothing further, and a function with any error is not kept.
+//! The reader derives no type. It resolves names to ids, checks the syntax of each form and the
+//! arity of each call and constructor, and writes what the textual form states: each path
+//! occurrence's use mode, each binder's annotation, and each field read by its name, for
+//! inference to resolve to a field index. Every node's type is left for `Infer`.
+//!
+//! A body with any error is not kept, so no later pass sees a body the reader could not make.
 
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use iona_base::{Code, Diagnostic, Span};
 
@@ -15,51 +18,39 @@ use super::Names;
 use super::items::Ctx;
 use crate::call;
 use crate::ids::{DefId, LocalId, TypeId};
-use crate::lang::Lang;
 use crate::program::{Body, DefKind, Kind, UseMode};
-use crate::types::{RefMode, Ty};
+use crate::types::Ty;
 
 /// The reader stopped for a file: a syntax error was reported, and nothing more of the file is
 /// read.
 #[derive(Debug)]
 pub(super) struct Stop;
 
-/// The state of a match while its arms are checked one by one.
+/// The state of a match while its arms are read one by one.
 #[derive(Clone, Copy)]
 pub(super) struct MatchState {
     pub sx: u32,
     pub start: usize,
     pub next: u32,
-    pub scrut_ty: Option<TypeId>,
-    /// The first arm's type and where it was written, which the other arms must agree with.
-    pub first: Option<(TypeId, Span)>,
-    pub failed: bool,
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Task {
-    /// Check the expression at a node.
+    /// Read the expression at a node.
     Expr(u32),
-    /// Compare the result on top of the stack with an expected type.
-    Check {
-        sx: u32,
-        expected: Option<TypeId>,
-        decl: Option<(Span, &'static str)>,
-    },
-    /// Require that the result on top of the stack is unit: the first of a sequence.
-    RequireUnit(u32),
-    /// Pops the value of a `let` and checks its pattern against it.
+    /// Emits a sequence after both of its expressions.
+    SeqEnd { start: usize, origin: Span },
+    /// Reads the pattern of a `let`, whose value is read.
     LetBind { pat: u32 },
-    /// Pops the body of a `let`, emits it and closes its scope.
+    /// Emits a `let` after its body, and closes its scope.
     LetEnd {
         start: usize,
         mark: usize,
         origin: Span,
     },
-    /// Checks a pattern against an expected type, binding its locals. `levels` is its nesting.
+    /// Reads a pattern, binding its locals. `levels` is its nesting.
     Pat {
         sx: u32,
-        expected: Option<TypeId>,
         first_local: u32,
         levels: usize,
     },
@@ -67,100 +58,65 @@ pub(super) enum Task {
     PatCtor {
         start: usize,
         ctor: DefId,
-        ty: TypeId,
         origin: Span,
     },
-    /// Drops the results of `count` checked subexpressions and yields the error type. Used for
-    /// a construction whose constructor is unknown: its arguments are still checked.
-    Abandon { count: usize },
-    /// Emits a call after its arguments, which are on the stack.
+    /// Emits a call after its arguments.
     Call {
         start: usize,
         def: DefId,
-        count: usize,
         origin: Span,
-        ret: Option<TypeId>,
     },
     /// Emits a constructor application after its fields.
     Construct {
         start: usize,
         ctor: DefId,
-        count: usize,
         origin: Span,
-        ty: TypeId,
     },
-    /// Emits a sequence after both of its expressions.
-    SeqEnd { start: usize, origin: Span },
     /// Emits an assignment after its value.
-    AssignEnd {
-        start: usize,
-        origin: Span,
-        place: Option<TypeId>,
-    },
-    /// Pops the scrutinee of a match and starts its arms.
-    MatchScrut(MatchState),
-    /// Checks the next arm of a match, or emits the match when none is left.
+    AssignEnd { start: usize, origin: Span },
+    /// Reads the next arm of a match, or emits the match when none is left.
     Arms(MatchState),
     /// Closes an arm after its body.
     ArmEnd {
         arm_start: usize,
         mark: usize,
-        body: u32,
         state: MatchState,
         origin: Span,
     },
-}
-
-/// One occurrence's path after its root and fields are looked up.
-pub(super) struct Chain {
-    pub local: LocalId,
-    pub root_span: Span,
-    /// The declared type of the root local, with any reference.
-    pub decl_ty: Option<TypeId>,
-    /// The type of the root's place: the declared type, or what the reference points at.
-    pub root_place: Option<TypeId>,
-    /// Each field: its index in the record, the span of its name, and the place it reaches.
-    pub fields: Vec<(u32, Span, Option<TypeId>)>,
 }
 
 pub(super) struct Checker<'c, 't, 'a> {
     pub ctx: &'c mut Ctx<'t, 'a>,
     pub names: &'c Names<'a>,
     pub body: Body,
-    pub local_ty: Vec<Option<TypeId>>,
+    /// The span of each local, for the duplicate check of a pattern's binders.
     pub local_span: Vec<Span>,
     /// Each name's visible locals, innermost last.
     pub locals: HashMap<String, Vec<LocalId>>,
     /// Every binding, in order, so a scope can be closed by popping to its mark.
     pub undo: Vec<(String, LocalId)>,
     pub tasks: Vec<Task>,
-    pub results: Vec<Option<TypeId>>,
+    /// Set by the first error. A body with an error is not kept.
     pub failed: bool,
-    /// A pattern of this body is nested past the limit, so the body is not checked for
-    /// exhaustiveness: the reader has already reported it as too complex.
-    pub too_deep: bool,
-    pub unit: TypeId,
+    /// The type every node is written with until inference types it.
+    pub unknown: TypeId,
 }
 
-/// Checks the body of the function `def`, whose parameters are its first locals.
+/// Reads the body of the function `def`, whose parameters are its first locals. Returns `None`
+/// when the body has an error, which is reported.
 pub(super) fn check_fn<'a>(
     ctx: &mut Ctx<'_, 'a>,
     names: &Names<'a>,
     def: DefId,
     body_sx: u32,
 ) -> Result<Option<Body>, Stop> {
-    let (params, ret, ret_span) = match &ctx.program.defs[def.index()].kind {
-        DefKind::Fn {
-            params,
-            ret,
-            ret_span,
-            ..
-        } => (params.clone(), *ret, *ret_span),
+    let params = match &ctx.program.defs[def.index()].kind {
+        DefKind::Fn { params, .. } => params.clone(),
         _ => unreachable!("only functions have bodies"),
     };
     let mut checker = Checker::new(ctx, names);
     for param in params.iter() {
-        checker.bind(&param.name, param.ty, param.span);
+        checker.bind(&param.name, param.span);
     }
     checker.body.param_count = params.len() as u32;
     let declared = &checker.ctx.program.defs[def.index()];
@@ -168,23 +124,12 @@ pub(super) fn check_fn<'a>(
     {
         checker.fail(diagnostic);
     }
-    checker.tasks.push(Task::Check {
-        sx: body_sx,
-        expected: ret,
-        decl: Some((ret_span, "the result type is declared here")),
-    });
     checker.tasks.push(Task::Expr(body_sx));
     checker.run()?;
-    if !checker.too_deep {
-        for diagnostic in crate::exhaust::check_body(checker.ctx.program, &checker.body) {
-            checker.fail(diagnostic);
-        }
-    }
     if checker.failed {
         return Ok(None);
     }
-    checker.body.local_count = checker.local_ty.len() as u32;
-    checker.body.decide_routes();
+    checker.body.local_count = checker.local_span.len() as u32;
     Ok(Some(checker.body))
 }
 
@@ -196,31 +141,24 @@ fn is_integer(text: &str) -> bool {
 
 impl<'c, 't, 'a> Checker<'c, 't, 'a> {
     fn new(ctx: &'c mut Ctx<'t, 'a>, names: &'c Names<'a>) -> Self {
-        let unit_def = ctx
-            .program
-            .lang
-            .get(Lang::Unit)
-            .expect("the reader checks bodies only when the prelude marks Unit");
-        let unit = ctx.program.types.intern(Ty::Data(unit_def));
+        let unknown = ctx.program.types.intern(Ty::Unknown);
         Checker {
             ctx,
             names,
             body: Body::default(),
-            local_ty: Vec::new(),
             local_span: Vec::new(),
             locals: HashMap::new(),
             undo: Vec::new(),
             tasks: Vec::new(),
-            results: Vec::new(),
             failed: false,
-            too_deep: false,
-            unit,
+            unknown,
         }
     }
 
-    /// Adds a local with the given name and type, visible until its scope is closed.
-    pub fn bind(&mut self, name: &str, ty: Option<TypeId>, span: Span) -> LocalId {
-        let id = self.bind_anonymous(name, ty, span);
+    /// Adds a local with the given name, visible until its scope is closed. Its type is what the
+    /// binder writes, if anything; a parameter's is in its definition.
+    pub fn bind(&mut self, name: &str, span: Span) -> LocalId {
+        let id = self.bind_anonymous(name, span);
         self.locals.entry(name.to_string()).or_default().push(id);
         self.undo.push((name.to_string(), id));
         id
@@ -229,9 +167,8 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
     /// A local that no name refers to: the binder of a `_` pattern. The caller records it in the
     /// undo log with an empty name, so it closes with its scope like any binder, and Own drops it
     /// when its value is still owned there.
-    pub fn bind_anonymous(&mut self, name: &str, ty: Option<TypeId>, span: Span) -> LocalId {
-        let id = LocalId::new(self.local_ty.len());
-        self.local_ty.push(ty);
+    pub fn bind_anonymous(&mut self, name: &str, span: Span) -> LocalId {
+        let id = LocalId::new(self.local_span.len());
         self.local_span.push(span);
         self.body.local_names.push(name.to_string());
         id
@@ -275,66 +212,17 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         Stop
     }
 
-    pub fn intern_ref(&mut self, mode: RefMode, ty: TypeId) -> TypeId {
-        self.ctx.program.types.intern(Ty::Ref(mode, ty))
-    }
-
-    pub fn show(&self, ty: TypeId) -> String {
-        self.ctx.program.types.show(ty, &self.ctx.program.defs)
-    }
-
-    /// Appends a node. A node with no type gets unit as a placeholder: the body is then dropped.
+    /// Appends a node whose subtree began at `start`.
     pub fn emit(
         &mut self,
         kind: Kind,
         payload: u32,
         origin: Span,
-        ty: Option<TypeId>,
         mode: Option<UseMode>,
         start: usize,
-    ) -> usize {
-        let ty = ty.unwrap_or(self.unit);
-        self.body.push(kind, payload, origin, ty, mode, start)
-    }
-
-    /// The type a value of `ty` has after one reference is looked through, with the mode.
-    pub fn deref_once(&self, ty: TypeId) -> (Option<RefMode>, TypeId) {
-        match self.ctx.program.types.get(ty) {
-            Ty::Ref(mode, inner) => (Some(mode), inner),
-            _ => (None, ty),
-        }
-    }
-
-    /// Compares a result with an expected type. A missing side is not checked.
-    fn check_result(
-        &mut self,
-        sx: u32,
-        got: Option<TypeId>,
-        expected: Option<TypeId>,
-        decl: Option<(Span, &'static str)>,
-    ) -> Option<TypeId> {
-        let (got, expected) = match (got, expected) {
-            (Some(got), Some(expected)) => (got, expected),
-            (got, _) => return got,
-        };
-        if got == expected {
-            return Some(got);
-        }
-        let at = self.ctx.tree.span(sx);
-        let mut diagnostic = Diagnostic::new(
-            Code::TypeMismatch,
-            format!(
-                "expected `{}`, found `{}`",
-                self.show(expected),
-                self.show(got)
-            ),
-        )
-        .with_primary(at, format!("this has type `{}`", self.show(got)));
-        if let Some((span, label)) = decl {
-            diagnostic = diagnostic.with_secondary(span, label);
-        }
-        self.fail(diagnostic);
-        None
+    ) {
+        self.body
+            .push(kind, payload, origin, self.unknown, mode, start);
     }
 
     /// Runs the tasks until none is left.
@@ -342,41 +230,11 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         while let Some(task) = self.tasks.pop() {
             match task {
                 Task::Expr(sx) => self.expr(sx)?,
-                Task::Check { sx, expected, decl } => {
-                    let got = self.results.pop().flatten();
-                    let result = self.check_result(sx, got, expected, decl);
-                    self.results.push(result);
-                }
-                Task::RequireUnit(sx) => {
-                    let got = self.results.pop().flatten();
-                    let result = match got {
-                        Some(ty) if ty != self.unit => {
-                            let shown = self.show(ty);
-                            self.fail(
-                                Diagnostic::new(
-                                    Code::TypeMismatch,
-                                    format!("expected `Unit`, found `{shown}`"),
-                                )
-                                .with_primary(
-                                    self.ctx.tree.span(sx),
-                                    format!("this has type `{shown}`"),
-                                )
-                                .with_help(
-                                    "only a `Unit` value can come before the second expression of a `seq`; bind the value with `let` instead",
-                                ),
-                            );
-                            None
-                        }
-                        other => other.map(|_| self.unit),
-                    };
-                    self.results.push(result);
-                }
+                Task::SeqEnd { start, origin } => self.emit(Kind::Seq, 0, origin, None, start),
                 Task::LetBind { pat } => {
-                    let value = self.results.pop().flatten();
-                    let first_local = self.local_ty.len() as u32;
+                    let first_local = self.local_span.len() as u32;
                     self.tasks.push(Task::Pat {
                         sx: pat,
-                        expected: value,
                         first_local,
                         levels: 1,
                     });
@@ -386,178 +244,91 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                     mark,
                     origin,
                 } => {
-                    let body_ty = self.results.pop().flatten();
                     let bound = self.close_scope(mark);
                     let offset = self.push_list(&bound);
-                    self.emit(Kind::Let, offset, origin, body_ty, None, start);
-                    self.results.push(body_ty);
+                    self.emit(Kind::Let, offset, origin, None, start);
                 }
                 Task::Pat {
                     sx,
-                    expected,
                     first_local,
                     levels,
-                } => self.pat(sx, expected, first_local, levels)?,
+                } => self.pat(sx, first_local, levels)?,
                 Task::PatCtor {
                     start,
                     ctor,
-                    ty,
                     origin,
                 } => {
-                    self.emit(Kind::PCtor, ctor.raw(), origin, Some(ty), None, start);
+                    self.emit(Kind::PCtor, ctor.raw(), origin, None, start);
                 }
-                Task::Abandon { count } => {
-                    let len = self.results.len();
-                    self.results.truncate(len - count);
-                    self.results.push(None);
-                }
-                Task::Call {
-                    start,
-                    def,
-                    count,
-                    origin,
-                    ret,
-                } => {
-                    let len = self.results.len();
-                    let all_ok = self.results[len - count..].iter().all(Option::is_some);
-                    self.results.truncate(len - count);
-                    let result = match ret {
-                        Some(ty) if all_ok => {
-                            self.emit(Kind::Call, def.raw(), origin, Some(ty), None, start);
-                            Some(ty)
-                        }
-                        _ => {
-                            self.emit(Kind::Call, def.raw(), origin, None, None, start);
-                            None
-                        }
-                    };
-                    self.results.push(result);
+                Task::Call { start, def, origin } => {
+                    self.emit(Kind::Call, def.raw(), origin, None, start);
                 }
                 Task::Construct {
                     start,
                     ctor,
-                    count,
                     origin,
-                    ty,
                 } => {
-                    let len = self.results.len();
-                    let all_ok = self.results[len - count..].iter().all(Option::is_some);
-                    self.results.truncate(len - count);
-                    let result = all_ok.then_some(ty);
-                    self.emit(Kind::Construct, ctor.raw(), origin, Some(ty), None, start);
-                    self.results.push(result);
+                    self.emit(Kind::Construct, ctor.raw(), origin, None, start);
                 }
-                Task::SeqEnd { start, origin } => {
-                    let second = self.results.pop().flatten();
-                    let first = self.results.pop().flatten();
-                    let result = first.and(second);
-                    self.emit(Kind::Seq, 0, origin, result, None, start);
-                    self.results.push(result);
-                }
-                Task::AssignEnd {
-                    start,
-                    origin,
-                    place,
-                } => {
-                    let value = self.results.pop().flatten();
-                    let result = place.and(value).map(|_| self.unit);
-                    self.emit(Kind::Assign, 0, origin, Some(self.unit), None, start);
-                    self.results.push(result);
-                }
-                Task::MatchScrut(mut state) => {
-                    state.scrut_ty = self.results.pop().flatten();
-                    self.tasks.push(Task::Arms(state));
+                Task::AssignEnd { start, origin } => {
+                    self.emit(Kind::Assign, 0, origin, None, start)
                 }
                 Task::Arms(state) => self.arms(state)?,
                 Task::ArmEnd {
                     arm_start,
                     mark,
-                    body,
-                    mut state,
+                    state,
                     origin,
                 } => {
-                    let body_ty = self.results.pop().flatten();
                     let bound = self.close_scope(mark);
                     let offset = self.push_list(&bound);
-                    self.emit(Kind::Arm, offset, origin, body_ty, None, arm_start);
-                    let body_span = self.ctx.tree.span(body);
-                    match (body_ty, state.first) {
-                        (None, _) => state.failed = true,
-                        (Some(ty), None) => state.first = Some((ty, body_span)),
-                        (Some(ty), Some((first_ty, first_span))) => {
-                            if ty != first_ty {
-                                state.failed = true;
-                                let shown = self.show(first_ty);
-                                let got = self.show(ty);
-                                self.fail(
-                                    Diagnostic::new(
-                                        Code::TypeMismatch,
-                                        format!(
-                                            "this arm has type `{got}`, but the first has `{shown}`"
-                                        ),
-                                    )
-                                    .with_primary(body_span, format!("this has type `{got}`"))
-                                    .with_secondary(
-                                        first_span,
-                                        format!("the first arm has type `{shown}`"),
-                                    ),
-                                );
-                            }
-                        }
-                    }
-                    state.next += 1;
-                    self.tasks.push(Task::Arms(state));
+                    self.emit(Kind::Arm, offset, origin, None, arm_start);
+                    self.tasks.push(Task::Arms(MatchState {
+                        next: state.next + 1,
+                        ..state
+                    }));
                 }
             }
         }
         Ok(())
     }
 
-    /// Starts the next arm of a match, or finishes the match when every arm is checked.
+    /// Starts the next arm of a match, or emits the match when every arm is read.
     fn arms(&mut self, state: MatchState) -> Result<(), Stop> {
         let tree = self.ctx.tree;
         let kids = tree.children(state.sx);
         if state.next as usize == kids.len() {
-            let result = match state.first {
-                Some((ty, _)) if !state.failed => Some(ty),
-                _ => None,
-            };
-            let arms = (kids.len() - 2) as u32;
             self.emit(
                 Kind::Match,
-                arms,
+                (kids.len() - 2) as u32,
                 tree.span(state.sx),
-                result,
                 None,
                 state.start,
             );
-            self.results.push(result);
             return Ok(());
         }
         let arm = kids[state.next as usize];
         let parts = tree.children(arm);
         let arm_start = self.body.len();
-        self.emit(Kind::ArmIntro, 0, tree.span(arm), None, None, arm_start);
+        self.emit(Kind::ArmIntro, 0, tree.span(arm), None, arm_start);
         let mark = self.undo.len();
-        let first_local = self.local_ty.len() as u32;
+        let first_local = self.local_span.len() as u32;
         self.tasks.push(Task::ArmEnd {
             arm_start,
             mark,
-            body: parts[1],
             state,
             origin: tree.span(arm),
         });
         self.tasks.push(Task::Expr(parts[1]));
         self.tasks.push(Task::Pat {
             sx: parts[0],
-            expected: state.scrut_ty,
             first_local,
             levels: 1,
         });
         Ok(())
     }
 
-    /// Checks one expression: pushes subtasks, or finishes it when it has no children.
+    /// Reads one expression: pushes subtasks, or emits it when it has no children.
     fn expr(&mut self, sx: u32) -> Result<(), Stop> {
         let tree = self.ctx.tree;
         let start = self.body.len();
@@ -575,9 +346,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
             };
             let index = self.body.literals.len() as u32;
             self.body.literals.push(value);
-            let int = self.ctx.program.types.intern(Ty::Int);
-            self.emit(Kind::Lit, index, origin, Some(int), None, start);
-            self.results.push(Some(int));
+            self.emit(Kind::Lit, index, origin, None, start);
             return Ok(());
         }
         let kids = tree.children(sx);
@@ -593,8 +362,8 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                 if kids.len() != 4 {
                     return Err(self.syntax(origin, "a `let` is `(let pattern value body)`"));
                 }
-                // The marker is the first child; the pattern is checked after the value.
-                self.emit(Kind::LetIntro, 0, tree.span(kids[0]), None, None, start);
+                // The marker is the first child; the pattern is read after the value.
+                self.emit(Kind::LetIntro, 0, tree.span(kids[0]), None, start);
                 let mark = self.undo.len();
                 self.tasks.push(Task::LetEnd {
                     start,
@@ -612,7 +381,6 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                 }
                 self.tasks.push(Task::SeqEnd { start, origin });
                 self.tasks.push(Task::Expr(kids[2]));
-                self.tasks.push(Task::RequireUnit(kids[1]));
                 self.tasks.push(Task::Expr(kids[1]));
             }
             Some("match") => {
@@ -624,15 +392,8 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                         return Err(self.syntax(tree.span(arm), "an arm is `(pattern expression)`"));
                     }
                 }
-                let state = MatchState {
-                    sx,
-                    start,
-                    next: 2,
-                    scrut_ty: None,
-                    first: None,
-                    failed: false,
-                };
-                self.tasks.push(Task::MatchScrut(state));
+                let state = MatchState { sx, start, next: 2 };
+                self.tasks.push(Task::Arms(state));
                 self.tasks.push(Task::Expr(kids[1]));
             }
             _ => {
@@ -645,108 +406,38 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         Ok(())
     }
 
-    /// Looks up the root and fields of a path atom, and computes the types of its places.
-    /// Errors are reported here; `None` means one was reported and nothing is emitted.
-    pub fn chain(&mut self, node: u32) -> Result<Option<Chain>, Stop> {
+    /// Emits the nodes of a path atom such as `p.left.x`: its root local, then one field read for
+    /// each name after it. The mode, when there is one, is written on the top node. Returns
+    /// `false` when the root is not a local in scope, which is reported.
+    pub fn path(&mut self, node: u32, mode: Option<UseMode>, start: usize) -> Result<bool, Stop> {
         let segments = self.segments(node)?;
         let (root_name, root_span) = segments[0];
-        let local = match self.locals.get(root_name).and_then(|stack| stack.last()) {
-            Some(&local) => local,
-            None => {
-                self.fail(
-                    Diagnostic::new(
-                        Code::UnknownName,
-                        format!("no local named `{root_name}` is in scope"),
-                    )
-                    .with_primary(root_span, "this name is not bound here"),
-                );
-                return Ok(None);
-            }
-        };
-        let decl_ty = self.local_ty[local.index()];
-        let root_place = match decl_ty {
-            Some(ty) => {
-                let (_, inner) = self.deref_once(ty);
-                Some(inner)
-            }
-            None => None,
-        };
-        let mut fields = Vec::with_capacity(segments.len() - 1);
-        let mut place = root_place;
-        for &(name, span) in &segments[1..] {
-            let next = match place.map(|ty| self.ctx.program.types.get(ty)) {
-                None => None,
-                Some(Ty::Data(def)) => {
-                    let (index, field_ty) = match self.single_ctor_field(def, name) {
-                        Ok(found) => found,
-                        Err(diagnostic) => {
-                            self.fail(diagnostic.with_primary(span, "this field is read here"));
-                            return Ok(None);
-                        }
-                    };
-                    fields.push((index, span, field_ty));
-                    field_ty
-                }
-                Some(_) => {
-                    let shown = self.show(place.expect("a place"));
-                    self.fail(
-                        Diagnostic::new(Code::TypeMismatch, format!("`{shown}` has no fields"))
-                            .with_primary(span, format!("`{name}` is read from a `{shown}` here")),
-                    );
-                    return Ok(None);
-                }
-            };
-            place = next;
-        }
-        Ok(Some(Chain {
-            local,
-            root_span,
-            decl_ty,
-            root_place,
-            fields,
-        }))
-    }
-
-    /// The field `name` of a data type with one constructor: its index and type.
-    fn single_ctor_field(
-        &self,
-        data: DefId,
-        name: &str,
-    ) -> Result<(u32, Option<TypeId>), Box<Diagnostic>> {
-        let defs = &self.ctx.program.defs;
-        let ctors = match &defs[data.index()].kind {
-            DefKind::Data { ctors } => ctors,
-            _ => unreachable!("a data type's type names a data definition"),
-        };
-        let ctor = match ctors.as_slice() {
-            [only] => *only,
-            _ => {
-                return Err(Box::new(
-                    Diagnostic::new(
-                        Code::TypeMismatch,
-                        format!(
-                            "`{}` has more than one constructor, so its fields cannot be read directly",
-                            defs[data.index()].name
-                        ),
-                    )
-                    .with_help("match on the value to reach the fields of one constructor"),
-                ));
-            }
-        };
-        match &defs[ctor.index()].kind {
-            DefKind::Ctor {
-                fields,
-                field_index,
-                ..
-            } => match field_index.get(name) {
-                Some(&index) => Ok((index, fields[index as usize].ty)),
-                None => Err(Box::new(Diagnostic::new(
+        let Some(&local) = self.locals.get(root_name).and_then(|stack| stack.last()) else {
+            self.fail(
+                Diagnostic::new(
                     Code::UnknownName,
-                    format!("`{}` has no field named `{name}`", defs[data.index()].name),
-                ))),
-            },
-            _ => unreachable!("a data type's constructors are constructors"),
+                    format!("no local named `{root_name}` is in scope"),
+                )
+                .with_primary(root_span, "this name is not bound here"),
+            );
+            return Ok(false);
+        };
+        let fields = &segments[1..];
+        let root_mode = if fields.is_empty() { mode } else { None };
+        self.emit(Kind::Local, local.raw(), root_span, root_mode, start);
+        let count = fields.len();
+        for (i, &(name, span)) in fields.iter().enumerate() {
+            let symbol = self.ctx.program.symbol(name);
+            let top = i + 1 == count;
+            self.emit(
+                Kind::Member,
+                symbol.raw(),
+                span,
+                if top { mode } else { None },
+                start,
+            );
         }
+        Ok(true)
     }
 
     /// Splits a path atom such as `p.left.x` into its root and fields, with their spans.
@@ -782,55 +473,8 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         if kids.len() != 2 || self.ctx.tree.atom(kids[1]).is_none() {
             return Err(self.syntax(self.ctx.tree.span(sx), "an occurrence is `(mode path)`"));
         }
-        let chain = match self.chain(kids[1])? {
-            Some(chain) => chain,
-            None => {
-                self.results.push(None);
-                return Ok(());
-            }
-        };
-        let result = self.occurrence_type(&chain, mode);
-        let decl = chain.decl_ty;
-        let has_fields = !chain.fields.is_empty();
-        self.emit(
-            Kind::Local,
-            chain.local.raw(),
-            chain.root_span,
-            if has_fields { decl } else { result },
-            if has_fields { None } else { Some(mode) },
-            start,
-        );
-        let count = chain.fields.len();
-        for (i, &(index, span, place)) in chain.fields.iter().enumerate() {
-            let last = i + 1 == count;
-            self.emit(
-                Kind::Field,
-                index,
-                span,
-                if last { result } else { place },
-                if last { Some(mode) } else { None },
-                start,
-            );
-        }
-        self.results.push(result);
+        self.path(kids[1], Some(mode), start)?;
         Ok(())
-    }
-
-    /// The type an occurrence produces, from the mode and the place it names.
-    fn occurrence_type(&mut self, chain: &Chain, mode: UseMode) -> Option<TypeId> {
-        let has_fields = !chain.fields.is_empty();
-        let place = match chain.fields.last() {
-            Some(&(_, _, place)) => place,
-            None => chain.root_place,
-        }?;
-        let root = chain.decl_ty?;
-        Some(crate::occurrence_result(
-            &mut self.ctx.program.types,
-            mode,
-            root,
-            place,
-            has_fields,
-        ))
     }
 
     /// `(call name arg*)`.
@@ -842,21 +486,45 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         let name_node = kids[1];
         let name = self.simple(name_node)?;
         let callee = self.names.values.get(name).copied();
-        // The callee's parameters and result, copied out so that the diagnostics below can
-        // borrow the checker.
+        // The callee's parameter count, copied out so that the diagnostics below can borrow the
+        // checker.
         let signature = match callee.map(|d| (d, &self.ctx.program.defs[d.index()])) {
             Some((_, def)) => match &def.kind {
-                DefKind::Fn { params, ret, .. } | DefKind::Intrinsic { params, ret, .. } => {
-                    Some((params.clone(), *ret, def.span))
+                DefKind::Fn { params, .. } | DefKind::Intrinsic { params, .. } => {
+                    Some((params.len(), def.span))
                 }
                 DefKind::Ctor { .. } | DefKind::Data { .. } => None,
             },
             None => None,
         };
-        let known = signature.is_some();
-        let (params, ret, decl_span) = match signature {
-            Some(found) => found,
-            None => {
+        let args = &kids[2..];
+        match (callee, signature) {
+            (Some(def), Some((count, decl_span))) => {
+                if count == args.len() {
+                    if let Some(diagnostic) = call::frame_overflow(
+                        self.body.param_count as usize,
+                        args.len(),
+                        tree.span(sx),
+                    ) {
+                        self.fail(diagnostic);
+                    }
+                } else {
+                    self.fail(call::arity_mismatch(
+                        call::Listed::Function,
+                        name,
+                        count,
+                        args.len(),
+                        tree.span(sx),
+                        decl_span,
+                    ));
+                }
+                self.tasks.push(Task::Call {
+                    start,
+                    def,
+                    origin: tree.span(sx),
+                });
+            }
+            _ => {
                 let mut diagnostic =
                     Diagnostic::new(Code::UnknownName, format!("no function named `{name}`"))
                         .with_primary(tree.span(name_node), "this function is not declared");
@@ -865,51 +533,9 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                         diagnostic.with_help(format!("to build a value, write `(new {name} ...)`"));
                 }
                 self.fail(diagnostic);
-                (Rc::from(Vec::new()), None, tree.span(name_node))
             }
-        };
-        let args = &kids[2..];
-        let arity_ok = known && params.len() == args.len();
-        if arity_ok
-            && let Some(diagnostic) =
-                call::frame_overflow(self.body.param_count as usize, args.len(), tree.span(sx))
-        {
-            self.fail(diagnostic);
         }
-        if known && !arity_ok {
-            self.fail(call::arity_mismatch(
-                call::Listed::Function,
-                name,
-                params.len(),
-                args.len(),
-                tree.span(sx),
-                decl_span,
-            ));
-        }
-        // A callee that is not a function is not called: its arguments are only checked.
-        match callee {
-            Some(def) if known => self.tasks.push(Task::Call {
-                start,
-                def,
-                count: args.len(),
-                origin: tree.span(sx),
-                ret: if arity_ok { ret } else { None },
-            }),
-            _ => self.tasks.push(Task::Abandon { count: args.len() }),
-        }
-        for (i, &arg) in args.iter().enumerate().rev() {
-            let (expected, decl) = match params.get(i) {
-                Some(param) if arity_ok => (
-                    param.ty,
-                    Some((param.span, "the parameter type is declared here")),
-                ),
-                _ => (None, None),
-            };
-            self.tasks.push(Task::Check {
-                sx: arg,
-                expected,
-                decl,
-            });
+        for &arg in args.iter().rev() {
             self.tasks.push(Task::Expr(arg));
         }
         Ok(())
@@ -925,62 +551,34 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
             ));
         }
         let ctor_name = self.simple(kids[1])?;
-        let found = self.ctor_fields(ctor_name);
         let args = &kids[2..];
-        let info = match found {
-            Some(info) => info,
-            None => {
-                self.fail(
-                    Diagnostic::new(
-                        Code::UnknownName,
-                        format!("no constructor named `{ctor_name}`"),
-                    )
-                    .with_primary(tree.span(kids[1]), "this constructor is not declared"),
-                );
-                self.tasks.push(Task::Abandon { count: args.len() });
-                for &arg in args.iter().rev() {
-                    self.tasks.push(Task::Check {
-                        sx: arg,
-                        expected: None,
-                        decl: None,
-                    });
-                    self.tasks.push(Task::Expr(arg));
+        match self.ctor_info(ctor_name) {
+            Some((def, count, decl_span)) => {
+                if count != args.len() {
+                    self.fail(call::arity_mismatch(
+                        call::Listed::Constructor,
+                        ctor_name,
+                        count,
+                        args.len(),
+                        tree.span(sx),
+                        decl_span,
+                    ));
                 }
-                return Ok(());
+                self.tasks.push(Task::Construct {
+                    start,
+                    ctor: def,
+                    origin: tree.span(sx),
+                });
             }
-        };
-        let arity_ok = info.fields.len() == args.len();
-        if !arity_ok {
-            self.fail(call::arity_mismatch(
-                call::Listed::Constructor,
-                ctor_name,
-                info.fields.len(),
-                args.len(),
-                tree.span(sx),
-                info.span,
-            ));
+            None => self.fail(
+                Diagnostic::new(
+                    Code::UnknownName,
+                    format!("no constructor named `{ctor_name}`"),
+                )
+                .with_primary(tree.span(kids[1]), "this constructor is not declared"),
+            ),
         }
-        let ty = self.ctx.program.types.intern(Ty::Data(info.data));
-        self.tasks.push(Task::Construct {
-            start,
-            ctor: info.def,
-            count: args.len(),
-            origin: tree.span(sx),
-            ty,
-        });
-        for (i, &arg) in args.iter().enumerate().rev() {
-            let (expected, decl) = match info.fields.get(i) {
-                Some(field) if arity_ok => (
-                    field.ty,
-                    Some((field.span, "the field type is declared here")),
-                ),
-                _ => (None, None),
-            };
-            self.tasks.push(Task::Check {
-                sx: arg,
-                expected,
-                decl,
-            });
+        for &arg in args.iter().rev() {
             self.tasks.push(Task::Expr(arg));
         }
         Ok(())
@@ -993,40 +591,20 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
             return Err(self.syntax(tree.span(sx), "an assignment is `(assign path value)`"));
         }
         let origin = tree.span(sx);
-        let place = match self.chain(kids[1])? {
-            Some(chain) => {
-                let place = match chain.fields.last() {
-                    Some(&(_, _, place)) => place,
-                    None => chain.root_place,
-                };
-                let has_fields = !chain.fields.is_empty();
-                self.emit(
-                    Kind::Local,
-                    chain.local.raw(),
-                    chain.root_span,
-                    if has_fields { chain.decl_ty } else { place },
-                    None,
-                    start,
-                );
-                for &(index, span, field_place) in &chain.fields {
-                    self.emit(Kind::Field, index, span, field_place, None, start);
-                }
-                place
-            }
-            None => None,
-        };
-        self.tasks.push(Task::AssignEnd {
-            start,
-            origin,
-            place,
-        });
-        self.tasks.push(Task::Check {
-            sx: kids[2],
-            expected: place,
-            decl: None,
-        });
+        self.path(kids[1], None, start)?;
+        self.tasks.push(Task::AssignEnd { start, origin });
         self.tasks.push(Task::Expr(kids[2]));
         Ok(())
+    }
+
+    /// The constructor with this name: its id, its field count and its declaration's span.
+    pub fn ctor_info(&self, name: &str) -> Option<(DefId, usize, Span)> {
+        let def = *self.names.values.get(name)?;
+        let definition = &self.ctx.program.defs[def.index()];
+        match &definition.kind {
+            DefKind::Ctor { fields, .. } => Some((def, fields.len(), definition.span)),
+            _ => None,
+        }
     }
 
     /// A simple name, or a syntax error.

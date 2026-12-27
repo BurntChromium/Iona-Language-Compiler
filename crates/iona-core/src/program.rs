@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use iona_base::Span;
 
-use crate::ids::{DefId, TypeId};
+use crate::ids::{DefId, SymbolId, TypeId};
 use crate::intrinsic::Primitive;
 use crate::lang::LangItems;
 use crate::types::{RefMode, Ty, Types};
@@ -327,10 +327,23 @@ pub struct Def {
 }
 
 /// A read program: the definitions of all files, and the type table they share.
+/// Which front end made a program. The textual form writes every use mode, every reference
+/// annotation and every binder's type, so inference checks it strictly and Own keeps its modes.
+/// A surface program has none of these, so inference is loose across references and Own decides
+/// the modes. The form is set once, by whichever front end read the program.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Form {
+    #[default]
+    Surface,
+    Textual,
+}
+
 #[derive(Debug, Default)]
 pub struct Program {
     pub types: Types,
     pub defs: Vec<Def>,
+    /// The front end that made the program.
+    pub form: Form,
     /// The `main` function, when there is one.
     pub main: Option<DefId>,
     /// The entry module's `main` declaration, whatever it is, when desugaring found one. Inference
@@ -349,9 +362,22 @@ pub struct Program {
     /// The names of the selectors ([`Kind::Member`], [`Kind::Method`], [`Kind::PipeName`]), by
     /// [`SymbolId`]. Empty for a program the reader made.
     pub symbols: Vec<String>,
+    /// The symbol of each name in [`Program::symbols`], so a name is interned once.
+    symbol_ids: HashMap<String, SymbolId>,
 }
 
 impl Program {
+    /// The symbol of a selector name, interned on first use.
+    pub fn symbol(&mut self, text: &str) -> SymbolId {
+        if let Some(&id) = self.symbol_ids.get(text) {
+            return id;
+        }
+        let id = SymbolId::new(self.symbols.len());
+        self.symbols.push(text.to_string());
+        self.symbol_ids.insert(text.to_string(), id);
+        id
+    }
+
     pub fn def(&self, id: DefId) -> &Def {
         &self.defs[id.index()]
     }

@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use iona::pipeline::{self, Failure, Ran};
 use iona_base::{Severity, SourceMap};
-use iona_core::read;
+use iona_infer::read_textual;
 use iona_vm::Limits;
 
 #[derive(Debug, Default)]
@@ -69,7 +69,7 @@ fn check(path: &Path, text: &str) -> Vec<String> {
     let file = map
         .add(path.display().to_string(), text)
         .expect("corpus file");
-    let mut read = read(&mut map, &[file]);
+    let mut read = read_textual(&mut map, &[file]);
     // Ownership runs only on a program that read without errors.
     if !read
         .diagnostics

@@ -7,7 +7,7 @@ use std::path::Path as FsPath;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use iona_base::{Severity, SourceMap};
-use iona_core::read;
+use iona_infer::read_textual;
 
 /// The Rust checker's verdict on a program's textual core.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub fn rust_verdict(text: &str) -> RustVerdict {
         Ok(file) => file,
         Err(error) => return RustVerdict::Fault(format!("{error}")),
     };
-    let mut read = read(&mut map, &[file]);
+    let mut read = read_textual(&mut map, &[file]);
     if !read.bugs.is_empty() {
         return RustVerdict::Fault(format!("compiler bug: {:?}", read.bugs));
     }

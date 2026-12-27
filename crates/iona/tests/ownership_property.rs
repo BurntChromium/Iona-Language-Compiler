@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use iona::pipeline::{self, Failure, Ran};
 use iona_base::{Severity, SourceMap};
-use iona_core::read;
+use iona_infer::read_textual;
 use iona_vm::Limits;
 
 const HEADER: &str = "(data Point (P (x Int) (y Int)))
@@ -465,7 +465,7 @@ fn check_one(text: &str, features: &BTreeSet<&'static str>, tally: &mut Tally) {
     let file = map
         .add("generated.core".to_string(), text)
         .expect("a generated file");
-    let mut read = read(&mut map, &[file]);
+    let mut read = read_textual(&mut map, &[file]);
     if let Some(first) = read
         .diagnostics
         .iter()

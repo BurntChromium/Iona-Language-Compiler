@@ -14,7 +14,8 @@ pub mod vm;
 use iona::pipeline::{Failure, Ran, run_main};
 use iona_base::Severity;
 use iona_base::{Diagnostic, Options as RenderOptions, SourceMap, render, sort_diagnostics};
-use iona_core::{Program, Read, read};
+use iona_core::{Program, Read};
+use iona_infer::read_textual;
 use iona_sir::{LowerError, Module, lower};
 use iona_vm::Limits;
 
@@ -258,7 +259,7 @@ pub fn read_text(text: &str) -> (SourceMap, Read) {
     let file = map
         .add("bench.core", text)
         .expect("a generated program fits in a source map");
-    let read = read(&mut map, &[file]);
+    let read = read_textual(&mut map, &[file]);
     (map, read)
 }
 
