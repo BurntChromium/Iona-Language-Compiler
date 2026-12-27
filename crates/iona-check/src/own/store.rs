@@ -311,13 +311,35 @@ impl Store {
         false
     }
 
-    /// Extends each origin by the same steps.
-    pub fn extend_all(&mut self, origins: &[Origin], steps: &[Step], now: u32) -> Vec<Origin> {
+    /// The step as it applies from the place `cur` names: its type is `retype` of that place's
+    /// type. A step recorded in a callee's contract has the callee's declared type, which an
+    /// instance does not share, so each extension reads the type again from the actual parent.
+    fn retyped(&self, cur: Origin, step: Step, retype: &impl Fn(TypeId, Step) -> TypeId) -> Step {
+        if cur.node == ANY {
+            return step;
+        }
+        let parent = self.nodes[cur.node as usize].ty;
+        Step {
+            ty: retype(parent, step),
+            ..step
+        }
+    }
+
+    /// Extends each origin by the same steps, each step typed by `retype` from the place it
+    /// extends.
+    pub fn extend_all(
+        &mut self,
+        origins: &[Origin],
+        steps: &[Step],
+        now: u32,
+        retype: impl Fn(TypeId, Step) -> TypeId,
+    ) -> Vec<Origin> {
         origins
             .iter()
             .map(|&o| {
                 let mut cur = Origin { time: now, ..o };
                 for &step in steps {
+                    let step = self.retyped(cur, step, &retype);
                     cur = self.extend(cur, step, now);
                 }
                 cur
@@ -328,12 +350,18 @@ impl Store {
     /// The origins a binder takes from a value: the same registrations, each extended by the
     /// steps and keeping its creation time. Binding borrows nothing, so a kill between the
     /// borrow and the binding, such as one in a match arm the binding joins, still applies.
-    pub fn extend_kept(&mut self, origins: &[Origin], steps: &[Step]) -> Vec<Origin> {
+    pub fn extend_kept(
+        &mut self,
+        origins: &[Origin],
+        steps: &[Step],
+        retype: impl Fn(TypeId, Step) -> TypeId,
+    ) -> Vec<Origin> {
         origins
             .iter()
             .map(|&o| {
                 let mut cur = o;
                 for &step in steps {
+                    let step = self.retyped(cur, step, &retype);
                     cur = self.extend(cur, step, cur.time);
                 }
                 cur

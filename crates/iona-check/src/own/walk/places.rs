@@ -289,7 +289,10 @@ impl<'a, 'e> Walker<'a, 'e> {
     /// The origins reached by `steps` from `origins`, at `now`. With no steps the origins are
     /// re-timed: a derived reference is created when it is derived.
     pub(super) fn derive(&mut self, origins: &[Origin], steps: &[Step], now: u32) -> Rc<[Origin]> {
-        let extended = self.store.extend_all(origins, steps, now);
+        let env = self.env;
+        let extended = self
+            .store
+            .extend_all(origins, steps, now, |p, s| env.step_ty(p, s));
         Rc::from(self.store.cap(extended))
     }
 

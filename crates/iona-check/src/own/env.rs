@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use super::store::{ELEMENT, Step};
 use iona_core::{DefId, DefKind, Lang, Named, Program, RefMode, Ty, TypeId};
 
 pub struct Env<'a> {
@@ -59,6 +60,29 @@ impl<'a> Env<'a> {
             Ty::Param { name, .. } => Some(self.program.symbols[name.index()].as_str()),
             _ => None,
         }
+    }
+
+    /// The type of the place a step reaches from a place of type `parent`, read at that type. A
+    /// step recorded in a callee's contract carries the callee's declared type, so an instance
+    /// reads it again here: the field of the constructor at the actual type, or the element of an
+    /// actual buffer. A type the step does not name keeps the step's own type.
+    pub fn step_ty(&self, parent: TypeId, step: Step) -> TypeId {
+        let inner = self.deref(parent).map_or(parent, |(_, inner)| inner);
+        let Some(data) = self.data_of(inner) else {
+            return step.ty;
+        };
+        if step.ctor == ELEMENT {
+            return match self.ty(inner) {
+                Ty::Apply(_, elem) if Some(data) == self.program.lang.get(Lang::Buf) => elem,
+                _ => step.ty,
+            };
+        }
+        let Some(&ctor) = self.ctors(data).get(step.ctor as usize) else {
+            return step.ty;
+        };
+        self.program
+            .field_type(inner, ctor, step.field as usize)
+            .unwrap_or(step.ty)
     }
 
     /// The types of the fields of a constructor, at a parent type, in declaration order.

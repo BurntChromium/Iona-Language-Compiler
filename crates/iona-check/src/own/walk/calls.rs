@@ -97,7 +97,10 @@ impl<'a, 'e> Walker<'a, 'e> {
         let now = self.store.tick();
         for (p, steps) in contract.writes.iter() {
             if let Some(Val::Ref { origins, .. }) = args.get(*p as usize) {
-                let targets = self.store.extend_all(origins, steps, now);
+                let env = self.env;
+                let targets = self
+                    .store
+                    .extend_all(origins, steps, now, |p, s| env.step_ty(p, s));
                 self.write_targets(&targets, call_span, now);
             }
         }
@@ -119,7 +122,11 @@ impl<'a, 'e> Walker<'a, 'e> {
                 let mut origins = Vec::new();
                 for (p, steps, summary) in contract.returns.iter() {
                     if let Some(Val::Ref { origins: from, .. }) = args.get(*p as usize) {
-                        for mut o in self.store.extend_all(from, steps, ret_now) {
+                        let env = self.env;
+                        let extended = self
+                            .store
+                            .extend_all(from, steps, ret_now, |p, s| env.step_ty(p, s));
+                        for mut o in extended {
                             if *summary {
                                 o.summary = true;
                             }

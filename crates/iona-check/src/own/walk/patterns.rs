@@ -89,7 +89,10 @@ impl<'a, 'e> Walker<'a, 'e> {
                 ..
             } => {
                 let steps: Vec<Step> = step.into_iter().collect();
-                let origins = self.store.extend_kept(origins, &steps);
+                let env = self.env;
+                let origins = self
+                    .store
+                    .extend_kept(origins, &steps, |p, s| env.step_ty(p, s));
                 let origins = Rc::from(self.store.cap(origins));
                 Val::Ref {
                     mode: *mode,
