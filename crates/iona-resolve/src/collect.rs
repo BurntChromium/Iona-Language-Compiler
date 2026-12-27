@@ -79,7 +79,11 @@ fn collect_item(mx: &mut Mx<'_, '_>, item: usize, tests: Option<usize>) {
             }
             def
         }
-        N::TypeDecl | N::Newtype => collect_type(mx, decl, public, opaque, tests),
+        N::TypeDecl | N::Newtype => {
+            // The `Never` role has no constructors, so none is declared for it.
+            let bare = role == Some(Lang::Never);
+            collect_type(mx, decl, public, opaque, tests, bare)
+        }
         N::Alias | N::Session => {
             let kind = if tree.kinds[decl] == N::Alias {
                 DefKind::Alias
@@ -194,6 +198,7 @@ fn record_lang(mx: &mut Mx<'_, '_>, role: Lang, def: DefId, decl: usize) {
             }
             Lang::Option => ctor_shape(mx, &ctors, &[("Some", 1), ("None", 0)]) && !has_fields,
             Lang::Result => ctor_shape(mx, &ctors, &[("Ok", 1), ("Err", 1)]) && !has_fields,
+            Lang::Never => ctors.is_empty() && !has_fields,
         };
     if !shape_ok {
         mx.cx.diags.push(
@@ -265,6 +270,7 @@ fn collect_type(
     public: bool,
     opaque: bool,
     tests: Option<usize>,
+    bare: bool,
 ) -> Option<DefId> {
     let name = mx.child(decl, N::Name)?;
     let sym = mx.intern(mx.text(name));
@@ -288,7 +294,9 @@ fn collect_type(
 
     let ctor_public = public && !opaque;
     let kids = mx.kids(decl);
-    if newtype {
+    if bare {
+        // A bare type has no constructor and no field: its shape check reports any member.
+    } else if newtype {
         constructor(mx, def, sym, span, ctor_public, opaque, false, tests);
         let value = mx.intern("value");
         field_def(mx, def, value, span, ctor_public, opaque);

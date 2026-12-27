@@ -109,15 +109,23 @@ fn read_field(st: &mut State, program: &Program, index: usize, data: DefId, args
         return;
     }
     let [only] = ctors.as_slice() else {
-        st.diags.push(
-            Diagnostic::new(
-                Code::TypeMismatch,
+        let (message, help) = if ctors.is_empty() {
+            (
+                format!("`{type_name}` has no constructors, so it has no fields to read"),
+                "a value of this type cannot be made, so there is nothing to read",
+            )
+        } else {
+            (
                 format!(
                     "`{type_name}` has more than one constructor, so its fields cannot be read directly"
                 ),
+                "match on the value to reach the fields of one constructor",
             )
-            .with_primary(span, "this field is read here")
-            .with_help("match on the value to reach the fields of one constructor"),
+        };
+        st.diags.push(
+            Diagnostic::new(Code::TypeMismatch, message)
+                .with_primary(span, "this field is read here")
+                .with_help(help),
         );
         fail_member(st, index);
         return;

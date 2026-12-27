@@ -7,7 +7,9 @@
 //! check with no error and no compiler bug, run to that value, and leave no object alive.
 //!
 //! The types are `Int`, `Bool`, records `P` and `Q` (copyable), an option `M`, a box of each of two
-//! types, and owned types `L` (a list) and `R` (a record holding a list). An owned value is moved
+//! types, and owned types `L` (a list) and `R` (a record holding a list). Some integer forms take
+//! containers whose element type nothing fixes (`GNil`, an empty generic list, and the `Ok` of a
+//! result whose error type nothing fixes), so those types are `Never` in the checked program. An owned value is moved
 //! when it is a value, so a variable of an owned type is only read where a reference is expected.
 //! The generated functions take value and view parameters, and one returns a reference.
 
@@ -105,6 +107,10 @@ enum V {
     L(Vec<i64>),
     /// An `R`: its list and its `n`.
     R(Vec<i64>, i64),
+    /// A `G` of any element type, which holds only its length: its elements are never read.
+    G(i64),
+    /// The `Ok` of a result whose error type nothing fixes.
+    Ok(Box<V>),
 }
 
 /// An expression of a generated program.
@@ -285,7 +291,10 @@ fn wrap[A] (x : A) -> Box[A] = Full x\n\
 fn unwrap[A] (b : Box[A]) (d : A) -> A = match b {\n  | Full x -> x\n  | Empty -> d\n}\n\
 fn setn (p : edit P) (k : Int) -> Int = {\n  p.n := k\n  p.n\n}\n\
 fn sh (k : view Int) -> Int = k\n\
-fn getm (m : view M) (d : Int) -> Int = match m {\n  | Nothing -> d\n  | Just k -> k\n}\n";
+fn getm (m : view M) (d : Int) -> Int = match m {\n  | Nothing -> d\n  | Just k -> k\n}\n\
+type G[A] {\n  | GNil\n  | GCons A G[A]\n}\n\
+fn glen[A] (xs : view G[A]) -> Int = match xs {\n  | GNil -> 0\n  | GCons h t -> 1 + glen t\n}\n\
+fn res_or[A, E] (r : Result[A, E]) (d : A) -> A = match r {\n  | Ok x -> x\n  | Err e -> d\n}\n";
 
 /// The value of a builtin or a method, from its receiver or first argument and the rest.
 fn builtin(name: &str, args: &[V]) -> V {
@@ -303,6 +312,8 @@ fn builtin(name: &str, args: &[V]) -> V {
         ("setn", [_, V::Int(k)]) => V::Int(*k),
         ("sh", [V::Int(k)]) => V::Int(*k),
         ("getm", [V::M(m), V::Int(d)]) => V::Int(m.unwrap_or(*d)),
+        ("glen", [V::G(n)]) => V::Int(*n),
+        ("res_or", [V::Ok(x), _]) => (**x).clone(),
         _ => panic!("generator: no builtin {name} for {args:?}"),
     }
 }
@@ -463,6 +474,9 @@ fn eval(e: &E, env: &mut Vec<(String, V)>, funcs: &[Func]) -> V {
                 ("Nothing", []) => V::M(None),
                 ("Just", [V::Int(k)]) => V::M(Some(*k)),
                 ("Nil", []) => V::L(Vec::new()),
+                ("GNil", []) => V::G(0),
+                ("GCons", [_, V::G(n)]) => V::G(*n + 1),
+                ("Ok", [v]) => V::Ok(Box::new(v.clone())),
                 ("Cons", [V::Int(h), V::L(t)]) => {
                     let mut items = vec![*h];
                     items.extend(t.iter().copied());
@@ -609,7 +623,7 @@ impl Gen {
     }
 
     fn int(&mut self, d: u32, vars: &[Var]) -> E {
-        match self.rng.below(20) {
+        match self.rng.below(22) {
             0 => E::Add(
                 boxed(self.expr(Ty::Int, false, d, vars)),
                 boxed(self.expr(Ty::Int, false, d, vars)),
@@ -683,6 +697,14 @@ impl Gen {
                 let just = self.expr(Ty::Int, false, d, &inner);
                 E::MatchM(boxed(scrut), boxed(nothing), binder, boxed(just))
             }
+            19 => E::Call("glen".into(), vec![self.empty_list(d)]),
+            20 => E::Call(
+                "res_or".into(),
+                vec![
+                    E::Ctor("Ok", vec![self.expr(Ty::Int, false, d, vars)]),
+                    self.expr(Ty::Int, false, d, vars),
+                ],
+            ),
             _ => {
                 let scrut = self.expr(Ty::Int, false, d, vars);
                 let zero = self.expr(Ty::Int, false, d, vars);
@@ -696,6 +718,26 @@ impl Gen {
                 E::MatchI(boxed(scrut), boxed(zero), binder, boxed(rest))
             }
         }
+    }
+
+    /// A generic list whose element type nothing fixes. Its heads are either all integers, or all
+    /// empty lists, so every tail has the type its `GCons` needs. Its elements are never read, so the
+    /// length is all it holds.
+    fn empty_list(&mut self, d: u32) -> E {
+        let nested = self.rng.chance(2);
+        self.list_of(d, nested)
+    }
+
+    fn list_of(&mut self, d: u32, nested: bool) -> E {
+        if d == 0 || self.rng.chance(2) {
+            return E::Ctor("GNil", Vec::new());
+        }
+        let head = if nested {
+            E::Ctor("GNil", Vec::new())
+        } else {
+            E::Int(self.rng.below(100) as i64)
+        };
+        E::Ctor("GCons", vec![head, self.list_of(d - 1, nested)])
     }
 
     fn bool_expr(&mut self, d: u32, vars: &[Var]) -> E {

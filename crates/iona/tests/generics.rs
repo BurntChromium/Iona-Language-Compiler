@@ -157,11 +157,19 @@ fn an_unbounded_type_is_rejected() {
 }
 
 #[test]
-fn an_instantiation_nothing_fixes_asks_for_an_annotation() {
+fn an_instantiation_nothing_constrains_is_never() {
+    accepted(
+        "unconstrained",
+        "fn main () -> Int = match None {\n  | Some x -> 1\n  | None -> 0\n}\n",
+    );
+}
+
+#[test]
+fn a_result_that_nothing_fixes_asks_for_an_annotation() {
     rejected(
         "ambiguous",
-        "fn main () -> Int = match None {\n  | Some x -> 1\n  | None -> 0\n}\n",
-        &["type-annotation-needed 1:27"],
+        "fn h (n : Int) = h n\nfn main () -> Int = 1\n",
+        &["type-annotation-needed 1:4"],
     );
 }
 

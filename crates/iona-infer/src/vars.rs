@@ -8,7 +8,7 @@
 //! the variable itself. A cyclic term is an infinite type; every walk here terminates on one, and
 //! [`Vars::freeze`] reports it, so the cost of the check is paid only where a type is read.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use iona_base::limits::MAX_SYNTAX_NESTING;
 use iona_core::{DefId, Program, RefMode, SymbolId, Ty, TypeId, Types};
@@ -135,6 +135,24 @@ impl Vars {
     pub fn wait(&mut self, var: Var, item: u32) {
         let root = self.find(var);
         self.waiting[root as usize].push(item);
+    }
+
+    /// Binds every unbound variable reachable from `var` to `default`. A variable reached twice is
+    /// read once, through `seen`, so the walk costs the size of the terms it reads.
+    pub fn default_unbound(&mut self, var: Var, default: Term, seen: &mut HashSet<u32>) {
+        let mut todo = vec![var];
+        while let Some(next) = todo.pop() {
+            let root = self.find(next);
+            if !seen.insert(root) {
+                continue;
+            }
+            match self.term[root as usize] {
+                None => self.bind(root, default),
+                Some(Term::Apply(a, b)) => todo.extend([a, b]),
+                Some(Term::Ref(_, a)) => todo.push(a),
+                Some(_) => {}
+            }
+        }
     }
 
     /// Binds an unbound representative, and wakes the items waiting on it.

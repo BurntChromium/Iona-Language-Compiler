@@ -91,7 +91,7 @@ mod tests {
         out.diagnostics.iter().map(|d| d.code.name()).collect()
     }
 
-    const ROLES: &str = "(lang unit (data Unit (Unit)))\n(lang bool (data Bool (False) (True)))\n";
+    const ROLES: &str = "(lang unit (data Unit (Unit)))\n(lang bool (data Bool (False) (True)))\n(lang never (data Never))\n";
 
     #[test]
     fn the_real_prelude_marks_every_role() {
@@ -111,7 +111,9 @@ mod tests {
 
     #[test]
     fn a_missing_role_is_reported_at_the_prelude() {
-        let codes = codes_of("(lang unit (data Unit (Unit)))\n(data Bool (False) (True))\n");
+        let codes = codes_of(
+            "(lang unit (data Unit (Unit)))\n(data Bool (False) (True))\n(lang never (data Never))\n",
+        );
         assert_eq!(codes, [Code::LangItem.name()]);
     }
 
@@ -135,29 +137,25 @@ mod tests {
 
     #[test]
     fn a_unit_with_fields_is_reported() {
-        let text =
-            "(lang unit (data Unit (Unit (x Int))))\n(lang bool (data Bool (False) (True)))\n";
+        let text = "(lang unit (data Unit (Unit (x Int))))\n(lang bool (data Bool (False) (True)))\n(lang never (data Never))\n";
         assert_eq!(codes_of(text), [Code::LangItem.name()]);
     }
 
     #[test]
     fn a_unit_with_two_constructors_is_reported() {
-        let text =
-            "(lang unit (data Unit (Unit) (Other)))\n(lang bool (data Bool (False) (True)))\n";
+        let text = "(lang unit (data Unit (Unit) (Other)))\n(lang bool (data Bool (False) (True)))\n(lang never (data Never))\n";
         assert_eq!(codes_of(text), [Code::LangItem.name()]);
     }
 
     #[test]
     fn a_bool_with_a_field_is_reported() {
-        let text =
-            "(lang unit (data Unit (Unit)))\n(lang bool (data Bool (False (x Int)) (True)))\n";
+        let text = "(lang unit (data Unit (Unit)))\n(lang bool (data Bool (False (x Int)) (True)))\n(lang never (data Never))\n";
         assert_eq!(codes_of(text), [Code::LangItem.name()]);
     }
 
     #[test]
     fn a_bool_with_three_constructors_is_reported() {
-        let text =
-            "(lang unit (data Unit (Unit)))\n(lang bool (data Bool (False) (True) (Maybe)))\n";
+        let text = "(lang unit (data Unit (Unit)))\n(lang bool (data Bool (False) (True) (Maybe)))\n(lang never (data Never))\n";
         assert_eq!(codes_of(text), [Code::LangItem.name()]);
     }
 }

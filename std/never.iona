@@ -1,0 +1,3 @@
+// The type with no values. The compiler reads the type marked `lang "never"`: the mark gives it no
+// constructors, so its body is empty. A type parameter that nothing constrains is given this type.
+lang "never" pub type Never {}

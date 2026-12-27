@@ -3,6 +3,7 @@
 
 (lang unit (data Unit (Unit)))
 (lang bool (data Bool (False) (True)))
+(lang never (data Never))
 
 (intrinsic add ((a Int) (b Int)) Int)
 (intrinsic sub ((a Int) (b Int)) Int)

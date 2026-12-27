@@ -1,9 +1,49 @@
 //! The end of the program: the types that are still unknown are reported.
 
 use super::*;
-use crate::vars::Frozen;
+use crate::vars::{Frozen, Term};
 use call::CallState;
-use iona_core::Ty;
+use iona_core::{Lang, Ty};
+use std::collections::HashSet;
+
+/// A type argument that nothing constrains is `Never`. Once every body and every call is checked,
+/// the type arguments still unbound are fixed by nothing in the program, so each one, and each
+/// variable inside it, is bound to `Never`. This is skipped when anything is still waiting on a
+/// type: a call or a field read that is not yet resolved may still fix an argument, and in that
+/// case the argument is reported as before. A program without the `Never` role gets no default.
+fn default_unconstrained(st: &mut State, program: &Program, bodies: &[(DefId, Box<Body>)]) {
+    let Some(never) = program.lang.get(Lang::Never) else {
+        return;
+    };
+    let waiting = st.members.iter().any(|member| !member.done)
+        || st
+            .calls
+            .iter()
+            .any(|call| matches!(call.state, CallState::Waiting));
+    if waiting {
+        return;
+    }
+    let mut seen = HashSet::new();
+    let mut args: Vec<crate::Var> = Vec::new();
+    for (k, _) in bodies.iter().enumerate() {
+        let Some(vars) = st.bodies[k].as_ref() else {
+            continue;
+        };
+        args.extend(
+            vars.insts
+                .iter()
+                .flat_map(|instance| instance.args.iter().copied()),
+        );
+    }
+    for call in &st.calls {
+        if let CallState::Resolved(r) = &call.state {
+            args.extend(r.inst.iter().copied());
+        }
+    }
+    for arg in args {
+        st.vars.default_unbound(arg, Term::Data(never), &mut seen);
+    }
+}
 
 /// The end of the program: each type that is still unknown is reported, asking for an annotation.
 /// Results are always reported. Bindings and field reads are reported only when nothing else is,
@@ -28,6 +68,7 @@ pub(crate) fn finish(st: &mut State, program: &Program, bodies: &[(DefId, Box<Bo
     if !st.diags.is_empty() {
         return;
     }
+    default_unconstrained(st, program, bodies);
     instantiations(st, program, bodies);
     polymorphic_recursion(st, program);
     if !st.diags.is_empty() {

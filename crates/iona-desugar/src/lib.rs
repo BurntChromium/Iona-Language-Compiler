@@ -181,18 +181,20 @@ impl<'r> Ds<'r> {
     /// constructors. Returns false, with a bug, when a role is missing.
     fn setup_consts(&mut self) -> bool {
         let found = |lang| self.res.lang(lang).and_then(|def| self.core_of(def));
-        let (Some(boolean), Some(unit)) = (
+        let (Some(boolean), Some(unit), Some(never)) = (
             found(iona_resolve::Lang::Bool),
             found(iona_resolve::Lang::Unit),
+            found(iona_resolve::Lang::Never),
         ) else {
             self.bug(
                 "the standard library lacks a lang role",
-                "bool and unit are needed by desugaring",
+                "bool, unit and never are needed by desugaring",
             );
             return false;
         };
         self.program.lang.set(CoreLang::Bool, boolean);
         self.program.lang.set(CoreLang::Unit, unit);
+        self.program.lang.set(CoreLang::Never, never);
         let ctors = |def: DefId| match &self.program.defs[def.index()].kind {
             DefKind::Data { ctors } => ctors.clone(),
             _ => Vec::new(),

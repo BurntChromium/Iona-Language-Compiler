@@ -150,7 +150,9 @@ fn declare_type(ds: &mut Ds<'_>, decl: usize) {
         .copied()
         .filter(|&k| matches!(ds.kind(k), NodeKind::Ctor | NodeKind::CtorRecord))
         .collect();
-    if ds.kind(decl) == NodeKind::Newtype || ctor_nodes.is_empty() {
+    if ds.res.lang(iona_resolve::Lang::Never) == Some(rdef) {
+        // The `Never` role has no constructors.
+    } else if ds.kind(decl) == NodeKind::Newtype || ctor_nodes.is_empty() {
         ctors.push(implicit_ctor(ds, rdef, data, decl, text, span, 0));
     } else {
         for (index, node) in ctor_nodes.into_iter().enumerate() {

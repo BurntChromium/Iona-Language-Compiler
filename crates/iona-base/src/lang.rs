@@ -9,15 +9,17 @@ pub enum LangRole {
     Unit,
     Option,
     Result,
+    Never,
 }
 
 impl LangRole {
     /// Every role, in declaration order.
-    pub const ALL: [LangRole; 4] = [
+    pub const ALL: [LangRole; 5] = [
         LangRole::Bool,
         LangRole::Unit,
         LangRole::Option,
         LangRole::Result,
+        LangRole::Never,
     ];
     /// The number of roles, for tables indexed by `role as usize`.
     pub const COUNT: usize = LangRole::ALL.len();
@@ -29,6 +31,7 @@ impl LangRole {
             LangRole::Unit => "unit",
             LangRole::Option => "option",
             LangRole::Result => "result",
+            LangRole::Never => "never",
         }
     }
 

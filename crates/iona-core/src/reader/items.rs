@@ -195,6 +195,7 @@ fn check_lang_shapes(program: &Program, diags: &mut Vec<Diagnostic>) -> bool {
         let (count, shape) = match lang {
             Lang::Unit => (1, "exactly one constructor, with no fields"),
             Lang::Bool => (2, "exactly two constructors, with no fields, false first"),
+            Lang::Never => (0, "no constructors"),
         };
         let fieldless = ctors.iter().all(|ctor| {
             matches!(

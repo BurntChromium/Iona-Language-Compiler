@@ -504,57 +504,60 @@ impl<'a> Parser<'a> {
         self.expect_sym("=")?;
         let first = self.m.ctors.len() as u32;
         let mut tag = 0;
-        loop {
-            let at = self.offset();
-            let cname = self.name()?;
-            if self.ctor_ids.contains_key(cname) {
-                return Err(ParseError {
-                    offset: at,
-                    message: format!("constructor `{cname}` is declared twice"),
-                });
-            }
-            let csym = self.m.sym(cname);
-            let fields_start = self.m.fields.len() as u32;
-            if self.is_sym("(") {
-                self.pos += 1;
-                if !self.is_sym(")") {
-                    loop {
-                        let fname = self.name()?;
-                        self.expect_sym(":")?;
-                        let fty = self.ty()?;
-                        if matches!(self.m.ty(fty), Ty::Ref(..)) {
-                            return self.err("a reference cannot be stored in data");
-                        }
-                        let fsym = self.m.sym(fname);
-                        self.m.fields.push(Field {
-                            name: fsym,
-                            ty: fty,
-                        });
-                        if self.is_sym(",") {
-                            self.pos += 1;
-                        } else {
-                            break;
+        // A type with no constructors (the `Never` role) has nothing after its `=`.
+        if !self.at_item_end() {
+            loop {
+                let at = self.offset();
+                let cname = self.name()?;
+                if self.ctor_ids.contains_key(cname) {
+                    return Err(ParseError {
+                        offset: at,
+                        message: format!("constructor `{cname}` is declared twice"),
+                    });
+                }
+                let csym = self.m.sym(cname);
+                let fields_start = self.m.fields.len() as u32;
+                if self.is_sym("(") {
+                    self.pos += 1;
+                    if !self.is_sym(")") {
+                        loop {
+                            let fname = self.name()?;
+                            self.expect_sym(":")?;
+                            let fty = self.ty()?;
+                            if matches!(self.m.ty(fty), Ty::Ref(..)) {
+                                return self.err("a reference cannot be stored in data");
+                            }
+                            let fsym = self.m.sym(fname);
+                            self.m.fields.push(Field {
+                                name: fsym,
+                                ty: fty,
+                            });
+                            if self.is_sym(",") {
+                                self.pos += 1;
+                            } else {
+                                break;
+                            }
                         }
                     }
+                    self.expect_sym(")")?;
                 }
-                self.expect_sym(")")?;
-            }
-            let cid = CtorId(self.m.ctors.len() as u32);
-            self.m.ctors.push(Ctor {
-                name: csym,
-                data: id,
-                tag,
-                fields: Range {
-                    start: fields_start,
-                    len: self.m.fields.len() as u32 - fields_start,
-                },
-            });
-            self.ctor_ids.insert(cname, cid);
-            tag += 1;
-            if self.is_sym("|") {
-                self.pos += 1;
-            } else {
-                break;
+                let cid = CtorId(self.m.ctors.len() as u32);
+                self.m.ctors.push(Ctor {
+                    name: csym,
+                    data: id,
+                    tag,
+                    fields: Range {
+                        start: fields_start,
+                        len: self.m.fields.len() as u32 - fields_start,
+                    },
+                });
+                self.ctor_ids.insert(cname, cid);
+                tag += 1;
+                if self.is_sym("|") {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
             }
         }
         self.params.clear();
@@ -1409,6 +1412,18 @@ impl<'a> Parser<'a> {
         self.m
             .seal_applied()
             .map_err(|message| ParseError { offset: 0, message })
+    }
+
+    /// Whether the text ends here, or at the start of the next item.
+    fn at_item_end(&self) -> bool {
+        match self.peek() {
+            Kind::End => true,
+            Kind::Word => matches!(
+                self.text(self.toks[self.pos]),
+                "data" | "applied" | "intrinsic" | "fn"
+            ),
+            _ => false,
+        }
     }
 
     fn items(&mut self) -> Res<()> {

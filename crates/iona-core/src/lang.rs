@@ -15,17 +15,21 @@ pub enum Lang {
     /// The type of a comparison's result. Two constructors, with no fields: the first is false
     /// and the second is true, so a value is the word 0 or 1.
     Bool,
+    /// The type with no values. It has no constructors; a type parameter that nothing constrains is
+    /// given it.
+    Never,
 }
 
 impl Lang {
     /// Every role the core reads, in declaration order.
-    pub const ALL: [Lang; 2] = [Lang::Unit, Lang::Bool];
+    pub const ALL: [Lang; 3] = [Lang::Unit, Lang::Bool, Lang::Never];
 
     /// The shared role this one is.
     pub fn role(self) -> LangRole {
         match self {
             Lang::Unit => LangRole::Unit,
             Lang::Bool => LangRole::Bool,
+            Lang::Never => LangRole::Never,
         }
     }
 
