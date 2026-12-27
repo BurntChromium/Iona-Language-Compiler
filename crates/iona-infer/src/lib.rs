@@ -109,6 +109,8 @@ pub(crate) struct State {
     pub component: Vec<u32>,
     /// The uses of a group member at type arguments, which are checked at the end.
     pub group_uses: Vec<GroupUse>,
+    /// The method calls and pipe stages that may be method calls, by the order they are met.
+    pub calls: Vec<check::call::PendingCall>,
 }
 
 /// Infers the types of a desugared program, in place. Returns the diagnostics, sorted by nothing:
@@ -134,7 +136,8 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
     st.bodies = (0..bodies.len()).map(|_| None).collect();
 
     let slot_of = slots(program, &bodies);
-    let (order, component) = order::bottom_up(&bodies, &slot_of);
+    let methods = methods_by_name(program);
+    let (order, component) = order::bottom_up(&bodies, &slot_of, &methods);
     st.slot_of = slot_of;
     st.component = component;
     for k in order {
@@ -185,6 +188,19 @@ fn entry(program: &Program, diags: &mut Vec<Diagnostic>) {
         DefKind::Fn { .. } => {}
         _ => diags.push(iona_core::call::main_not_function(def.span)),
     }
+}
+
+/// The methods of each name, over every data type, in definition order. A method call whose receiver
+/// is not typed yet may be any of them, so the call graph has an edge to each.
+fn methods_by_name(program: &Program) -> std::collections::HashMap<SymbolId, Vec<DefId>> {
+    let mut named: std::collections::HashMap<SymbolId, Vec<DefId>> = Default::default();
+    for (&(_, name), &method) in &program.methods {
+        named.entry(name).or_default().push(method);
+    }
+    for methods in named.values_mut() {
+        methods.sort_unstable();
+    }
+    named
 }
 
 /// The index in the bodies of each definition that has one, by definition index. Other

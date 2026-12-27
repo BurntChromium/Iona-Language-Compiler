@@ -1,5 +1,6 @@
 //! Field reads: resolved once the type of the value they read from is known.
 
+use super::call;
 use super::*;
 
 /// Retries the woken field reads until none is woken.
@@ -10,7 +11,11 @@ pub(super) fn drain(st: &mut State, program: &Program) {
             return;
         }
         for index in woken {
-            try_member(st, program, index as usize);
+            if index & CALL_WAIT != 0 {
+                call::wake(st, program, (index & !CALL_WAIT) as usize);
+            } else {
+                try_member(st, program, index as usize);
+            }
         }
     }
 }
@@ -119,13 +124,20 @@ fn read_field(st: &mut State, program: &Program, index: usize, data: DefId, args
             finish_member(st, index, Some(field));
         }
         None => {
-            st.diags.push(
-                Diagnostic::new(
-                    Code::UnknownName,
-                    format!("`{type_name}` has no field named `{name}`"),
-                )
-                .with_primary(span, "this field is read here"),
-            );
+            let mut diagnostic = Diagnostic::new(
+                Code::UnknownName,
+                format!("`{type_name}` has no field named `{name}`"),
+            )
+            .with_primary(span, "this field is read here");
+            if program
+                .methods
+                .contains_key(&(data, iona_core::SymbolId::new(symbol)))
+            {
+                diagnostic = diagnostic.with_help(format!(
+                    "`{name}` is a method: call it with `()`, as `value.{name} ()`"
+                ));
+            }
+            st.diags.push(diagnostic);
             fail_member(st, index);
         }
     }

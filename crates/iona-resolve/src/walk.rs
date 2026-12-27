@@ -965,10 +965,22 @@ impl Walker<'_, '_, '_> {
             Ns::Value => format!("cannot find value `{text}` in this scope"),
             Ns::Type => format!("cannot find type `{text}` in this scope"),
         };
+        // A name that is a method of some type is called on a value, not as a function.
+        let method_of = (ns == Ns::Value && scope.is_none())
+            .then(|| self.method_owner(seg.sym))
+            .flatten();
         let suggestion = self.suggest(&text, ns, scope);
         let mut diagnostic = Diagnostic::new(Code::UnknownName, message)
             .with_primary(seg.span, "not found in this scope");
-        if let Some(s) = suggestion {
+        if let Some(owner) = method_of {
+            let owner = self
+                .mx
+                .name_of(self.mx.cx.defs[owner.0 as usize].name)
+                .to_string();
+            diagnostic = diagnostic.with_help(format!(
+                "`{text}` is a method of `{owner}`: call it on a value as `value.{text} ()`, or through the type as `{owner}.{text}`"
+            ));
+        } else if let Some(s) = suggestion {
             diagnostic = diagnostic
                 .with_help(format!("did you mean `{s}`?"))
                 .with_fix(
@@ -977,6 +989,19 @@ impl Walker<'_, '_, '_> {
                 );
         }
         self.mx.cx.diags.push(diagnostic);
+    }
+
+    /// The type that declares a method of this name, the first one in definition order.
+    fn method_owner(&self, sym: Sym) -> Option<DefId> {
+        self.mx
+            .cx
+            .members
+            .iter()
+            .filter(|((_, member), def)| {
+                *member == sym && self.mx.cx.defs[def.0 as usize].kind == DefKind::Function
+            })
+            .map(|((owner, _), _)| *owner)
+            .min_by_key(|owner| owner.0)
     }
 
     fn report_module_missing(&mut self, seg: Seg, qualifier: Sym, module: ModId, ns: Ns) {

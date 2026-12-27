@@ -11,15 +11,16 @@ pub(super) fn emit_members(ds: &mut Ds<'_>, names: &[usize]) {
     }
 }
 
-/// Queues a method call over the receiver already emitted: the arguments, then the call.
-pub(super) fn method(ds: &mut Ds<'_>, name: usize, args: Vec<Task>, span: Span) {
+/// Queues a method call over the receiver already emitted: the arguments, then the call. The call
+/// is reported at its name, where the method is looked up.
+pub(super) fn method(ds: &mut Ds<'_>, name: usize, args: Vec<Task>) {
     let count = args.len();
     let symbol = ds.symbol(ds.text(name));
     let mut seq = args;
     seq.push(Task::Node {
         kind: Kind::Method,
         payload: symbol.raw(),
-        span,
+        span: ds.span(name),
         children: 1 + count,
     });
     ds.push_seq(seq);

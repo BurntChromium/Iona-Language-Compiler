@@ -213,6 +213,50 @@ impl Body {
         }
     }
 
+    /// Removes the leaves at the given indices, sorted and distinct, and renumbers the rest. A
+    /// removed leaf's ancestors shrink by one node each. Only leaves can go, so no node's children
+    /// change except by losing that leaf; the per-node columns move with their nodes.
+    pub fn remove_leaves(&mut self, removed: &[usize]) {
+        let n = self.len();
+        let mut gone = vec![0usize; n + 1];
+        let mut is_gone = vec![false; n];
+        for &i in removed {
+            debug_assert!(self.size[i] == 1, "only a leaf is removed");
+            is_gone[i] = true;
+        }
+        for i in 0..n {
+            gone[i + 1] = gone[i] + usize::from(is_gone[i]);
+        }
+        let kept: Vec<usize> = (0..n).filter(|&i| !is_gone[i]).collect();
+        let mut out = Body {
+            extra: std::mem::take(&mut self.extra),
+            literals: std::mem::take(&mut self.literals),
+            local_count: self.local_count,
+            param_count: self.param_count,
+            local_names: std::mem::take(&mut self.local_names),
+            drops: std::mem::take(&mut self.drops),
+            scope_drops: std::mem::take(&mut self.scope_drops),
+            node_roots: std::mem::take(&mut self.node_roots),
+            returns: std::mem::take(&mut self.returns),
+            assigns_full: std::mem::take(&mut self.assigns_full),
+            move_why: std::mem::take(&mut self.move_why),
+            ..Body::default()
+        };
+        for &i in &kept {
+            let first = i + 1 - self.size[i] as usize;
+            let size = self.size[i] as usize - (gone[i + 1] - gone[first]);
+            out.kind.push(self.kind[i]);
+            out.payload.push(self.payload[i]);
+            out.size.push(size as u32);
+            out.origin.push(self.origin[i]);
+            out.ty.push(self.ty[i]);
+            out.inst.push(self.inst[i]);
+            out.mode.push(self.mode[i]);
+            out.flat.push(false);
+        }
+        *self = out;
+    }
+
     /// Whether a pattern is a catch-all: a variable (a `_` is one), which matches any value. The
     /// exhaustiveness check, the route and the lowering all read the catch-all through this.
     pub fn is_catch_all(&self, pattern: usize) -> bool {
@@ -402,6 +446,9 @@ pub struct Program {
     /// The names of the selectors ([`Kind::Member`], [`Kind::Method`], [`Kind::PipeName`]), by
     /// [`SymbolId`]. Empty for a program the reader made.
     pub symbols: Vec<String>,
+    /// The methods of each data type: a function in its body whose first parameter is `self`, by
+    /// its data type and name. Desugar fills it; Infer resolves each method call through it.
+    pub methods: HashMap<(DefId, SymbolId), DefId>,
     /// The symbol of each name in [`Program::symbols`], so a name is interned once.
     symbol_ids: HashMap<String, SymbolId>,
 }

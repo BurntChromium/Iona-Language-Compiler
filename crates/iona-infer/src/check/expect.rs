@@ -158,15 +158,3 @@ pub(super) fn operator_help(program: &Program, callee: DefId) -> Option<String> 
         "`{op}` is defined on `Int` only here: other types need the operator traits (roadmap item 15)"
     ))
 }
-
-/// A construct the compiler does not implement yet, reported at the node.
-pub(super) fn not_supported(st: &mut State, span: Span, what: &str, item: &str) {
-    st.diags.push(
-        Diagnostic::new(
-            Code::NotSupportedYet,
-            format!("{what} is not supported yet (roadmap item {item})"),
-        )
-        .with_primary(span, "not supported yet")
-        .with_help(format!("it arrives with roadmap item {item}")),
-    );
-}

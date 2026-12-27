@@ -81,7 +81,7 @@ pub(super) fn app(ds: &mut Ds<'_>, node: usize) {
                     }
                     let (last, middle) = info.members.split_last().expect("members are not empty");
                     emit_members(ds, middle);
-                    method(ds, *last, arg_tasks, span);
+                    method(ds, *last, arg_tasks);
                 }
                 Head::Def(def) => {
                     let Some(callee) = ds.callee(def, callee_span) else {
@@ -115,7 +115,7 @@ pub(super) fn app(ds: &mut Ds<'_>, node: usize) {
                         let (last, middle) =
                             info.members.split_last().expect("members are not empty");
                         emit_members(ds, middle);
-                        method(ds, *last, arg_tasks, span);
+                        method(ds, *last, arg_tasks);
                     }
                 }
                 Head::Cands(index) => {
@@ -142,7 +142,7 @@ pub(super) fn app(ds: &mut Ds<'_>, node: usize) {
                         let (last, middle) =
                             info.members.split_last().expect("members are not empty");
                         emit_members(ds, middle);
-                        method(ds, *last, arg_tasks, span);
+                        method(ds, *last, arg_tasks);
                     }
                 }
                 Head::Nothing => {
@@ -171,10 +171,11 @@ pub(super) fn app(ds: &mut Ds<'_>, node: usize) {
             let mut seq = vec![Task::Expr(base)];
             seq.extend(arg_tasks);
             let symbol = ds.symbol(ds.text(name));
+            // A method call is reported at its name, where the method is looked up.
             seq.push(Task::Node {
                 kind: Kind::Method,
                 payload: symbol.raw(),
-                span,
+                span: ds.span(name),
                 children: 1 + args.len(),
             });
             ds.push_seq(seq);

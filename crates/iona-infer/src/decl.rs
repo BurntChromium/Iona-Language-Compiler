@@ -8,6 +8,7 @@ use iona_base::{Code, Diagnostic, Span};
 use iona_core::{DefId, Named, Program, Ty, TypeId};
 use std::collections::HashMap;
 
+use crate::check::call::CallState;
 use crate::vars::{Frozen, Term, Var, Vars};
 use crate::{BodyVars, Sig, State};
 
@@ -138,13 +139,44 @@ pub(crate) fn write_results(
             body.payload[member.node as usize] = field;
         }
     }
+    // The resolved method calls and pipe stages of each body, by body.
+    let mut calls_of: Vec<Vec<usize>> = vec![Vec::new(); bodies.len()];
+    for (index, call) in st.calls.iter().enumerate() {
+        if matches!(call.state, CallState::Resolved(_)) {
+            calls_of[call.slot as usize].push(index);
+        }
+    }
     let unknown = program.types.intern(Ty::Unknown);
     let mut memo = crate::Memo::new();
     for (k, (def, body)) in bodies.iter_mut().enumerate() {
         let Some(vars) = st.bodies[k].take() else {
             continue;
         };
-        let BodyVars { nodes, insts } = vars;
+        let BodyVars { nodes, mut insts } = vars;
+        // Each resolved call is a call of its callee, with the use's instantiation, as a direct
+        // call is. The `()` a method takes as no argument is removed with the leaves below.
+        let mut removed = Vec::new();
+        for &index in &calls_of[k] {
+            let call = &st.calls[index];
+            let CallState::Resolved(resolved) = &call.state else {
+                continue;
+            };
+            body.kind[call.node as usize] = iona_core::Kind::Call;
+            body.payload[call.node as usize] = resolved.callee.raw();
+            if !resolved.inst.is_empty() {
+                insts.push(crate::Instance {
+                    node: call.node,
+                    args: resolved.inst.clone(),
+                    callee: resolved.callee,
+                    span: call.name_span,
+                });
+            }
+            if resolved.drop_unit
+                && let Some(unit) = call.unit_leaf
+            {
+                removed.push(unit as usize);
+            }
+        }
         let mut reported = false;
         for (i, &var) in nodes.iter().enumerate() {
             body.ty[i] = match st.vars.freeze(var, &mut program.types, &mut memo) {
@@ -172,6 +204,10 @@ pub(crate) fn write_results(
             body.extra.push(args.len() as u32);
             body.extra.extend(args);
             body.inst[instance.node as usize] = offset;
+        }
+        removed.sort_unstable();
+        if !removed.is_empty() {
+            body.remove_leaves(&removed);
         }
         body.decide_routes();
         let ret_var = st.sigs[def.index()].as_ref().map(|sig| sig.ret);

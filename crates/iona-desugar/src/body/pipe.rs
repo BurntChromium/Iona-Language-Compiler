@@ -162,6 +162,7 @@ pub(super) fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) ->
     seq.extend(args.iter().map(|&a| Task::Expr(a)));
     // The value is on the stack unless the stage took none: a later stage always has one.
     let children = if sequenced { 0 } else { args.len() + 1 };
+    // A stage that may be a method is reported at its name, where the method is looked up.
     match stage_target {
         Stage::Known { kind, callee, .. } => {
             if kind == Kind::Call {
@@ -187,7 +188,7 @@ pub(super) fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) ->
         Stage::Pipe { candidate } => seq.push(Task::Pipe {
             symbol,
             candidate,
-            span,
+            span: name_span,
             children,
         }),
     }

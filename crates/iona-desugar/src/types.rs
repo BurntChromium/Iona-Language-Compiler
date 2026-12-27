@@ -54,6 +54,10 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                 }
                 match ds.rdef_kind(def) {
                     RKind::Type | RKind::DistinctType => match ds.core_of(def) {
+                        // `Self` in a type body is the type itself, applied to its own parameters.
+                        Some(data) if args.is_none() && ds.text(last) == "Self" => {
+                            break self_applied(ds, data);
+                        }
                         Some(data) => break applied(ds, data, last, args)?,
                         None => {
                             let span = ds.span(last);
@@ -148,6 +152,21 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
 
 /// The application of a declared data type to the arguments written in `args`, as a spine. The
 /// number of arguments must be the type's arity. A reference is not a type argument yet.
+/// `Self` inside a type body: the data type applied to its own parameters, so that a method of a
+/// generic type sees `Box[A]` where it writes `Self`.
+fn self_applied(ds: &mut Ds<'_>, data: iona_core::DefId) -> TypeId {
+    let params = ds.program.defs[data.index()].params.clone();
+    let mut ty = ds.program.types.intern(Ty::Data(data));
+    for (index, name) in params.into_iter().enumerate() {
+        let param = ds.program.types.intern(Ty::Param {
+            index: index as u32,
+            name,
+        });
+        ty = ds.program.types.intern(Ty::Apply(ty, param));
+    }
+    ty
+}
+
 fn applied(
     ds: &mut Ds<'_>,
     data: iona_core::DefId,
