@@ -102,15 +102,6 @@ pub struct Resolution {
 }
 
 impl Resolution {
-    /// The module with this dotted name.
-    pub fn module(&self, name: &str) -> Option<ModId> {
-        let sym = self.names.find(name)?;
-        self.modules
-            .iter()
-            .position(|m| m.name == sym)
-            .map(|i| ModId(i as u32))
-    }
-
     /// What a name node of a module refers to.
     pub fn res(&self, module: ModId, node: usize) -> Res {
         self.states

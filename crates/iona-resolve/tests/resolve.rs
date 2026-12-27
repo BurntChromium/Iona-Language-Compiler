@@ -85,9 +85,9 @@ impl Prog {
 
     /// The name node of `module` whose token starts at `line:column`.
     fn name_node(&self, module: &str, line: u32, column: u32) -> (iona_resolve::ModId, usize) {
-        let id = self
-            .res
-            .module(module)
+        let id = (0..self.res.modules.len())
+            .map(|index| iona_resolve::ModId(index as u32))
+            .find(|&id| self.res.module_name(id) == module)
             .unwrap_or_else(|| panic!("no module `{module}`"));
         let info = &self.res.modules[id.index()];
         let tree = &info.parsed.tree;
