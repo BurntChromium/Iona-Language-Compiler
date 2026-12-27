@@ -8,6 +8,8 @@ the cited source. **(M)** marks a claim from memory. Everything else is a propos
 
 ## Before any optimizer: a defect worth 1.4x to 3.5x
 
+**Fixed since** (findings 1 and 7). The recorded benchmark run has the new times.
+
 `Own` records every local still held at a scope's end, `Int`s included. Build MIR then gives each
 such local a stack slot and a run-time "still full" flag, although dropping an `Int` does nothing.
 References are already exempt in `plan` and `release` (`crates/iona-mir/src/build/func.rs`);

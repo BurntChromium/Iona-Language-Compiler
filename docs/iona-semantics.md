@@ -518,8 +518,8 @@ judgment. Not proven: calls with more than two reference arguments.
   calls become loop headers first. A call may be removed or moved only when its effects (16) and
   termination (17) show that this is unobservable. No pass may break the constant-time or
   erasure guarantees of secret values (27).
-  - *Found by the design pass, fix before any pass:* `Int` locals get a stack slot and a drop
-    flag (1.4x to 3.5x on the benchmarks), and dumped MIR does not parse back.
+  - *Found by the design pass, and fixed:* scalar locals had stack slots and drop flags, and
+    dumped MIR did not parse back.
   - *Design pass first: optimization hints,* something like `@hint[…]`, telling the optimizer
     what not to do (`NoOptimize`, `BlackBox`) or what to favor (`OptimizeForSpeed`,
     `OptimizeForSize`, `BranchUncommon`). The list and the syntax are to be designed.

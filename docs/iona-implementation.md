@@ -1311,6 +1311,9 @@ term     = "jump" target
 target   = BLOCK "(" [ VALUE { "," VALUE } ] ")" ;
 ```
 
+A name that is not a bare identifier, such as a generic instance's `List[Int].Nil`, is written
+in double quotes, after its sigil if it has one, so dumped MIR reads back.
+
 ### Why each instruction is there
 
 - **Scalars, `ptr.add`, `load`, `store`, `slot`, control flow:** the irreducible machine.
