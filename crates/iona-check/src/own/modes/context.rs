@@ -24,7 +24,7 @@ use iona_base::Span;
 use iona_core::{DefId, DefKind, Kind, MoveWhy, Ty, TypeId};
 
 use super::Cx;
-use super::tree::{Ctx, Summary, Tree};
+use super::tree::{Ctx, Summary, Tree, is_place_kind as is_place};
 
 /// Assigns every node its context, and binds each temporary the body needs. Returns the number of
 /// temporaries bound: a textual body has none, since the reader rejects a value where a reference
@@ -234,11 +234,6 @@ fn is_ref_ty(cx: &Cx<'_>, ty: TypeId) -> bool {
 /// match, after this.
 fn is_reference(tree: &Tree, node: u32) -> bool {
     tree.nodes[node as usize].summary.reference
-}
-
-/// Whether a node names a place: a variable or a field path, whose top is what the path reads.
-fn is_place(kind: Kind) -> bool {
-    matches!(kind, Kind::Local | Kind::Field)
 }
 
 /// The context of the child in `slot` of `node`, given the node's own context.

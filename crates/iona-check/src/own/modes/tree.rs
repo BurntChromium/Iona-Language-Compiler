@@ -105,6 +105,7 @@ pub(super) struct Tree {
 
 /// Whether an expression of this kind is a place: a local or a field path, which a match takes by
 /// reference rather than moving.
+/// Whether a node names a place: a variable or a field path, whose top is what the path reads.
 pub fn is_place_kind(kind: Kind) -> bool {
     matches!(kind, Kind::Local | Kind::Field)
 }
