@@ -537,6 +537,14 @@ judgment. Not proven: calls with more than two reference arguments.
   - MIR works out a buffer's element type again;
   - checking a call scans every earlier write for each argument, and clones the callee's contract.
 
+- **Open from audit 8:**
+  - a trait method with I implementations called at C sites costs O(I × C) in Own;
+  - the effect check is quadratic in labels per call;
+  - projection normalization is written three times (core, inference, monomorphization), and a
+    buffer's element type twice (Own, MIR);
+  - two test files call the checker directly, which pins the reporting phase;
+  - an owned `Slice[T]` is accepted in a parameter, an associated type and a field.
+
 - [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
   bounds and `where` clauses, associated types,
   [higher-kinded types and GATs](iona-implementation.md#higher-kinded-types-and-gats), trait

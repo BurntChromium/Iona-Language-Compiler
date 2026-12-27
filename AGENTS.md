@@ -23,6 +23,8 @@ Every change is held to these.
 
 - Build and test with `cargo build` and `cargo test` from the repository root.
 - `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` pass.
+- The benchmarks sit behind a feature, so test builds skip Criterion. After changing them or the
+  API they use, also run `cargo clippy -p iona-bench --all-targets --features bench -- -D warnings`.
 - Don't fight the borrow checker on the first draft. Use lifetimes where appropriate, but if you
   get stuck, clone and flag it with `// TODO: profile`.
 - Minimize dependencies where feasible.
