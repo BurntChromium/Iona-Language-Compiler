@@ -430,14 +430,13 @@ fn forward(
                 if let (Some(&param), Some(&at)) =
                     (inst.params.get(k), callee_sig.param_spans.get(k))
                 {
-                    expect_type(
+                    expect_argument(
                         st,
                         program,
                         tv[kid],
                         param,
                         body.origin[kid],
                         Some((at, secondary_label)),
-                        true,
                         help.clone(),
                     );
                 }

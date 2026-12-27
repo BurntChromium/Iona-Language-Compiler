@@ -44,9 +44,19 @@ pub(super) fn assign(tree: &mut Tree, cx: &mut Cx<'_>, ret: Option<TypeId>) -> u
         // copy through a reference that is the result.
         let outer = bind_root(tree, cx, root, root_ctx);
         tree.nodes[root as usize].ctx = Ctx::Value(MoveWhy::LetValue);
-        tree.root = outer;
+        // The body's value is read inside the item, and its reference, if any, is read there too, so
+        // the temporaries of a call that returns a reference are bound around the whole body.
+        let mut sites = Vec::new();
+        if tree.nodes[root as usize].summary.lends {
+            operand_sites(tree, cx, root, &mut sites);
+        }
+        let (wrapped, lifted) = wrap_sites(tree, cx, outer, Ctx::Value(MoveWhy::Result), &sites);
+        tree.root = wrapped;
+        for (_, _, value, let_) in lifted {
+            stack.push((value, Some(let_)));
+        }
         stack.push((root, Some(outer)));
-        bound += 1;
+        bound += 1 + sites.len();
     } else {
         stack.push((root, None));
     }
@@ -104,11 +114,21 @@ fn summarize(tree: &mut Tree, cx: &Cx<'_>, node: u32) {
                 Kind::Field => tree.nodes[base as usize].summary.root,
                 _ => base,
             };
+            // A path under a reference is a reference where a reference is expected: it names a place
+            // the reference reaches, so a match of such paths is a reference too.
             let root_entry = &tree.nodes[root as usize];
-            let arm_binder =
-                root_entry.kind == Kind::Local && tree.is_arm_binder(root_entry.payload);
+            let (arm_binder, root_ref) = if root_entry.kind == Kind::Local {
+                let local = root_entry.payload;
+                let declared = tree.local_ty[local as usize];
+                (
+                    tree.is_arm_binder(local),
+                    declared.is_some_and(|ty| is_ref_ty(cx, ty)),
+                )
+            } else {
+                (false, false)
+            };
             Summary {
-                reference: arm_binder || is_ref_ty(cx, ty),
+                reference: arm_binder || root_ref || is_ref_ty(cx, ty),
                 root,
                 ..Summary::leaf(ty, node)
             }
@@ -499,6 +519,11 @@ fn match_sites(tree: &mut Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
     if let Some(bottom) = rooted_path(tree, scrut) {
         chain_sites(tree, cx, bottom, out);
     } else if needs_temporary(tree, cx, scrut, ctx) {
+        // A reference that the scrutinee's call returns is held by the match, so the temporaries of
+        // the call's own operands are bound around the match, and outlive the reference.
+        if tree.nodes[scrut as usize].summary.lends {
+            operand_sites(tree, cx, scrut, out);
+        }
         out.push(Site {
             owner: node,
             slot: 0,
@@ -533,6 +558,22 @@ fn wrap_sites(
     (cur, bound)
 }
 
+/// Puts `outer` in the place of `node` in its parent, or makes it the root of the body when there is
+/// no parent.
+fn replace_child(tree: &mut Tree, cx: &Cx<'_>, parent: Option<u32>, node: u32, outer: u32) {
+    match parent {
+        Some(parent) => {
+            for kid in tree.nodes[parent as usize].kids.iter_mut() {
+                if *kid == node {
+                    *kid = outer;
+                }
+            }
+            summarize(tree, cx, parent);
+        }
+        None => tree.root = outer,
+    }
+}
+
 /// Binds the operands in `sites` around a node, and queues the operands and the node's other children.
 /// The outermost let takes the node's place in its parent. Returns the number of operands bound.
 fn bind_sites(
@@ -545,21 +586,11 @@ fn bind_sites(
 ) -> usize {
     let node_ctx = tree.nodes[node as usize].ctx;
     let (outer, bound) = wrap_sites(tree, cx, node, node_ctx, sites);
-    if outer != node {
-        match parent {
-            Some(parent) => {
-                for kid in tree.nodes[parent as usize].kids.iter_mut() {
-                    if *kid == node {
-                        *kid = outer;
-                    }
-                }
-                summarize(tree, cx, parent);
-            }
-            None => tree.root = outer,
-        }
-    }
     // The operands the node binds itself are queued inside their lets, and its other children here.
     let kids = tree.nodes[node as usize].kids.clone();
+    if outer != node {
+        replace_child(tree, cx, parent, node, outer);
+    }
     for (slot, &kid) in kids.iter().enumerate() {
         if bound
             .iter()

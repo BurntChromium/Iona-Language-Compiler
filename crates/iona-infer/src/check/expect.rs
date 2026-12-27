@@ -106,6 +106,27 @@ pub(super) fn expect_type(
     report_mismatch(st, &want, &got, at, secondary, help);
 }
 
+/// Checks an argument against its parameter's type. A value passed for a parameter whose type is not
+/// known yet (a generic parameter's) takes the type the reference refers to, not the reference: the
+/// argument is read as a value, which Own copies or moves from the place. Any other parameter is
+/// checked loosely, as a value that meets a place.
+pub(super) fn expect_argument(
+    st: &mut State,
+    program: &Program,
+    actual: Var,
+    expected: Var,
+    at: Span,
+    secondary: Option<(Span, &str)>,
+    help: Option<String>,
+) {
+    let actual = if st.vars.term(expected).is_none() {
+        deref_one(st, actual)
+    } else {
+        actual
+    };
+    expect_type(st, program, actual, expected, at, secondary, true, help);
+}
+
 /// Reports that an actual type does not match an expected one, at the actual's node, given both
 /// rendered as they were before the unification that failed.
 pub(super) fn report_mismatch(

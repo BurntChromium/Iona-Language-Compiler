@@ -1,0 +1,5 @@
+// expect: 3
+// A field path of a record construction: the record is a temporary, and the path reads from it.
+type P { n : Int }
+type Q { p : P }
+fn main () -> Int = (Q { p = P { n = 3 } }).p.n
