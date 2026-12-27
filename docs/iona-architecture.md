@@ -50,7 +50,7 @@ Each rule answers a failure of the IsoRev compiler.
 | Lex | bytes | token array | tokens, spans | lexical |
 | Parse | tokens | parse tree | syntax, with no desugaring | syntax |
 | Resolve | parse tree, dependency interfaces | resolved tree | names to ids, module graph, imports | names, imports |
-| Desugar | resolved tree | core | type-independent sugar (`?`, `if`, `and`/`or`, pipes into functions, `let` patterns); origins | none |
+| Desugar | resolved tree | core | type-independent sugar (`?`, `if`, `and`/`or`, pipes into functions, `let` patterns); origins | ~~none~~ names, fields, duplicates and arity it has to know to desugar |
 | Infer | core | typed core | types, generic instantiation, trait evidence, effect rows, match exhaustiveness | types, dispatch, exhaustiveness |
 | Own | typed core | owned core | use modes, references and paths, invalidation, drops, path effects, parameter contracts, size relations of recursive calls | ownership |
 | Terminate | call matrices of an SCC | (check) | recursion terminates and corecursion is productive | termination |

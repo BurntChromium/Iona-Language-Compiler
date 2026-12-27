@@ -2549,7 +2549,7 @@ compiler itself builds incrementally and each layer can be tested from its textu
 | ~~`iona-sir`~~ | ~~SIR, its textual form and verifier, Lower, Monomorphize~~ | ~~`iona-check`~~ |
 | `iona-sir` | SIR, its textual form and verifier, Lower, tail positions. Monomorphization is not implemented yet. | `iona-base`, `iona-core` |
 | ~~`iona-mir`~~ | ~~MIR, its textual form and verifier, Build MIR, the optimizer, Emit~~ | ~~`iona-sir`, `iona-bc`~~ |
-| `iona-mir` | MIR, its textual form and verifier, Build MIR, Emit. No optimizer yet. | `iona-base`, `iona-bc`, `iona-sir`, `iona-vm` |
+| `iona-mir` | MIR, its textual form and verifier, Build MIR, Emit. No optimizer yet. | `iona-base`, `iona-bc`, `iona-sir` (~~`iona-vm`~~ for tests only) |
 | ~~ `iona-eval`~~ | ~~the temporary reference interpreter, deleted once the VM runs the tests ([Interpreter](#interpreter))~~ | ~~`iona-core` ~~ |
 | `iona-bc`, `iona-vm` | the unit format and its verifier, the VM ([Crates](#crates)) | `iona-base` (`iona-bc`), `iona-bc` (`iona-vm`) |
 | ~~`iona-run`~~ | ~~the standalone runner~~ | |
