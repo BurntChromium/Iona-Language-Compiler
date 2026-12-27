@@ -1,0 +1,7 @@
+// expect: 5
+// A block whose tail is a let of a view parameter is a value, not a reference to the let.
+type P { n : Int }
+fn rd (p : view P) -> Int = p.n
+fn k (a : view P) -> Int = rd ({ let b = a
+  b })
+fn main () -> Int = k (P { n = 5 })

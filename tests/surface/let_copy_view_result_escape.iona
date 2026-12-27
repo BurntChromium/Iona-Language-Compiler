@@ -1,0 +1,6 @@
+// expect-error: reference-escapes
+// A let of a view parameter copies the place, so a view of the let's binder cannot be the result.
+type P { n : Int }
+fn h (a : view P) -> view P = { let b = a
+  b }
+fn main () -> Int = 0

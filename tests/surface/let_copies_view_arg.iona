@@ -1,0 +1,10 @@
+// expect: 3
+// A let of a view parameter copies the place it names. The block's value is that copy, passed by
+// view to a function, so the block is a temporary of the enclosing item.
+type P { n : Int }
+type Q { p : P }
+fn first (q : view Q) -> view P = q.p
+fn idp (p : P) -> P = p
+fn h (a : view Q) -> P = idp (first ({ let b = a
+  b }))
+fn main () -> Int = (h (Q { p = P { n = 3 } })).n
