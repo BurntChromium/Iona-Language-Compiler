@@ -62,6 +62,7 @@ import Iona.Buffer.CoreLemmas
 import Iona.Buffer.CoreSound
 import Iona.Buffer.CoreExamples
 import Iona.Buffer.Owned
+import Iona.Buffer.Alias
 import Iona.Oracle.Sound
 import Iona.Oracle.Examples
 
