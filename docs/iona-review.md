@@ -93,3 +93,9 @@ a step below the buffer (`π⟨⟩`).
 **Question: is the buffer proof enough to start buffers (15a)?** Still unproven: the join to the
 core's paths and to the split-part rules, that declared effects cover a callee's writes, and the
 match-at-once rule. I have not started 15a.
+
+## Effects (first slice)
+
+- No annotation means an empty row; `!!` on a function without a body is an error.
+- An index is compared by equality only; an absent index covers every index, `resource.*` every op.
+- The diagnostic points at the first call that brings in the undeclared label.

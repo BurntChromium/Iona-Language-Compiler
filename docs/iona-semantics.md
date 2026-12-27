@@ -542,6 +542,9 @@ judgment. Not proven: calls with more than two reference arguments.
   component, and containment of each inferred row in the declared one. `resource` declarations,
   index domains through `Index` with their literals parsed at compile time, `commute`, and grants
   read from the [manifest](iona-implementation.md#manifest-and-grants) and checked at load.
+  - *First slice done:* effect rows, `!!` inferred per component, containment. Left: resource
+    declarations (so labels can't be written in source yet), an implementation's row checked
+    against its trait method's, rows of function values and generic calls, the rest of 16.
 - [ ] **17. Build: termination.** The [size-change check](iona-implementation.md#termination) per
   strongly connected component, with size contracts, and productivity of processes. Until it
   runs, totality is assumed rather than checked.
