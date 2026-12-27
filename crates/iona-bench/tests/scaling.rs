@@ -16,10 +16,10 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use iona::pipeline::Ran;
-use iona_base::SourceMap;
+use iona_base::{SourceMap, has_errors};
 use iona_bench::{
-    CASES, Case, Phase, check_ownership, has_error, lower_program, read_text, render_all,
-    run_program, sort_for_render,
+    CASES, Case, Phase, check_ownership, lower_program, read_text, render_all, run_program,
+    sort_for_render,
 };
 use iona_core::Read;
 
@@ -59,7 +59,7 @@ impl Prepared {
             // The ownership check writes its residue into the program, so it gets a read of its own.
             let mut result = read_text(&text);
             assert!(
-                !has_error(&check_ownership(&mut result.1.program)),
+                !has_errors(&check_ownership(&mut result.1.program)),
                 "{}: the program must pass the ownership check at size {n}",
                 case.name
             );
@@ -113,7 +113,7 @@ fn measure(case: &Case, n: usize, phase: Phase, prepared: &mut Prepared, runs: u
                 let (_, read) = prepared.owned.as_mut().expect("prepared for own");
                 let diagnostics = black_box(check_ownership(black_box(&mut read.program)));
                 assert!(
-                    !has_error(&diagnostics),
+                    !has_errors(&diagnostics),
                     "{}: the program must pass the ownership check at size {n}",
                     case.name
                 );

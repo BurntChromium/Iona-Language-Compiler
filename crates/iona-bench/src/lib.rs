@@ -12,8 +12,9 @@ pub mod surface;
 pub mod vm;
 
 use iona::pipeline::{Failure, Ran, run_main};
-use iona_base::Severity;
-use iona_base::{Diagnostic, Options as RenderOptions, SourceMap, render, sort_diagnostics};
+use iona_base::{
+    Diagnostic, Options as RenderOptions, SourceMap, has_errors, render, sort_diagnostics,
+};
 use iona_core::{Program, Read};
 use iona_infer::read_textual;
 use iona_sir::{LowerError, Module, lower};
@@ -283,10 +284,6 @@ pub fn check_ownership(program: &mut Program) -> Vec<Diagnostic> {
 }
 
 /// Whether a list of diagnostics has an error in it.
-pub fn has_error(diagnostics: &[Diagnostic]) -> bool {
-    diagnostics.iter().any(|d| d.severity() == Severity::Error)
-}
-
 /// The lower phase: lowers a checked program to SIR.
 pub fn lower_program(map: &SourceMap, program: &Program) -> Result<Module, LowerError> {
     lower(program, map)
@@ -305,7 +302,7 @@ pub fn pipeline_text(text: &str) -> Result<Ran, Failure> {
         .add("bench.core", text)
         .expect("a generated program fits in a source map");
     let read = iona::pipeline::read_and_check(&mut map, file);
-    if has_error(&read.diagnostics) {
+    if has_errors(&read.diagnostics) {
         return Err(Failure::Bug("the program has errors".to_owned()));
     }
     run_program(&map, &read.program)

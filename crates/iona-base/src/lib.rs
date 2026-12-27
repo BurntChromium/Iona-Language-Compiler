@@ -16,7 +16,8 @@ pub mod suggest;
 
 pub use code::{Code, Severity};
 pub use diagnostic::{
-    Applicability, Bug, Diagnostic, Edit, Fix, Label, Phase, exit_status, sort_diagnostics,
+    Applicability, Bug, Diagnostic, Edit, Fix, Label, Phase, exit_status, has_errors,
+    sort_diagnostics,
 };
 pub use json::{bug_to_json, to_json};
 pub use render::{Options, color_enabled, render, render_bug};

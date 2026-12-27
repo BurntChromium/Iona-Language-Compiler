@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use iona_base::{Code, FileId, Severity, SourceMap, Span, sort_diagnostics};
+use iona_base::{Code, FileId, SourceMap, Span, has_errors, sort_diagnostics};
 use iona_bc::codec::{decode, encode};
 use iona_bc::unit::StopCode;
 use iona_bc::verify::verify as verify_unit;
@@ -89,10 +89,6 @@ pub fn load_program(map: &mut SourceMap, path: &Path) -> Result<Read, String> {
 }
 
 /// Whether a list of diagnostics has an error.
-pub fn has_errors(diagnostics: &[iona_base::Diagnostic]) -> bool {
-    diagnostics.iter().any(|d| d.severity() == Severity::Error)
-}
-
 /// Reads a textual `.core` file and checks it. The ownership check runs only on a program that read
 /// without errors or compiler bugs, and the diagnostics come back sorted for output.
 pub fn read_and_check(map: &mut SourceMap, file: FileId) -> Read {

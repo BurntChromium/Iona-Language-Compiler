@@ -198,9 +198,7 @@ impl Resolution {
     }
 
     pub fn has_errors(&self) -> bool {
-        self.diagnostics
-            .iter()
-            .any(|d| d.severity() == iona_base::Severity::Error)
+        iona_base::has_errors(&self.diagnostics)
     }
 }
 

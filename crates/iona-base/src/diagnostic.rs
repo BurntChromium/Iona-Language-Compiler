@@ -220,12 +220,17 @@ fn sort_key<'a>(
     (location, diagnostic.code.name(), &diagnostic.message)
 }
 
+/// Whether any diagnostic is an error, which fails the compilation.
+pub fn has_errors(diagnostics: &[Diagnostic]) -> bool {
+    diagnostics.iter().any(|d| d.severity() == Severity::Error)
+}
+
 /// The process exit status: 101 if a compiler bug was reported, 1 if any diagnostic is an error,
 /// and 0 otherwise.
 pub fn exit_status(diagnostics: &[Diagnostic], has_bug: bool) -> u8 {
     if has_bug {
         101
-    } else if diagnostics.iter().any(|d| d.severity() == Severity::Error) {
+    } else if has_errors(diagnostics) {
         1
     } else {
         0

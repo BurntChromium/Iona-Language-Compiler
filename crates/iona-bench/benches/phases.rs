@@ -9,6 +9,7 @@
 use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+use iona_base::has_errors;
 use iona_bench::{
     CASES, Case, Phase, check_ownership, lower_program, pipeline_text, read_text, render_all,
     run_program, sort_for_render,
@@ -57,7 +58,7 @@ fn render_phase(c: &mut Criterion) {
 /// A read program that has passed the ownership check, as the phases after the check need it.
 fn checked(text: &str) -> (iona_base::SourceMap, iona_core::Read) {
     let (map, mut read) = read_text(text);
-    assert!(!iona_bench::has_error(&check_ownership(&mut read.program)));
+    assert!(!has_errors(&check_ownership(&mut read.program)));
     (map, read)
 }
 
