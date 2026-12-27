@@ -103,8 +103,12 @@ w.m buf buf\n}}\n"
     assert!(codes.iter().any(|c| c == "not-disjoint"), "got {codes:?}");
 }
 
+/// Joins: a reference an arm returns is judged by the kills of its own arm. The other arm writes
+/// `a`, which kills a reference into `a` made in the first arm, if the first arm's reference were
+/// judged by the other arm's kills. The first arm never runs that write, so the program is valid and
+/// reads `a.x` as it was.
 #[test]
-fn probe_join_own_arm_only() {
+fn a_result_of_one_arm_is_not_killed_by_another_arms_write() {
     let text = "type P { x : Int, y : Int }
 fn pick (a : edit P) (c : Bool) -> edit Int = if c { a.x } else { a := P { x = 1, y = 2 }
   a.y }
@@ -114,6 +118,25 @@ fn main () -> Int = {
   get p True
 }
 ";
-    eprintln!("JOIN VARIANT: {:?}", codes("probe_join", text));
-    eprintln!("JOIN RUN: {}", value("probe_join_run", text));
+    assert_eq!(value("join_other_arm", text), "3");
+}
+
+/// Joins: a reference an arm makes and then kills in its own arm is still dead after the join.
+#[test]
+fn a_result_of_one_arm_killed_in_that_arm_is_rejected() {
+    let text = "type P { x : Int, y : Int }
+fn first (a : edit P) -> edit Int = a.x
+fn pick (a : edit P) (c : Bool) -> edit Int = if c {
+    let r = first a
+    a := P { x = 1, y = 2 }
+    r
+  } else { a.y }
+fn get (a : edit P) (c : Bool) -> Int = pick a c
+fn main () -> Int = {
+  let p = P { x = 3, y = 4 }
+  get p True
+}
+";
+    let codes = codes("join_own_arm", text);
+    assert!(codes.iter().any(|c| c == "use-after-kill"), "got {codes:?}");
 }

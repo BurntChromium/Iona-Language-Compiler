@@ -36,6 +36,9 @@ impl<'a, 'e> Walker<'a, 'e> {
         };
         let mark = frame.mark;
         let events_start = frame.events_start;
+        // The result's origins that this arm did not kill are settled at the match's join; see
+        // [`settle_result`]. Checked here, before the rollback, against this arm's kills alone.
+        pend_result(&self.store, &mut result);
         let touched = self.store.touched_since(mark);
         let deltas = touched
             .into_iter()
@@ -163,6 +166,13 @@ impl<'a, 'e> Walker<'a, 'e> {
         for event in applied {
             self.store.apply(event);
         }
+        // The arms' results are settled at the join, after the arms' kills have been replayed: a
+        // kill of another arm, replayed here, does not reach a reference this arm made.
+        let joined = self.store.tick();
+        let results: Vec<Val> = live
+            .iter()
+            .map(|a| settle_result(a.result.clone(), joined))
+            .collect();
         // One drop per released local, after the arms' kills: each is an event at the end of
         // the match, so it kills every reference into the local, including the arms' results.
         let time = self.store.tick();
@@ -184,12 +194,65 @@ impl<'a, 'e> Walker<'a, 'e> {
         let result = if live.is_empty() {
             Val::Error
         } else {
-            merge_vals(
-                live.iter().map(|a| a.result.clone()).collect(),
-                &mut self.store,
-            )
+            merge_vals(results, &mut self.store)
         };
         self.vals.push(result);
+    }
+}
+
+/// The creation time of a result origin that its arm did not kill, until the match joins. The arms
+/// are checked one after another, so a later arm's kills are replayed at times after this arm's
+/// own; the origin takes the join's time instead, which those kills do not reach.
+const PENDING: u32 = u32::MAX;
+
+/// Marks the origins of an arm's result that the arm's own kills leave live. A dead origin keeps
+/// its creation time, so the replayed kill that killed it still applies.
+fn pend_result(store: &Store, result: &mut Val) {
+    if let Val::Ref { origins, .. } = result {
+        let pended: Vec<Origin> = origins
+            .iter()
+            .map(|&o| {
+                if store.dead(o).is_none() {
+                    Origin {
+                        time: PENDING,
+                        ..o
+                    }
+                } else {
+                    o
+                }
+            })
+            .collect();
+        *origins = Rc::from(pended);
+    }
+}
+
+/// Gives the pending origins of an arm's result the join's time.
+fn settle_result(result: Val, joined: u32) -> Val {
+    match result {
+        Val::Ref {
+            mode,
+            origins,
+            span,
+            local,
+        } => {
+            let settled: Vec<Origin> = origins
+                .iter()
+                .map(|&o| {
+                    if o.time == PENDING {
+                        Origin { time: joined, ..o }
+                    } else {
+                        o
+                    }
+                })
+                .collect();
+            Val::Ref {
+                mode,
+                origins: Rc::from(settled),
+                span,
+                local,
+            }
+        }
+        other => other,
     }
 }
 
