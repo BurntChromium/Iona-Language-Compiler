@@ -19,5 +19,6 @@
 #![forbid(unsafe_code)]
 
 mod own;
+mod terminate;
 
 pub use own::check;

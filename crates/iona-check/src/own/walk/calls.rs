@@ -14,6 +14,64 @@ impl<'a, 'e> Walker<'a, 'e> {
             })
     }
 
+    /// Records what a call says about the size of its arguments, for Terminate. A call within the
+    /// component gets the matrix of its arguments against the caller's parameters. A trait method
+    /// call also gets an unknown edge to each of its implementations in the component, which is
+    /// what the call runs. A call that passes a reference for writing, to something whose writes
+    /// are not known, makes the body's matrices relate nothing.
+    pub(super) fn record_call(&mut self, i: usize) {
+        let body = self.body;
+        let callee = body.payload[i] as usize;
+        let args = body.children(i);
+        let passes_edit = args
+            .iter()
+            .any(|&a| matches!(self.env.deref(body.ty[a]), Some((RefMode::Edit, _))));
+        if passes_edit {
+            let writes_known = matches!(
+                self.env.program.defs[callee].kind,
+                DefKind::Fn {
+                    body: Some(_),
+                    ..
+                }
+            ) && self.callee_contract(callee).writes.is_empty();
+            if !writes_known {
+                self.mutated = true;
+            }
+        }
+        if !self.report {
+            return;
+        }
+        for &implementation in self.env.implementations(callee) {
+            if self.scc[implementation] {
+                self.calls.push((implementation, Matrix::Unknown));
+            }
+        }
+        if self.scc[callee] {
+            let matrix = self.call_matrix(callee, &args);
+            self.calls.push((callee, matrix));
+        }
+    }
+
+    /// The matrix of a call to a function of the component: each argument against each parameter
+    /// of the caller, strict where the argument is a part of that parameter.
+    fn call_matrix(&self, callee: usize, args: &[usize]) -> Matrix {
+        let DefKind::Fn { params, .. } = &self.env.program.defs[callee].kind else {
+            return Matrix::Unknown;
+        };
+        if params.len() != args.len() {
+            return Matrix::Unknown;
+        }
+        let cols = self.body.param_count;
+        let mut matrix = Matrix::unrelated(args.len() as u32, cols);
+        for (row, &arg) in args.iter().enumerate() {
+            if let Some(origin) = self.size_node[arg].filter(|o| o.param < cols) {
+                let rel = if origin.strict { LT } else { LE };
+                matrix.relate(row as u32, origin.param, rel);
+            }
+        }
+        matrix
+    }
+
     pub(super) fn call(&mut self, i: usize) {
         let body = self.body;
         let def_index = body.payload[i] as usize;

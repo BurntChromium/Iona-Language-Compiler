@@ -15,6 +15,8 @@ use iona_core::{DefKind, Kind, Program, Ty};
 use env::Env;
 use walk::{Contract, Residue, check_body};
 
+use crate::terminate::{self, Matrix};
+
 /// Checks every function of a program, and leaves each body's residue in the program. The
 /// program must have been read without errors.
 pub fn check(program: &mut Program) -> Vec<Diagnostic> {
@@ -91,7 +93,14 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
     let mut queued = vec![false; n];
     let mut in_component = vec![false; n];
     let mut residue = Vec::new();
-    for component in strongly_connected(&callees) {
+    // The components are numbered callees first, so taking them in order checks each after the
+    // components it calls.
+    let numbers = iona_base::scc::components(&callees);
+    let mut components: Vec<Vec<usize>> = vec![Vec::new(); numbers.iter().max().map_or(0, |&m| m as usize + 1)];
+    for (index, &number) in numbers.iter().enumerate() {
+        components[number as usize].push(index);
+    }
+    for component in components {
         let members: Vec<usize> = component.into_iter().filter(|&i| has_body(i)).collect();
         if members.is_empty() {
             continue;
@@ -105,7 +114,7 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
         }
         while let Some(f) = queue.pop_front() {
             queued[f] = false;
-            let computed = check_function(&env, program, f, &contracts, false).contract;
+            let computed = check_function(&env, program, f, &contracts, &in_component, false).contract;
             let merged = contracts[f].union(&computed);
             if merged != contracts[f] {
                 contracts[f] = merged;
@@ -117,11 +126,14 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
                 }
             }
         }
+        let mut calls: Vec<(usize, usize, Matrix)> = Vec::new();
         for &m in &members {
-            let checked = check_function(&env, program, m, &contracts, true);
+            let checked = check_function(&env, program, m, &contracts, &in_component, true);
             diags.extend(checked.diags);
+            calls.extend(checked.residue.calls.iter().map(|(callee, matrix)| (m, *callee, matrix.clone())));
             residue.push((m, checked.residue));
         }
+        terminate::check_component(program, &members, calls, &mut diags);
         for &m in &members {
             in_component[m] = false;
         }
@@ -141,6 +153,7 @@ fn check_function(
     program: &Program,
     index: usize,
     contracts: &[Contract],
+    scc: &[bool],
     report: bool,
 ) -> Checked {
     let DefKind::Fn {
@@ -156,68 +169,11 @@ fn check_function(
             residue: Residue::default(),
         };
     };
-    let (contract, diags, residue) = check_body(env, params, disjoint, body, contracts, report);
+    let (contract, diags, residue) =
+        check_body(env, params, disjoint, body, contracts, scc, report);
     Checked {
         contract,
         diags,
         residue,
     }
-}
-
-/// The strongly connected components of a graph, callees first: a component appears after every
-/// component it has an edge to. Iterative, so that a deep call chain does not recurse.
-fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    const UNSEEN: usize = usize::MAX;
-    let n = edges.len();
-    let mut index = vec![UNSEEN; n];
-    let mut low = vec![0usize; n];
-    let mut on_stack = vec![false; n];
-    let mut stack = Vec::new();
-    let mut out = Vec::new();
-    let mut counter = 0usize;
-    for root in 0..n {
-        if index[root] != UNSEEN {
-            continue;
-        }
-        index[root] = counter;
-        low[root] = counter;
-        counter += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        let mut work: Vec<(usize, usize)> = vec![(root, 0)];
-        while let Some(&(v, next)) = work.last() {
-            if next < edges[v].len() {
-                work.last_mut().expect("the work list is not empty").1 += 1;
-                let w = edges[v][next];
-                if index[w] == UNSEEN {
-                    index[w] = counter;
-                    low[w] = counter;
-                    counter += 1;
-                    stack.push(w);
-                    on_stack[w] = true;
-                    work.push((w, 0));
-                } else if on_stack[w] {
-                    low[v] = low[v].min(index[w]);
-                }
-            } else {
-                work.pop();
-                if low[v] == index[v] {
-                    let mut component = Vec::new();
-                    loop {
-                        let w = stack.pop().expect("the root is on the stack");
-                        on_stack[w] = false;
-                        component.push(w);
-                        if w == v {
-                            break;
-                        }
-                    }
-                    out.push(component);
-                }
-                if let Some(&(parent, _)) = work.last() {
-                    low[parent] = low[parent].min(low[v]);
-                }
-            }
-        }
-    }
-    out
 }

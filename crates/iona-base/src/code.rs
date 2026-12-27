@@ -417,6 +417,21 @@ codes! {
         "is meant. The name of a method must be unique among the traits a type implements.\n\n",
         "For example, `x.show ()` is rejected when both `Show` and `Describe` declare `show` and `x` implements both.\n",
     );
+    UnprovenTermination => "unproven-termination", Error, concat!(
+        "A recursive function does not show that each of its recursive calls passes a smaller argument, \
+         on some parameter, along every cycle of calls. A part taken from a constructor's payload is \
+         smaller than the value it came from, and an argument that is the parameter itself is not \
+         smaller. A call through a trait method is not checked yet, so a cycle through one is rejected.\n\n",
+        "For example, `fn len (xs : List) = match xs { Nil => 0, Cons (_, t) => 1 + len t }` is \
+         accepted, since `t` is a payload of `xs`, but `fn f (n : Int) = f (n + 1)` is rejected.\n",
+    );
+    TerminationTooComplex => "termination-too-complex", Error, concat!(
+        "The size-change check of a recursive group needs more call matrices than its budget. The \
+         check closes the matrices of the calls within the group under composition, and a group whose \
+         closure passes the budget cannot be checked. The message names the group.\n\n",
+        "The group is recursive; splitting it so that fewer functions call each other, or simplifying \
+         its calls, lets the check finish.\n",
+    );
 }
 
 impl fmt::Display for Code {

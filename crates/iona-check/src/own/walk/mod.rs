@@ -18,6 +18,7 @@ use iona_core::{
 use super::diag;
 use super::env::Env;
 use super::store::{ANY, Cause, CauseKind, ELEMENT, Entry, Event, Origin, Step, Store};
+use crate::terminate::{LE, LT, Matrix};
 
 mod calls;
 mod matches;
@@ -35,6 +36,28 @@ pub struct Residue {
     pub node_roots: Vec<NodeRoots>,
     pub returns: Vec<u32>,
     pub assigns_full: Vec<u32>,
+    /// The call matrices of the calls within the body's component, each with the callee's
+    /// definition index. Terminate reads them; only the reporting pass fills them.
+    pub calls: Vec<(usize, Matrix)>,
+}
+
+/// Where a value comes from, as far as termination is concerned: a parameter, and whether the
+/// value is a strict part of it (taken from a constructor's payload or a field) or the parameter
+/// itself. A value with no origin is unrelated to every parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SizeOrigin {
+    pub param: u32,
+    pub strict: bool,
+}
+
+impl SizeOrigin {
+    /// The origin of a part of this value.
+    fn part(self) -> SizeOrigin {
+        SizeOrigin {
+            strict: true,
+            ..self
+        }
+    }
 }
 
 /// What a function does to its reference parameters, as seen from a call. Writes are recorded
@@ -104,6 +127,8 @@ struct ArmOutcome {
 
 struct MatchFrame {
     scrut: Val,
+    /// The origin of the scrutinee, which each arm's pattern binds from.
+    scrut_size: Option<SizeOrigin>,
     mark: usize,
     events_start: usize,
     arms: Vec<ArmOutcome>,
@@ -137,6 +162,15 @@ pub struct Walker<'a, 'e> {
     /// The assignments whose target held a value, so that the old value is dropped.
     assigns_full: Vec<u32>,
     report: bool,
+    /// The definitions of the component being checked, by index: the calls that stay within it.
+    scc: &'e [bool],
+    /// The origin of each local, and of each node's value, for the size relations of calls.
+    size_local: Vec<Option<SizeOrigin>>,
+    size_node: Vec<Option<SizeOrigin>>,
+    /// Whether the body writes to a place a call could see, so that a size relation through a
+    /// place may no longer hold. Such a body's call matrices relate nothing.
+    mutated: bool,
+    calls: Vec<(usize, Matrix)>,
     /// Whether each node's value is the body's result; see [`sums::result_nodes`].
     results: Vec<bool>,
     /// Whether each node is a match's scrutinee; see [`sums::scrutinees`].
@@ -166,10 +200,18 @@ pub fn check_body(
     disjoint: &[Disjoint],
     body: &Body,
     contracts: &[Contract],
+    scc: &[bool],
     report: bool,
 ) -> (Contract, Vec<Diagnostic>, Residue) {
-    let mut walker = Walker::new(env, params, disjoint, body, contracts, report);
+    let mut walker = Walker::new(env, params, disjoint, body, contracts, scc, report);
     walker.run();
+    if walker.mutated {
+        for (_, matrix) in &mut walker.calls {
+            if let Matrix::Cells { cells, .. } = matrix {
+                cells.iter_mut().for_each(|c| *c = 0);
+            }
+        }
+    }
     let mut drops = walker.drops;
     drops.sort_unstable_by_key(|d| (d.matched, d.local));
     let mut scope_drops = walker.scope_drops;
@@ -194,6 +236,7 @@ pub fn check_body(
         node_roots,
         returns,
         assigns_full,
+        calls: walker.calls,
     };
     (walker.contract, walker.diags, residue)
 }
@@ -205,6 +248,7 @@ impl<'a, 'e> Walker<'a, 'e> {
         disjoint: &[Disjoint],
         body: &'a Body,
         contracts: &'e [Contract],
+        scc: &'e [bool],
         report: bool,
     ) -> Self {
         let local_count = body.local_count;
@@ -228,6 +272,18 @@ impl<'a, 'e> Walker<'a, 'e> {
             diags: Vec::new(),
             drops: Vec::new(),
             report,
+            scc,
+            size_local: (0..local_count)
+                .map(|p| {
+                    (p < body.param_count).then_some(SizeOrigin {
+                        param: p,
+                        strict: false,
+                    })
+                })
+                .collect(),
+            size_node: vec![None; body.len()],
+            mutated: false,
+            calls: Vec::new(),
             scope_drops: Vec::new(),
             node_roots: Vec::new(),
             assigns_full: Vec::new(),
@@ -279,14 +335,16 @@ impl<'a, 'e> Walker<'a, 'e> {
         for i in 0..self.body.len() {
             match self.roles[i] {
                 Role::Skip => {}
-                Role::FirstArm => self.open_match(),
+                Role::FirstArm => self.open_match(i),
                 Role::LetPattern => {
                     let value = self.pop();
-                    self.bind(i, value);
+                    let source = self.size_before_pattern(i);
+                    self.bind(i, value, source);
                 }
                 Role::ArmPattern => {
                     let scrut = self.frames.last().map_or(Val::Error, |f| f.scrut.clone());
-                    self.bind(i, scrut);
+                    let source = self.frames.last().and_then(|f| f.scrut_size);
+                    self.bind(i, scrut, source);
                 }
                 Role::Plain => self.node(i),
             }
@@ -354,13 +412,28 @@ impl<'a, 'e> Walker<'a, 'e> {
         let body = self.body;
         match body.kind[i] {
             Kind::Lit => self.vals.push(Val::Value),
-            Kind::Local | Kind::Field => {
+            Kind::Local => {
+                self.size_node[i] = self
+                    .size_local
+                    .get(body.payload[i] as usize)
+                    .copied()
+                    .flatten();
+                if body.mode[i].is_some() {
+                    self.occurrence(i);
+                }
+            }
+            Kind::Field => {
+                // A field has one child, the record just before it in the postorder array.
+                if body.size[i] == 2 {
+                    self.size_node[i] = self.size_node[i - 1].map(SizeOrigin::part);
+                }
                 if body.mode[i].is_some() {
                     self.occurrence(i);
                 }
             }
             Kind::Call => {
                 self.call(i);
+                self.record_call(i);
                 if !self.sum_guard(i) {
                     self.vals.pop();
                     self.vals.push(Val::Error);
@@ -397,7 +470,10 @@ impl<'a, 'e> Walker<'a, 'e> {
             }
             Kind::LetIntro | Kind::ArmIntro | Kind::PVar | Kind::PLit | Kind::PCtor => {}
             Kind::Let => self.scope_end(i),
-            Kind::Assign => self.assign(i),
+            Kind::Assign => {
+                self.mutated = true;
+                self.assign(i);
+            }
             Kind::Seq => {
                 let second = self.pop();
                 self.pop();

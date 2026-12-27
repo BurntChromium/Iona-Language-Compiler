@@ -3,16 +3,25 @@
 use super::*;
 
 impl<'a, 'e> Walker<'a, 'e> {
-    /// Binds the pattern whose top node is `top` to `value`.
-    pub(super) fn bind(&mut self, top: usize, value: Val) {
+    /// The origin of the value a pattern whose top node is `top` binds: the value just before the
+    /// pattern in the postorder array, which is the `let`'s value.
+    pub(super) fn size_before_pattern(&self, top: usize) -> Option<SizeOrigin> {
+        let start = top + 1 - self.body.size[top] as usize;
+        start.checked_sub(1).and_then(|n| self.size_node[n])
+    }
+
+    /// Binds the pattern whose top node is `top` to `value`, whose origin is `source`. A local
+    /// bound by a constructor pattern is a part of the value, so it is strict.
+    pub(super) fn bind(&mut self, top: usize, value: Val, source: Option<SizeOrigin>) {
         let value = self.derive_val(&value, None);
-        let mut work = vec![(top, value)];
-        while let Some((n, v)) = work.pop() {
+        let mut work = vec![(top, value, source)];
+        while let Some((n, v, size)) = work.pop() {
             match self.body.kind[n] {
                 Kind::PVar => {
                     let local = self.body.payload[n];
                     let ty = self.body.ty[n];
                     self.local_ty[local as usize] = Some(ty);
+                    self.size_local[local as usize] = size;
                     if let (true, Val::Ref { origins, .. }) = (self.report, &v) {
                         let roots = self.roots_of(origins);
                         self.node_roots.push(NodeRoots {
@@ -70,7 +79,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                         } else {
                             self.derive_val(&v, Some(step))
                         };
-                        work.push((child, derived));
+                        work.push((child, derived, size.map(SizeOrigin::part)));
                     }
                 }
                 _ => {}

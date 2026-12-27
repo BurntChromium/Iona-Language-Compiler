@@ -183,6 +183,8 @@ const RAISERS: &[(Code, &[(&str, &str)])] = &[
     (Code::InferredRowWithoutBody, &[("iona-desugar", "")]),
     (Code::UndeclaredEffect, &[("iona-infer", "")]),
     (Code::PolymorphicRecursion, &[("iona-infer", "")]),
+    (Code::UnprovenTermination, &[("iona-check", "")]),
+    (Code::TerminationTooComplex, &[("iona-check", "")]),
     (Code::UnboundedType, &[("iona-desugar", "")]),
     (Code::MissingField, &[("iona-desugar", "")]),
 ];

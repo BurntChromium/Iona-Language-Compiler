@@ -4,13 +4,17 @@ use super::scopes::body_top_bound;
 use super::*;
 
 impl<'a, 'e> Walker<'a, 'e> {
-    pub(super) fn open_match(&mut self) {
+    /// Opens the match whose first arm starts at `marker`. The scrutinee is the subtree that ends
+    /// just before it.
+    pub(super) fn open_match(&mut self, marker: usize) {
         let scrut = self.pop();
+        let scrut_size = marker.checked_sub(1).and_then(|n| self.size_node[n]);
         self.store.logging = true;
         let mark = self.store.mark();
         let events_start = self.store.events.len();
         self.frames.push(MatchFrame {
             scrut,
+            scrut_size,
             mark,
             events_start,
             arms: Vec::new(),
