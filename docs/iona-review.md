@@ -58,3 +58,10 @@ Choices made where the docs were silent. Say if any is wrong.
 - The standard library has no tests yet: it has no list or `len` to write them on.
 - **For later:** if constructor tags in unions were unique across the program, widening would
   cost nothing and need no code. It trades against separate compilation (item 19).
+
+## Traits
+
+- A type with an inherent method and a trait method of the same name is an error
+  (`ambiguous-method`); neither silently wins.
+- A call with a bound's evidence is not a tail call, so a recursive generic function with bounds
+  is a case to watch.

@@ -511,6 +511,9 @@ judgment. Not proven: calls with more than two reference arguments.
   [arithmetic modes](iona-implementation.md#arithmetic-modes), `derives` through the generic shape
   of a data type ([Deriving](iona-implementation.md#what-the-compiler-provides)), and generic code
   instantiated by monomorphization.
+  - *First slice done:* traits with methods, implementations for data types, coherence and the
+    orphan rule, `where` bounds, evidence chosen once by inference and substituted by
+    monomorphization.
 - [ ] **15a. Build: buffers,** and on them `Vec`, strings and string literals
   ([Data representation](iona-implementation.md#data-representation)). The proof (7a) is
   finished first.
