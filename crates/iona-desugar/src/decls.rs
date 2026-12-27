@@ -552,6 +552,16 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
     if ds.kind(decl) != NodeKind::ResOp {
         let has_body = ds.has_child(decl, NodeKind::Body);
         let declared = crate::effects::declared(ds, decl, has_body);
+        // A trait method's row is its contract, which an implementation is checked against, so it
+        // must be written: an inferred one has no contract to check against.
+        if matches!(declared, Declared::Inferred)
+            && matches!(
+                ds.program.defs[job.def.index()].owner,
+                Some(iona_core::Owner::Trait { .. })
+            )
+        {
+            ds.unsupported(name_span, "`!!` on a trait method", "16");
+        }
         let row = match &declared {
             Declared::Written(row) if !has_body => row.clone(),
             _ => EffectRow::default(),

@@ -84,9 +84,15 @@ impl EffectRow {
 
     /// Whether some atom of `declared` allows the atom `id`, which is interned in `atoms`.
     pub fn covers(&self, atoms: &[Atom], id: AtomId) -> bool {
-        let atom = &atoms[id.index()];
-        self.0.iter().any(|&d| atom.covered_by(&atoms[d.index()]))
+        covers_atom(&self.0, atoms, id)
     }
+}
+
+/// Whether some atom of `row`, a sorted set of atom ids, allows the atom `id`, which is interned in
+/// `atoms`. [`EffectRow::covers`] is this for a row's own atoms.
+pub fn covers_atom(row: &[AtomId], atoms: &[Atom], id: AtomId) -> bool {
+    let atom = &atoms[id.index()];
+    row.iter().any(|&d| atom.covered_by(&atoms[d.index()]))
 }
 
 /// What a definition's source declares its row to be.

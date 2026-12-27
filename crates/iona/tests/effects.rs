@@ -162,3 +162,84 @@ fn commute_is_not_supported_yet() {
     assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
     assert_eq!(found, [("not-supported-yet", 3)]);
 }
+
+/// A resource and a trait whose `load` performs `file.read`, with a `Point` to implement it for.
+const STORE: &str = "resource file {
+  fn read (path : Int) -> Int
+  fn write (path : Int) -> Int
+}
+trait Store {
+  fn load (self : view Self) -> Int ! {file.read}
+}
+type Point {
+  x : Int
+}
+";
+
+#[test]
+fn an_implementation_within_the_trait_row_is_accepted() {
+    let text = format!(
+        "{STORE}impl Store for Point {{
+  fn load (self : view Point) -> Int !! = file.read self.x
+}}
+fn twice[T] (v : view T) -> Int ! {{file.read}} where T : Store = v.load + v.load
+fn main () -> Int = 0
+"
+    );
+    let (found, bugs) = located("within", &text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, []);
+}
+
+#[test]
+fn an_implementation_outside_the_trait_row_is_reported_at_the_implementation() {
+    let text = format!(
+        "{STORE}impl Store for Point {{
+  fn load (self : view Point) -> Int !! = file.write self.x
+}}
+fn main () -> Int = 0
+"
+    );
+    let (found, bugs) = located("outside", &text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, [("undeclared-effect", 12)]);
+}
+
+#[test]
+fn an_implementation_must_fit_both_its_own_row_and_the_trait_row() {
+    // Its own row allows `file.write`, which the trait's row does not.
+    let text = format!(
+        "{STORE}impl Store for Point {{
+  fn load (self : view Point) -> Int ! {{file.read, file.write}} = file.write self.x
+}}
+fn main () -> Int = 0
+"
+    );
+    let (found, bugs) = located("both", &text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, [("undeclared-effect", 12)]);
+}
+
+#[test]
+fn a_call_through_a_bound_brings_the_trait_row() {
+    let text = format!(
+        "{STORE}impl Store for Point {{
+  fn load (self : view Point) -> Int !! = 1
+}}
+fn twice[T] (v : view T) -> Int ! {{}} where T : Store = v.load
+fn main () -> Int = 0
+"
+    );
+    let (found, bugs) = located("bound", &text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, [("undeclared-effect", 14)]);
+}
+
+#[test]
+fn an_inferred_row_on_a_trait_method_is_not_supported_yet() {
+    let text =
+        "trait Store {\n  fn load (self : view Self) -> Int !! = 1\n}\nfn main () -> Int = 0\n";
+    let (found, bugs) = located("inferred-trait", text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, [("not-supported-yet", 2)]);
+}
