@@ -142,3 +142,10 @@ fn empty_file_and_comments_only() {
 fn a_match_inside_parentheses_across_lines() {
     assert_clean("fn m (x : Int) -> Int = (match x {\n  | 0 -> 1\n  | _ -> 2\n})\n");
 }
+
+#[test]
+fn indexes_and_type_arguments_after_values() {
+    assert_clean("fn f () -> Int = v[0] + w.items[i + 1] + g[Int, {file.read}] 2\n");
+    assert_clean("fn f () -> Int = match v[(a)] {\n  | Some x -> x\n  | None -> 0\n}\n");
+    assert_clean("fn f () -> Int = m[a][b].x\n");
+}
