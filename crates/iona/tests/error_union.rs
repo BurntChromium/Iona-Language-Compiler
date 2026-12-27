@@ -168,14 +168,118 @@ fn a_match_on_a_union_must_name_every_member() {
 }
 
 #[test]
-fn a_union_outside_an_error_position_is_refused() {
+fn a_union_in_a_field_is_refused() {
     let text =
-        format!("{ERRS}fn bad (x : IoError | ParseError) -> Int = 0\nfn main () -> Int = 0\n");
-    let errors = errors_of("outside", &text).expect("the program is read");
+        format!("{ERRS}type Holder {{\n  x : IoError | ParseError\n}}\nfn main () -> Int = 0\n");
+    let errors = errors_of("field", &text).expect("the program is read");
+    assert!(
+        errors.contains(&("type-mismatch".to_owned(), line_of(&text, "x : IoError"))),
+        "got {errors:?}"
+    );
+}
+
+#[test]
+fn a_union_as_a_type_argument_is_refused() {
+    let text = format!(
+        "{ERRS}fn bad (x : Option[IoError | ParseError]) -> Int = 0\nfn main () -> Int = 0\n"
+    );
+    let errors = errors_of("type_argument", &text).expect("the program is read");
     assert!(
         errors.contains(&("type-mismatch".to_owned(), line_of(&text, "fn bad"))),
         "got {errors:?}"
     );
+}
+
+#[test]
+fn a_union_parameter_takes_a_union_value_and_matches_it() {
+    let text = format!(
+        "{ERRS}fn code (e : view (IoError | ParseError)) -> Int = match e {{\n  | NotFound -> 1\n  | Denied k -> k\n  | BadDigit -> 2\n  | Empty -> 3\n}}\n\
+         fn main () -> Int = match both 0 {{\n  | Ok v -> v\n  | Err e -> code e\n}}\n"
+    );
+    assert_eq!(run_value("union_param_view", &text), "1");
+}
+
+#[test]
+fn an_owned_union_parameter_and_result_run() {
+    let text = format!(
+        "{ERRS}fn keep (e : IoError | ParseError) -> IoError | ParseError = e\n\
+         fn main () -> Int = match both 0 {{\n  | Ok v -> v\n  | Err e -> match keep e {{\n    | NotFound -> 1\n    | Denied k -> k\n    | BadDigit -> 2\n    | Empty -> 3\n  }}\n}}\n"
+    );
+    assert_eq!(run_value("owned_union", &text), "1");
+}
+
+#[test]
+fn a_question_widens_a_union_into_a_union_with_all_its_members() {
+    let text = format!(
+        "{ERRS}type Ne {{\n  | Missing\n}}\n\
+         fn three (a : Int) -> Result[Int, Ne | IoError | ParseError] = {{\n  let x = both a?\n  Ok x\n}}\n\
+         fn main () -> Int = match three 0 {{\n  | Ok v -> v\n  | Err Missing -> 4\n  | Err NotFound -> 1\n  | Err e -> 0\n}}\n"
+    );
+    assert_eq!(run_value("superset", &text), "1");
+}
+
+#[test]
+fn a_member_variable_is_not_widened_to_a_union_parameter() {
+    let text = format!(
+        "{ERRS}fn code (e : IoError | ParseError) -> Int = 0\n\
+         fn main () -> Int = {{\n  let n = NotFound\n  code n\n}}\n"
+    );
+    let errors = errors_of("member_var", &text).expect("the program is read");
+    assert!(
+        errors.contains(&("type-mismatch".to_owned(), line_of(&text, "code n"))),
+        "got {errors:?}"
+    );
+}
+
+#[test]
+fn a_member_variable_is_not_widened_into_an_error_result() {
+    let text = format!(
+        "{ERRS}fn wrap (n : Int) -> Result[Int, IoError | ParseError] = {{\n  let e = NotFound\n  Err e\n}}\n\
+         fn main () -> Int = 0\n"
+    );
+    let errors = errors_of("member_var_err", &text).expect("the program is read");
+    assert!(
+        errors.contains(&("type-mismatch".to_owned(), line_of(&text, "Err e"))),
+        "got {errors:?}"
+    );
+}
+
+#[test]
+fn an_ambiguous_constructor_needs_its_type() {
+    let text = "type A {\n  | Bad\n}\ntype B {\n  | Bad\n}\n\
+fn f (n : Int) -> Result[Int, A | B] = Err Bad\n\
+fn main () -> Int = 0\n";
+    let errors = errors_of("ambiguous", text).expect("the program is read");
+    assert_eq!(
+        errors,
+        vec![("ambiguous-constructor".to_owned(), line_of(text, "Err Bad"))]
+    );
+}
+
+#[test]
+fn a_qualified_constructor_names_its_member() {
+    let text = "type A {\n  | Bad\n}\ntype B {\n  | Bad\n}\n\
+fn f (n : Int) -> Result[Int, A | B] = Err B.Bad\n\
+fn main () -> Int = match f 0 {\n  | Ok v -> v\n  | Err A.Bad -> 1\n  | Err B.Bad -> 2\n}\n";
+    assert_eq!(run_value("qualified", text), "2");
+}
+
+#[test]
+fn a_field_read_on_a_union_is_refused() {
+    let text = format!(
+        "{ERRS}fn main () -> Int = {{\n  let e = both 0\n  match e {{\n    | Ok v -> v\n    | Err x -> x.n\n  }}\n}}\n"
+    );
+    let errors = errors_of("field_read", &text).expect("the program is read");
+    assert!(!errors.is_empty(), "a field read on a union is refused");
+}
+
+#[test]
+fn a_method_call_on_a_union_is_refused() {
+    let text = format!(
+        "{ERRS}fn main () -> Int = match both 0 {{\n  | Ok v -> v\n  | Err x -> x.describe\n}}\n"
+    );
+    let errors = errors_of("method_call", &text).expect("the program is read");
+    assert!(!errors.is_empty(), "a method call on a union is refused");
 }
 
 #[test]

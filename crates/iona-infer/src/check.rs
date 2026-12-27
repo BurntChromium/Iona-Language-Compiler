@@ -73,6 +73,13 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
     }
     // The arguments widened to a union, as (node, the union's variable), in node order.
     let mut widen: Vec<(u32, Var)> = Vec::new();
+    // The constructors of early exits: the error of a `?` is widened at them.
+    let mut exit_ctor = vec![false; n];
+    for i in 0..n {
+        if body.kind[i] == Kind::Exit {
+            exit_ctor[body.children(i)[0]] = true;
+        }
+    }
 
     // The method calls of the body: each one's arguments start after its receiver, so the node
     // after the receiver is where the call is resolved.
@@ -147,6 +154,7 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
                 i,
                 &frame.calls,
                 &mut widen,
+                exit_ctor[i],
             );
         }
         drain(st, program);
@@ -394,6 +402,7 @@ fn forward(
     i: usize,
     calls: &[Option<Inst>],
     widen: &mut Vec<(u32, Var)>,
+    at_exit: bool,
 ) {
     let kids = body.children(i);
     let span = body.origin[i];
@@ -471,9 +480,10 @@ fn forward(
                 if let (Some(&param), Some(&at)) =
                     (inst.params.get(k), callee_sig.param_spans.get(k))
                 {
-                    // A member's value in a union position is widened to the union, as the field of
-                    // a constructor is; the node keeps its member type.
-                    if widens_to(st, program, tv[kid], param) {
+                    // A member written as a constructor, or a `?`'s error, is widened to a union position;
+                    // the node keeps its own type.
+                    let constructed = body.kind[kid] == Kind::Construct;
+                    if widens_to(st, program, tv[kid], param, constructed, at_exit) {
                         widen.push((kid as u32, param));
                         continue;
                     }

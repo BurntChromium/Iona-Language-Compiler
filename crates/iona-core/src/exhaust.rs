@@ -103,7 +103,12 @@ fn build(program: &Program, body: &Body, node: usize) -> Pat {
                 .into_iter()
                 .map(|sub| build(program, body, sub))
                 .collect();
-            let union = match program.types.get(body.ty[node]) {
+            // The matched type is an error union, possibly through a reference to it.
+            let mut matched = body.ty[node];
+            while let Ty::Ref(_, inner) = program.types.get(matched) {
+                matched = inner;
+            }
+            let union = match program.types.get(matched) {
                 Ty::Union(index) => Some(index),
                 _ => None,
             };

@@ -17,7 +17,9 @@
 //!
 //! `run` returns the error union `EA | EB`, of a type with a field and a type of tags only. Each
 //! `?` in `run` fails with a member of one of them, which widens to the union at the exit, and
-//! `main` names the members in its match.
+//! `main` names the members in its match. `code_all` takes the union as a `view` parameter, and
+//! `main` passes it the error of `lvl2`. `lvl1` and `lvl2` chain `?`s whose union widens to each superset
+//! (`EA | EB | EC`, then `EA | EB | EC | ED`), and `main` passes the error to `code_all`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -299,6 +301,8 @@ type L {\n  | Nil\n  | Cons Int L\n\
 type R {\n  l : L\n  n : Int\n}\n\
 type Box[A] {\n  | Full A\n  | Empty\n}\n\
 type EA {\n  | Nf\n  | Dn Int\n}\ntype EB {\n  | Bad\n  | Gone\n}\n\
+type EC {\n  | Lost\n  | Stale Int\n}\ntype ED {\n  | Ghost\n}\n\
+fn code_all (e : view (EA | EB | EC | ED)) -> Int = match e {\n  | Nf -> 0 - 3000\n  | Dn k -> 0 - k\n  | Bad -> 0 - 1000\n  | Gone -> 0 - 2000\n  | Lost -> 0 - 4000\n  | Stale k -> 0 - 5000 - k\n  | Ghost -> 0 - 6000\n}\n\
 fn rd (p : view P) -> Int = p.n\n\
 fn sel (q : view Q) -> Int = q.p.n\n\
 fn first (q : view Q) -> view P = q.p\n\
@@ -1093,8 +1097,12 @@ fn program(seed: u64) -> Program {
     text.push_str(&format!(
         "fn run () -> Result[Int, EA | EB] = Ok ({rendered})\n"
     ));
+    // `lvl1` widens the error of `run` to a superset, and `lvl2` widens again. Each passes the error
+    // on unchanged, so `main` gets the same value whichever level it reads.
     text.push_str(
-        "fn main () -> Int = match run () {\n | Ok v -> v\n | Err (Dn k) -> 0 - k\n | Err Nf -> 0 - 3000\n | Err Bad -> 0 - 1000\n | Err Gone -> 0 - 2000\n}\n",
+        "fn lvl1 () -> Result[Int, EA | EB | EC] = {\n  let v = run ()?\n  Ok v\n}\n\
+         fn lvl2 () -> Result[Int, EA | EB | EC | ED] = {\n  let v = lvl1 ()?\n  Ok v\n}\n\
+         fn main () -> Int = match lvl2 () {\n | Ok v -> v\n | Err e -> code_all e\n}\n",
     );
     Program { text, expected }
 }

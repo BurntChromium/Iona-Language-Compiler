@@ -440,6 +440,8 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
             let text = ds.text(name).to_string();
             let ty_node = type_child(ds, param);
             let span = ty_node.map(|t| ds.span(t)).unwrap_or_else(|| ds.span(name));
+            // A parameter may be an error union, as may a result.
+            ds.union_here = true;
             let ty = ty_node.and_then(|t| translate(ds, t));
             if let Res::Local(local) = ds.res_of(name) {
                 param_locals.push(local);
@@ -464,6 +466,7 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
         }
         if let Some(ty_node) = type_child(ds, result) {
             ret_span = ds.span(ty_node);
+            ds.union_here = true;
             ret = translate(ds, ty_node);
         }
     }

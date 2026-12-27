@@ -100,7 +100,7 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                         let &(module, decl) = ds.aliases.get(&def)?;
                         ds.module = module;
                         node = alias_body(ds, decl)?;
-                        ds.union_here = error_position;
+                        // An alias names a type, not a position: a union in its body is refused.
                     }
                     RKind::Trait => {
                         let span = ds.span(last);
@@ -129,11 +129,11 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                     ds.diags.push(
                         Diagnostic::new(
                             Code::TypeMismatch,
-                            "an error union is written outside the error position of `Result`",
+                            "an error union is written where no union is allowed",
                         )
-                        .with_primary(span, "this union is not an error type")
+                        .with_primary(span, "this union is not allowed here")
                         .with_help(
-                            "an error union `A | B` may only be the second argument of `Result`, as in `Result[T, A | B]`",
+                            "an error union `A | B` may be the second argument of `Result`, as in `Result[T, A | B]`, a parameter type or a result type; a field, a type argument and an alias may not name one",
                         ),
                     );
                     return None;

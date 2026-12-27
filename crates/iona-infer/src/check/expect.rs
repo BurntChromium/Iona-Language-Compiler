@@ -87,20 +87,38 @@ pub(super) fn pipe_into_no_parameters(
     );
 }
 
-/// Whether a value of type `actual` is widened to `expected`: `expected` is an error union, and
-/// `actual` is one of its member data types. Such a value is not unified with the union. Its node
-/// records the widening, which lowering performs, and the node keeps the member's type.
-pub(super) fn widens_to(st: &mut State, program: &Program, actual: Var, expected: Var) -> bool {
-    let (Some(Term::Union(index)), Some(Term::Data(member))) =
-        (st.vars.term(expected), st.vars.term(actual))
-    else {
+/// Whether a value of type `actual` is widened to `expected`, an error union. A member's value is
+/// widened when it is written as a constructor in the union position (`constructed`), or when it is
+/// the error of a `?` (`at_exit`). A union's value is widened to a union that has all its members,
+/// and only at a `?`. Such a value is not unified with the union. Its node records the widening,
+/// which lowering performs, and the node keeps its own type.
+pub(super) fn widens_to(
+    st: &mut State,
+    program: &Program,
+    actual: Var,
+    expected: Var,
+    constructed: bool,
+    at_exit: bool,
+) -> bool {
+    let Some(Term::Union(index)) = st.vars.term(expected) else {
         return false;
     };
-    program
-        .types
-        .union_members(index)
-        .binary_search(&member)
-        .is_ok()
+    let members = program.types.union_members(index);
+    match st.vars.term(actual) {
+        Some(Term::Data(member)) => {
+            (constructed || at_exit) && members.binary_search(&member).is_ok()
+        }
+        Some(Term::Union(from)) => {
+            at_exit
+                && from != index
+                && program
+                    .types
+                    .union_members(from)
+                    .iter()
+                    .all(|m| members.binary_search(m).is_ok())
+        }
+        _ => false,
+    }
 }
 
 /// Unifies an actual type with an expected one, reporting a mismatch at the actual's node. A loose
