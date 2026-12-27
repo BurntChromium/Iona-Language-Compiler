@@ -30,7 +30,7 @@ use tailcall::{ArmScope, Shared};
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
     Intrinsic, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode,
-    Region, RegionId, Roots, Rvalue, Span, Stmt, Sym, Ty, TyId,
+    Region, RegionId, Roots, Rvalue, Span, Stmt, Sym, Ty, TyId, Widening,
 };
 
 /// Why a body could not be lowered.
@@ -52,8 +52,17 @@ pub fn lower(program: &Program, map: &SourceMap) -> Result<Module, LowerError> {
 /// function, by id. Monomorphization reads the core's capabilities through the data types.
 #[derive(Clone, Debug, Default)]
 pub struct Origins {
-    pub data: Vec<DefId>,
+    pub data: Vec<DataOrigin>,
     pub func: Vec<DefId>,
+}
+
+/// What a data type of the module is in the core: a declared data type, or an error union, which has
+/// no definition of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataOrigin {
+    Def(DefId),
+    /// The union with this index in the core's interner.
+    Union(u32),
 }
 
 /// Lowers a checked program to SIR, and returns with it the core definitions it came from.
@@ -95,10 +104,15 @@ pub fn lower_with_defs(
         f.type_names = lw.param_names(&def.params);
         lw.m.fns[fid.0 as usize] = f;
     }
-    let mut data_def = vec![DefId::new(0); lw.m.datas.len()];
+    let mut data_def = vec![DataOrigin::Def(DefId::new(0)); lw.m.datas.len()];
     for (def, data) in lw.data_of.iter().enumerate() {
         if let Some(data) = data {
-            data_def[data.ix()] = DefId::new(def);
+            data_def[data.ix()] = DataOrigin::Def(DefId::new(def));
+        }
+    }
+    for (index, data) in lw.union_of.iter().enumerate() {
+        if let Some(data) = data {
+            data_def[data.ix()] = DataOrigin::Union(index as u32);
         }
     }
     let mut func_def = vec![DefId::new(0); lw.m.fns.len()];
@@ -215,6 +229,8 @@ struct Lowering<'a> {
     m: Module,
     data_of: Vec<Option<DataId>>,
     ctor_of: Vec<Option<CtorId>>,
+    /// The data type of each error union, by the union's index in the core's interner.
+    union_of: Vec<Option<DataId>>,
     global_of: Vec<Option<GlobalId>>,
     fn_of: Vec<Option<FnId>>,
     ty_memo: HashMap<CoreTypeId, TyId>,
@@ -291,6 +307,7 @@ impl<'a> Lowering<'a> {
             m,
             data_of: vec![None; program.defs.len()],
             ctor_of: vec![None; program.defs.len()],
+            union_of: vec![None; program.types.union_count()],
             global_of: vec![None; program.defs.len()],
             fn_of: vec![None; program.defs.len()],
             ty_memo: HashMap::new(),
@@ -431,6 +448,7 @@ impl<'a> Lowering<'a> {
             };
             self.m.seal_data(data);
         }
+        self.declare_unions(program)?;
         for (index, def) in program.defs.iter().enumerate() {
             match &def.kind {
                 DefKind::Intrinsic {
@@ -559,8 +577,9 @@ impl<'a> Lowering<'a> {
                     current = inner;
                 }
                 CoreTy::Int => break self.int_ty,
-                CoreTy::Union(_) => {
-                    return Err(bug("an error union is not lowered yet", String::new()));
+                CoreTy::Union(index) => {
+                    let data = self.union_data(index)?;
+                    break self.m.intern(Ty::Data(data));
                 }
                 CoreTy::Unknown => {
                     return Err(bug(
@@ -909,6 +928,7 @@ impl<'a> Lowering<'a> {
             Kind::Call => {
                 let n = body.children(i).len();
                 let args = self.pop_operands(n)?;
+                let args = self.widen_operands(i, args)?;
                 let ty = self.ty(body.ty[i])?;
                 let roots = self.roots_of(i, ty)?;
                 let callee = body.payload[i] as usize;
@@ -945,6 +965,7 @@ impl<'a> Lowering<'a> {
             Kind::Construct => {
                 let n = body.children(i).len();
                 let fields = self.pop_operands(n)?;
+                let fields = self.widen_operands(i, fields)?;
                 let ty = self.ty(body.ty[i])?;
                 let roots = self.roots_of(i, ty)?;
                 let ctor = self.ctor_of[body.payload[i] as usize]
@@ -1255,6 +1276,61 @@ impl<'a> Lowering<'a> {
     }
 
     /// The last `n` values, in the order they were pushed.
+    /// The operands of a call or a construction, with each one that inference widened to an error union
+    /// converted by a [`Rvalue::Widen`] into a temporary of the union. `ops` are the operands in order.
+    fn widen_operands(
+        &mut self,
+        parent: usize,
+        mut ops: Vec<Operand>,
+    ) -> Result<Vec<Operand>, LowerError> {
+        let body = self.body();
+        for (k, kid) in body.children(parent).into_iter().enumerate() {
+            let Some(union) = body.widened_to(kid) else {
+                continue;
+            };
+            let CoreTy::Union(index) = self.program.types.get(union) else {
+                return Err(bug(
+                    "a widening's target is not an error union",
+                    String::new(),
+                ));
+            };
+            let CoreTy::Data(member) = self.program.types.get(body.ty[kid]) else {
+                return Err(bug("a widened value is not a data type", String::new()));
+            };
+            let from = self.data_of[member.index()]
+                .ok_or_else(|| bug("a widened value has no data type", String::new()))?;
+            let base = self
+                .program
+                .types
+                .union_offset(index, member)
+                .ok_or_else(|| {
+                    bug(
+                        "a widened value is not a member of its union",
+                        String::new(),
+                    )
+                })?;
+            let to = self.union_data(index)?;
+            let ty = self.m.intern(Ty::Data(to));
+            let roots = self.roots_of(kid, ty)?;
+            let t = self.temp(ty, roots);
+            let widening = Widening {
+                src: ops[k],
+                from,
+                to,
+                base,
+            };
+            self.emit(
+                Stmt::Assign {
+                    dst: whole(t),
+                    rv: Rvalue::Widen(widening),
+                },
+                kid,
+            );
+            ops[k] = Operand::Move(whole(t));
+        }
+        Ok(ops)
+    }
+
     fn pop_operands(&mut self, n: usize) -> Result<Vec<Operand>, LowerError> {
         if self.vals.len() < n {
             return Err(bug("operands are missing from the stack", String::new()));
@@ -1287,6 +1363,102 @@ impl<'a> Lowering<'a> {
     }
 
     /// A temporary of a type, declared in the current region.
+    /// The data type of an error union, which must have been declared.
+    fn union_data(&self, index: u32) -> Result<DataId, LowerError> {
+        self.union_of
+            .get(index as usize)
+            .copied()
+            .flatten()
+            .ok_or_else(|| bug("an error union has no data type", String::new()))
+    }
+
+    /// Declares each error union as a data type whose constructors are its members' constructors, in
+    /// the order the core numbers them, with the members' fields. A union is owned when a member is,
+    /// and it is its own recursive group: its members are reached through its constructors' fields.
+    fn declare_unions(&mut self, program: &Program) -> Result<(), LowerError> {
+        for index in 0..program.types.union_count() as u32 {
+            let members: Vec<DefId> = program.types.union_members(index).to_vec();
+            let id = DataId(self.m.datas.len() as u32);
+            let mut text = format!("union_{index}");
+            for member in &members {
+                text.push('_');
+                text.push_str(&program.defs[member.index()].name);
+            }
+            let name = self.m.sym(&text);
+            let owned = members
+                .iter()
+                .any(|m| program.owned.get(m.index()).copied().unwrap_or(false));
+            let start = self.m.ctors.len() as u32;
+            for member in members {
+                let member_data = self.data_of[member.index()].ok_or_else(|| {
+                    bug(
+                        "an error union has a member with no data type",
+                        String::new(),
+                    )
+                })?;
+                for c in self.m.ctors_of(member_data).to_vec() {
+                    let tag = self.m.ctors.len() as u32 - start;
+                    self.m.ctors.push(Ctor {
+                        name: c.name,
+                        data: id,
+                        tag,
+                        fields: c.fields,
+                    });
+                }
+            }
+            self.m.datas.push(Data {
+                name,
+                owned,
+                group: id,
+                tag: false,
+                ctors: Range {
+                    start,
+                    len: self.m.ctors.len() as u32 - start,
+                },
+                lang: None,
+                param_names: Vec::new(),
+            });
+            self.m.seal_data(id);
+            self.union_of[index as usize] = Some(id);
+        }
+        Ok(())
+    }
+
+    /// The constructor a pattern matches, as the matched type has it: a member's constructor matched
+    /// against an error union is the union's constructor with the member's tag offset.
+    fn pattern_ctor(&self, pattern: usize) -> Result<CtorId, LowerError> {
+        let body = self.body();
+        let member_def = DefId::new(body.payload[pattern] as usize);
+        let member = self.ctor_of[member_def.index()]
+            .ok_or_else(|| bug("a pattern names a non-constructor", String::new()))?;
+        let mut matched = body.ty[pattern];
+        if let CoreTy::Ref(_, inner) = self.program.types.get(matched) {
+            matched = inner;
+        }
+        let CoreTy::Union(index) = self.program.types.get(matched) else {
+            return Ok(member);
+        };
+        let DefKind::Ctor {
+            data: member_data, ..
+        } = self.program.defs[member_def.index()].kind
+        else {
+            return Err(bug("a pattern names a non-constructor", String::new()));
+        };
+        let offset = self
+            .program
+            .types
+            .union_offset(index, member_data)
+            .ok_or_else(|| {
+                bug(
+                    "a pattern's constructor is not a member of its union",
+                    String::new(),
+                )
+            })?;
+        let union = self.union_data(index)?;
+        let start = self.m.datas[union.ix()].ctors.start;
+        Ok(CtorId(start + offset + self.m.ctors[member.ix()].tag))
+    }
+
     fn temp(&mut self, ty: TyId, roots: Option<Roots>) -> LocalId {
         let region = self.cur();
         let tmp = self.tmp;

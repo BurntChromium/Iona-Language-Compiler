@@ -1100,6 +1100,30 @@ impl<'a> Parser<'a> {
             let (place, _) = self.place(st)?;
             return Ok(Rvalue::Borrow(mode, place));
         }
+        if self.is_word("widen") {
+            self.pos += 1;
+            let src = self.operand(st)?;
+            self.expect_word("from")?;
+            let from_name = self.name()?;
+            let from = self.data_ref(from_name);
+            self.expect_word("to")?;
+            let to_name = self.name()?;
+            let to = self.data_ref(to_name);
+            self.expect_word("at")?;
+            let base = match self.peek() {
+                Kind::Int(v) if v >= 0 => {
+                    self.pos += 1;
+                    v as u32
+                }
+                _ => return self.err(format!("expected a tag, found {}", self.describe())),
+            };
+            return Ok(Rvalue::Widen(crate::model::Widening {
+                src,
+                from,
+                to,
+                base,
+            }));
+        }
         if self.is_word("construct") {
             self.pos += 1;
             let at = self.offset();

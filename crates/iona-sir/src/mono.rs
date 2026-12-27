@@ -20,10 +20,10 @@ use std::collections::HashMap;
 
 use iona_core::{Program, Ty as CoreTy, TypeId as CoreTypeId, capability};
 
-use crate::lower::Origins;
+use crate::lower::{DataOrigin, Origins};
 use crate::model::{
     ArmKey, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId, Module, Range,
-    Rvalue, Stmt, Ty, TyId,
+    Rvalue, Stmt, Ty, TyId, Widening,
 };
 
 /// The most instances of one program that are made. Each instance is a function or a data type, so
@@ -276,10 +276,10 @@ impl Mono<'_> {
             format!("{}[{}]", src.name(source.name), shown.join(", "))
         };
         let name = self.out.sym(&text);
-        let mut core = self
-            .core
-            .types
-            .intern(CoreTy::Data(self.origins.data[d.ix()]));
+        let mut core = match self.origins.data[d.ix()] {
+            DataOrigin::Def(def) => self.core.types.intern(CoreTy::Data(def)),
+            DataOrigin::Union(index) => self.core.types.intern(CoreTy::Union(index)),
+        };
         for &a in &args {
             let arg = self.core_of_out(a)?;
             core = self.core.types.intern(CoreTy::Apply(core, arg));
@@ -412,6 +412,20 @@ impl Mono<'_> {
                     func.stmts[i] = Stmt::Assign {
                         dst,
                         rv: Rvalue::Call(callee, Range::default(), ops),
+                    };
+                }
+                // A widening's data types are non-generic, so they are the output's data types.
+                Stmt::Assign {
+                    dst,
+                    rv: Rvalue::Widen(w),
+                } => {
+                    let from = self.nongeneric[w.from.ix()]
+                        .ok_or_else(|| bug("a widening names a generic data type"))?;
+                    let to = self.nongeneric[w.to.ix()]
+                        .ok_or_else(|| bug("a widening names a generic data type"))?;
+                    func.stmts[i] = Stmt::Assign {
+                        dst,
+                        rv: Rvalue::Widen(Widening { from, to, ..w }),
                     };
                 }
                 Stmt::Assign {

@@ -12,6 +12,7 @@ impl<'a> Lowering<'a> {
         match self.program.types.get(head) {
             CoreTy::Data(def) => self.data_of[def.index()]
                 .ok_or_else(|| bug("a type names a non-data definition", String::new())),
+            CoreTy::Union(index) => self.union_data(index),
             _ => Err(bug("a match on a type that is not data", String::new())),
         }
     }
@@ -37,7 +38,7 @@ impl<'a> Lowering<'a> {
                 // A reference is matched through. A data referent is matched by reference, from
                 // the reference's own value (match_scrut); an integer referent is copied out of it.
                 match self.program.types.get(inner) {
-                    CoreTy::Data(_) | CoreTy::Apply(..) => {
+                    CoreTy::Data(_) | CoreTy::Apply(..) | CoreTy::Union(_) => {
                         let data = self.core_data_head(inner)?;
                         let mode = MatchMode::Ref(ref_mode(ref_mode_of));
                         let placed = if body.kind[scrut].is_place() {
@@ -65,7 +66,7 @@ impl<'a> Lowering<'a> {
                     _ => return Err(bug("a reference to a reference is matched", String::new())),
                 }
             }
-            CoreTy::Data(_) | CoreTy::Apply(..) => {
+            CoreTy::Data(_) | CoreTy::Apply(..) | CoreTy::Union(_) => {
                 let data = self.core_data_head(scrut_ty)?;
                 match body.kind[scrut] {
                     Kind::Local | Kind::Field if body.mode[scrut].is_some() => {
@@ -76,12 +77,6 @@ impl<'a> Lowering<'a> {
                 }
             }
             CoreTy::Int => (None, MatchMode::Move, None),
-            CoreTy::Union(_) => {
-                return Err(bug(
-                    "a match on an error union is not lowered yet",
-                    String::new(),
-                ));
-            }
             CoreTy::Param { .. } => {
                 return Err(bug("a match on a type parameter", String::new()));
             }
@@ -256,8 +251,7 @@ impl<'a> Lowering<'a> {
                 if data.is_none() {
                     return Err(bug("a constructor arm in an integer match", String::new()));
                 }
-                let ctor = self.ctor_of[body.payload[pattern] as usize]
-                    .ok_or_else(|| bug("a pattern names a non-constructor", String::new()))?;
+                let ctor = self.pattern_ctor(pattern)?;
                 let subs = body.children(pattern);
                 let fields = self.m.fields_of(ctor).len();
                 if subs.len() != fields {

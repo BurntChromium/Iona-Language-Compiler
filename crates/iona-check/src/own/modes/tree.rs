@@ -101,6 +101,8 @@ pub(super) struct Tree {
     pub arm_binder: Vec<bool>,
     /// The moves the decisions make, with their reasons. Tree indices.
     pub moves: Vec<(u32, MoveWhy)>,
+    /// The widenings inference recorded, carried through unchanged. Tree indices.
+    pub widen: Vec<(u32, TypeId)>,
 }
 
 impl Tree {
@@ -178,6 +180,7 @@ impl Tree {
             local_ty,
             local_span,
             moves: Vec::new(),
+            widen: body.widen.clone(),
         }
     }
 
@@ -308,6 +311,13 @@ impl Tree {
             .collect();
         moves.sort_unstable_by_key(|m| m.0);
         body.move_why = moves;
+        let mut widen: Vec<(u32, TypeId)> = self
+            .widen
+            .iter()
+            .map(|&(node, ty)| (index[node as usize], ty))
+            .collect();
+        widen.sort_unstable_by_key(|w| w.0);
+        body.widen = widen;
         body
     }
 }

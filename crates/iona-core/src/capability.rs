@@ -31,6 +31,14 @@ use crate::types::{Ty, Types};
 /// [`Program::instances`]. A recursive data type is owned whatever its arguments.
 pub fn compute(program: &mut Program) -> Vec<DefId> {
     let n = program.defs.len();
+    // The constructors of each union, by tag: each member's constructors, once the defs are read.
+    let defs = &program.defs;
+    program
+        .types
+        .number_unions(|member| match &defs[member.index()].kind {
+            DefKind::Data { ctors } => ctors.len(),
+            _ => 0,
+        });
 
     // The data-to-data edges: each data type to every data type its fields mention, at any depth.
     // An edge is flagged when its occurrence applies the type to an argument that is not one of

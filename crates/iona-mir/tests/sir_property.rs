@@ -210,6 +210,30 @@ impl<'m> Eval<'m> {
                     Val::Obj(self.alloc(*ctor, vals))
                 }
             }
+            Rvalue::Widen(w) => {
+                // A member's value takes its constructor among the union's, at the member's base.
+                let start = m.datas[w.to.ix()].ctors.start;
+                match self.operand(f, w.src) {
+                    Val::Int(t) => {
+                        let tag = t + i64::from(w.base);
+                        if m.is_tag_type(w.to) {
+                            Val::Int(tag)
+                        } else {
+                            let ctor = CtorId(start + w.base + t as u32);
+                            Val::Obj(self.alloc(ctor, Vec::new()))
+                        }
+                    }
+                    Val::Obj(o) => {
+                        let (ctor, _) = self.heap[o].clone().expect("a live object");
+                        let ctor = CtorId(start + w.base + m.ctors[ctor.ix()].tag);
+                        if let Some((c, _)) = self.heap[o].as_mut() {
+                            *c = ctor;
+                        }
+                        Val::Obj(o)
+                    }
+                    _ => return Err("a widening of an empty value".to_owned()),
+                }
+            }
             Rvalue::Call(global, _, args) => {
                 let vals = self.operands(f, *args);
                 match m.globals[global.ix()].def {

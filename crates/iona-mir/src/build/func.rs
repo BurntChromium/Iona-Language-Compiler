@@ -575,6 +575,48 @@ impl<'c, 'a> Lower<'c, 'a> {
         }
     }
 
+    /// A member's value as its error union's: the tag moves by the member's offset. A tag word stays
+    /// a word, or becomes a one-word object when the union is a heap object. A heap object keeps its
+    /// fields, which sit at the same offsets in the union's constructor, so only its tag word is
+    /// rewritten. Constant work, whatever the member's size.
+    fn widen(&mut self, w: sir::Widening) -> Result<ValueId, BuildError> {
+        let v = self.operand(w.src)?;
+        let offset = self.const_i64(u64::from(w.base));
+        if self.sir().is_tag_type(w.from) {
+            let tag = self.e.op1(
+                self.block,
+                Ty::I64,
+                Op::Bin {
+                    op: BinOp::Add,
+                    a: v,
+                    b: offset,
+                },
+            );
+            if self.sir().is_tag_type(w.to) {
+                return Ok(tag);
+            }
+            let ctor = sir::CtorId(self.sir().datas[w.to.ix()].ctors.start + w.base);
+            let layout = self.cx.ctor_layout[ctor.ix()].ok_or_else(|| BuildError {
+                message: "a widened constructor has no layout".to_string(),
+            })?;
+            let n = self.e.op1(self.block, Ty::Ptr, Op::Alloc(layout));
+            self.store(n, crate::layout::TAG_OFFSET, tag);
+            return Ok(n);
+        }
+        let old = self.load(v, crate::layout::TAG_OFFSET, Ty::I64);
+        let tag = self.e.op1(
+            self.block,
+            Ty::I64,
+            Op::Bin {
+                op: BinOp::Add,
+                a: old,
+                b: offset,
+            },
+        );
+        self.store(v, crate::layout::TAG_OFFSET, tag);
+        Ok(v)
+    }
+
     /// A copy of a value: a heap value is copied by its type's copy function, and a word is
     /// itself.
     fn copy_value(&mut self, ty: sir::TyId, v: ValueId) -> Result<ValueId, BuildError> {
@@ -620,6 +662,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                     Loc::Val(_) => self.err("a borrow of a value that is not in memory"),
                 }
             }
+            Rvalue::Widen(w) => self.widen(w),
             Rvalue::Construct(ctor, _, args) => {
                 let c = self.sir().ctors[ctor.ix()];
                 let vals = self.operands(args)?;

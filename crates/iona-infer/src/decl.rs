@@ -207,12 +207,14 @@ pub(crate) fn write_results(
                 }
             };
         }
-        // Widened nodes are sorted by node, as the nodes are visited in order.
+        // Widened nodes are sorted by node: a parent's arguments are recorded when the parent is
+        // reached, after nodes between them.
         for (node, var) in widen {
             if let Frozen::Ty(ty) = st.vars.freeze(var, &mut program.types, &mut memo) {
                 body.widen.push((node, ty));
             }
         }
+        body.widen.sort_unstable_by_key(|&(node, _)| node);
         for instance in insts {
             let mut args = Vec::with_capacity(instance.args.len());
             for arg in instance.args {

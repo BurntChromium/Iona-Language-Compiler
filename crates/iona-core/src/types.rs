@@ -59,6 +59,10 @@ pub struct Types {
     /// The members of each union, sorted and without repeats, by [`Ty::Union`]'s index.
     unions: Vec<Box<[DefId]>>,
     union_map: HashMap<Box<[DefId]>, u32>,
+    /// The tag of each union's first constructor for each member, with the total last: the tags of
+    /// a union's constructors are its members' constructors in canonical member order, then in
+    /// declaration order. Set by [`Types::number_unions`].
+    union_tags: Vec<Box<[u32]>>,
 }
 
 impl Types {
@@ -107,6 +111,43 @@ impl Types {
     /// The members of a union, in canonical order.
     pub fn union_members(&self, index: u32) -> &[DefId] {
         &self.unions[index as usize]
+    }
+
+    /// Numbers the constructors of every union: a member's constructors take the tags after the
+    /// previous members', so a value of a member is widened by adding the member's offset. Called
+    /// once the data types' constructors are known, and again when unions are added after that.
+    /// Linear in the members of all unions.
+    pub fn number_unions(&mut self, ctor_count: impl Fn(DefId) -> usize) {
+        self.union_tags = self
+            .unions
+            .iter()
+            .map(|members| {
+                let mut tags = Vec::with_capacity(members.len() + 1);
+                let mut next = 0u32;
+                for &member in members.iter() {
+                    tags.push(next);
+                    next += ctor_count(member) as u32;
+                }
+                tags.push(next);
+                tags.into_boxed_slice()
+            })
+            .collect();
+    }
+
+    /// The tag of a member's first constructor in a union, which is the offset its values are
+    /// widened by. `None` when the member is not a member of the union.
+    pub fn union_offset(&self, index: u32, member: DefId) -> Option<u32> {
+        let members = self.union_members(index);
+        let at = members.binary_search(&member).ok()?;
+        self.union_tags.get(index as usize).map(|tags| tags[at])
+    }
+
+    /// The number of constructors of a union, from [`Types::number_unions`].
+    pub fn union_ctor_count(&self, index: u32) -> u32 {
+        self.union_tags
+            .get(index as usize)
+            .and_then(|tags| tags.last().copied())
+            .unwrap_or(0)
     }
 
     /// The number of unions built so far.

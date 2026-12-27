@@ -218,12 +218,7 @@ impl Check<'_> {
 
     /// The constructors of an error union: the members' constructors, one after another.
     fn union_ctor_count(&self, union: u32) -> usize {
-        self.program
-            .types
-            .union_members(union)
-            .iter()
-            .map(|&member| self.ctor_count(member))
-            .sum()
+        self.program.types.union_ctor_count(union) as usize
     }
 
     fn ctor_count(&self, data: DefId) -> usize {

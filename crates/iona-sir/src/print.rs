@@ -431,6 +431,15 @@ fn print_rvalue(m: &Module, func: &Function, rv: Rvalue, out: &mut String) {
             out.push(' ');
             print_place(m, func, place, out);
         }
+        Rvalue::Widen(w) => {
+            out.push_str("widen ");
+            print_operand(m, func, w.src, out);
+            out.push_str(" from ");
+            out.push_str(m.name(m.datas[w.from.ix()].name));
+            out.push_str(" to ");
+            out.push_str(m.name(m.datas[w.to.ix()].name));
+            out.push_str(&format!(" at {}", w.base));
+        }
         Rvalue::Construct(ctor, targs, args) => {
             out.push_str("construct ");
             out.push_str(m.name(m.ctors[ctor.ix()].name));

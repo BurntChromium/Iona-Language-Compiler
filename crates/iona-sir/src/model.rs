@@ -294,11 +294,28 @@ pub enum Operand {
     Const(i64),
 }
 
+/// A widening: a value of a member data type as a value of the error union that has the member. The
+/// union's constructor for the member's constructor `k` is its `base + k`th, with the same fields, so
+/// the value keeps its fields and only its tag changes (by `base`); a value of a tag-only member
+/// becomes a one-word object when the union is a heap object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Widening {
+    pub src: Operand,
+    /// The member data type of `src`.
+    pub from: DataId,
+    /// The union data type the value is widened to.
+    pub to: DataId,
+    /// The tag of the member's first constructor among the union's.
+    pub base: u32,
+}
+
 /// The right-hand side of an assignment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rvalue {
     Use(Operand),
     Borrow(RefMode, Place),
+    /// A member's value widened to an error union, see [`Widening`].
+    Widen(Widening),
     /// A constructor applied to operands, a run of [`Function::operands`]. The first range is the
     /// type arguments of its data type, a run of [`Function::type_args`], empty when it has none.
     Construct(CtorId, Range, Range),
@@ -369,9 +386,10 @@ pub struct Function {
     /// The names of the type parameters the function declares, in order. Its types may mention them.
     pub type_names: Vec<Sym>,
     /// The labelled block that holds the body of a function with early exits, if it has any. Its
-    /// exits leave it for the exit chain that follows, which releases every owned local, so the
-    /// state an exit delivers beyond the result is never read. Not printed: a parsed function has
-    /// none, and its exits are checked the general way.
+    /// exits leave it for the exit chain that follows. A path's exit may leave a local it did not
+    /// release, such as a scrutinee that is consumed on the other paths only, so the locals an
+    /// exit delivers are joined the general way, as the paths of any block are. Not printed: a
+    /// parsed function has none, and its exits are checked the general way.
     pub exit_block: Option<RegionId>,
     /// Type arguments of calls and constructions, a run of this array per node.
     pub type_args: Vec<TyId>,

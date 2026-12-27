@@ -169,8 +169,7 @@ impl<'a> Lowering<'a> {
         levels: &mut Vec<Level>,
     ) -> Result<(), LowerError> {
         let body = self.body();
-        let ctor = self.ctor_of[body.payload[p] as usize]
-            .ok_or_else(|| bug("a pattern names a non-constructor", String::new()))?;
+        let ctor = self.pattern_ctor(p)?;
         let data = self.m.ctors[ctor.ix()].data;
         let subs = body.children(p);
         // Each field's type is the constructor's field at the matched type: an application's fields

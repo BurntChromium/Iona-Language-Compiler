@@ -881,6 +881,42 @@ impl<'a> Checker<'a> {
                 }
                 Ok(())
             }
+            Rvalue::Widen(w) => {
+                let to = self.m.type_ids.get(&Ty::Data(w.to)).copied();
+                let from = self.m.type_ids.get(&Ty::Data(w.from)).copied();
+                if to != Some(expected) {
+                    return Err(self.e(Code::Type, "a widening fills a value of another type"));
+                }
+                let members = self.m.datas[w.from.ix()].ctors;
+                let union = self.m.datas[w.to.ix()].ctors;
+                let base = w.base as usize;
+                if base + members.count() > union.count() {
+                    return Err(self.e(
+                        Code::Type,
+                        "a widening's tags are outside its union's constructors",
+                    ));
+                }
+                // The member's constructors are the union's at the offset, with the same fields. The
+                // first and the last are checked here, which catches a misnumbered union.
+                if members.count() > 0 {
+                    let last = members.count() - 1;
+                    let pairs = [(0, base), (last, base + last)];
+                    for (m, u) in pairs {
+                        let member = crate::model::CtorId(members.start + m as u32);
+                        let target = crate::model::CtorId(union.start + u as u32);
+                        if self.m.fields_of(member) != self.m.fields_of(target) {
+                            return Err(self.e(
+                                Code::Type,
+                                "a widening's constructors do not have the member's fields",
+                            ));
+                        }
+                    }
+                }
+                match from {
+                    Some(from) => self.operand(w.src, from, &[]),
+                    None => Err(self.e(Code::Type, "a widening of a type with no value")),
+                }
+            }
             Rvalue::Construct(ctor, targs, args) => {
                 let c = self.m.ctors[ctor.ix()];
                 let targs = self.f.type_args[targs.ix()].to_vec();
@@ -1053,8 +1089,8 @@ impl<'a> Checker<'a> {
                 return Err(self.e(
                     Code::Scope,
                     format!(
-                        "`{}` still holds a value at the end of its region",
-                        self.local_name(l)
+                        "`{}` still holds a value at the end of its region (local {} of type {:?}, region {})",
+                        self.local_name(l), l.0, self.f.locals[l.ix()].ty, id.0
                     ),
                 ));
             }
@@ -1259,12 +1295,7 @@ impl<'a> Checker<'a> {
                 ),
             ));
         }
-        let ends = if self.f.exit_block == Some(target) {
-            let result = self.f.result();
-            vec![(result, self.states[result.ix()].clone())]
-        } else {
-            self.block_changes(index)
-        };
+        let ends = self.block_changes(index);
         let Frame::Block(block) = &mut self.frames[index] else {
             unreachable!("the found frame is a block");
         };

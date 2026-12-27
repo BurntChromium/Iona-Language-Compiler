@@ -22,13 +22,13 @@ pub mod print;
 pub mod verify;
 
 pub use iona_core::{Primitive, Scalar};
-pub use lower::{LowerError, Origins, lower, lower_with_defs};
+pub use lower::{DataOrigin, LowerError, Origins, lower, lower_with_defs};
 pub use mono::{INSTANCE_LIMIT, MonoError, monomorphize, monomorphize_with_limit};
 
 pub use model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, GlobalDef, GlobalId, Local,
     LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode, Region, RegionId, Roots,
-    Rvalue, Span, SpanOf, Stmt, Ty, TyId,
+    Rvalue, Span, SpanOf, Stmt, Ty, TyId, Widening,
 };
 pub use parse::{ParseError, parse};
 pub use print::print;
