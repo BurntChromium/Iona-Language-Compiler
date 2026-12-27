@@ -139,7 +139,14 @@ fn intrinsic_op(prim: Primitive, args: &[ValueId]) -> Option<Op> {
         | Primitive::BufGrow
         | Primitive::BufDelete
         | Primitive::BufAt
-        | Primitive::BufAtEdit => None,
+        | Primitive::BufAtEdit
+        | Primitive::BufSlice
+        | Primitive::BufSliceEdit
+        | Primitive::SliceLen
+        | Primitive::SliceAt
+        | Primitive::SliceAtEdit
+        | Primitive::SliceSwap
+        | Primitive::SliceCopy => None,
     }
 }
 

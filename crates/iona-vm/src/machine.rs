@@ -947,6 +947,48 @@ impl<'p> Machine<'p> {
                     self.set(base, a, 0);
                 }
             }
+            Runtime::SliceSwap => {
+                // A slice is its buffer, first slot and length. Both indices must be in range.
+                let (buffer, start, len) = (
+                    self.get(base, a),
+                    self.get(base, a + 1),
+                    self.get(base, a + 2),
+                );
+                let (i, j) = (self.get(base, a + 3), self.get(base, a + 4));
+                let ok = i < len && j < len;
+                if ok {
+                    let (x, y) = (BUFFER_HEADER + start + i, BUFFER_HEADER + start + j);
+                    let (wx, wy) = (self.buf_word(buffer, x)?, self.buf_word(buffer, y)?);
+                    self.buf_set(buffer, x, wy)?;
+                    self.buf_set(buffer, y, wx)?;
+                }
+                self.set(base, a, u64::from(ok));
+            }
+            Runtime::SliceCopy => {
+                // Copies the words of the source slice into the target, when the lengths agree.
+                let (from, from_start, from_len) = (
+                    self.get(base, a),
+                    self.get(base, a + 1),
+                    self.get(base, a + 2),
+                );
+                let (to, to_start, to_len) = (
+                    self.get(base, a + 3),
+                    self.get(base, a + 4),
+                    self.get(base, a + 5),
+                );
+                let ok = from_len == to_len;
+                if ok {
+                    // The words are read before any is written, since the slices may overlap.
+                    let mut words = Vec::with_capacity(from_len as usize);
+                    for k in 0..from_len {
+                        words.push(self.buf_word(from, BUFFER_HEADER + from_start + k)?);
+                    }
+                    for (k, word) in words.into_iter().enumerate() {
+                        self.buf_set(to, BUFFER_HEADER + to_start + k as u64, word)?;
+                    }
+                }
+                self.set(base, a, u64::from(ok));
+            }
             Runtime::BufAt => {
                 // A reference to the element at an index below the fill mark: the element's word
                 // inside the buffer's object, so a load or store through it is checked like any

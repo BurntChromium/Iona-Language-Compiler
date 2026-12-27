@@ -8,6 +8,12 @@ import std.result with Result, Ok, Err
 
 lang "buf" pub type Buf[T] {}
 
+// A range of a buffer's full slots. It appears only behind a reference, never owned, stored or bound
+// past the reference rules; a reference to it is a view of a part of the buffer's contents, and every
+// operation that frees or moves the buffer kills it. Its mode-polymorphic operations are written as
+// a view and an edit, like `buf_at` and `buf_at_edit`.
+lang "slice" pub type Slice[T] {}
+
 // A buffer with room for `capacity` elements, and none of them full.
 pub fn buf_new[T] (capacity : Int) -> Buf[T]
 
@@ -32,3 +38,22 @@ pub fn buf_grow[T] (b : edit Buf[T]) (capacity : Int) -> Unit
 
 // Frees an empty buffer. A buffer with elements in it is given back.
 pub fn buf_delete[T] (b : Buf[T]) -> Result[Unit, Buf[T]]
+
+// A slice of every full slot of the buffer, viewed or edited. It is killed by a pop, grow, delete or
+// overwrite of the buffer, and by a move of it; a push leaves it valid.
+pub fn buf_slice[T] (b : view Buf[T]) -> view Slice[T]
+pub fn buf_slice_edit[T] (b : edit Buf[T]) -> edit Slice[T]
+
+// The number of slots in the slice.
+pub fn slice_len[T] (s : view Slice[T]) -> Int
+
+// A reference to the element at an index of the slice, if the index is in range.
+pub fn slice_at[T] (s : view Slice[T]) (i : Int) -> Option[view T]
+pub fn slice_at_edit[T] (s : edit Slice[T]) (i : Int) -> Option[edit T]
+
+// Swaps the elements at two indices, if both are in range. Returns whether they were.
+pub fn slice_swap[T] (s : edit Slice[T]) (i : Int) (j : Int) -> Bool
+
+// Copies the elements of a slice into another of the same length, for plain elements. Returns whether
+// the lengths agreed; when they do not, nothing is copied.
+pub fn slice_copy[T] (src : view Slice[T]) (dst : edit Slice[T]) -> Bool

@@ -44,6 +44,13 @@ pub enum Primitive {
     BufDelete,
     BufAt,
     BufAtEdit,
+    BufSlice,
+    BufSliceEdit,
+    SliceLen,
+    SliceAt,
+    SliceAtEdit,
+    SliceSwap,
+    SliceCopy,
 }
 
 /// The shape of a type an intrinsic takes or returns. A scalar is what the runtime computes on
@@ -69,6 +76,8 @@ pub enum Shape {
     ResultElem,
     /// `Result[Unit, Buf[T]]`: the buffer given back when a delete fails.
     ResultBuf,
+    /// `ref[m] Slice[T]` for the mode of the reference: a view of a range of a buffer's slots.
+    SliceRef(RefMode),
 }
 
 /// One row of the table: an intrinsic's identity, name and signature.
@@ -94,6 +103,18 @@ const INT1: &[Shape] = &[Shape::Scalar(Int)];
 const BUF_VIEW: &[Shape] = &[Shape::BufRef(RefMode::View)];
 const BUF_VIEW_INDEX: &[Shape] = &[Shape::BufRef(RefMode::View), Shape::Scalar(Int)];
 const BUF_EDIT_INDEX: &[Shape] = &[Shape::BufRef(RefMode::Edit), Shape::Scalar(Int)];
+const SLICE_VIEW: &[Shape] = &[Shape::SliceRef(RefMode::View)];
+const SLICE_VIEW_INDEX: &[Shape] = &[Shape::SliceRef(RefMode::View), Shape::Scalar(Int)];
+const SLICE_EDIT_INDEX: &[Shape] = &[Shape::SliceRef(RefMode::Edit), Shape::Scalar(Int)];
+const SLICE_EDIT_TWO_INDEX: &[Shape] = &[
+    Shape::SliceRef(RefMode::Edit),
+    Shape::Scalar(Int),
+    Shape::Scalar(Int),
+];
+const SLICE_COPY: &[Shape] = &[
+    Shape::SliceRef(RefMode::View),
+    Shape::SliceRef(RefMode::Edit),
+];
 
 /// The closed set. A name is in the set exactly when it has a row here.
 pub const TABLE: &[Row] = &[
@@ -150,6 +171,48 @@ pub const TABLE: &[Row] = &[
         name: "buf_at_edit",
         params: BUF_EDIT_INDEX,
         ret: Shape::OptionRef(RefMode::Edit),
+    },
+    Row {
+        prim: Primitive::BufSlice,
+        name: "buf_slice",
+        params: &[Shape::BufRef(RefMode::View)],
+        ret: Shape::SliceRef(RefMode::View),
+    },
+    Row {
+        prim: Primitive::BufSliceEdit,
+        name: "buf_slice_edit",
+        params: &[Shape::BufRef(RefMode::Edit)],
+        ret: Shape::SliceRef(RefMode::Edit),
+    },
+    Row {
+        prim: Primitive::SliceLen,
+        name: "slice_len",
+        params: SLICE_VIEW,
+        ret: Shape::Scalar(Int),
+    },
+    Row {
+        prim: Primitive::SliceAt,
+        name: "slice_at",
+        params: SLICE_VIEW_INDEX,
+        ret: Shape::OptionRef(RefMode::View),
+    },
+    Row {
+        prim: Primitive::SliceAtEdit,
+        name: "slice_at_edit",
+        params: SLICE_EDIT_INDEX,
+        ret: Shape::OptionRef(RefMode::Edit),
+    },
+    Row {
+        prim: Primitive::SliceSwap,
+        name: "slice_swap",
+        params: SLICE_EDIT_TWO_INDEX,
+        ret: Shape::Scalar(Bool),
+    },
+    Row {
+        prim: Primitive::SliceCopy,
+        name: "slice_copy",
+        params: SLICE_COPY,
+        ret: Shape::Scalar(Bool),
     },
     Row {
         prim: Primitive::Add,
@@ -269,6 +332,13 @@ impl Primitive {
                 | Primitive::BufDelete
                 | Primitive::BufAt
                 | Primitive::BufAtEdit
+                | Primitive::BufSlice
+                | Primitive::BufSliceEdit
+                | Primitive::SliceLen
+                | Primitive::SliceAt
+                | Primitive::SliceAtEdit
+                | Primitive::SliceSwap
+                | Primitive::SliceCopy
         )
     }
 
@@ -411,6 +481,10 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
             },
             Shape::ResultElem => self.result_of(ty, Shape::Unit, Shape::Elem),
             Shape::ResultBuf => self.result_of(ty, Shape::Unit, Shape::Buf),
+            Shape::SliceRef(mode) => match types.view(ty) {
+                TyView::Ref(m, inner) => m == mode && self.slice_of_elem(inner),
+                _ => false,
+            },
         }
     }
 
@@ -435,6 +509,17 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
                 types.is_role(head, Lang::Result)
                     && self.matches(args[0], ok, false)
                     && self.matches(args[1], err, false)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a type is `Slice[T]` for the element `T`.
+    fn slice_of_elem(&mut self, ty: S::Id) -> bool {
+        let types = self.types;
+        match types.applied(ty) {
+            Some((head, args)) if args.len() == 1 => {
+                types.is_role(head, Lang::Slice) && self.matches(args[0], Shape::Elem, false)
             }
             _ => false,
         }
@@ -543,6 +628,8 @@ fn shape_name(shape: Shape) -> &'static str {
         Shape::Unit => "Unit",
         Shape::Elem => "T",
         Shape::Buf => "Buf[T]",
+        Shape::SliceRef(RefMode::View) => "view Slice[T]",
+        Shape::SliceRef(RefMode::Edit) => "edit Slice[T]",
         Shape::BufRef(RefMode::View) => "view Buf[T]",
         Shape::BufRef(RefMode::Edit) => "edit Buf[T]",
         Shape::Option => "Option[T]",

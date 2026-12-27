@@ -26,17 +26,21 @@ pub enum Lang {
     /// The owned buffer of a type's elements, whose instances the runtime builds. It has no
     /// constructors and one type parameter ([Buffers](docs)).
     Buf,
+    /// A range of a buffer's full slots. It has no constructors and one type parameter, and it
+    /// appears only behind a reference ([Buffers](docs)).
+    Slice,
 }
 
 impl Lang {
     /// Every role the core reads, in declaration order.
-    pub const ALL: [Lang; 6] = [
+    pub const ALL: [Lang; 7] = [
         Lang::Unit,
         Lang::Bool,
         Lang::Never,
         Lang::Result,
         Lang::Option,
         Lang::Buf,
+        Lang::Slice,
     ];
 
     /// The shared role this one is.
@@ -48,13 +52,14 @@ impl Lang {
             Lang::Result => LangRole::Result,
             Lang::Option => LangRole::Option,
             Lang::Buf => LangRole::Buf,
+            Lang::Slice => LangRole::Slice,
         }
     }
 
     /// Whether the textual prelude may leave this role unmarked. The core's own rules need the first
     /// four. `Option` is the library's, and `Buf` is marked only where the library's internals are read.
     pub fn optional_in_prelude(self) -> bool {
-        matches!(self, Lang::Option | Lang::Buf)
+        matches!(self, Lang::Option | Lang::Buf | Lang::Slice)
     }
 
     /// The role's word in a `lang` marker, in the core and in SIR.

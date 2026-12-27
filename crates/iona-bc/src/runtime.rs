@@ -31,6 +31,10 @@ pub enum Runtime {
     BufGrow = 7,
     BufDelete = 8,
     BufAt = 9,
+    /// Swaps two elements of a slice given as buffer, start and length, if both indices are in range.
+    SliceSwap = 10,
+    /// Copies the elements of one slice into another of the same length, if the lengths agree.
+    SliceCopy = 11,
 }
 
 use Word::{Elem, Int, Ptr};
@@ -108,6 +112,22 @@ pub const TABLE: &[(Runtime, &str, Signature)] = &[
         Signature {
             params: &[Ptr, Int],
             results: &[Int, Ptr],
+        },
+    ),
+    (
+        Runtime::SliceSwap,
+        "slice_swap",
+        Signature {
+            params: &[Ptr, Int, Int, Int, Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::SliceCopy,
+        "slice_copy",
+        Signature {
+            params: &[Ptr, Int, Int, Ptr, Int, Int],
+            results: &[Int],
         },
     ),
 ];
