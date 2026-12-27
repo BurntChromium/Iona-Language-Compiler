@@ -161,33 +161,9 @@ pub struct Def {
     pub sum_ctor: bool,
 }
 
-/// The standard library roles the compiler refers to. Each is found by its `lang` marker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lang {
-    Bool,
-    Unit,
-    Option,
-    Result,
-}
-
-impl Lang {
-    pub const ALL: [Lang; 4] = [Lang::Bool, Lang::Unit, Lang::Option, Lang::Result];
-    pub const COUNT: usize = Lang::ALL.len();
-
-    /// The role's word in a `lang` marker.
-    pub fn word(self) -> &'static str {
-        match self {
-            Lang::Bool => "bool",
-            Lang::Unit => "unit",
-            Lang::Option => "option",
-            Lang::Result => "result",
-        }
-    }
-
-    pub fn from_word(word: &str) -> Option<Lang> {
-        Lang::ALL.iter().copied().find(|lang| lang.word() == word)
-    }
-}
+/// The standard library roles the compiler refers to. Each is found by its `lang` marker. The
+/// words are the one table in `iona-base`.
+pub use iona_base::LangRole as Lang;
 
 /// A name bound in a scope: the definition it refers to, where it was declared or imported,
 /// and whether a module that imports this one can see it (a `pub` declaration, or a `pub

@@ -2,9 +2,12 @@
 //! item when a `lang` marker in the prelude says which role it plays, and no layer finds one by
 //! its name.
 
+use iona_base::LangRole;
+
 use crate::ids::DefId;
 
-/// A lang role: what a marked data type is to the compiler. The set is closed.
+/// A lang role the core reads: a data type the compiler's core rules name. The words and the
+/// full role set are [`LangRole`], the one table in `iona-base`; the core takes the roles it uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
     /// The type of a value that carries no information. One constructor, with no fields.
@@ -15,20 +18,26 @@ pub enum Lang {
 }
 
 impl Lang {
-    /// Every role, in declaration order.
+    /// Every role the core reads, in declaration order.
     pub const ALL: [Lang; 2] = [Lang::Unit, Lang::Bool];
 
-    /// The role's word in a `lang` marker, in the core and in SIR.
-    pub fn word(self) -> &'static str {
+    /// The shared role this one is.
+    pub fn role(self) -> LangRole {
         match self {
-            Lang::Unit => "unit",
-            Lang::Bool => "bool",
+            Lang::Unit => LangRole::Unit,
+            Lang::Bool => LangRole::Bool,
         }
     }
 
-    /// The role with the given word, if there is one.
+    /// The role's word in a `lang` marker, in the core and in SIR.
+    pub fn word(self) -> &'static str {
+        self.role().word()
+    }
+
+    /// The role with the given word, if the core reads one.
     pub fn from_word(word: &str) -> Option<Lang> {
-        Lang::ALL.iter().copied().find(|lang| lang.word() == word)
+        let role = LangRole::from_word(word)?;
+        Lang::ALL.iter().copied().find(|lang| lang.role() == role)
     }
 }
 
