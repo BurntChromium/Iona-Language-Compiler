@@ -137,7 +137,7 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
                 body.origin[value],
                 Some((sig.ret_span, "the result type is declared here")),
                 Some(
-                    "`?` returns its error from the function, so the function must return a `Result`"
+                    "`?` returns its error from the function, so the function must return a `Result` whose error type holds that error"
                         .to_string(),
                 ),
             );
