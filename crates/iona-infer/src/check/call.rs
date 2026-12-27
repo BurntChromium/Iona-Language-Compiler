@@ -658,6 +658,18 @@ fn missing(st: &mut State, program: &Program, index: usize, data: Option<DefId>,
                 .with_help(format!(
                     "call it through the type: `{owner}.{name_text} ...`"
                 ))
+            } else if let Some(trait_def) = trait_declaring(program, call.name) {
+                // A trait declares the method, and this type does not implement the trait.
+                let trait_name = program.defs[trait_def.index()].name.clone();
+                Diagnostic::new(
+                    Code::TraitNotImplemented,
+                    format!(
+                        "`{owner}` does not implement `{trait_name}`, which declares `{name_text}`"
+                    ),
+                )
+                .with_help(format!(
+                    "write `impl {trait_name} for {owner}` with a method `{name_text}`"
+                ))
             } else if let Some(function) = free_function(program, &name_text) {
                 Diagnostic::new(
                     Code::UnknownName,
@@ -805,6 +817,17 @@ pub(super) fn method_named(program: &Program, data: DefId, name: SymbolId) -> Op
         .get(&(data, name))
         .copied()
         .or_else(|| trait_method_of_type(program, data, name).ok().flatten())
+}
+
+/// The trait that declares a method of the name, the first in definition order when several do.
+/// Used only to explain a call that no implementation the type has can answer.
+pub(super) fn trait_declaring(program: &Program, name: SymbolId) -> Option<DefId> {
+    program
+        .trait_methods
+        .keys()
+        .filter(|&&(_, method)| method == name)
+        .map(|&(trait_def, _)| trait_def)
+        .min()
 }
 
 /// The body a call is in: its slot among the bodies, its definition, and its number of parameters.

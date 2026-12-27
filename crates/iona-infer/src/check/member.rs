@@ -185,17 +185,37 @@ fn read_field(st: &mut State, program: &Program, index: usize, data: DefId, args
             finish_member(st, index, Some(field));
         }
         None => {
-            let method = call::method_named(program, data, iona_core::SymbolId::new(symbol));
-            let mut diagnostic = Diagnostic::new(
-                Code::UnknownName,
-                format!("`{type_name}` has no field named `{name}`"),
-            )
-            .with_primary(span, "this field is read here");
-            if method.is_some() {
-                diagnostic = diagnostic.with_help(format!(
-                    "`{name}` is a method that takes arguments: call it with them, as `value.{name} a`"
-                ));
-            }
+            let name_id = iona_core::SymbolId::new(symbol);
+            let method = call::method_named(program, data, name_id);
+            let diagnostic = match (method, call::trait_declaring(program, name_id)) {
+                // A method of a trait the type does not implement: the trait is what is missing.
+                (None, Some(trait_def)) => {
+                    let trait_name = program.defs[trait_def.index()].name.clone();
+                    Diagnostic::new(
+                        Code::TraitNotImplemented,
+                        format!("`{type_name}` does not implement `{trait_name}`, which declares `{name}`"),
+                    )
+                    .with_primary(span, "this method is called here")
+                    .with_help(format!(
+                        "write `impl {trait_name} for {type_name}` with a method `{name}`"
+                    ))
+                }
+                (None, None) => Diagnostic::new(
+                    Code::UnknownName,
+                    format!("`{type_name}` has no field or method named `{name}`"),
+                )
+                .with_primary(span, "this field is read here"),
+                (Some(_), _) => {
+                    Diagnostic::new(
+                        Code::UnknownName,
+                        format!("`{type_name}` has no field named `{name}`"),
+                    )
+                    .with_primary(span, "this field is read here")
+                    .with_help(format!(
+                        "`{name}` is a method that takes arguments: call it with them, as `value.{name} a`"
+                    ))
+                }
+            };
             st.diags.push(diagnostic);
             fail_member(st, index);
         }

@@ -318,3 +318,35 @@ fn a_tail_call_with_evidence_at_several_sites_runs_in_constant_stack() {
     );
     assert_eq!(run_value("several_sites", &text), "3000000");
 }
+
+// ----- Methods of a trait the type does not implement -----
+
+#[test]
+fn a_method_of_a_trait_the_type_does_not_implement_is_refused() {
+    rejected(
+        "unimplemented_field_read",
+        "type Point {\n  x : Int\n  y : Int\n}\ntrait Other {\n  fn id (self : view Self) -> Int\n}\n\
+         fn main () -> Int = (Point { x = 1, y = 2 }).id\n",
+        &["trait-not-implemented 8:46"],
+    );
+}
+
+#[test]
+fn a_method_with_arguments_of_a_trait_the_type_does_not_implement_is_refused() {
+    rejected(
+        "unimplemented_call",
+        "type Point {\n  x : Int\n  y : Int\n}\ntrait Other {\n  fn id (self : view Self) (k : Int) -> Int\n}\n\
+         fn main () -> Int = (Point { x = 1, y = 2 }).id 3\n",
+        &["trait-not-implemented 8:46"],
+    );
+}
+
+#[test]
+fn a_name_that_no_trait_declares_is_an_unknown_name() {
+    rejected(
+        "no_trait_declares",
+        "type Point {\n  x : Int\n  y : Int\n}\ntrait Other {\n  fn id (self : view Self) -> Int\n}\n\
+         fn main () -> Int = (Point { x = 1, y = 2 }).nothing\n",
+        &["unknown-name 8:46"],
+    );
+}
