@@ -4,9 +4,34 @@
 //! A result's type is printed only when the source wrote it, so the round trip keeps the
 //! distinction the verifier uses.
 
+use std::borrow::Cow;
 use std::fmt::Write;
 
-use crate::model::{Callee, DescTy, Effect, Function, Module, Op, Target, Term, Ty, ValueId};
+use crate::model::{Callee, DescTy, Effect, Function, Module, Op, Sym, Target, Term, Ty, ValueId};
+
+/// A name as the reader takes it: bare when it is an identifier, and in double quotes otherwise.
+/// Generated names such as `Box[P].Full` or `Pair[Int, Bool].Cons` are not identifiers, so they
+/// need the quotes. A name never holds a quote or a line break, since no source name does.
+fn quoted(module: &Module, sym: Sym) -> Cow<'_, str> {
+    let name = module.name(sym);
+    debug_assert!(
+        !name.contains(['"', '\n']),
+        "a name holds a quote or a line break: {name:?}"
+    );
+    let bare = !name.is_empty()
+        && name.char_indices().all(|(i, c)| {
+            if i == 0 {
+                c.is_ascii_alphabetic() || c == '_'
+            } else {
+                c.is_ascii_alphanumeric() || c == '_' || c == '.'
+            }
+        });
+    if bare {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(format!("\"{name}\""))
+    }
+}
 
 /// The textual form of a module.
 pub fn print(module: &Module) -> String {
@@ -16,7 +41,7 @@ pub fn print(module: &Module) -> String {
         write!(
             out,
             "layout {} {} {}",
-            module.name(layout.name),
+            quoted(module, layout.name),
             layout.size,
             layout.align
         )
@@ -33,20 +58,20 @@ pub fn print(module: &Module) -> String {
         writeln!(
             out,
             "intrinsic {}({}) -> ({})",
-            module.name(decl.name),
+            quoted(module, decl.name),
             tys(&decl.params),
             tys(&decl.results)
         )
         .unwrap();
     }
     for ty in &module.types {
-        writeln!(out, "type {} {{", module.name(ty.name)).unwrap();
+        writeln!(out, "type {} {{", quoted(module, ty.name)).unwrap();
         for ctor in &ty.constructors {
             let layout = match ctor.layout {
-                Some(layout) => module.name(module.layouts[layout.ix()].name),
-                None => "none",
+                Some(layout) => quoted(module, module.layouts[layout.ix()].name),
+                None => Cow::Borrowed("none"),
             };
-            write!(out, "  {} {layout}", module.name(ctor.name)).unwrap();
+            write!(out, "  {} {layout}", quoted(module, ctor.name)).unwrap();
             if !ctor.fields.is_empty() {
                 out.push_str(" (");
                 for (k, field) in ctor.fields.iter().enumerate() {
@@ -56,7 +81,7 @@ pub fn print(module: &Module) -> String {
                     write!(
                         out,
                         "{}: {}",
-                        module.name(field.name),
+                        quoted(module, field.name),
                         desc_ty_name(module, field.ty)
                     )
                     .unwrap();
@@ -71,8 +96,8 @@ pub fn print(module: &Module) -> String {
         write!(
             out,
             "entry {} {}",
-            module.name(entry.name),
-            module.name(module.functions[entry.function.ix()].name)
+            quoted(module, entry.name),
+            quoted(module, module.functions[entry.function.ix()].name)
         )
         .unwrap();
         if let Some(result) = entry.result {
@@ -88,11 +113,11 @@ pub fn print(module: &Module) -> String {
 }
 
 /// The name a type is written with: `int`, `ref`, or the name of a data type.
-fn desc_ty_name(module: &Module, ty: DescTy) -> &str {
+fn desc_ty_name(module: &Module, ty: DescTy) -> String {
     match ty {
-        DescTy::Int => "int",
-        DescTy::Ref => "ref",
-        DescTy::Data(id) => module.name(module.types[id.ix()].name),
+        DescTy::Int => "int".to_owned(),
+        DescTy::Ref => "ref".to_owned(),
+        DescTy::Data(id) => quoted(module, module.types[id.ix()].name).into_owned(),
     }
 }
 
@@ -104,7 +129,7 @@ fn tys(list: &[Ty]) -> String {
 }
 
 fn print_function(module: &Module, function: &Function, out: &mut String) {
-    let name = |v: ValueId| module.name(function.values[v.ix()].name);
+    let name = |v: ValueId| quoted(module, function.values[v.ix()].name);
     let params: Vec<String> = function
         .params()
         .iter()
@@ -114,7 +139,7 @@ fn print_function(module: &Module, function: &Function, out: &mut String) {
     writeln!(
         out,
         "fn {}({}) -> ({}){borrows} {{",
-        module.name(function.name),
+        quoted(module, function.name),
         params.join(", "),
         tys(&function.results)
     )
@@ -123,14 +148,14 @@ fn print_function(module: &Module, function: &Function, out: &mut String) {
         writeln!(
             out,
             "  ${}: {}, {};",
-            module.name(slot.name),
+            quoted(module, slot.name),
             slot.size,
             slot.align
         )
         .unwrap();
     }
     for (index, block) in function.blocks.iter().enumerate() {
-        let label = module.name(block.name);
+        let label = quoted(module, block.name);
         if index == 0 {
             writeln!(out, "  ^{label}():").unwrap();
         } else {
@@ -140,9 +165,6 @@ fn print_function(module: &Module, function: &Function, out: &mut String) {
                 .map(|&v| format!("%{}: {}", name(v), function.values[v.ix()].ty.name()))
                 .collect();
             writeln!(out, "  ^{label}({}):", params.join(", ")).unwrap();
-        }
-        for inst in &function.insts[block.insts.ix()] {
-            let _ = inst;
         }
         for inst in &function.insts[block.insts.ix()] {
             out.push_str("    ");
@@ -175,13 +197,13 @@ fn args(module: &Module, function: &Function, values: &[ValueId]) -> String {
     let _ = module;
     values
         .iter()
-        .map(|&v| format!("%{}", module.name(function.values[v.ix()].name)))
+        .map(|&v| format!("%{}", quoted(module, function.values[v.ix()].name)))
         .collect::<Vec<_>>()
         .join(", ")
 }
 
 fn value(module: &Module, function: &Function, v: ValueId) -> String {
-    format!("%{}", module.name(function.values[v.ix()].name))
+    format!("%{}", quoted(module, function.values[v.ix()].name))
 }
 
 /// The signature of an indirect call, written after its arguments. A direct call has none.
@@ -198,7 +220,7 @@ fn signature(function: &Function, callee: Callee) -> String {
 
 fn callee(module: &Module, function: &Function, callee: Callee) -> String {
     match callee {
-        Callee::Direct(f) => module.name(module.functions[f.ix()].name).to_owned(),
+        Callee::Direct(f) => quoted(module, module.functions[f.ix()].name).into_owned(),
         Callee::Indirect { value: v, .. } => value(module, function, v),
     }
 }
@@ -206,7 +228,7 @@ fn callee(module: &Module, function: &Function, callee: Callee) -> String {
 fn print_op(module: &Module, function: &Function, op: &Op, out: &mut String) {
     let v = |x: ValueId| value(module, function, x);
     let alias = |a: &Option<crate::model::Sym>| match a {
-        Some(sym) => format!(" @{}", module.name(*sym)),
+        Some(sym) => format!(" @{}", quoted(module, *sym)),
         None => String::new(),
     };
     match *op {
@@ -215,15 +237,18 @@ fn print_op(module: &Module, function: &Function, op: &Op, out: &mut String) {
             Ty::F64 => write!(out, "const f64 0x{bits:016x}").unwrap(),
             Ty::Ptr => out.push_str("const ptr 0"),
         },
-        Op::FuncAddr(f) => {
-            write!(out, "func {}", module.name(module.functions[f.ix()].name)).unwrap()
-        }
+        Op::FuncAddr(f) => write!(
+            out,
+            "func {}",
+            quoted(module, module.functions[f.ix()].name)
+        )
+        .unwrap(),
         Op::Bin { op, a, b } => write!(out, "{} {}, {}", op.name(), v(a), v(b)).unwrap(),
         Op::Ovf { op, a, b } => write!(out, "ovf {} {}, {}", op.name(), v(a), v(b)).unwrap(),
         Op::Un { op, a } => write!(out, "{} {}", op.name(), v(a)).unwrap(),
         Op::PtrAdd { p, n } => write!(out, "ptr.add {}, {}", v(p), v(n)).unwrap(),
         Op::SlotAddr(s) => {
-            write!(out, "slot ${}", module.name(function.slots[s.ix()].name)).unwrap()
+            write!(out, "slot ${}", quoted(module, function.slots[s.ix()].name)).unwrap()
         }
         Op::Load {
             width,
@@ -255,14 +280,16 @@ fn print_op(module: &Module, function: &Function, op: &Op, out: &mut String) {
             v(value)
         )
         .unwrap(),
-        Op::Alloc(l) => write!(out, "alloc {}", module.name(module.layouts[l.ix()].name)).unwrap(),
+        Op::Alloc(l) => {
+            write!(out, "alloc {}", quoted(module, module.layouts[l.ix()].name)).unwrap()
+        }
         Op::Free(x) => write!(out, "free {}", v(x)).unwrap(),
         Op::Retain(x) => write!(out, "retain {}", v(x)).unwrap(),
         Op::Release { value, drop } => write!(
             out,
             "release {}, {}",
             v(value),
-            module.name(module.functions[drop.ix()].name)
+            quoted(module, module.functions[drop.ix()].name)
         )
         .unwrap(),
         Op::Call {
@@ -292,7 +319,7 @@ fn print_op(module: &Module, function: &Function, op: &Op, out: &mut String) {
         Op::Intrinsic { id, args: a } => write!(
             out,
             "intrinsic {}({})",
-            module.name(module.intrinsics[id.ix()].name),
+            quoted(module, module.intrinsics[id.ix()].name),
             args(module, function, function.list(a))
         )
         .unwrap(),
@@ -302,7 +329,7 @@ fn print_op(module: &Module, function: &Function, op: &Op, out: &mut String) {
 fn aliases(module: &Module, function: &Function, range: crate::model::Range) -> String {
     function.aliases[range.ix()]
         .iter()
-        .map(|&s| module.name(s).to_owned())
+        .map(|&s| quoted(module, s).into_owned())
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -310,7 +337,7 @@ fn aliases(module: &Module, function: &Function, range: crate::model::Range) -> 
 fn target(module: &Module, function: &Function, t: &Target) -> String {
     format!(
         "^{}({})",
-        module.name(function.blocks[t.block.ix()].name),
+        quoted(module, function.blocks[t.block.ix()].name),
         args(module, function, function.list(t.args))
     )
 }

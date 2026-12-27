@@ -63,6 +63,36 @@ fn is_ident_char(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_' || c == b'.'
 }
 
+/// The index after the closing quote of a quoted name whose opening quote is at `start`. A name in
+/// quotes holds any text but a quote or a line break, so a generated name such as `Box[P].Full`
+/// reads back as the name it was printed from.
+fn quoted_end(bytes: &[u8], start: usize) -> Result<usize, ParseError> {
+    let mut i = start + 1;
+    while i < bytes.len() && bytes[i] != b'"' && bytes[i] != b'\n' {
+        i += 1;
+    }
+    if i >= bytes.len() || bytes[i] != b'"' {
+        return Err(ParseError {
+            offset: start,
+            message: "a quoted name is not closed on its line".to_owned(),
+        });
+    }
+    if i == start + 1 {
+        return Err(ParseError {
+            offset: start,
+            message: "a quoted name is empty".to_owned(),
+        });
+    }
+    Ok(i + 1)
+}
+
+/// A name without its quotes, if it has them.
+fn unquote(text: &str) -> &str {
+    text.strip_prefix('"')
+        .and_then(|t| t.strip_suffix('"'))
+        .unwrap_or(text)
+}
+
 fn lex(src: &str) -> Result<Vec<Tok>, ParseError> {
     let bytes = src.as_bytes();
     let mut toks = Vec::new();
@@ -82,15 +112,23 @@ fn lex(src: &str) -> Result<Vec<Tok>, ParseError> {
         let start = i;
         let sigil = |i: &mut usize, kind: Kind| {
             *i += 1;
+            if bytes.get(*i) == Some(&b'"') {
+                *i = quoted_end(bytes, *i)?;
+                return Ok(kind);
+            }
             while *i < bytes.len() && is_ident_char(bytes[*i]) {
                 *i += 1;
             }
-            kind
+            Ok(kind)
         };
         let kind = match c {
-            b'%' => sigil(&mut i, Kind::Value),
-            b'^' => sigil(&mut i, Kind::Block),
-            b'$' => sigil(&mut i, Kind::Slot),
+            b'%' => sigil(&mut i, Kind::Value)?,
+            b'^' => sigil(&mut i, Kind::Block)?,
+            b'$' => sigil(&mut i, Kind::Slot)?,
+            b'"' => {
+                i = quoted_end(bytes, i)?;
+                Kind::Ident
+            }
             b'-' if bytes.get(i + 1) == Some(&b'>') => {
                 i += 2;
                 Kind::Arrow
@@ -239,13 +277,14 @@ impl<'a> Parser<'a> {
         sym
     }
 
+    /// The text of a token, without the quotes of a quoted name.
     fn text(&self, tok: Tok) -> &'a str {
-        &self.src[tok.start..tok.end]
+        unquote(&self.src[tok.start..tok.end])
     }
 
-    /// The text of a sigiled name, without the sigil.
+    /// The text of a sigiled name, without the sigil and any quotes.
     fn name_of(&self, tok: Tok) -> &'a str {
-        &self.src[tok.start + 1..tok.end]
+        unquote(&self.src[tok.start + 1..tok.end])
     }
 
     fn peek(&self) -> Tok {
