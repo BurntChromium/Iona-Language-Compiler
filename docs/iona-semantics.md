@@ -483,6 +483,8 @@ judgment. Not proven: calls with more than two reference arguments.
     temporary is allowed and the write is dropped with it.
   - *`Never`* ([rules](iona-implementation.md#rules-beyond-the-grammar)): the unconstrained
     type parameter. Built ([review notes](iona-review.md)).
+  - *`?` on `Result`:* built. Error unions are not. Temporaries pending at an exit are still
+    released per exit (cost grows with the nesting depth, not the function).
   - *One type checker:* done. Left from it: the check of an `intrinsic` declaration against the
     table runs for textual programs only; it should cover the standard library too.
   - *Later, in the optimizer:* where a copy of a large value is only read, pass a reference

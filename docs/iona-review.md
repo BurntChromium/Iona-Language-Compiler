@@ -35,3 +35,7 @@ Choices made where the docs were silent. Say if any is wrong.
 - **Question, needed before `speculate` is built:** does a `?` that fails inside `speculate`
   abandon the speculation (restore, then take the error arm) or return from the function and
   keep the writes? I recommend the first.
+- `?` works on `Result` only. **Question:** should it work on `Option` too? I recommend yes,
+  returning `None`, only in a function that returns an `Option`.
+- At the block that exits leave through, the SIR verifier now joins only the result. Drops after
+  it are guarded, so this cannot free twice, but the verifier checks less there than before.
