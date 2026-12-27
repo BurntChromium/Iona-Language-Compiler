@@ -7,7 +7,9 @@
 use std::collections::HashMap;
 
 use iona_base::{Code, Diagnostic, Span};
-use iona_core::{Declared, DefId, DefKind, Disjoint, EffectRow, Effects, Named, SymbolId, Unnormalized};
+use iona_core::{
+    Declared, DefId, DefKind, Disjoint, EffectRow, Effects, Named, SymbolId, Unnormalized,
+};
 use iona_resolve::{DefId as RDefId, ModId, Res};
 use iona_syntax::NodeKind;
 
