@@ -4,7 +4,9 @@
 //! released, and which matches it is the destination of. The counts decide storage. A local that
 //! is filled once, and never borrowed or released, is an SSA value. A match destination is an SSA
 //! value too, and each arm's fill becomes an argument of the join block. Every other local lives in
-//! a stack slot, and a released one has a flag word beside it, set while it holds a value. The
+//! a stack slot, and a released one has a flag word beside it, set while it holds a value. Only a
+//! local whose type has heap parts is released at all: a release of any other local is dropped
+//! in the first pass, so a scalar never costs a slot or a flag. The
 //! pass is linear: each statement and each arm's fills are looked at a constant number of times.
 //!
 //! The second pass walks the regions with an explicit stack, so nesting costs heap, not Rust
@@ -74,7 +76,7 @@ struct ArmsFrame {
 struct Plan {
     /// Whether each local lives in a stack slot.
     slot: Vec<bool>,
-    /// Whether each local is released, and so has a flag beside its slot.
+    /// Whether each local is released and has heap parts, so that it has a flag beside its slot.
     released: Vec<bool>,
     /// The destinations of each match, by its index in the function's statements.
     dests: HashMap<usize, Vec<LocalId>>,
@@ -251,6 +253,20 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
     // its value reaches the code after the block by any of the block's exits, not by one join.
     let forced = forced_slots(f);
 
+    // Whether a local's value has anything to release: its type has heap parts. This is the one
+    // place that decides it. A scalar, a tag and a reference own nothing, so a release of one does
+    // nothing, and it needs neither a flag nor a slot. Storing a reference in a slot would also be
+    // storing a pointer into the frame, which the MIR verifier forbids when the reference borrows
+    // a slot local. A record or enum with a heap field is heap, so it keeps its flag.
+    let drops: Vec<bool> = f
+        .locals
+        .iter()
+        .map(|local| is_heap(sir, local.ty))
+        .collect();
+    for (l, &drop) in drops.iter().enumerate() {
+        released[l] &= drop;
+    }
+
     // Destinations: a local that every arm of a match fills once, and that is filled nowhere
     // else, is passed to the join block instead of being stored. The counting is per match.
     let mut dests = HashMap::new();
@@ -298,15 +314,6 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
         }
     }
 
-    // A reference owns nothing, so releasing one only empties it: it needs no slot and no flag.
-    // Storing a reference in a slot would be storing a pointer into the frame, which the MIR
-    // verifier forbids when the reference borrows a slot local.
-    let is_ref: Vec<bool> = f
-        .locals
-        .iter()
-        .map(|local| matches!(sir.ty(local.ty), STy::Ref(..)))
-        .collect();
-    let released: Vec<bool> = (0..n).map(|l| released[l] && !is_ref[l]).collect();
     let slot = (0..n)
         .map(|l| borrowed[l] || released[l] || forced[l] || (fills[l] > 1 && !is_dest[l]))
         .collect();
@@ -732,23 +739,16 @@ impl<'c, 'a> Lower<'c, 'a> {
         Ok(())
     }
 
-    /// A release: if the flag is set, the local's value is dropped and the flag cleared. A local
-    /// of a type with nothing to drop only clears its flag.
+    /// A release: if the flag is set, the local's value is dropped and the flag cleared. Only a
+    /// local with heap parts has a flag (`plan` decides it), so a release of any other local has
+    /// nothing to do.
     fn release(&mut self, l: LocalId) -> Result<(), BuildError> {
         let Some((slot, Some(flag))) = self.slot_of(l) else {
-            if matches!(self.sir().ty(self.ty_of(l)), STy::Ref(..)) {
-                return Ok(());
-            }
-            return self.err("a released local has no flag");
+            return Ok(());
         };
         let ty = self.ty_of(l);
         let fa = self.slot_addr(flag);
         let set = self.load(fa, 0, Ty::I64);
-        if !is_heap(self.sir(), ty) {
-            let zero = self.const_i64(0);
-            self.store(fa, 0, zero);
-            return Ok(());
-        }
         let rel = self.e.block();
         let cont = self.e.block();
         let then = self.e.target(rel, &[]);
