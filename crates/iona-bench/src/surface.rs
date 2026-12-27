@@ -45,6 +45,39 @@ pub fn mixed(n: usize) -> String {
     text
 }
 
+/// A surface program of `n` lets, each binding a reference returned by a call on a fresh record.
+/// The body of the block is a chain of lets whose tails are references, so each let's value is
+/// bound around the rest of the block, and the ownership check's temporaries follow the chain.
+pub fn reference_lets(n: usize) -> String {
+    let mut text = String::from(
+        "type P { x : Int, y : Int }\n\
+         fn fst (p : view P) -> view Int = p.x\n\
+         fn main () -> Int = {\n  \
+         let p = P { x = 1, y = 0 }\n",
+    );
+    for i in 0..n {
+        writeln!(text, "  let r{i} = fst p").unwrap();
+    }
+    text.push_str("  r0\n}\n");
+    text
+}
+
+/// A surface program with a path `n + 1` fields deep: `n + 1` record types, each holding the one before
+/// it, and a function that reads the path from the last type down to an `Int`. The path's root is `n`
+/// nodes from its top, so reading it must not walk the path once per node.
+pub fn field_path(n: usize) -> String {
+    let mut text = String::from("type T0 { f : Int }\n");
+    for k in 1..=n {
+        writeln!(text, "type T{k} {{ f : T{} }}", k - 1).unwrap();
+    }
+    write!(text, "fn deep (q : view T{n}) -> Int = q").unwrap();
+    for _ in 0..=n {
+        text.push_str(".f");
+    }
+    text.push_str("\nfn main () -> Int = 0\n");
+    text
+}
+
 /// One stage of the compiler, run on the output of the stage before it. Each function takes the
 /// stage's input and returns its output, so the benches and the scaling check can time one stage
 /// at a time from the same inputs.
