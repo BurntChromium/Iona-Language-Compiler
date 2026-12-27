@@ -26,6 +26,23 @@ pub(super) enum Ctx {
     Holds,
 }
 
+/// Facts about a node's subtree that the contexts and the modes read. Each is decided from the
+/// node's children, which are decided first, so a fact is read in constant time. They are set
+/// when a node is made, and in postorder when a body is read (see `context::summarize`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Summary {
+    /// Whether the node's value is a reference: a match when every arm is, a let, an arm or a
+    /// sequence when its tail is, and any other node by its type.
+    pub reference: bool,
+    /// Whether the node is a call that lends a reference out of an operand's temporary.
+    pub lends: bool,
+    /// The type the node has once it is bound to a local: the type of its tail, which is the first
+    /// value arm of a match, and the node's own type otherwise.
+    pub tail_ty: TypeId,
+    /// The node a path starts from, its leftmost node. A node that is not a path is its own root.
+    pub root: u32,
+}
+
 /// One node of the tree.
 #[derive(Debug)]
 pub(super) struct TNode {
@@ -37,6 +54,23 @@ pub(super) struct TNode {
     /// The children, in evaluation order. Tree indices, not body indices.
     pub kids: Vec<u32>,
     pub ctx: Ctx,
+    pub summary: Summary,
+    /// Whether the operands this node needs bound have been collected by an enclosing node, so the
+    /// collection need not walk it again.
+    pub collected: bool,
+}
+
+impl Summary {
+    /// The summary of a node with no children that decide anything: a leaf of type `ty` at `index`.
+    /// The reference fact is set by `context::summarize`, which every node is given before it is read.
+    pub fn leaf(ty: TypeId, index: u32) -> Summary {
+        Summary {
+            reference: false,
+            lends: false,
+            tail_ty: ty,
+            root: index,
+        }
+    }
 }
 
 /// A body as a tree. Nodes are never removed: a temporary adds nodes, and a node whose place
@@ -82,6 +116,8 @@ impl Tree {
                 mode: body.mode[i],
                 kids: body.children(i).into_iter().map(|k| k as u32).collect(),
                 ctx: Ctx::Plain,
+                summary: Summary::leaf(body.ty[i], i as u32),
+                collected: false,
             });
         }
         let local_count = body.local_count as usize;
@@ -171,8 +207,15 @@ impl Tree {
             mode: None,
             kids,
             ctx,
+            summary: Summary::leaf(ty, index),
+            collected: false,
         });
         index
+    }
+
+    /// The node a path starts from: the path's leftmost node, or the node itself when it is not a path.
+    pub fn path_root(&self, node: u32) -> u32 {
+        self.nodes[node as usize].summary.root
     }
 
     /// Appends a list to the extra table, and returns its offset.

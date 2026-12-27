@@ -82,7 +82,7 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
             }
             (Kind::Local | Kind::Field, Ctx::Target) => {
                 // An assignment writes its target, and the target's own mode is not written.
-                let root = root_of(tree, node);
+                let root = tree.path_root(node);
                 let local = tree.nodes[root as usize].payload as usize;
                 if facts.pending[local] {
                     facts.written[local] = true;
@@ -128,7 +128,7 @@ fn settle_types(tree: &mut Tree, cx: &Cx<'_>, post: &[u32]) {
             Kind::Seq => tree.nodes[at].ty = tree.nodes[kids[1] as usize].ty,
             Kind::Match => {
                 // The match has the type of its first arm that is a value, as the temporary bound
-                // around it does (see `context::value_ty_of`); a match of references has the first.
+                // around it does (see the tail type in `context`); a match of references has the first.
                 let arms = &kids[1..];
                 let pick = arms
                     .iter()
@@ -158,15 +158,6 @@ fn copyable(cx: &Cx<'_>, ty: TypeId) -> bool {
     !iona_core::is_owned_in(cx.types, cx.owned, ty)
 }
 
-/// The root local's node of a path, which is the leftmost node of its chain.
-fn root_of(tree: &Tree, node: u32) -> u32 {
-    let mut at = node;
-    while tree.nodes[at as usize].kind == Kind::Field {
-        at = tree.nodes[at as usize].kids[0];
-    }
-    at
-}
-
 /// The type of the place a path names: the type of its last field, or of its root local without the
 /// reference that binds it.
 fn place_type(tree: &Tree, cx: &Cx<'_>, node: u32) -> TypeId {
@@ -191,7 +182,7 @@ fn set_path(
     mode: UseMode,
     why: Option<MoveWhy>,
 ) {
-    let root = root_of(tree, node);
+    let root = tree.path_root(node);
     let local = tree.nodes[root as usize].payload as usize;
     let has_fields = tree.nodes[node as usize].kind == Kind::Field;
     let place = place_type(tree, cx, node);
@@ -324,7 +315,7 @@ fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) 
         facts.pending[local] = false;
         let fielded = std::mem::take(&mut facts.fielded[local]);
         for path in fielded {
-            let root = root_of(tree, path);
+            let root = tree.path_root(path);
             if let Some(declared) = tree.local_ty[local] {
                 tree.nodes[root as usize].ty = declared;
             }

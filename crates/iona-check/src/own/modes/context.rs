@@ -20,15 +20,17 @@
 //! the arm's value, so it is an escape of the arm, which the escape check reports; that case is not
 //! determined by the spec yet.
 
+use iona_base::Span;
 use iona_core::{DefId, DefKind, Kind, MoveWhy, Ty, TypeId};
 
 use super::Cx;
-use super::tree::{Ctx, Tree};
+use super::tree::{Ctx, Summary, Tree};
 
 /// Assigns every node its context, and binds each temporary the body needs. Returns the number of
 /// temporaries bound: a textual body has none, since the reader rejects a value where a reference
 /// is expected.
 pub(super) fn assign(tree: &mut Tree, cx: &mut Cx<'_>, ret: Option<TypeId>) -> usize {
+    summarize_all(tree, cx);
     let root = tree.root;
     let root_ctx = match ret.map(|ty| cx.types.get(ty)) {
         Some(Ty::Ref(mode, _)) => Ctx::Ref(mode),
@@ -51,7 +53,96 @@ pub(super) fn assign(tree: &mut Tree, cx: &mut Cx<'_>, ret: Option<TypeId>) -> u
     while let Some((node, parent)) = stack.pop() {
         bound += expand(tree, cx, node, parent, &mut stack);
     }
+    // The binding replaced the bases of some paths, which moves their roots: the summaries are
+    // taken again, so the modes see each path's final root.
+    summarize_all(tree, cx);
     bound
+}
+
+/// Gives every node of the body its summary, children before parents.
+fn summarize_all(tree: &mut Tree, cx: &Cx<'_>) {
+    for node in tree.postorder() {
+        summarize(tree, cx, node);
+    }
+}
+
+/// Decides a node's summary from its children's, which are summarized already. A node made while
+/// binding is summarized when it is made, and a node whose children change is summarized again.
+fn summarize(tree: &mut Tree, cx: &Cx<'_>, node: u32) {
+    let at = node as usize;
+    let kind = tree.nodes[at].kind;
+    let ty = tree.nodes[at].ty;
+    let kids = tree.nodes[at].kids.clone();
+    let child = |slot: usize| tree.nodes[kids[slot] as usize].summary;
+    let summary = match kind {
+        Kind::Match => {
+            let arms = kids.get(1..).unwrap_or(&[]);
+            let summaries = |arm: &u32| tree.nodes[*arm as usize].summary;
+            let reference = arms.iter().all(|arm| summaries(arm).reference);
+            let tail_ty = arms
+                .iter()
+                .find(|arm| !summaries(arm).reference)
+                .or_else(|| arms.first())
+                .map_or(ty, |arm| summaries(arm).tail_ty);
+            Summary {
+                reference,
+                tail_ty,
+                ..Summary::leaf(ty, node)
+            }
+        }
+        Kind::Arm => tail_of(child(2), node),
+        Kind::Let => tail_of(child(3), node),
+        Kind::Seq => tail_of(child(1), node),
+        Kind::Local => Summary {
+            reference: tree.is_arm_binder(tree.nodes[at].payload) || is_ref_ty(cx, ty),
+            ..Summary::leaf(ty, node)
+        },
+        Kind::Field => {
+            // A path's root is its base's root, and the root's own binder decides the path.
+            let base = kids[0];
+            let root = match tree.nodes[base as usize].kind {
+                Kind::Field => tree.nodes[base as usize].summary.root,
+                _ => base,
+            };
+            let root_entry = &tree.nodes[root as usize];
+            let arm_binder =
+                root_entry.kind == Kind::Local && tree.is_arm_binder(root_entry.payload);
+            Summary {
+                reference: arm_binder || is_ref_ty(cx, ty),
+                root,
+                ..Summary::leaf(ty, node)
+            }
+        }
+        Kind::Call => Summary {
+            reference: is_ref_ty(cx, ty),
+            lends: is_ref_ty(cx, ty) && lends_call(tree, cx, node, &kids),
+            ..Summary::leaf(ty, node)
+        },
+        _ => Summary {
+            reference: is_ref_ty(cx, ty),
+            ..Summary::leaf(ty, node)
+        },
+    };
+    tree.nodes[at].summary = summary;
+}
+
+/// The summary of a node whose value is its tail `tail`: the tail's reference fact and type.
+fn tail_of(tail: Summary, node: u32) -> Summary {
+    Summary {
+        reference: tail.reference,
+        tail_ty: tail.tail_ty,
+        ..Summary::leaf(tail.tail_ty, node)
+    }
+}
+
+/// Whether a call lends a reference out of its operands: its result is a reference, and an operand in
+/// a reference slot needs a temporary, or lends one itself. See [`lends_operand`].
+fn lends_call(tree: &Tree, cx: &Cx<'_>, node: u32, kids: &[u32]) -> bool {
+    kids.iter().enumerate().any(|(slot, &kid)| {
+        let ctx = slot_ctx(tree, cx, node, slot);
+        passes_ref(ctx)
+            && (needs_temporary(tree, cx, kid, ctx) || tree.nodes[kid as usize].summary.lends)
+    })
 }
 
 /// Whether a node in a context needs a temporary. Where a reference is expected, it is a non-place
@@ -65,7 +156,7 @@ fn needs_temporary(tree: &Tree, cx: &Cx<'_>, node: u32, ctx: Ctx) -> bool {
         return false;
     }
     match ctx {
-        Ctx::Ref(_) => !is_reference(tree, cx, node),
+        Ctx::Ref(_) => !is_reference(tree, node),
         Ctx::Value(_) | Ctx::Scrut => is_ref_ty(cx, entry.ty),
         Ctx::Plain | Ctx::Target | Ctx::Chain | Ctx::Holds => false,
     }
@@ -76,59 +167,14 @@ fn is_ref_ty(cx: &Cx<'_>, ty: TypeId) -> bool {
     matches!(cx.types.get(ty), Ty::Ref(..))
 }
 
-/// Whether a non-place node's value is a reference, decided before the modes are. A match, a let
-/// or a sequence is one when its tails are, and a match is one only when every arm is: a match with
-/// a value arm is bound as a whole, and its reference arms are copied through. The match's own type
-/// is not read, since inference gives a match the type its context expects, which is a reference
-/// where a reference is expected. A local or a path that is a binder of an arm is a reference when
-/// its type says so, and when it is not yet known: a binder of a match by reference is decided by
-/// its match, after this.
-fn is_reference(tree: &Tree, cx: &Cx<'_>, node: u32) -> bool {
-    let entry = &tree.nodes[node as usize];
-    match entry.kind {
-        Kind::Match => entry.kids[1..]
-            .iter()
-            .all(|&arm| is_reference(tree, cx, arm)),
-        Kind::Arm => is_reference(tree, cx, entry.kids[2]),
-        Kind::Let => is_reference(tree, cx, entry.kids[3]),
-        Kind::Seq => is_reference(tree, cx, entry.kids[1]),
-        Kind::Local => tree.is_arm_binder(entry.payload) || is_ref_ty(cx, entry.ty),
-        Kind::Field => {
-            let root = field_root(tree, node);
-            tree.is_arm_binder(tree.nodes[root as usize].payload) || is_ref_ty(cx, entry.ty)
-        }
-        _ => is_ref_ty(cx, entry.ty),
-    }
-}
-
-/// The local node a path starts from.
-fn field_root(tree: &Tree, node: u32) -> u32 {
-    let mut at = node;
-    while tree.nodes[at as usize].kind == Kind::Field {
-        at = tree.nodes[at as usize].kids[0];
-    }
-    at
-}
-
-/// The type a value has once it is bound to a local: a match, a let or a sequence has the type of
-/// its tail, which is the first value arm of a match, and any other node has its own type.
-fn value_ty_of(tree: &Tree, cx: &Cx<'_>, node: u32) -> TypeId {
-    let entry = &tree.nodes[node as usize];
-    let tail = match entry.kind {
-        Kind::Match => entry.kids[1..]
-            .iter()
-            .copied()
-            .find(|&arm| !is_reference(tree, cx, arm))
-            .or_else(|| entry.kids.get(1).copied()),
-        Kind::Arm => Some(entry.kids[2]),
-        Kind::Let => Some(entry.kids[3]),
-        Kind::Seq => Some(entry.kids[1]),
-        _ => None,
-    };
-    match tail {
-        Some(tail) => value_ty_of(tree, cx, tail),
-        None => entry.ty,
-    }
+/// Whether a node's value is a reference, decided before the modes are: its summary says so. A match
+/// is one only when every arm is, and a let, an arm or a sequence when its tail is. A match's own
+/// type is not read, since inference gives a match the type its context expects, which is a reference
+/// where a reference is expected. A local or a path that is a binder of an arm is a reference when its
+/// type says so, and when it is not yet known: a binder of a match by reference is decided by its
+/// match, after this.
+fn is_reference(tree: &Tree, node: u32) -> bool {
+    tree.nodes[node as usize].summary.reference
 }
 
 /// Whether a node names a place: a variable or a field path, whose top is what the path reads.
@@ -217,22 +263,59 @@ fn let_holds(tree: &Tree, node: u32) -> bool {
 /// Binds the body's result to a temporary, and returns the let that does it: the value is the
 /// result, and the body is a use of the temporary in the result's context.
 fn bind_root(tree: &mut Tree, cx: &mut Cx<'_>, root: u32, ctx: Ctx) -> u32 {
-    let value_ty = value_ty_of(tree, cx, root);
+    let value_ty = tree.nodes[root as usize].summary.tail_ty;
     let span = tree.nodes[root as usize].origin;
     let local = tree.new_local(value_ty, span);
     let use_ty = use_type(cx, value_ty, ctx);
-    let occurrence = tree.push(Kind::Local, local, span, use_ty, ctx, Vec::new());
-    let binder = tree.push(Kind::PVar, local, span, value_ty, Ctx::Plain, Vec::new());
-    let marker = tree.push(Kind::LetIntro, 0, span, cx.unit, Ctx::Plain, Vec::new());
+    let occurrence = made(
+        tree,
+        cx,
+        (Kind::Local, local, span),
+        use_ty,
+        ctx,
+        Vec::new(),
+    );
+    let binder = made(
+        tree,
+        cx,
+        (Kind::PVar, local, span),
+        value_ty,
+        Ctx::Plain,
+        Vec::new(),
+    );
+    let marker = made(
+        tree,
+        cx,
+        (Kind::LetIntro, 0, span),
+        cx.unit,
+        Ctx::Plain,
+        Vec::new(),
+    );
     let scope = tree.push_list(&[local]);
-    tree.push(
-        Kind::Let,
-        scope,
-        span,
+    made(
+        tree,
+        cx,
+        (Kind::Let, scope, span),
         use_ty,
         ctx,
         vec![marker, root, binder, occurrence],
     )
+}
+
+/// Appends a node made while binding, and gives it its summary: its children are summarized already.
+/// The head is the node's kind, payload and origin.
+fn made(
+    tree: &mut Tree,
+    cx: &Cx<'_>,
+    head: (Kind, u32, Span),
+    ty: TypeId,
+    ctx: Ctx,
+    kids: Vec<u32>,
+) -> u32 {
+    let (kind, payload, origin) = head;
+    let node = tree.push(kind, payload, origin, ty, ctx, kids);
+    summarize(tree, cx, node);
+    node
 }
 
 /// Binds one child of a node to a fresh local. The let's body is `inner`, the node or the lets
@@ -246,20 +329,41 @@ fn bind_child(
     inner: Option<u32>,
     node_ctx: Ctx,
 ) -> (u32, u32) {
-    let value_ty = value_ty_of(tree, cx, value);
+    let value_ty = tree.nodes[value as usize].summary.tail_ty;
     let span = tree.nodes[value as usize].origin;
     let local = tree.new_local(value_ty, span);
     let use_ty = use_type(cx, value_ty, ctx);
-    let occurrence = tree.push(Kind::Local, local, span, use_ty, ctx, Vec::new());
-    let binder = tree.push(Kind::PVar, local, span, value_ty, Ctx::Plain, Vec::new());
-    let marker = tree.push(Kind::LetIntro, 0, span, cx.unit, Ctx::Plain, Vec::new());
+    let occurrence = made(
+        tree,
+        cx,
+        (Kind::Local, local, span),
+        use_ty,
+        ctx,
+        Vec::new(),
+    );
+    let binder = made(
+        tree,
+        cx,
+        (Kind::PVar, local, span),
+        value_ty,
+        Ctx::Plain,
+        Vec::new(),
+    );
+    let marker = made(
+        tree,
+        cx,
+        (Kind::LetIntro, 0, span),
+        cx.unit,
+        Ctx::Plain,
+        Vec::new(),
+    );
     let scope = tree.push_list(&[local]);
     let body = inner.unwrap_or(occurrence);
     let let_ty = tree.nodes[body as usize].ty;
-    let wrapper = tree.push(
-        Kind::Let,
-        scope,
-        span,
+    let wrapper = made(
+        tree,
+        cx,
+        (Kind::Let, scope, span),
         let_ty,
         node_ctx,
         vec![marker, value, binder, body],
@@ -281,26 +385,18 @@ fn passes_ref(ctx: Ctx) -> bool {
     matches!(ctx, Ctx::Ref(_) | Ctx::Chain)
 }
 
-/// Whether a node lends a reference out of its operands: a call that returns a reference, which has
-/// an operand in a reference slot that needs a temporary, or that lends one itself. The result of
-/// such a call refers to the temporary, so the temporary must outlive the result.
-fn lends(tree: &Tree, cx: &Cx<'_>, node: u32) -> bool {
-    let entry = &tree.nodes[node as usize];
-    if entry.kind != Kind::Call || !is_ref_ty(cx, entry.ty) {
-        return false;
-    }
-    entry.kids.iter().enumerate().any(|(slot, &kid)| {
-        let ctx = slot_ctx(tree, cx, node, slot);
-        passes_ref(ctx) && (needs_temporary(tree, cx, kid, ctx) || lends(tree, cx, kid))
-    })
-}
-
 /// The operands a call, a constructor or a path binds, in evaluation order. An operand is bound when
 /// a later operand needs a temporary, or when it lends a reference that a temporary must outlive:
 /// then the operands before it are bound too, in order, so evaluation keeps its order. A lending
 /// operand's own temporaries are bound here, before it, so they outlive its result. The operand is
 /// itself bound only when its value is needed as a value; in a reference slot it stays where it is.
-fn operand_sites(tree: &Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
+fn operand_sites(tree: &mut Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
+    // A node whose operands an enclosing node has collected is already bound: its lending operands
+    // have been walked, so the walk is not repeated for each level of a chain of calls.
+    if tree.nodes[node as usize].collected {
+        return;
+    }
+    tree.nodes[node as usize].collected = true;
     let kids = tree.nodes[node as usize].kids.clone();
     if tree.nodes[node as usize].kind == Kind::Field {
         // The base of a path is a place, or a temporary that the path reads.
@@ -308,7 +404,7 @@ fn operand_sites(tree: &Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
         if is_place(tree.nodes[base as usize].kind) {
             return;
         }
-        if lends(tree, cx, base) {
+        if tree.nodes[base as usize].summary.lends {
             operand_sites(tree, cx, base, out);
         }
         out.push(Site {
@@ -326,7 +422,10 @@ fn operand_sites(tree: &Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
         .zip(&slots)
         .map(|(&kid, &ctx)| needs_temporary(tree, cx, kid, ctx))
         .collect();
-    let lifts: Vec<bool> = kids.iter().map(|&kid| lends(tree, cx, kid)).collect();
+    let lifts: Vec<bool> = kids
+        .iter()
+        .map(|&kid| tree.nodes[kid as usize].summary.lends)
+        .collect();
     let Some(last) = (0..kids.len())
         .rev()
         .find(|&slot| needs[slot] || lifts[slot])
@@ -390,6 +489,7 @@ fn wrap_sites(
         let value = tree.nodes[site.owner as usize].kids[site.slot];
         let (wrapper, occurrence) = bind_child(tree, cx, value, site.ctx, Some(cur), node_ctx);
         tree.nodes[site.owner as usize].kids[site.slot] = occurrence;
+        summarize(tree, cx, site.owner);
         tree.nodes[value as usize].ctx = Ctx::Value(MoveWhy::LetValue);
         bound.push((site.owner, site.slot, value, wrapper));
         cur = wrapper;
@@ -418,6 +518,7 @@ fn bind_sites(
                         *kid = outer;
                     }
                 }
+                summarize(tree, cx, parent);
             }
             None => tree.root = outer,
         }
@@ -483,7 +584,7 @@ fn expand(
                 let (wrapper, _) = bind_child(tree, cx, kid, slots[slot], None, slots[slot]);
                 tree.nodes[kid as usize].ctx = Ctx::Value(MoveWhy::LetValue);
                 let mut sites = Vec::new();
-                if lends(tree, cx, kid) {
+                if tree.nodes[kid as usize].summary.lends {
                     operand_sites(tree, cx, kid, &mut sites);
                 }
                 let (outer, lifted) = wrap_sites(tree, cx, wrapper, slots[slot], &sites);
@@ -495,6 +596,7 @@ fn expand(
                 stack.push((kid, Some(wrapper)));
             }
             tree.nodes[node as usize].kids = new_kids;
+            summarize(tree, cx, node);
             bound
         }
     }
