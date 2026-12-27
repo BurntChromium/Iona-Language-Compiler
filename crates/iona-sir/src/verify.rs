@@ -807,7 +807,12 @@ impl<'a> Checker<'a> {
     /// `expected` may mention the type parameters of the callee, whose arguments are `targs`.
     fn operand(&mut self, op: Operand, expected: TyId, targs: &[TyId]) -> Result<(), VerifyError> {
         match op {
-            Operand::Const(_) => {
+            Operand::Const(value) => {
+                // A constant is a byte where a byte is expected and it fits in 8 bits; it is an integer
+                // elsewhere.
+                if self.m.is_byte(expected) && (0..=255).contains(&value) {
+                    return Ok(());
+                }
                 let int = self.m.type_ids.get(&Ty::Int).copied();
                 if !int.is_some_and(|int| self.m.is_instance(int, expected, targs)) {
                     return Err(self.e(

@@ -1,0 +1,83 @@
+//! What the byte primitive does, observed by running programs: a literal of type `Byte` is the value
+//! it names, a value that does not fit in a byte is not a `Byte`, and a buffer of bytes holds them.
+
+use std::path::PathBuf;
+
+use iona::pipeline::{Failure, Ran, load_program, run_main};
+use iona_base::SourceMap;
+use iona_vm::Limits;
+
+const IMPORT: &str = "import std.internals.buffers with Buf, Byte, buf_new, buf_push, buf_pop\n\
+import std.option with Option, Some, None\n";
+
+/// Loads a program. Returns its diagnostic count, and its printed value when it checks and runs.
+fn check_and_run(name: &str, text: &str) -> (usize, Option<String>) {
+    let dir = std::env::temp_dir().join(format!("iona-byte-run-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path: PathBuf = dir.join("input.iona");
+    std::fs::write(&path, text).unwrap();
+    let mut map = SourceMap::new();
+    let read = load_program(&mut map, &path).expect("the file reads");
+    std::fs::remove_dir_all(&dir).ok();
+    let diagnostics = read.diagnostics.len() + read.bugs.len();
+    if diagnostics > 0 {
+        return (diagnostics, None);
+    }
+    match run_main(&read.program, &map, &Limits::default()) {
+        Ok(Ran::Value { text, run, .. }) => {
+            assert!(run.leaks.is_empty(), "{name} leaves objects alive");
+            (0, Some(text))
+        }
+        Ok(Ran::Stop { name: stop, .. }) => panic!("{name} stopped: {stop}"),
+        Err(Failure::Fault(fault)) => panic!("{name} faulted: {fault}"),
+        Err(other) => panic!("{name} did not run: {other:?}"),
+    }
+}
+
+#[test]
+fn a_literal_expected_as_a_byte_is_a_byte() {
+    let text = format!("{IMPORT}fn main () -> Byte = 65\n");
+    let (diagnostics, printed) = check_and_run("result", &text);
+    assert_eq!(diagnostics, 0);
+    assert_eq!(printed.as_deref(), Some("65"));
+}
+
+#[test]
+fn a_byte_literal_at_the_edge_of_the_range_checks() {
+    let text = format!("{IMPORT}fn main () -> Byte = 255\n");
+    assert_eq!(check_and_run("edge", &text), (0, Some("255".to_string())));
+}
+
+#[test]
+fn a_literal_out_of_the_byte_range_is_rejected_not_truncated() {
+    let text = format!("{IMPORT}fn main () -> Byte = 256\n");
+    let (diagnostics, printed) = check_and_run("range", &text);
+    assert!(diagnostics > 0, "256 is not a Byte");
+    assert_eq!(printed, None);
+}
+
+#[test]
+fn a_negative_literal_is_not_a_byte() {
+    let text = format!("{IMPORT}fn main () -> Byte = 0 - 1\n");
+    let (diagnostics, _) = check_and_run("negative", &text);
+    assert!(diagnostics > 0, "a negative value is not a Byte");
+}
+
+#[test]
+fn a_buffer_of_bytes_holds_the_bytes_pushed_into_it() {
+    let text = format!(
+        "{IMPORT}fn main () -> Byte = {{
+  let d : Byte = 200
+  let b : Buf[Byte] = buf_new 2
+  let r = buf_push b d
+  match buf_pop b {{ | Some x -> x | None -> d }}
+}}\n"
+    );
+    assert_eq!(check_and_run("buffer", &text), (0, Some("200".to_string())));
+}
+
+#[test]
+fn a_literal_passed_where_a_byte_parameter_is_declared_is_a_byte() {
+    let text = format!("{IMPORT}fn keep (x : Byte) -> Byte = x\n\nfn main () -> Byte = keep 7\n");
+    assert_eq!(check_and_run("argument", &text), (0, Some("7".to_string())));
+}

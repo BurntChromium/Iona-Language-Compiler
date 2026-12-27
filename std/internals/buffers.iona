@@ -20,6 +20,11 @@ lang "slice" pub type Slice[T] {}
 // its fill mark, and it is read through slices of it, which a view of the frozen buffer borrows.
 lang "frozen" pub type Frozen[T] {}
 
+// The byte: a plain value that fits in 8 bits. A buffer of bytes takes one byte per element. It has no
+// operations of its own here; a literal of type Byte is an integer literal in the range 0 to 255 where a
+// Byte is expected.
+lang "byte" pub type Byte {}
+
 // A buffer with room for `capacity` elements, and none of them full.
 pub fn buf_new[T] (capacity : Int) -> Buf[T]
 

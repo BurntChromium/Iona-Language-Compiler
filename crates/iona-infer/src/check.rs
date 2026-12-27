@@ -413,8 +413,23 @@ fn forward(
     let span = body.origin[i];
     match body.kind[i] {
         Kind::Lit => {
-            let int = st.vars.with_term(Term::Int);
-            st.vars.unify(tv[i], int, false);
+            // An integer literal is a `Byte` where a `Byte` is expected and its value fits in 8 bits.
+            // Otherwise it is an `Int`, so a value out of the byte range fails the expectation as any
+            // other `Int` does: a literal is never truncated to a byte.
+            let value = body.literals[body.payload[i] as usize];
+            let expected_byte = match (expect, program.lang.get(Lang::Byte)) {
+                (Some(e), Some(byte)) => {
+                    matches!(st.vars.term(e), Some(Term::Data(d)) if d == byte)
+                        && (0..=255).contains(&value)
+                }
+                _ => false,
+            };
+            if let (true, Some(e)) = (expected_byte, expect) {
+                st.vars.unify(tv[i], e, false);
+            } else {
+                let int = st.vars.with_term(Term::Int);
+                st.vars.unify(tv[i], int, false);
+            }
         }
         Kind::Local => match locals[body.payload[i] as usize] {
             Some(local) => match body.mode[i] {

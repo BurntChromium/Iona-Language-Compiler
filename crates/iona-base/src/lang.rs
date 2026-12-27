@@ -19,6 +19,10 @@ pub enum LangRole {
     /// A frozen buffer: an immutable buffer of plain elements, shared through a count. It is declared
     /// with no constructors and one type parameter, in the same internals.
     Frozen,
+    /// The byte: one of the compiler's primitive types, a plain value that fits in 8 bits. It is declared
+    /// with no constructors and no type parameter, in the same internals, and a buffer of it takes one
+    /// byte per element.
+    Byte,
     /// The equality trait family: `==` and `!=` call its method.
     Eq,
     /// The order trait family: `<` and `<=` call its methods, and `>` and `>=` negate them.
@@ -39,7 +43,7 @@ pub enum LangRole {
 
 impl LangRole {
     /// Every role, in declaration order.
-    pub const ALL: [LangRole; 16] = [
+    pub const ALL: [LangRole; 17] = [
         LangRole::Bool,
         LangRole::Unit,
         LangRole::Option,
@@ -48,6 +52,7 @@ impl LangRole {
         LangRole::Buf,
         LangRole::Slice,
         LangRole::Frozen,
+        LangRole::Byte,
         LangRole::Eq,
         LangRole::Ord,
         LangRole::Add,
@@ -63,7 +68,10 @@ impl LangRole {
     /// Whether the standard library must declare this role. The buffers are declared only where the
     /// library's internals are imported, so their role is optional.
     pub fn optional_in_std(self) -> bool {
-        matches!(self, LangRole::Buf | LangRole::Slice | LangRole::Frozen)
+        matches!(
+            self,
+            LangRole::Buf | LangRole::Slice | LangRole::Frozen | LangRole::Byte
+        )
     }
 
     /// The role's word in a `lang` marker.
@@ -77,6 +85,7 @@ impl LangRole {
             LangRole::Buf => "buf",
             LangRole::Slice => "slice",
             LangRole::Frozen => "frozen",
+            LangRole::Byte => "byte",
             LangRole::Eq => "eq",
             LangRole::Ord => "ord",
             LangRole::Add => "add",

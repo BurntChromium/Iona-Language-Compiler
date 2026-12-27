@@ -246,6 +246,7 @@ impl<'r> Ds<'r> {
         let buf = found(iona_resolve::Lang::Buf);
         let slice = found(iona_resolve::Lang::Slice);
         let frozen = found(iona_resolve::Lang::Frozen);
+        let byte = found(iona_resolve::Lang::Byte);
         self.program.lang.set(CoreLang::Bool, boolean);
         self.program.lang.set(CoreLang::Unit, unit);
         self.program.lang.set(CoreLang::Never, never);
@@ -261,6 +262,9 @@ impl<'r> Ds<'r> {
         }
         if let Some(frozen) = frozen {
             self.program.lang.set(CoreLang::Frozen, frozen);
+        }
+        if let Some(byte) = byte {
+            self.program.lang.set(CoreLang::Byte, byte);
         }
         let ctors = |def: DefId| match &self.program.defs[def.index()].kind {
             DefKind::Data { ctors } => ctors.clone(),

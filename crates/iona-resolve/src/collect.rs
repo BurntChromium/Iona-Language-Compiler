@@ -211,7 +211,7 @@ fn record_lang(mx: &mut Mx<'_, '_>, role: Lang, def: DefId, decl: usize) {
                         ctor_shape(mx, &ctors, &[("Some", 1), ("None", 0)]) && !has_fields
                     }
                     Lang::Result => ctor_shape(mx, &ctors, &[("Ok", 1), ("Err", 1)]) && !has_fields,
-                    Lang::Never | Lang::Buf | Lang::Slice | Lang::Frozen => {
+                    Lang::Never | Lang::Buf | Lang::Slice | Lang::Frozen | Lang::Byte => {
                         ctors.is_empty() && !has_fields
                     }
                     _ => false,

@@ -1090,11 +1090,12 @@ impl<'a> Lowering<'a> {
         }
         match body.kind[i] {
             Kind::Lit => {
+                // A literal has the type the checker gave it: `Int`, or `Byte` where a byte is expected.
                 let value = body.literals[body.payload[i] as usize];
-                let int = self.int_ty;
+                let ty = self.ty(body.ty[i])?;
                 self.vals.push(Val {
                     op: Operand::Const(value),
-                    ty: int,
+                    ty,
                 });
             }
             Kind::Local | Kind::Field => {

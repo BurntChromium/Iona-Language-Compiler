@@ -722,6 +722,16 @@ impl Module {
         self.datas[data.ix()].lang == Some(Lang::Slice)
     }
 
+    /// Whether a type is the byte: the primitive that the library declares as `Byte`, a word of 8 bits.
+    pub fn is_byte(&self, id: TyId) -> bool {
+        matches!(self.ty(id), Ty::Data(d) if self.is_byte_data(d))
+    }
+
+    /// Whether a data type is the byte primitive.
+    pub fn is_byte_data(&self, data: DataId) -> bool {
+        self.datas[data.ix()].lang == Some(Lang::Byte)
+    }
+
     /// Whether a data type is a frozen buffer: the buffer's object, shared through a count.
     pub fn is_frozen(&self, data: DataId) -> bool {
         self.datas[data.ix()].lang == Some(Lang::Frozen)
