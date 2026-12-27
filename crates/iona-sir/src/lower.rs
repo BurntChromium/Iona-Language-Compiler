@@ -453,7 +453,7 @@ impl<'a> Lowering<'a> {
             {
                 // The head of `Int`'s implementations is named by its own word: `Int` is a keyword of the
                 // textual form, and the head is not a data type a program can name.
-                let name = if program.int_head == Some(DefId::new(index)) {
+                let name = if program.is_int_head(DefId::new(index)) {
                     self.m.sym("int_head")
                 } else {
                     self.m.sym(&def.name)

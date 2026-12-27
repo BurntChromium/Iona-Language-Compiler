@@ -830,7 +830,7 @@ fn trait_method_of_bounds(
 /// at `Int` is `Box[Int]`. A receiver with the wrong number of arguments keeps the bare data type.
 fn applied_data(st: &mut State, program: &Program, data: DefId, args: &[Var]) -> Var {
     // The head of `Int`'s implementations is the type `Int`, not a data type.
-    let term = if program.int_head == Some(data) {
+    let term = if program.is_int_head(data) {
         Term::Int
     } else {
         Term::Data(data)

@@ -729,6 +729,12 @@ impl Program {
         }
     }
 
+    /// Whether a data definition is the head of `Int`'s implementations, which stands for the type
+    /// `Int` wherever a head is read as a type: the inverse of the `Int` case of [`Program::applied_head`].
+    pub fn is_int_head(&self, data: DefId) -> bool {
+        self.int_head == Some(data)
+    }
+
     /// The symbol of a selector name, interned on first use.
     pub fn symbol(&mut self, text: &str) -> SymbolId {
         if let Some(&id) = self.symbol_ids.get(text) {

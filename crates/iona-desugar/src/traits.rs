@@ -413,7 +413,7 @@ fn head_parameters(ds: &Ds<'_>, args: &[TypeId]) -> Option<Vec<u32>> {
 /// The type an implementation is for, with its head's arguments as the implementation's parameters.
 fn head_type(ds: &mut Ds<'_>, job: DefId, head: DefId, head_params: &[u32]) -> TypeId {
     let names = ds.program.defs[job.index()].params.clone();
-    let mut ty = if ds.program.int_head == Some(head) {
+    let mut ty = if ds.program.is_int_head(head) {
         ds.program.types.intern(Ty::Int)
     } else {
         ds.program.types.intern(Ty::Data(head))
