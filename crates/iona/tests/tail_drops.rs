@@ -150,3 +150,32 @@ fn a_block_let_at_one_tail_site_is_released_there() {
          fn main () -> Int = f 10\n";
     check("block_let_site", text, "0", 8);
 }
+
+#[test]
+fn a_tail_call_whose_value_argument_borrows_a_temporary_stays_a_tail_call() {
+    // The temporary is for `show`, which returns a value, so the tail call borrows nothing from the
+    // frame. Each iteration is a tail call, so the frames stay constant over the million iterations.
+    let text = "type P { x : Int, y : Int }\n\
+         fn fst (p : view P) -> view Int = p.x\n\
+         fn show (n : view Int) -> Int = n + 0\n\
+         fn f (n : Int) -> Int = if n == 0 { 0 } else { f (n - 1 + show (fst (P { x = 0, y = 0 }))) }\n\
+         fn main () -> Int = f 1100000\n";
+    check("tail_value_argument", text, "0", 8);
+}
+
+#[test]
+fn a_tail_call_that_borrows_a_temporary_keeps_its_frame_and_its_value() {
+    // The call passes a reference to its caller's temporary, so it is an ordinary call: each frame
+    // keeps its record alive until it returns, so the peak grows with the iterations, as it should.
+    // The frames of the recursion are still within the limit, so the value is the one the loop gives.
+    let text = "type P { x : Int, y : Int }\n\
+         fn pass (p : view P) -> Int = h (p.x - 1)\n\
+         fn h (n : Int) -> Int = if n == 0 { 0 } else { pass (P { x = n, y = 0 }) }\n\
+         fn main () -> Int = h 300000\n";
+    let (got, heap) = run("tail_borrowed_temporary", text);
+    assert_eq!(got, "0");
+    assert!(
+        heap.peak_objects > 1000,
+        "the frames keep their records alive: {heap:?}"
+    );
+}

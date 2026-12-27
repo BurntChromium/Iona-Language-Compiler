@@ -1,0 +1,10 @@
+// expect: 19
+// An if whose arms are a reference to a temporary and a value, used where a reference is expected:
+// the whole if is one value, and the reference arm is copied through.
+type P { x : Int, y : Int }
+fn fst (p : view P) -> view Int = p.x
+fn show (n : view Int) -> Int = n + 0
+fn pick (a : Int) -> Int = show (if a == 0 { 1 } else { 2 })
+fn mixed (a : Int) -> Int = show (if a == 0 { fst (P { x = 9, y = 0 }) } else { 2 })
+fn arms (a : Int) -> Int = show (match a { | 0 -> 1 | 1 -> a | _ -> 3 })
+fn main () -> Int = pick 0 + pick 5 + mixed 0 + mixed 1 + arms 0 + arms 1 + arms 7

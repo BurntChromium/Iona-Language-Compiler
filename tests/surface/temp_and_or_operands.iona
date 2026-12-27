@@ -1,0 +1,11 @@
+// expect: 103
+// Temporaries for references in the operands of `and` and `or`, which are conditional branches.
+type P { x : Int, y : Int }
+fn fst (p : view P) -> view Int = p.x
+fn show (n : view Int) -> Int = n + 0
+fn both (a : Int) (b : Int) -> Int = show (fst (P { x = a, y = 0 })) + show (fst (P { x = b, y = 0 }))
+fn main () -> Int = {
+  let v = if show (fst (P { x = 4, y = 0 })) == 4 and show (fst (P { x = 2, y = 0 })) == 2 { both 1 2 } else { 0 }
+  let w = if show (fst (P { x = 0, y = 0 })) == 1 or show (fst (P { x = 3, y = 0 })) == 3 { 100 } else { 0 }
+  v + w
+}

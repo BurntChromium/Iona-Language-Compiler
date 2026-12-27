@@ -7,11 +7,18 @@
 //! non-place expression that is a reference, used where a value is expected, is bound the same way,
 //! and the value is a use of the local: a copy through the reference, or a move that the move check
 //! reports. A `let` whose binder is a plain name holds the reference itself, so it is not bound.
-//! The binding is written where the expression was, so the arguments of the call are evaluated in a
-//! different order: every argument before the temporary must be a literal, which has no effect to
-//! reorder. A temporary in the result of the body is bound around the whole body, so the result
-//! cannot be a reference to it, and the escape check reports that. A temporary anywhere else, such
-//! as a branch of a match that is a reference, is not lowered yet.
+//!
+//! The rule, in one place. A non-place expression is a reference when its tails are: a match only
+//! when every arm is, and a call when its result type is one. A temporary for a reference is bound
+//! to a local whose let wraps the node that uses the reference, and that let's scope is the rest of
+//! the node. When the node's value is itself a reference that carries the temporary's reference (a
+//! call that returns one), the let wraps that call instead, and so on up to the first node whose
+//! value is not a reference: a reference that escapes the item it was bound in is then an escape.
+//! Operands are evaluated in order, so an operand before a bound one that is not a literal is bound
+//! first. A lending operand's own temporaries are bound around its let, so they outlive its result.
+//! A temporary in an arm of a match whose arm is a reference is bound in the arm: its reference is
+//! the arm's value, so it is an escape of the arm, which the escape check reports; that case is not
+//! determined by the spec yet.
 
 use iona_core::{DefId, DefKind, Kind, MoveWhy, Ty, TypeId};
 
@@ -260,13 +267,183 @@ fn bind_child(
     (wrapper, occurrence)
 }
 
-/// Assigns the contexts of one node's children, binds its temporaries, and queues the children.
-/// `parent` is the node's parent, whose child entry is replaced when the node is wrapped. Returns
-/// the number of temporaries bound.
-///
-/// Children are evaluated left to right. When a child needs a temporary, every child before it that
-/// is not a literal, and every child before it that is not a place passed by reference, is bound
-/// first, in order: a reference to a place is taken when the call runs, so it stays where it is.
+/// One operand that a node binds to a temporary: the child in `slot` of `owner`, which takes the
+/// context `ctx` of its slot.
+struct Site {
+    owner: u32,
+    slot: usize,
+    ctx: Ctx,
+}
+
+/// Whether a slot passes on the reference of its child: a reference parameter, and the base of a
+/// path.
+fn passes_ref(ctx: Ctx) -> bool {
+    matches!(ctx, Ctx::Ref(_) | Ctx::Chain)
+}
+
+/// Whether a node lends a reference out of its operands: a call that returns a reference, which has
+/// an operand in a reference slot that needs a temporary, or that lends one itself. The result of
+/// such a call refers to the temporary, so the temporary must outlive the result.
+fn lends(tree: &Tree, cx: &Cx<'_>, node: u32) -> bool {
+    let entry = &tree.nodes[node as usize];
+    if entry.kind != Kind::Call || !is_ref_ty(cx, entry.ty) {
+        return false;
+    }
+    entry.kids.iter().enumerate().any(|(slot, &kid)| {
+        let ctx = slot_ctx(tree, cx, node, slot);
+        passes_ref(ctx) && (needs_temporary(tree, cx, kid, ctx) || lends(tree, cx, kid))
+    })
+}
+
+/// The operands a call, a constructor or a path binds, in evaluation order. An operand is bound when
+/// a later operand needs a temporary, or when it lends a reference that a temporary must outlive:
+/// then the operands before it are bound too, in order, so evaluation keeps its order. A lending
+/// operand's own temporaries are bound here, before it, so they outlive its result. The operand is
+/// itself bound only when its value is needed as a value; in a reference slot it stays where it is.
+fn operand_sites(tree: &Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
+    let kids = tree.nodes[node as usize].kids.clone();
+    if tree.nodes[node as usize].kind == Kind::Field {
+        // The base of a path is a place, or a temporary that the path reads.
+        let base = kids[0];
+        if is_place(tree.nodes[base as usize].kind) {
+            return;
+        }
+        if lends(tree, cx, base) {
+            operand_sites(tree, cx, base, out);
+        }
+        out.push(Site {
+            owner: node,
+            slot: 0,
+            ctx: Ctx::Chain,
+        });
+        return;
+    }
+    let slots: Vec<Ctx> = (0..kids.len())
+        .map(|slot| slot_ctx(tree, cx, node, slot))
+        .collect();
+    let needs: Vec<bool> = kids
+        .iter()
+        .zip(&slots)
+        .map(|(&kid, &ctx)| needs_temporary(tree, cx, kid, ctx))
+        .collect();
+    let lifts: Vec<bool> = kids.iter().map(|&kid| lends(tree, cx, kid)).collect();
+    let Some(last) = (0..kids.len())
+        .rev()
+        .find(|&slot| needs[slot] || lifts[slot])
+    else {
+        return;
+    };
+    for slot in 0..=last {
+        let child = kids[slot];
+        if lifts[slot] {
+            // The temporaries of a lending operand are bound around it, so they outlive its result.
+            operand_sites(tree, cx, child, out);
+            if !needs[slot] {
+                continue;
+            }
+        }
+        let kind = tree.nodes[child as usize].kind;
+        // A literal before the last operand has no effect to reorder.
+        if kind == Kind::Lit && slot != last {
+            continue;
+        }
+        // A place passed by reference is taken when the call runs, so it stays where it is.
+        if passes_ref(slots[slot]) && is_place(kind) {
+            continue;
+        }
+        out.push(Site {
+            owner: node,
+            slot,
+            ctx: slots[slot],
+        });
+    }
+}
+
+/// The operands a match binds: its scrutinee, when it needs a temporary. The arms are not operands:
+/// a temporary of an arm is bound in the arm, where it is evaluated.
+fn match_sites(tree: &Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
+    let scrut = tree.nodes[node as usize].kids[0];
+    let ctx = slot_ctx(tree, cx, node, 0);
+    if needs_temporary(tree, cx, scrut, ctx) {
+        out.push(Site {
+            owner: node,
+            slot: 0,
+            ctx,
+        });
+    }
+}
+
+/// Wraps `start` in the lets that bind `sites`, which are in evaluation order: each operand is bound
+/// to a fresh local, and the lets nest in that order, so the first operand's let is outermost. Each
+/// let is a use of its operand's owner, whose slot takes the occurrence. Returns the outermost let,
+/// and each operand's owner, slot, value and let.
+fn wrap_sites(
+    tree: &mut Tree,
+    cx: &mut Cx<'_>,
+    start: u32,
+    node_ctx: Ctx,
+    sites: &[Site],
+) -> (u32, Vec<(u32, usize, u32, u32)>) {
+    let mut cur = start;
+    let mut bound = Vec::with_capacity(sites.len());
+    for site in sites.iter().rev() {
+        let value = tree.nodes[site.owner as usize].kids[site.slot];
+        let (wrapper, occurrence) = bind_child(tree, cx, value, site.ctx, Some(cur), node_ctx);
+        tree.nodes[site.owner as usize].kids[site.slot] = occurrence;
+        tree.nodes[value as usize].ctx = Ctx::Value(MoveWhy::LetValue);
+        bound.push((site.owner, site.slot, value, wrapper));
+        cur = wrapper;
+    }
+    bound.reverse();
+    (cur, bound)
+}
+
+/// Binds the operands in `sites` around a node, and queues the operands and the node's other children.
+/// The outermost let takes the node's place in its parent. Returns the number of operands bound.
+fn bind_sites(
+    tree: &mut Tree,
+    cx: &mut Cx<'_>,
+    node: u32,
+    parent: Option<u32>,
+    sites: &[Site],
+    stack: &mut Vec<(u32, Option<u32>)>,
+) -> usize {
+    let node_ctx = tree.nodes[node as usize].ctx;
+    let (outer, bound) = wrap_sites(tree, cx, node, node_ctx, sites);
+    if outer != node {
+        match parent {
+            Some(parent) => {
+                for kid in tree.nodes[parent as usize].kids.iter_mut() {
+                    if *kid == node {
+                        *kid = outer;
+                    }
+                }
+            }
+            None => tree.root = outer,
+        }
+    }
+    // The operands the node binds itself are queued inside their lets, and its other children here.
+    let kids = tree.nodes[node as usize].kids.clone();
+    for (slot, &kid) in kids.iter().enumerate() {
+        if bound
+            .iter()
+            .any(|&(owner, s, _, _)| owner == node && s == slot)
+        {
+            continue;
+        }
+        tree.nodes[kid as usize].ctx = slot_ctx(tree, cx, node, slot);
+        stack.push((kid, Some(node)));
+    }
+    let count = bound.len();
+    for (_, _, value, wrapper) in bound {
+        stack.push((value, Some(wrapper)));
+    }
+    count
+}
+
+/// Assigns the contexts of one node's children, binds the temporaries they need, and queues the
+/// children. `parent` is the node's parent, whose child entry is replaced when the node is wrapped.
+/// Returns the number of temporaries bound.
 fn expand(
     tree: &mut Tree,
     cx: &mut Cx<'_>,
@@ -274,118 +451,51 @@ fn expand(
     parent: Option<u32>,
     stack: &mut Vec<(u32, Option<u32>)>,
 ) -> usize {
-    let kind = tree.nodes[node as usize].kind;
-    let kids = tree.nodes[node as usize].kids.clone();
-    // A call, a constructor, a match and a path are wrapped with their own temporaries, so that
-    // the scrutinee of a match and the base of a path stay places of the node. A call and a
-    // constructor bind their operands in order. Any other node binds its children in place.
-    let ordered = matches!(
-        kind,
-        Kind::Call | Kind::Construct | Kind::Match | Kind::Field
-    );
-    let slots: Vec<Ctx> = (0..kids.len())
-        .map(|slot| slot_ctx(tree, cx, node, slot))
-        .collect();
-    // The children to bind, and the context each use of a bound child has.
-    let mut bind: Vec<Option<Ctx>> = vec![None; kids.len()];
-    if kind == Kind::Field {
-        // The base of a path is a place or a temporary; the path reads the temporary.
-        if !is_place(tree.nodes[kids[0] as usize].kind) {
-            bind[0] = Some(Ctx::Chain);
+    match tree.nodes[node as usize].kind {
+        // The operands of a call, a constructor and a path are bound around the node, in order, so a
+        // temporary that a reference returned by the node refers to outlives that reference.
+        Kind::Call | Kind::Construct | Kind::Field => {
+            let mut sites = Vec::new();
+            operand_sites(tree, cx, node, &mut sites);
+            bind_sites(tree, cx, node, parent, &sites, stack)
         }
-    } else if ordered {
-        // The children are operands, evaluated in order: a temporary for one of them is bound
-        // before the earlier operands that are not literals, so they keep their place in the order.
-        let needs = |slot: usize| needs_temporary(tree, cx, kids[slot], slots[slot]);
-        let last = (0..kids.len()).rev().find(|&slot| needs(slot));
-        if let Some(last) = last {
-            for slot in 0..=last {
-                let child = kids[slot] as usize;
-                let kind_of = tree.nodes[child].kind;
-                // A literal before the temporary has no effect to reorder, but the temporary may
-                // itself be a literal, which is bound like any other value.
-                if kind_of == Kind::Lit && slot != last {
+        Kind::Match => {
+            let mut sites = Vec::new();
+            match_sites(tree, cx, node, &mut sites);
+            bind_sites(tree, cx, node, parent, &sites, stack)
+        }
+        // Any other node binds its own children that need a temporary, in place: the child's let
+        // takes the child's slot. A child that lends a reference has its own temporaries bound
+        // around that let, so they outlive the reference.
+        _ => {
+            let kids = tree.nodes[node as usize].kids.clone();
+            let slots: Vec<Ctx> = (0..kids.len())
+                .map(|slot| slot_ctx(tree, cx, node, slot))
+                .collect();
+            let mut new_kids = kids.clone();
+            let mut bound = 0;
+            for (slot, &kid) in kids.iter().enumerate() {
+                if !needs_temporary(tree, cx, kid, slots[slot]) {
+                    tree.nodes[kid as usize].ctx = slots[slot];
+                    stack.push((kid, Some(node)));
                     continue;
                 }
-                if matches!(slots[slot], Ctx::Ref(_)) && is_place(kind_of) {
-                    continue;
+                let (wrapper, _) = bind_child(tree, cx, kid, slots[slot], None, slots[slot]);
+                tree.nodes[kid as usize].ctx = Ctx::Value(MoveWhy::LetValue);
+                let mut sites = Vec::new();
+                if lends(tree, cx, kid) {
+                    operand_sites(tree, cx, kid, &mut sites);
                 }
-                bind[slot] = Some(slots[slot]);
-            }
-        }
-    } else {
-        // Any other node binds its own children that need a temporary, in place.
-        for slot in 0..kids.len() {
-            if needs_temporary(tree, cx, kids[slot], slots[slot]) {
-                bind[slot] = Some(slots[slot]);
-            }
-        }
-    }
-    let bound_count = bind.iter().filter(|b| b.is_some()).count();
-    if bound_count == 0 {
-        for (slot, &child) in kids.iter().enumerate() {
-            tree.nodes[child as usize].ctx = slots[slot];
-            stack.push((child, Some(node)));
-        }
-        return 0;
-    }
-
-    if !ordered {
-        // Each bound child is wrapped in place: its let takes the child's slot, and the child's
-        // value is bound inside it.
-        let mut new_kids = kids.clone();
-        for slot in 0..kids.len() {
-            match bind[slot] {
-                Some(ctx) => {
-                    let (wrapper, _) = bind_child(tree, cx, kids[slot], ctx, None, slots[slot]);
-                    new_kids[slot] = wrapper;
-                    tree.nodes[kids[slot] as usize].ctx = Ctx::Value(MoveWhy::LetValue);
-                    stack.push((kids[slot], Some(wrapper)));
+                let (outer, lifted) = wrap_sites(tree, cx, wrapper, slots[slot], &sites);
+                new_kids[slot] = outer;
+                bound += 1 + lifted.len();
+                for (_, _, value, let_) in lifted {
+                    stack.push((value, Some(let_)));
                 }
-                None => {
-                    tree.nodes[kids[slot] as usize].ctx = slots[slot];
-                    stack.push((kids[slot], Some(node)));
-                }
+                stack.push((kid, Some(wrapper)));
             }
-        }
-        tree.nodes[node as usize].kids = new_kids;
-        return bound_count;
-    }
-
-    // Bind from the last child to the first, so the first bound child's let is the outermost.
-    let node_ctx = tree.nodes[node as usize].ctx;
-    let mut new_kids = kids.clone();
-    let mut cur = node;
-    let mut wrappers: Vec<Option<u32>> = vec![None; kids.len()];
-    for slot in (0..kids.len()).rev() {
-        let Some(ctx) = bind[slot] else { continue };
-        let (wrapper, occurrence) = bind_child(tree, cx, kids[slot], ctx, Some(cur), node_ctx);
-        new_kids[slot] = occurrence;
-        wrappers[slot] = Some(wrapper);
-        cur = wrapper;
-    }
-    match parent {
-        Some(parent) => {
-            for kid in tree.nodes[parent as usize].kids.iter_mut() {
-                if *kid == node {
-                    *kid = cur;
-                }
-            }
-        }
-        None => tree.root = cur,
-    }
-    tree.nodes[node as usize].kids = new_kids.clone();
-    for (slot, &child) in kids.iter().enumerate() {
-        match wrappers[slot] {
-            Some(wrapper) => {
-                tree.nodes[child as usize].ctx = Ctx::Value(MoveWhy::LetValue);
-                stack.push((child, Some(wrapper)));
-            }
-            None => {
-                tree.nodes[child as usize].ctx = slots[slot];
-                stack.push((child, Some(node)));
-            }
+            tree.nodes[node as usize].kids = new_kids;
+            bound
         }
     }
-    bound_count
 }

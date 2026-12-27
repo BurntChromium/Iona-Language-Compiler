@@ -1,0 +1,7 @@
+// expect-error: reference-escapes
+// A reference to a temporary that the item returns: the temporary ends with the item, so the
+// reference cannot be returned.
+type P { x : Int, y : Int }
+fn fst (p : view P) -> view Int = p.x
+fn f (a : Int) -> view Int = fst (P { x = a, y = 1 })
+fn main () -> Int = 0

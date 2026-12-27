@@ -1,0 +1,10 @@
+// expect-error: reference-escapes
+// A `let` bound to a reference to a temporary: the temporary ends with the let's item, so the local
+// cannot be used after it.
+type P { x : Int, y : Int }
+fn fst (p : view P) -> view Int = p.x
+fn show (n : view Int) -> Int = n + 0
+fn main () -> Int = {
+  let r = fst (P { x = 4, y = 1 })
+  show r
+}

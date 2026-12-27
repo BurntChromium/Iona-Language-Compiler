@@ -1,0 +1,12 @@
+// expect: 68
+// Temporaries for references in the arms of a match: each arm's temporary lives within the arm,
+// and an arm whose value is an integer is not a reference.
+type P { x : Int, y : Int }
+fn fst (p : view P) -> view Int = p.x
+fn show (n : view Int) -> Int = n + 0
+fn g (a : Int) -> Int = match a {
+  | 0 -> show (fst (P { x = 10, y = 0 }))
+  | 1 -> show (fst (P { x = 20, y = 0 })) + show (fst (P { x = 1, y = 0 }))
+  | k -> show (if k == 2 { 30 } else { k })
+}
+fn main () -> Int = g 0 + g 1 + g 2 + g 7
