@@ -102,8 +102,8 @@ match-at-once rule. I have not started 15a.
 
 ## Element reads
 
-Three use-after-free faults were found by probing and fixed before merging (joins with owned
-values, and whole-element writes under a reference into the element). The matrix in
+Probing found three faults, fixed before merging: a compiler crash on joining a reference with an
+owned value, and two use-after-frees from whole-element writes under a reference into the element. The matrix in
 `crates/iona/tests/element_kills.rs` crosses each kind of invalidation with each way of holding a
 reference. Since the proofs do not model the match-at-once step, this is where I would look next.
 
