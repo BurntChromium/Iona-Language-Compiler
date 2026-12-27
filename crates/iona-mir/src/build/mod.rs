@@ -22,7 +22,7 @@ use std::collections::HashMap;
 
 use crate::model::{
     CtorDesc, DescTy, Entry, FieldDesc, FuncId, Function, Layout, LayoutId, Module as Mir, Span,
-    SpanId, Sym, Ty, TypeDesc,
+    SpanId, Sym, Ty, TypeDesc, Width,
 };
 use iona_sir as sir;
 
@@ -41,6 +41,18 @@ impl std::fmt::Display for BuildError {
 impl std::error::Error for BuildError {}
 
 /// The representation of a type: a word, or a pointer.
+/// The width in bytes of one element of a buffer of `elem`: a byte takes one byte, and every other
+/// element a word.
+pub fn elem_width(m: &sir::Module, elem: sir::TyId) -> u32 {
+    if m.is_byte(elem) { 1 } else { 8 }
+}
+
+/// The width a load or store of a value of type `ty` takes in memory: a byte is one byte wide, and
+/// every other value a word.
+pub fn access_width(m: &sir::Module, ty: sir::TyId) -> Width {
+    if m.is_byte(ty) { Width::U8 } else { Width::W64 }
+}
+
 pub fn repr(m: &sir::Module, ty: sir::TyId) -> Ty {
     match m.ty(ty) {
         sir::Ty::Int => Ty::I64,

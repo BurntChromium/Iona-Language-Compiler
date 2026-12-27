@@ -81,3 +81,32 @@ fn a_literal_passed_where_a_byte_parameter_is_declared_is_a_byte() {
     let text = format!("{IMPORT}fn keep (x : Byte) -> Byte = x\n\nfn main () -> Byte = keep 7\n");
     assert_eq!(check_and_run("argument", &text), (0, Some("7".to_string())));
 }
+
+/// Pushes 1, 2 and 255 into a buffer of bytes, pops them in reverse, and returns the byte `last` names.
+fn popped_byte(name: &str, last: &str) -> Option<String> {
+    let text = format!(
+        "{IMPORT}fn main () -> Byte = {{
+  let d : Byte = 0
+  let b : Buf[Byte] = buf_new 3
+  let a : Byte = 1
+  let c : Byte = 2
+  let e : Byte = 255
+  let r1 = buf_push b a
+  let r2 = buf_push b c
+  let r3 = buf_push b e
+  let p1 = match buf_pop b {{ | Some x -> x | None -> d }}
+  let p2 = match buf_pop b {{ | Some x -> x | None -> d }}
+  let p3 = match buf_pop b {{ | Some x -> x | None -> d }}
+  {last}
+}}\n"
+    );
+    check_and_run(name, &text).1
+}
+
+#[test]
+fn bytes_packed_in_a_buffer_do_not_disturb_their_neighbours() {
+    // Popped in reverse: 255, then 2, then 1. The middle and the first byte read back unchanged.
+    assert_eq!(popped_byte("first", "p3").as_deref(), Some("1"));
+    assert_eq!(popped_byte("middle", "p2").as_deref(), Some("2"));
+    assert_eq!(popped_byte("last", "p1").as_deref(), Some("255"));
+}

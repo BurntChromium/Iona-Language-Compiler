@@ -827,8 +827,12 @@ impl<'p> Machine<'p> {
 /// layout of the unit's: the heap names it by an index no layout has.
 const BUFFER_LAYOUT: u32 = u32::MAX;
 
-/// The words before a buffer's elements: the fill mark, then the capacity.
-const BUFFER_HEADER: u64 = 2;
+/// The words before a buffer's elements: the fill mark, the capacity, then the width of an element in
+/// bytes. An element is one or eight bytes wide, so a buffer of bytes takes one byte per element.
+const BUFFER_HEADER: u64 = 3;
+
+/// The bytes of a buffer's header: its elements start here.
+const BUFFER_HEADER_BYTES: u64 = BUFFER_HEADER * 8;
 
 impl<'p> Machine<'p> {
     /// Runs a runtime intrinsic of the buffers, reading its arguments from `R[A]` on and writing its
@@ -839,13 +843,13 @@ impl<'p> Machine<'p> {
         match runtime {
             Runtime::BufNew => {
                 let cap = (self.get(base, a) as i64).max(0) as u64;
-                let size = cap
-                    .checked_add(BUFFER_HEADER)
-                    .and_then(|words| words.checked_mul(8))
-                    .filter(|&bytes| bytes <= u64::from(u32::MAX))
-                    .ok_or_else(|| {
-                        stop(StopCode::HeapExhausted, "object bytes", u64::from(u32::MAX))
-                    })?;
+                let width = self.get(base, a + 1);
+                if !(1..=8).contains(&width) {
+                    return Err(internal("a buffer's element is one to eight bytes wide"));
+                }
+                let size = buf_bytes(cap, width).ok_or_else(|| {
+                    stop(StopCode::HeapExhausted, "object bytes", u64::from(u32::MAX))
+                })?;
                 let pointer = match self.heap.alloc(BUFFER_LAYOUT, size as u32) {
                     Ok(pointer) => pointer,
                     Err(Refused::Bytes { limit }) => {
@@ -859,6 +863,7 @@ impl<'p> Machine<'p> {
                     }
                 };
                 self.buf_set(pointer, 1, cap)?;
+                self.buf_set(pointer, 2, width)?;
                 self.set(base, a, pointer);
             }
             Runtime::BufLen => {
@@ -874,10 +879,7 @@ impl<'p> Machine<'p> {
             Runtime::BufSlot => {
                 let pointer = self.get(base, a);
                 let i = self.get(base, a + 1);
-                let word = self.buf_word(
-                    pointer,
-                    BUFFER_HEADER.checked_add(i).ok_or(Access::OffsetRange)?,
-                )?;
+                let word = self.buf_elem(pointer, i)?;
                 self.set(base, a, word);
             }
             Runtime::BufPush => {
@@ -886,7 +888,7 @@ impl<'p> Machine<'p> {
                 let (fill, cap) = (self.buf_word(pointer, 0)?, self.buf_word(pointer, 1)?);
                 let ok = fill < cap;
                 if ok {
-                    self.buf_set(pointer, BUFFER_HEADER + fill, word)?;
+                    self.buf_elem_set(pointer, fill, word)?;
                     self.buf_set(pointer, 0, fill + 1)?;
                 }
                 self.set(base, a, u64::from(ok));
@@ -899,7 +901,7 @@ impl<'p> Machine<'p> {
                     self.set(base, a, 0);
                     self.set(base, a + 1, 0);
                 } else {
-                    let word = self.buf_word(pointer, BUFFER_HEADER + fill - 1)?;
+                    let word = self.buf_elem(pointer, fill - 1)?;
                     self.buf_set(pointer, 0, fill - 1)?;
                     self.set(base, a, 1);
                     self.set(base, a + 1, word);
@@ -913,13 +915,10 @@ impl<'p> Machine<'p> {
                 // A capacity below the fill mark is raised to it, so no element moves.
                 let new = want.max(fill);
                 if new > cap {
-                    let size = new
-                        .checked_add(BUFFER_HEADER)
-                        .and_then(|words| words.checked_mul(8))
-                        .filter(|&bytes| bytes <= u64::from(u32::MAX))
-                        .ok_or_else(|| {
-                            stop(StopCode::HeapExhausted, "object bytes", u64::from(u32::MAX))
-                        })?;
+                    let width = self.buf_word(pointer, 2)?;
+                    let size = buf_bytes(new, width).ok_or_else(|| {
+                        stop(StopCode::HeapExhausted, "object bytes", u64::from(u32::MAX))
+                    })?;
                     let slot = self.buf_object(pointer)?;
                     match self.heap.resize(slot, size as u32) {
                         Ok(()) => {}
@@ -957,10 +956,10 @@ impl<'p> Machine<'p> {
                 let (i, j) = (self.get(base, a + 3), self.get(base, a + 4));
                 let ok = i < len && j < len;
                 if ok {
-                    let (x, y) = (BUFFER_HEADER + start + i, BUFFER_HEADER + start + j);
-                    let (wx, wy) = (self.buf_word(buffer, x)?, self.buf_word(buffer, y)?);
-                    self.buf_set(buffer, x, wy)?;
-                    self.buf_set(buffer, y, wx)?;
+                    let (x, y) = (start + i, start + j);
+                    let (wx, wy) = (self.buf_elem(buffer, x)?, self.buf_elem(buffer, y)?);
+                    self.buf_elem_set(buffer, x, wy)?;
+                    self.buf_elem_set(buffer, y, wx)?;
                 }
                 self.set(base, a, u64::from(ok));
             }
@@ -981,10 +980,10 @@ impl<'p> Machine<'p> {
                     // The words are read before any is written, since the slices may overlap.
                     let mut words = Vec::with_capacity(from_len as usize);
                     for k in 0..from_len {
-                        words.push(self.buf_word(from, BUFFER_HEADER + from_start + k)?);
+                        words.push(self.buf_elem(from, from_start + k)?);
                     }
                     for (k, word) in words.into_iter().enumerate() {
-                        self.buf_set(to, BUFFER_HEADER + to_start + k as u64, word)?;
+                        self.buf_elem_set(to, to_start + k as u64, word)?;
                     }
                 }
                 self.set(base, a, u64::from(ok));
@@ -996,9 +995,12 @@ impl<'p> Machine<'p> {
                 let pointer = self.get(base, a);
                 let index = self.get(base, a + 1);
                 let fill = self.buf_word(pointer, 0)?;
+                let width = self.buf_word(pointer, 2)?;
                 let element = (index < fill)
                     .then(|| {
-                        let at = (BUFFER_HEADER + index) * 8 + u64::from(pointer::offset(pointer));
+                        let at = BUFFER_HEADER_BYTES
+                            + index * width
+                            + u64::from(pointer::offset(pointer));
                         pointer::with_offset(pointer, at)
                     })
                     .flatten();
@@ -1025,6 +1027,32 @@ impl<'p> Machine<'p> {
         }
     }
 
+    /// Reads element `index` of a buffer's object: its width in bytes, from the header, at the element's
+    /// place. The value is zero-extended, so a byte reads as the byte.
+    fn buf_elem(&self, pointer: u64, index: u64) -> Result<u64, Halt> {
+        let width = self.buf_word(pointer, 2)?;
+        match self.locate(pointer, elem_index(width, index)?, width as usize)? {
+            Place::Object { slot, at } => Ok(read_le(
+                &self.heap.object(slot).bytes[at..at + width as usize],
+            )),
+            Place::Slots { .. } => Err(internal("a buffer is not a heap object")),
+        }
+    }
+
+    /// Stores `value` at element `index` of a buffer's object, in the element's width.
+    fn buf_elem_set(&mut self, pointer: u64, index: u64, value: u64) -> Result<(), Halt> {
+        let width = self.buf_word(pointer, 2)?;
+        match self.locate(pointer, elem_index(width, index)?, width as usize)? {
+            Place::Object { slot, at } => {
+                let bytes = le_bytes(value, width as usize);
+                self.heap.object_mut(slot).bytes[at..at + width as usize]
+                    .copy_from_slice(&bytes[..width as usize]);
+                Ok(())
+            }
+            Place::Slots { .. } => Err(internal("a buffer is not a heap object")),
+        }
+    }
+
     /// Stores a word at index `index` of a buffer's object.
     fn buf_set(&mut self, pointer: u64, index: u64, value: u64) -> Result<(), Halt> {
         match self.locate(pointer, index, 8)? {
@@ -1035,4 +1063,19 @@ impl<'p> Machine<'p> {
             Place::Slots { .. } => Err(internal("a buffer is not a heap object")),
         }
     }
+}
+
+/// The bytes of a buffer's object for `cap` elements of `width` bytes, if they fit in an object.
+fn buf_bytes(cap: u64, width: u64) -> Option<u64> {
+    cap.checked_mul(width)?
+        .checked_add(BUFFER_HEADER_BYTES)
+        .filter(|&bytes| bytes <= u64::from(u32::MAX))
+}
+
+/// The index, in units of `width` bytes, of element `index` of a buffer whose elements are `width`
+/// bytes wide: the header's bytes come first, so the index counts from the header's end.
+fn elem_index(width: u64, index: u64) -> Result<u64, Halt> {
+    (BUFFER_HEADER_BYTES / width)
+        .checked_add(index)
+        .ok_or_else(|| Access::OffsetRange.into())
 }

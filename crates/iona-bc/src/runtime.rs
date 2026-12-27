@@ -46,7 +46,7 @@ pub const TABLE: &[(Runtime, &str, Signature)] = &[
         Runtime::BufNew,
         "buf_new",
         Signature {
-            params: &[Int],
+            params: &[Int, Int],
             results: &[Ptr],
         },
     ),

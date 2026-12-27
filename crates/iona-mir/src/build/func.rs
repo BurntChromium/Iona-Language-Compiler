@@ -522,12 +522,14 @@ impl<'c, 'a> Lower<'c, 'a> {
         let vals = &vals[..];
         match prim {
             Primitive::BufNew => {
+                // The element's width in bytes is the buffer's, recorded in its header.
+                let width = self.const_i64(crate::build::elem_width(self.sir(), elem) as u64);
                 let out = crate::build::glue::intrinsic_call(
                     self.cx,
                     &mut self.e,
                     block,
                     Runtime::BufNew,
-                    vals,
+                    &[vals[0], width],
                     word,
                 )[0];
                 Ok(out)
@@ -909,11 +911,15 @@ impl<'c, 'a> Lower<'c, 'a> {
     }
 
     fn load(&mut self, base: ValueId, offset: u32, ty: Ty) -> ValueId {
+        self.load_width(base, offset, ty, Width::W64)
+    }
+
+    fn load_width(&mut self, base: ValueId, offset: u32, ty: Ty, width: Width) -> ValueId {
         self.e.op1(
             self.block,
             ty,
             Op::Load {
-                width: Width::W64,
+                width,
                 base,
                 offset,
                 alias: None,
@@ -922,10 +928,14 @@ impl<'c, 'a> Lower<'c, 'a> {
     }
 
     fn store(&mut self, base: ValueId, offset: u32, value: ValueId) {
+        self.store_width(base, offset, value, Width::W64);
+    }
+
+    fn store_width(&mut self, base: ValueId, offset: u32, value: ValueId, width: Width) {
         self.e.op0(
             self.block,
             Op::Store {
-                width: Width::W64,
+                width,
                 base,
                 offset,
                 alias: None,
@@ -972,10 +982,32 @@ impl<'c, 'a> Lower<'c, 'a> {
         }
     }
 
+    /// The value of a place of SIR type `ty` at a location, loaded in the width the type takes in
+    /// memory: a byte is loaded as one byte, since a buffer packs its bytes.
+    fn value_at(&mut self, loc: Loc, ty: sir::TyId) -> ValueId {
+        let width = crate::build::access_width(self.sir(), ty);
+        match loc {
+            Loc::Val(v) => v,
+            Loc::Addr(base, offset) => self.load_width(base, offset, repr(self.sir(), ty), width),
+        }
+    }
+
     fn store_loc(&mut self, loc: Loc, value: ValueId) -> Result<(), BuildError> {
         match loc {
             Loc::Addr(base, offset) => {
                 self.store(base, offset, value);
+                Ok(())
+            }
+            Loc::Val(_) => self.err("a write to a value that is not in memory"),
+        }
+    }
+
+    /// Stores a value of SIR type `ty` at a location, in the width the type takes in memory.
+    fn store_at(&mut self, loc: Loc, ty: sir::TyId, value: ValueId) -> Result<(), BuildError> {
+        let width = crate::build::access_width(self.sir(), ty);
+        match loc {
+            Loc::Addr(base, offset) => {
+                self.store_width(base, offset, value, width);
                 Ok(())
             }
             Loc::Val(_) => self.err("a write to a value that is not in memory"),
@@ -1068,22 +1100,23 @@ impl<'c, 'a> Lower<'c, 'a> {
 
     fn operand(&mut self, op: Operand) -> Result<ValueId, BuildError> {
         if let Some(place) = self.elided_view(op) {
+            let ty = self.place_ty(place);
             let loc = self.place_loc(place)?;
-            return Ok(self.value_of(loc, Ty::I64));
+            return Ok(self.value_at(loc, ty));
         }
         match op {
             Operand::Const(c) => Ok(self.const_i64(c as u64)),
             Operand::Move(p) => {
                 let ty = self.place_ty(p);
                 let loc = self.place_loc(p)?;
-                let v = self.value_of(loc, repr(self.sir(), ty));
+                let v = self.value_at(loc, ty);
                 self.consume(p, loc, ty)?;
                 Ok(v)
             }
             Operand::Copy(p) => {
                 let ty = self.place_ty(p);
                 let loc = self.place_loc(p)?;
-                let v = self.value_of(loc, repr(self.sir(), ty));
+                let v = self.value_at(loc, ty);
                 self.copy_value(ty, v)
             }
         }
@@ -1262,16 +1295,17 @@ impl<'c, 'a> Lower<'c, 'a> {
                 if dst.path.len == 0 && !dst.deref {
                     self.fill_local(dst.local, v);
                 } else {
+                    let ty = self.place_ty(dst);
                     let loc = self.place_loc(dst)?;
-                    self.store_loc(loc, v)?;
+                    self.store_at(loc, ty, v)?;
                 }
             }
             Stmt::Replace { dst, src, old } => {
                 let ty = self.place_ty(dst);
                 let loc = self.place_loc(dst)?;
-                let old_v = self.value_of(loc, repr(self.sir(), ty));
+                let old_v = self.value_at(loc, ty);
                 let v = self.operand(src)?;
-                self.store_loc(loc, v)?;
+                self.store_at(loc, ty, v)?;
                 self.fill_local(old, old_v);
             }
             Stmt::Drop(p) => {
