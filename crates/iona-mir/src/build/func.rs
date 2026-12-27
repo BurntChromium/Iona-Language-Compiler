@@ -82,6 +82,11 @@ struct Plan {
     heap: Vec<bool>,
     /// The destinations of each match, by its index in the function's statements.
     dests: HashMap<usize, Vec<LocalId>>,
+    /// Each local that is a view borrow of a place, used once as an argument of an intrinsic at a
+    /// view of an `Int`: the borrow is not made, and the call reads the place's value itself. The
+    /// view reads its referent when the intrinsic runs, so the place is read after the operands
+    /// before it are evaluated, which is what a view means.
+    views: Vec<Option<Place>>,
 }
 
 /// The operation an intrinsic primitive lowers to, or `None` when the argument count is not the
@@ -148,6 +153,7 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
         store,
         heap: plan.heap,
         dests: plan.dests,
+        views: plan.views,
         cur: vec![None; f.locals.len()],
         block: BlockId(0),
         frames: Vec::new(),
@@ -211,6 +217,13 @@ fn forced_slots(f: &sir::Function) -> Vec<bool> {
     forced
 }
 
+/// Counts one use of the local a value operand reads.
+fn count_use(uses: &mut [u32], op: Operand) {
+    if let Operand::Copy(p) | Operand::Move(p) = op {
+        uses[p.local.ix()] += 1;
+    }
+}
+
 /// The first pass: fills, borrows and releases per local, match destinations, and storage.
 fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
     let n = f.locals.len();
@@ -227,15 +240,9 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
     }
     for stmt in &f.stmts {
         match *stmt {
-            Stmt::Assign { dst, rv } => {
+            Stmt::Assign { dst, .. } => {
                 if dst.path.len == 0 && !dst.deref {
                     fills[dst.local.ix()] += 1;
-                }
-                if let Rvalue::Borrow(_, p) = rv
-                    && !p.deref
-                    && p.path.len == 0
-                {
-                    borrowed[p.local.ix()] = true;
                 }
             }
             Stmt::Replace { dst, old, .. } => {
@@ -250,6 +257,87 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
             | Stmt::Match { .. }
             | Stmt::Unreachable
             | Stmt::Exit(_) => {}
+        }
+    }
+
+    // Each local's uses: every place that names it other than its own whole fill. A local used
+    // once, as an `Int` view argument of an intrinsic, is read at that call (see `views`).
+    let mut uses = vec![0u32; n];
+    let mut int_view_arg = vec![false; n];
+    for stmt in &f.stmts {
+        match *stmt {
+            Stmt::Assign { dst, rv } => {
+                if dst.path.len > 0 || dst.deref {
+                    uses[dst.local.ix()] += 1;
+                }
+                match rv {
+                    Rvalue::Use(op) => count_use(&mut uses, op),
+                    Rvalue::Widen(w) => count_use(&mut uses, w.src),
+                    Rvalue::Borrow(_, p) => uses[p.local.ix()] += 1,
+                    Rvalue::Construct(_, _, args) => {
+                        for &op in f.operands_of(args) {
+                            count_use(&mut uses, op);
+                        }
+                    }
+                    Rvalue::Call(global, _, args, _) => {
+                        let params = match sir.globals[global.ix()].def {
+                            sir::GlobalDef::Intrinsic(i) => {
+                                Some(&sir.intrinsics[i as usize].params)
+                            }
+                            _ => None,
+                        };
+                        for (k, &op) in f.operands_of(args).iter().enumerate() {
+                            count_use(&mut uses, op);
+                            let view_int = params.is_some_and(|params| {
+                                params.get(k).is_some_and(|&ty| is_int_view(sir, ty))
+                            });
+                            if let Operand::Copy(p) | Operand::Move(p) = op
+                                && view_int
+                                && p.path.len == 0
+                                && !p.deref
+                            {
+                                int_view_arg[p.local.ix()] = true;
+                            }
+                        }
+                    }
+                }
+            }
+            Stmt::Replace { dst, src, .. } => {
+                if dst.path.len > 0 || dst.deref {
+                    uses[dst.local.ix()] += 1;
+                }
+                count_use(&mut uses, src);
+            }
+            Stmt::Drop(p) => uses[p.local.ix()] += 1,
+            Stmt::Release(l) => uses[l.ix()] += 1,
+            Stmt::Match { scrut, .. } => uses[scrut.local.ix()] += 1,
+            Stmt::Block(_) | Stmt::Exit(_) | Stmt::Unreachable => {}
+        }
+    }
+    let mut views: Vec<Option<Place>> = vec![None; n];
+    for stmt in &f.stmts {
+        if let Stmt::Assign {
+            dst,
+            rv: Rvalue::Borrow(sir::RefMode::View, p),
+        } = *stmt
+            && dst.path.len == 0
+            && !dst.deref
+        {
+            let l = dst.local.ix();
+            if fills[l] == 1 && uses[l] == 1 && int_view_arg[l] {
+                views[l] = Some(p);
+            }
+        }
+    }
+    // A borrow that is made marks its place as borrowed, so the place lives in memory.
+    for stmt in &f.stmts {
+        if let Stmt::Assign { dst, rv } = *stmt
+            && let Rvalue::Borrow(_, p) = rv
+            && !p.deref
+            && p.path.len == 0
+            && !(dst.path.len == 0 && !dst.deref && views[dst.local.ix()].is_some())
+        {
+            borrowed[p.local.ix()] = true;
         }
     }
 
@@ -306,7 +394,13 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
         let mut chosen = Vec::new();
         for &l in &cands {
             let i = l.ix();
-            if count[i] == want && fills[i] == want && !borrowed[i] && !released[i] && !forced[i] {
+            if count[i] == want
+                && fills[i] == want
+                && !borrowed[i]
+                && !released[i]
+                && !forced[i]
+                && views[i].is_none()
+            {
                 chosen.push(l);
                 is_dest[i] = true;
             }
@@ -327,6 +421,7 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
         released,
         heap,
         dests,
+        views,
     }
 }
 
@@ -338,6 +433,8 @@ struct Lower<'c, 'a> {
     /// Whether each local's value has heap parts, as the plan decided.
     heap: Vec<bool>,
     dests: HashMap<usize, Vec<LocalId>>,
+    /// The view borrows that are read at their call, see [`Plan::views`].
+    views: Vec<Option<Place>>,
     /// The SSA value of each SSA local, set at its fill.
     cur: Vec<Option<ValueId>>,
     block: BlockId,
@@ -556,7 +653,21 @@ impl<'c, 'a> Lower<'c, 'a> {
         }
     }
 
+    /// The place a view-borrow local reads, when the operand is one (see [`Plan::views`]).
+    fn elided_view(&self, op: Operand) -> Option<Place> {
+        match op {
+            Operand::Copy(p) | Operand::Move(p) if p.path.len == 0 && !p.deref => {
+                self.views[p.local.ix()]
+            }
+            _ => None,
+        }
+    }
+
     fn operand(&mut self, op: Operand) -> Result<ValueId, BuildError> {
+        if let Some(place) = self.elided_view(op) {
+            let loc = self.place_loc(place)?;
+            return Ok(self.value_of(loc, Ty::I64));
+        }
         match op {
             Operand::Const(c) => Ok(self.const_i64(c as u64)),
             Operand::Move(p) => {
@@ -704,9 +815,11 @@ impl<'c, 'a> Lower<'c, 'a> {
                         let prim = self.sir().intrinsics[i as usize].prim;
                         // A view of an `Int` parameter is read here: the intrinsic takes the `Int`.
                         let params = self.sir().intrinsics[i as usize].params.clone();
+                        let ops: Vec<Operand> = self.f.operands_of(args).to_vec();
                         let mut vals = vals;
-                        for (val, ty) in vals.iter_mut().zip(params) {
-                            if is_int_view(self.sir(), ty) {
+                        for ((val, ty), op) in vals.iter_mut().zip(params).zip(ops) {
+                            // An elided view already holds the `Int` the call reads.
+                            if is_int_view(self.sir(), ty) && self.elided_view(op).is_none() {
                                 *val = self.load(*val, 0, Ty::I64);
                             }
                         }
@@ -732,6 +845,10 @@ impl<'c, 'a> Lower<'c, 'a> {
     fn stmt(&mut self, gidx: usize, stmt: Stmt) -> Result<(), BuildError> {
         match stmt {
             Stmt::Assign { dst, rv } => {
+                // A view borrow that is read at its call is not made.
+                if dst.path.len == 0 && !dst.deref && self.views[dst.local.ix()].is_some() {
+                    return Ok(());
+                }
                 if self.tail[gidx] {
                     return self.tail_call(rv);
                 }

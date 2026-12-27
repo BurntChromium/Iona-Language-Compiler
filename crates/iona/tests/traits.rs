@@ -814,3 +814,26 @@ fn a_negation_on_a_type_without_neg_is_refused() {
         &["trait-not-implemented 5:22"],
     );
 }
+
+#[test]
+fn a_view_operand_reads_its_place_after_the_other_operand_writes_it() {
+    // A view of the left operand is read when the comparison runs, after the right operand wrote
+    // the place: 11 < 11 is false.
+    assert_eq!(
+        run_value(
+            "view_write_left",
+            "fn bump (a : edit Int) -> Int = {\n  a := a + 10\n  a\n}\n\
+             fn main () -> Int = {\n  let x = 1\n  if x < bump x { 1 } else { 0 }\n}\n"
+        ),
+        "0"
+    );
+    // The same write seen from the right: the left operand is the written value, 11 == 11.
+    assert_eq!(
+        run_value(
+            "view_write_right",
+            "fn bump (a : edit Int) -> Int = {\n  a := a + 10\n  a\n}\n\
+             fn main () -> Int = {\n  let x = 1\n  if bump x == x { 1 } else { 0 }\n}\n"
+        ),
+        "1"
+    );
+}

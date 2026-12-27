@@ -123,9 +123,14 @@ pub mod stage {
         iona_check::check(program)
     }
 
-    /// Lowers a checked program to SIR and verifies the result.
+    /// Lowers a checked program to SIR, monomorphizes it as the driver does (trait methods are
+    /// calls of implementations only after this), and verifies the result.
     pub fn lower(map: &SourceMap, program: &Program) -> SirModule {
-        let module = iona_sir::lower(program, map).expect("a checked surface program lowers");
+        let (module, origins) =
+            iona_sir::lower_with_defs(program, map).expect("a checked surface program lowers");
+        let mut program = program.clone();
+        let (module, _) = iona_sir::monomorphize(&mut program, &module, &origins)
+            .expect("the lowered module monomorphizes");
         iona_sir::verify(&module).expect("the lowered module verifies");
         module
     }
