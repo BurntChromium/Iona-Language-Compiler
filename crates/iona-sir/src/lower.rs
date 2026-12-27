@@ -851,6 +851,18 @@ impl<'a> Lowering<'a> {
                 CoreTy::Param { index, .. } => {
                     break self.m.intern(Ty::Param { index });
                 }
+                // A projection of a parameter is rigid in a generic body, and monomorphization does
+                // not replace it yet: a limit of the lowering, reported where the body is.
+                CoreTy::Proj { .. } => {
+                    return Err(match self.body.and_then(|b| b.origin.first().copied()) {
+                        Some(span) => LowerError::Unsupported {
+                            what: "an associated type",
+                            span,
+                            item: "15",
+                        },
+                        None => bug("a projection outside a body", String::new()),
+                    });
+                }
                 CoreTy::Apply(f, a) => {
                     let head = self.ty(f)?;
                     let arg = self.ty(a)?;

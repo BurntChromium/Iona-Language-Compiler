@@ -11,7 +11,30 @@
 use std::collections::{HashMap, HashSet};
 
 use iona_base::limits::MAX_SYNTAX_NESTING;
+use iona_base::Span;
 use iona_core::{DefId, Program, RefMode, SymbolId, Ty, TypeId, Types};
+
+/// The tag of a waiting item that is a projection, by its index in [`Vars::projs`]. A projection
+/// waits on the variable of the type it projects from; the tag sits above the index of a field read
+/// or a call, which are below `1 << 30`.
+pub const PROJ_WAIT: u32 = 1 << 30;
+
+/// A projection `of.Name` whose value is `result`. It is resolved once `of`'s head is known: a data
+/// type's implementation gives the type, and a parameter makes it rigid.
+#[derive(Clone, Copy, Debug)]
+pub struct Projection {
+    pub result: Var,
+    pub trait_def: DefId,
+    pub slot: u32,
+    pub name: SymbolId,
+    pub of: Var,
+    /// Where the projection is written, when a span is known for it.
+    pub span: Option<Span>,
+    /// How many implementations deep this projection was found: a projection an implementation's
+    /// type gives is one deeper, so an associated type that names itself is cut off.
+    pub depth: u32,
+    pub done: bool,
+}
 
 /// A type variable. Its representative is found by [`Vars::find`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +58,15 @@ pub enum Term {
     Apply(Var, Var),
     /// A reference to a place of the variable's type.
     Ref(RefMode, Var),
+    /// A rigid projection: the associated type `slot` of `trait_def` at `of`, which is a parameter.
+    /// It is equal only to a projection of the same trait and slot at an equal `of`.
+    Proj {
+        trait_def: DefId,
+        slot: u32,
+        name: SymbolId,
+        of: Var,
+        span: Option<Span>,
+    },
     /// The type of something that already has an error. It unifies with everything, so one
     /// mistake gives one diagnostic.
     Err,
@@ -82,6 +114,12 @@ pub struct Vars {
     /// restores every representative.
     trailing: bool,
     trail: Vec<Undo>,
+    /// The projections of this inference, by index: each is woken by [`PROJ_WAIT`].
+    pub projs: Vec<Projection>,
+    /// The depth given to the projections made next: set while an implementation's type is read.
+    pub proj_depth: u32,
+    /// The span given to the projections made next, when the caller knows where they are written.
+    pub span_hint: Option<Span>,
 }
 
 /// A change a unification made to the table, which undoing it reverses.
@@ -133,6 +171,36 @@ impl Vars {
         self.term[root as usize]
     }
 
+    /// Records that the projection `result` = `of.name` is to be resolved, and resolves it once `of` is
+    /// bound. The resolution is done by the caller, which takes the woken projections from `ready`.
+    pub fn project(
+        &mut self,
+        result: Var,
+        trait_def: DefId,
+        slot: u32,
+        name: SymbolId,
+        of: Var,
+        span: Option<Span>,
+    ) {
+        let index = self.projs.len() as u32;
+        self.projs.push(Projection {
+            result,
+            trait_def,
+            slot,
+            name,
+            of,
+            span,
+            depth: self.proj_depth,
+            done: false,
+        });
+        let root = self.find(of);
+        if self.term[root as usize].is_none() {
+            self.wait(of, PROJ_WAIT | index);
+        } else {
+            self.ready.push(PROJ_WAIT | index);
+        }
+    }
+
     /// Records that `item` waits for the variable to be bound. It is retried once it is.
     pub fn wait(&mut self, var: Var, item: u32) {
         let root = self.find(var);
@@ -151,7 +219,7 @@ impl Vars {
             match self.term[root as usize] {
                 None => self.bind(root, default),
                 Some(Term::Apply(a, b)) => todo.extend([a, b]),
-                Some(Term::Ref(_, a)) => todo.push(a),
+                Some(Term::Ref(_, a) | Term::Proj { of: a, .. }) => todo.push(a),
                 Some(_) => {}
             }
         }
@@ -250,6 +318,24 @@ impl Vars {
                     (Term::Apply(f, p), Term::Apply(g, q)) => {
                         self.set_parent(rx, ry);
                         self.stack.push((f, g, false));
+                        self.stack.push((p, q, false));
+                    }
+                    (
+                        Term::Proj {
+                            trait_def: t1,
+                            slot: s1,
+                            of: p,
+                            ..
+                        },
+                        Term::Proj {
+                            trait_def: t2,
+                            slot: s2,
+                            of: q,
+                            ..
+                        },
+                    ) => {
+                        ok &= t1 == t2 && s1 == s2;
+                        self.set_parent(rx, ry);
                         self.stack.push((p, q, false));
                     }
                     (Term::Ref(m, p), Term::Ref(n, q)) => {
@@ -366,7 +452,9 @@ impl Vars {
             Some(Term::Union(index)) => {
                 out.push_str(&crate::check::call::union_name(program, index))
             }
-            Some(Term::Param { name, .. }) => out.push_str(&program.symbols[name.index()]),
+            Some(Term::Param { name, .. } | Term::Proj { name, .. }) => {
+                out.push_str(&program.symbols[name.index()])
+            }
             Some(Term::Err) => out.push('?'),
             Some(Term::Apply(..) | Term::Ref(..)) => out.push('…'),
             None => out.push('_'),
@@ -396,6 +484,19 @@ impl Vars {
                 // Both children were entered, so each has its copy, and a cycle reads the copy
                 // that is being built.
                 let copy = copies[&r];
+                // A projection of a copy is resolved again, since the copy's type may now be known.
+                if let Some(Term::Proj {
+                    trait_def,
+                    slot,
+                    name,
+                    of,
+                    span,
+                }) = self.term[r as usize]
+                {
+                    let of = copies[&self.find(of)];
+                    self.project(copy, trait_def, slot, name, of, span);
+                    continue;
+                }
                 let built = match self.term[r as usize] {
                     Some(Term::Apply(f, a)) => {
                         let f = copies[&self.find(f)];
@@ -419,7 +520,7 @@ impl Vars {
                     let copy = args.get(index as usize).copied().unwrap_or(Var(r));
                     copies.insert(r, copy);
                 }
-                Some(Term::Ref(_, inner)) => {
+                Some(Term::Ref(_, inner) | Term::Proj { of: inner, .. }) => {
                     let copy = self.new_var();
                     copies.insert(r, copy);
                     stack.push((r, true));
@@ -472,7 +573,7 @@ impl Vars {
                     let (result, depth) = self.combine(r, types, memo);
                     memo.insert(r, Walk::Done(result, depth));
                 }
-                Some(Term::Ref(_, inner)) => {
+                Some(Term::Ref(_, inner) | Term::Proj { of: inner, .. }) => {
                     memo.insert(r, Walk::Open);
                     stack.push((r, true));
                     let child = self.find(inner);
@@ -497,7 +598,7 @@ impl Vars {
     /// The result of a term whose children have been read: interned from them, with its nesting.
     fn combine(&mut self, r: u32, types: &mut Types, memo: &FreezeMemo) -> (Frozen, u32) {
         let parts: Vec<Var> = match self.term[r as usize] {
-            Some(Term::Ref(_, inner)) => vec![inner],
+            Some(Term::Ref(_, inner) | Term::Proj { of: inner, .. }) => vec![inner],
             Some(Term::Apply(f, a)) => vec![f, a],
             _ => Vec::new(),
         };
@@ -521,6 +622,20 @@ impl Vars {
             (Some(Term::Param { index, name }), _) => Ty::Param { index, name },
             (Some(Term::Ref(mode, _)), [inner]) => Ty::Ref(mode, *inner),
             (Some(Term::Apply(..)), [head, arg]) => Ty::Apply(*head, *arg),
+            (
+                Some(Term::Proj {
+                    trait_def,
+                    slot,
+                    name,
+                    ..
+                }),
+                [of],
+            ) => Ty::Proj {
+                trait_def,
+                slot,
+                name,
+                of: *of,
+            },
             _ => return (Frozen::Unknown, 0),
         };
         let depth = deepest + 1;

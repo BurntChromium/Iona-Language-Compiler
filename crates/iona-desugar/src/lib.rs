@@ -52,6 +52,7 @@ pub fn desugar(map: &SourceMap, res: &Resolution) -> Desugared {
         traits::supertraits(&mut ds);
         traits::impl_bounds(&mut ds);
         traits::impl_heads(&mut ds);
+        traits::impl_assoc(&mut ds);
         decls::signatures(&mut ds);
         traits::check_impls(&mut ds);
         decls::bodies(&mut ds);
@@ -154,6 +155,9 @@ pub(crate) struct Ds<'r> {
     pub defaults: std::collections::HashSet<DefId>,
     /// The type `Self` means in each implementation, by its resolver definition, once it is read.
     pub impl_heads: HashMap<RDefId, TypeId>,
+    /// The traits each type parameter is bounded by directly, by its resolver definition. A projection
+    /// `S.Item` is looked up among these and their supertraits.
+    pub param_bounds: HashMap<RDefId, Vec<DefId>>,
 }
 
 impl<'r> Ds<'r> {
@@ -189,6 +193,7 @@ impl<'r> Ds<'r> {
             trait_jobs: Vec::new(),
             defaults: std::collections::HashSet::new(),
             impl_heads: HashMap::new(),
+            param_bounds: HashMap::new(),
         }
     }
 

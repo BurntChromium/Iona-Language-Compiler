@@ -837,3 +837,104 @@ fn a_view_operand_reads_its_place_after_the_other_operand_writes_it() {
         "1"
     );
 }
+
+// ----- Associated types -----
+
+const ITER: &str = "trait Iter {\n  type Item\n  fn first (self : view Self) -> Self.Item\n}\n";
+const COUNTER: &str = "type Counter {\n  n : Int\n}\n\
+    impl Iter for Counter {\n  type Item = Int\n  fn first (self : view Counter) -> Int = self.n\n}\n";
+
+#[test]
+fn a_projection_of_a_concrete_type_is_its_implementation_type() {
+    accepted(
+        "assoc_concrete",
+        &format!("{ITER}{COUNTER}fn main () -> Int = (Counter {{ n = 3 }}).first + 1\n"),
+    );
+}
+
+#[test]
+fn a_projection_of_a_concrete_type_runs_at_the_implementation_type() {
+    assert_eq!(
+        run_value(
+            "assoc_run",
+            &format!("{ITER}{COUNTER}fn main () -> Int = (Counter {{ n = 3 }}).first + 1\n"),
+        ),
+        "4"
+    );
+}
+
+#[test]
+fn a_projection_of_a_parameter_is_rigid_and_is_read_through_its_bound() {
+    accepted(
+        "assoc_param",
+        &format!(
+            "{ITER}{COUNTER}fn get[S] (s : view S) -> S.Item where S : Iter = s.first\n\
+             fn main () -> Int = get (Counter {{ n = 3 }})\n"
+        ),
+    );
+}
+
+#[test]
+fn a_projection_used_as_another_type_is_refused() {
+    rejected(
+        "assoc_rigid_mismatch",
+        &format!(
+            "{ITER}fn get[S] (s : view S) -> Bool where S : Iter = s.first\nfn main () -> Int = 0\n"
+        ),
+        &["type-mismatch 5:51"],
+    );
+}
+
+#[test]
+fn an_associated_type_given_a_reference_is_refused() {
+    rejected(
+        "assoc_ref",
+        &format!(
+            "trait Iter {{\n  type Item\n}}\ntype Counter {{\n  n : Int\n}}\n\
+             impl Iter for Counter {{\n  type Item = view Counter\n}}\nfn main () -> Int = 0\n"
+        ),
+        &["assoc-type-reference 8:15"],
+    );
+}
+
+#[test]
+fn an_implementation_that_gives_no_associated_type_is_refused() {
+    rejected(
+        "assoc_missing",
+        &format!(
+            "{ITER}type Counter {{\n  n : Int\n}}\nimpl Iter for Counter {{\n  fn first (self : view Counter) -> Int = self.n\n}}\nfn main () -> Int = 0\n"
+        ),
+        &["missing-assoc-type 8:1"],
+    );
+}
+
+#[test]
+fn an_implementation_that_gives_an_undeclared_associated_type_is_refused() {
+    rejected(
+        "assoc_extra",
+        &format!(
+            "{ITER}type Counter {{\n  n : Int\n}}\nimpl Iter for Counter {{\n  type Item = Int\n  type Index = Int\n  fn first (self : view Counter) -> Int = self.n\n}}\nfn main () -> Int = 0\n"
+        ),
+        &["extra-assoc-type 10:8"],
+    );
+}
+
+#[test]
+fn a_projection_no_bound_declares_is_refused() {
+    rejected(
+        "assoc_unknown",
+        &format!("{ITER}fn get[S] (s : view S) -> S.Index where S : Iter = s.first\nfn main () -> Int = 0\n"),
+        &["unknown-assoc-type 5:29"],
+    );
+}
+
+#[test]
+fn an_implementation_method_with_the_wrong_projected_type_is_refused() {
+    rejected(
+        "assoc_sig",
+        &format!(
+            "{ITER}type Counter {{\n  n : Int\n}}\nimpl Iter for Counter {{\n  type Item = Bool\n  fn first (self : view Counter) -> Int = self.n\n}}\nfn main () -> Int = 0\n"
+        ),
+        &["signature-mismatch 10:6"],
+    );
+}

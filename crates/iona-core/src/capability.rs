@@ -218,7 +218,9 @@ fn owned_of(
     }
     let owned = match types.get(t) {
         Ty::Int | Ty::Ref(..) | Ty::Unknown => false,
-        Ty::Param { .. } => true,
+        // A projection is rigid while its type is a parameter, and no more is known of it, so it is
+        // owned, as a parameter is.
+        Ty::Param { .. } | Ty::Proj { .. } => true,
         Ty::Data(d) => owned_data(d, types, defs, instances, recursive, owners, memo),
         // An error union is owned when one of its members is: its capability is the meet of theirs,
         // and a value of a member is plain only when that member is.
@@ -360,6 +362,7 @@ pub fn has_param(types: &Types, ty: TypeId) -> bool {
                 stack.push(a);
             }
             Ty::Ref(_, inner) => stack.push(inner),
+            Ty::Proj { of, .. } => stack.push(of),
             Ty::Int | Ty::Data(_) | Ty::Union(_) | Ty::Unknown => {}
         }
     }
@@ -390,6 +393,7 @@ fn mentions(types: &Types, root: TypeId, from: usize, edges: &mut [Vec<(usize, b
                 }
                 stack.extend(args);
             }
+            Ty::Proj { of, .. } => stack.push(of),
             Ty::Int | Ty::Param { .. } | Ty::Unknown => {}
         }
     }

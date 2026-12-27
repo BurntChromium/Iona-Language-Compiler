@@ -656,6 +656,9 @@ fn receiver_head(st: &mut State, program: &Program, receiver: Var, index: usize)
                 return Receiver::Other(union_name(program, index));
             }
             Some(Term::Param { index: param, name }) => return Receiver::Param(param, name),
+            // A projection of a parameter has no fields and no methods of its own: its bounds are not
+            // yet read for it.
+            Some(Term::Proj { .. }) => return Receiver::Other("this projection".to_string()),
         }
     }
 }

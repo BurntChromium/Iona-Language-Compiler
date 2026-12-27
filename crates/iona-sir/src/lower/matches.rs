@@ -80,6 +80,13 @@ impl<'a> Lowering<'a> {
             CoreTy::Param { .. } => {
                 return Err(bug("a match on a type parameter", String::new()));
             }
+            CoreTy::Proj { .. } => {
+                return Err(LowerError::Unsupported {
+                    what: "a match on an associated type",
+                    span: body.origin[scrut],
+                    item: "15",
+                });
+            }
             CoreTy::Unknown => {
                 return Err(bug(
                     "a type was not inferred before lowering",

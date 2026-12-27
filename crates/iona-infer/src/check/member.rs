@@ -2,6 +2,7 @@
 
 use super::call;
 use super::*;
+use crate::vars::PROJ_WAIT;
 
 /// Retries the woken field reads until none is woken.
 pub(super) fn drain(st: &mut State, program: &Program) {
@@ -13,6 +14,8 @@ pub(super) fn drain(st: &mut State, program: &Program) {
         for index in woken {
             if index & CALL_WAIT != 0 {
                 call::wake(st, program, (index & !CALL_WAIT) as usize);
+            } else if index & PROJ_WAIT != 0 {
+                super::projection::wake(st, program, (index & !PROJ_WAIT) as usize);
             } else {
                 try_member(st, program, index as usize);
             }
@@ -36,6 +39,15 @@ pub(super) fn try_member(st: &mut State, program: &Program, index: usize) {
             }
             Some(Term::Ref(_, inner)) => cur = inner,
             Some(Term::Err) => {
+                fail_member(st, index);
+                return;
+            }
+            Some(Term::Proj { .. }) => {
+                let span = st.members[index].span;
+                st.diags.push(
+                    Diagnostic::new(Code::TypeMismatch, "an associated type of a parameter has no fields")
+                        .with_primary(span, "this field is read here"),
+                );
                 fail_member(st, index);
                 return;
             }

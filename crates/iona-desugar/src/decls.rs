@@ -498,6 +498,14 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
     let decl = job.decl;
     let mut params: Vec<Named> = Vec::new();
     let mut param_locals = Vec::new();
+    // The bounds are read first: a projection `S.Item` in a parameter or result is resolved through them.
+    if let Some(where_node) = ds.child(decl, NodeKind::Where) {
+        for constraint in ds.kids(where_node) {
+            if ds.kind(constraint) == NodeKind::ConstraintBound {
+                crate::traits::add_bounds(ds, constraint, job.def);
+            }
+        }
+    }
     if let Some(list) = ds.child(decl, NodeKind::Params) {
         for param in ds.kids(list) {
             if ds.kind(param) != NodeKind::Param {
@@ -591,7 +599,7 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
                         });
                     }
                 }
-                NodeKind::ConstraintBound => crate::traits::add_bounds(ds, constraint, job.def),
+                NodeKind::ConstraintBound => {}
                 _ => {
                     let span = ds.span(constraint);
                     ds.unsupported(span, "a type equality constraint", "14");

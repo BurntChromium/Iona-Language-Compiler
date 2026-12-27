@@ -23,6 +23,7 @@ mod expect;
 mod finish;
 mod member;
 mod pattern;
+mod projection;
 
 pub(crate) use call::CALL_WAIT;
 use choice::*;

@@ -43,6 +43,15 @@ pub enum Ty {
     Apply(TypeId, TypeId),
     /// `ref[mode] T`: a reference to a place of type `T`.
     Ref(RefMode, TypeId),
+    /// The associated type at `slot` of `trait_def`, of the type `of`: `S.Item` is the projection of
+    /// `S`. Once `of`'s head is a data type, [`crate::Program::normalize`] replaces it by the
+    /// implementation's type; while `of` is a type parameter it is rigid, and equal only to itself.
+    Proj {
+        trait_def: DefId,
+        slot: u32,
+        name: SymbolId,
+        of: TypeId,
+    },
     /// An error union `A | B`: its members are data types, two or more, by index into
     /// [`Types::unions`]. Only [`Types::union`] builds one, so equal unions share an index.
     Union(u32),
@@ -191,6 +200,12 @@ impl Types {
             out.push_str(mode.word());
             out.push(' ');
         }
+        if let Ty::Proj { name, of, .. } = self.get(current) {
+            self.show_into(of, defs, symbols, out);
+            out.push('.');
+            out.push_str(&symbols[name.index()]);
+            return;
+        }
         // The spine of an application: its head, then its arguments from the left.
         let mut args = Vec::new();
         let mut head = current;
@@ -211,7 +226,9 @@ impl Types {
                 }
             }
             Ty::Param { name, .. } => out.push_str(&symbols[name.index()]),
-            Ty::Apply(..) | Ty::Ref(..) => unreachable!("the spine and the references are unwound"),
+            Ty::Apply(..) | Ty::Ref(..) | Ty::Proj { .. } => {
+                unreachable!("the spine, the references and the projections are unwound")
+            }
         }
         if !args.is_empty() {
             out.push('[');

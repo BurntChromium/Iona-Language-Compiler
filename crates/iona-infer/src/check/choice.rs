@@ -37,6 +37,7 @@ pub(super) fn expected_of(st: &mut State, program: &Program, expected: Option<Va
                 };
             }
             Some(Term::Int) => return Expected::Other("Int".to_string()),
+            Some(Term::Proj { .. }) => return Expected::Other("this projection".to_string()),
             Some(Term::Union(index)) => return Expected::Union(index),
             Some(Term::Param { name, .. }) => {
                 return Expected::Other(crate::symbol_name(program, name).to_string());

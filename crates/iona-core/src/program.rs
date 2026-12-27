@@ -597,6 +597,22 @@ pub enum Owner {
     Impl(DefId),
 }
 
+/// How deep a projection may be followed before a walk gives up: an associated type that names itself
+/// would otherwise never end.
+const MAX_PROJECTION_DEPTH: usize = 64;
+
+/// Why a projection does not normalize to a type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unnormalized {
+    /// The projected type's head has no implementation of the trait.
+    NoImpl { trait_def: DefId, head: DefId },
+    /// The implementation gives no type for the associated type. The error is reported where the
+    /// implementation is written.
+    NoValue,
+    /// Following the projections does not end.
+    Cycle,
+}
+
 /// A trait bound of a definition: the type parameter it bounds, by index, and the trait.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bound {
@@ -704,6 +720,12 @@ pub struct Program {
     pub impls_of: HashMap<DefId, Vec<DefId>>,
     /// The methods of each trait, by the trait and the method name.
     pub trait_methods: HashMap<(DefId, SymbolId), DefId>,
+    /// The associated types of each trait, by name, in declaration order: an associated type's slot
+    /// is its position here, and a [`Ty::Proj`] names its trait and slot. Desugar fills it.
+    pub trait_assoc: HashMap<DefId, Vec<SymbolId>>,
+    /// The type each implementation gives each associated type of its trait, by slot, in the
+    /// implementation's own parameters. Desugar fills it; a slot with no type is an error.
+    pub impl_assoc: HashMap<DefId, Vec<Option<TypeId>>>,
     /// The head of the implementations for `Int`, which is not a data type. It is a data definition
     /// with no constructors, named `Int`, that no value has: an implementation is keyed by it as by a
     /// data type, and [`Program::applied_head`] reads `Int` as it. Desugar creates it, when the first
@@ -733,6 +755,119 @@ impl Program {
                 Ty::Int if args.is_empty() => return self.int_head.map(|head| (head, args)),
                 _ => return None,
             }
+        }
+    }
+
+    /// The slot of an associated type of a trait, by its name.
+    pub fn assoc_slot(&self, trait_def: DefId, name: SymbolId) -> Option<u32> {
+        let names = self.trait_assoc.get(&trait_def)?;
+        names.iter().position(|&n| n == name).map(|at| at as u32)
+    }
+
+    /// Replaces each projection in a type whose projected type has a head, by the type its
+    /// implementation gives it. A projection of a type parameter is rigid and stays: it is left as it
+    /// is. The rewriting is a walk of the type, and the result of each replacement is normalized
+    /// again, so a projection that a projection names is followed. A walk that does not end, since an
+    /// associated type names itself, is cut off at a fixed depth and reported as a cycle.
+    pub fn normalize(&mut self, ty: TypeId) -> Result<TypeId, Unnormalized> {
+        self.normalize_at(ty, 0)
+    }
+
+    fn normalize_at(&mut self, ty: TypeId, depth: usize) -> Result<TypeId, Unnormalized> {
+        if depth > MAX_PROJECTION_DEPTH {
+            return Err(Unnormalized::Cycle);
+        }
+        match self.types.get(ty) {
+            Ty::Proj {
+                trait_def,
+                slot,
+                name,
+                of,
+            } => {
+                let of = self.normalize_at(of, depth + 1)?;
+                let head = match self.types.get(of) {
+                    Ty::Int => self.int_head,
+                    _ => self.applied_head(of).map(|(head, _)| head),
+                };
+                let Some(head) = head else {
+                    // A parameter, or a type headed by one: the projection is rigid.
+                    return Ok(self.types.intern(Ty::Proj {
+                        trait_def,
+                        slot,
+                        name,
+                        of,
+                    }));
+                };
+                let args = self.applied_head(of).map(|(_, args)| args).unwrap_or_default();
+                let Some(&implementation) = self.impls.get(&(trait_def, head)) else {
+                    return Err(Unnormalized::NoImpl { trait_def, head });
+                };
+                let DefKind::Impl { head_params, .. } = &self.defs[implementation.index()].kind
+                else {
+                    return Err(Unnormalized::NoValue);
+                };
+                let mut subst: Vec<Option<TypeId>> =
+                    vec![None; self.defs[implementation.index()].params.len()];
+                for (&index, &arg) in head_params.iter().zip(&args) {
+                    subst[index as usize] = Some(arg);
+                }
+                let value = self
+                    .impl_assoc
+                    .get(&implementation)
+                    .and_then(|values| values.get(slot as usize))
+                    .copied()
+                    .flatten()
+                    .ok_or(Unnormalized::NoValue)?;
+                let value = self.substitute_params(value, &subst);
+                self.normalize_at(value, depth + 1)
+            }
+            Ty::Apply(f, a) => {
+                let f2 = self.normalize_at(f, depth + 1)?;
+                let a2 = self.normalize_at(a, depth + 1)?;
+                if f2 == f && a2 == a {
+                    return Ok(ty);
+                }
+                Ok(self.types.intern(Ty::Apply(f2, a2)))
+            }
+            Ty::Ref(mode, inner) => {
+                let inner2 = self.normalize_at(inner, depth + 1)?;
+                if inner2 == inner {
+                    return Ok(ty);
+                }
+                Ok(self.types.intern(Ty::Ref(mode, inner2)))
+            }
+            _ => Ok(ty),
+        }
+    }
+
+    /// The type with each parameter `i` replaced by `subst[i]`, where that is given.
+    fn substitute_params(&mut self, ty: TypeId, subst: &[Option<TypeId>]) -> TypeId {
+        match self.types.get(ty) {
+            Ty::Param { index, .. } => subst.get(index as usize).copied().flatten().unwrap_or(ty),
+            Ty::Apply(f, a) => {
+                let f = self.substitute_params(f, subst);
+                let a = self.substitute_params(a, subst);
+                self.types.intern(Ty::Apply(f, a))
+            }
+            Ty::Ref(mode, inner) => {
+                let inner = self.substitute_params(inner, subst);
+                self.types.intern(Ty::Ref(mode, inner))
+            }
+            Ty::Proj {
+                trait_def,
+                slot,
+                name,
+                of,
+            } => {
+                let of = self.substitute_params(of, subst);
+                self.types.intern(Ty::Proj {
+                    trait_def,
+                    slot,
+                    name,
+                    of,
+                })
+            }
+            _ => ty,
         }
     }
 

@@ -31,7 +31,12 @@ pub(crate) fn signatures(program: &Program, vars: &mut Vars) -> Vec<Option<Sig>>
             } => {
                 let (params, param_spans) = named(program, vars, params);
                 let ret = match ret {
-                    Some(ty) => var_of(program, vars, Some(*ty)),
+                    Some(ty) => {
+                        vars.span_hint = Some(*ret_span);
+                        let ret = var_of(program, vars, Some(*ty));
+                        vars.span_hint = None;
+                        ret
+                    }
                     None => vars.new_var(),
                 };
                 Some(Sig {
@@ -65,7 +70,9 @@ fn named(program: &Program, vars: &mut Vars, slots: &[Named]) -> (Vec<Var>, Vec<
     let mut out = Vec::with_capacity(slots.len());
     let mut spans = Vec::with_capacity(slots.len());
     for slot in slots {
+        vars.span_hint = Some(slot.span);
         out.push(var_of(program, vars, slot.ty));
+        vars.span_hint = None;
         spans.push(slot.span);
     }
     (out, spans)
@@ -102,6 +109,23 @@ pub(crate) fn var_of(program: &Program, vars: &mut Vars, ty: Option<TypeId>) -> 
             continue;
         }
         let var = match program.types.get(t) {
+            Ty::Proj { of, .. } if !ready => {
+                stack.push((t, true));
+                stack.push((of, false));
+                continue;
+            }
+            Ty::Proj {
+                trait_def,
+                slot,
+                name,
+                of,
+            } => {
+                // The projection's value is a variable of its own, resolved once `of` is known.
+                let result = vars.new_var();
+                let span = vars.span_hint;
+                vars.project(result, trait_def, slot, name, memo[&of], span);
+                result
+            }
             Ty::Ref(mode, inner) if ready => vars.with_term(Term::Ref(mode, memo[&inner])),
             Ty::Ref(_, inner) => {
                 stack.push((t, true));

@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 
 use iona_base::{Code, Diagnostic, Span};
-use iona_core::{Bound, DefId, DefKind, Owner, Ty, TypeId};
+use iona_core::{Bound, DefId, DefKind, Owner, SymbolId, Ty, TypeId};
 use iona_resolve::{DefKind as RKind, ModId, Res};
 use iona_syntax::NodeKind;
 
@@ -28,6 +28,8 @@ pub(crate) struct ImplJob {
     pub def: DefId,
     /// The method definitions the implementation declares, with the spans of their names.
     pub methods: Vec<(DefId, Span)>,
+    /// The `AssocType` nodes the implementation declares, which [`impl_assoc`] reads.
+    pub assoc: Vec<usize>,
 }
 
 /// A trait, from declaration until its supertraits are read.
@@ -68,6 +70,27 @@ pub(crate) fn declare_trait(ds: &mut Ds<'_>, decl: usize) {
         decl,
         def: trait_def,
     });
+    let mut assoc: Vec<SymbolId> = Vec::new();
+    for member in ds.kids(decl) {
+        if ds.kind(member) != NodeKind::AssocType {
+            continue;
+        }
+        let Some(sym) = assoc_type_name(ds, member) else {
+            continue;
+        };
+        if assoc.contains(&sym) {
+            let name = ds.child(member, NodeKind::Name).unwrap_or(member);
+            let span = ds.span(name);
+            let text = ds.text(name).to_string();
+            ds.diags.push(
+                Diagnostic::new(Code::DuplicateName, format!("`{text}` is declared twice"))
+                    .with_primary(span, "declared again here"),
+            );
+        } else {
+            assoc.push(sym);
+        }
+    }
+    ds.program.trait_assoc.insert(trait_def, assoc);
     let mut methods = Vec::new();
     for function in ds.kids(decl) {
         if ds.kind(function) != NodeKind::Fn {
@@ -79,6 +102,30 @@ pub(crate) fn declare_trait(ds: &mut Ds<'_>, decl: usize) {
         }
     }
     ds.program.defs[trait_def.index()].kind = DefKind::Trait { methods };
+}
+
+/// The name of an associated type declared in a trait, when it is one this slice supports: a name with
+/// no parameters, of kind `Type`. Anything else is reported where it is written.
+fn assoc_type_name(ds: &mut Ds<'_>, node: usize) -> Option<SymbolId> {
+    let name = ds.child(node, NodeKind::Name)?;
+    let span = ds.span(name);
+    if ds.has_child(node, NodeKind::Generics) {
+        ds.unsupported(span, "an associated type with type parameters", "15");
+        return None;
+    }
+    for kind in ds.kids(node) {
+        let is_kind = match ds.kind(kind) {
+            NodeKind::KindArrow => true,
+            NodeKind::Name => kind != name,
+            _ => false,
+        };
+        if is_kind && !(ds.kind(kind) == NodeKind::Name && ds.text(kind) == "Type") {
+            ds.unsupported(span, "an associated type of a kind other than `Type`", "15");
+            return None;
+        }
+    }
+    let text = ds.text(name);
+    Some(ds.symbol(text))
 }
 
 /// Declares one required method of a trait: a function with no body, bounded by its trait at `Self`.
@@ -170,6 +217,11 @@ pub(crate) fn declare_impl(ds: &mut Ds<'_>, decl: usize) {
     );
     ds.program.defs[def.index()].params = params.clone();
     ds.core[rdef.0 as usize] = Some(def);
+    let assoc: Vec<usize> = ds
+        .kids(decl)
+        .into_iter()
+        .filter(|&k| ds.kind(k) == NodeKind::AssocType)
+        .collect();
     let mut methods = Vec::new();
     for function in ds.kids(decl) {
         if ds.kind(function) != NodeKind::Fn {
@@ -204,6 +256,7 @@ pub(crate) fn declare_impl(ds: &mut Ds<'_>, decl: usize) {
         decl,
         def,
         methods,
+        assoc,
     });
 }
 
@@ -354,6 +407,102 @@ pub(crate) fn impl_heads(ds: &mut Ds<'_>) {
         ds.impl_heads.insert(rdef, self_ty);
         ds.program.impls.insert((trait_def, head), job.def);
         ds.program.impls_of.entry(head).or_default().push(job.def);
+    }
+    ds.impls = jobs;
+}
+
+/// Pass 1.6: reads each implementation's associated types, `type Name = Type`, each once, with the
+/// trait's names. A name the trait does not declare, a name given twice, a type with parameters and a
+/// reference type are reported where they are written, and so is a trait's name left unset. Runs once
+/// every implementation's head is entered, so a projection in one can read another's type.
+pub(crate) fn impl_assoc(ds: &mut Ds<'_>) {
+    let jobs = std::mem::take(&mut ds.impls);
+    for job in &jobs {
+        ds.module = job.module;
+        // An implementation whose head was refused is not entered, and has no associated types to read.
+        let entered = ds.res.states[job.module.index()]
+            .node_defs
+            .get(&(job.decl as u32))
+            .is_some_and(|rdef| ds.impl_heads.contains_key(rdef));
+        if !entered {
+            continue;
+        }
+        let DefKind::Impl { trait_def, .. } = ds.program.defs[job.def.index()].kind.clone() else {
+            continue;
+        };
+        let names = ds.program.trait_assoc.get(&trait_def).cloned().unwrap_or_default();
+        let mut values: Vec<Option<TypeId>> = vec![None; names.len()];
+        for &node in &job.assoc {
+            let Some(name) = ds.child(node, NodeKind::Name) else {
+                continue;
+            };
+            let span = ds.span(name);
+            let text = ds.text(name);
+            let sym = ds.symbol(text);
+            let trait_name = ds.program.defs[trait_def.index()].name.clone();
+            let Some(slot) = names.iter().position(|&n| n == sym) else {
+                ds.diags.push(
+                    Diagnostic::new(
+                        Code::ExtraAssocType,
+                        format!("`{text}` is not an associated type of `{trait_name}`"),
+                    )
+                    .with_primary(span, "the trait does not declare this"),
+                );
+                continue;
+            };
+            if values[slot].is_some() {
+                ds.diags.push(
+                    Diagnostic::new(Code::DuplicateName, format!("`{text}` is defined twice"))
+                        .with_primary(span, "defined again here"),
+                );
+                continue;
+            }
+            if ds.has_child(node, NodeKind::Generics) {
+                ds.unsupported(span, "an associated type with type parameters", "15");
+                continue;
+            }
+            let Some(value) = ds
+                .kids(node)
+                .into_iter()
+                .rev()
+                .find(|&k| !matches!(ds.kind(k), NodeKind::Kw | NodeKind::Name | NodeKind::Generics))
+            else {
+                continue;
+            };
+            // A type that does not translate, or a reference, is reported where it is written. The
+            // associated type is then unknown, which unifies with everything, so that one mistake
+            // gives one diagnostic.
+            let ty = match translate(ds, value) {
+                Some(ty) if matches!(ds.program.types.get(ty), Ty::Ref(..)) => {
+                    ds.diags.push(
+                        Diagnostic::new(
+                            Code::AssocTypeReference,
+                            format!("`{text}` is given a reference type"),
+                        )
+                        .with_primary(ds.span(value), "a reference cannot be an associated type"),
+                    );
+                    ds.program.types.intern(Ty::Unknown)
+                }
+                Some(ty) => ty,
+                None => ds.program.types.intern(Ty::Unknown),
+            };
+            values[slot] = Some(ty);
+        }
+        let impl_span = ds.span(job.decl);
+        for (slot, value) in values.iter().enumerate() {
+            if value.is_none() {
+                let name = ds.program.symbols[names[slot].index()].clone();
+                let trait_name = ds.program.defs[trait_def.index()].name.clone();
+                ds.diags.push(
+                    Diagnostic::new(
+                        Code::MissingAssocType,
+                        format!("this implementation does not give `{name}`, which `{trait_name}` declares"),
+                    )
+                    .with_primary(impl_span, "the trait's associated type is missing here"),
+                );
+            }
+        }
+        ds.program.impl_assoc.insert(job.def, values);
     }
     ds.impls = jobs;
 }
@@ -558,17 +707,38 @@ fn signature_mismatch(
             got.len()
         )));
     }
+    // A projection with no type is reported where it is declared: the signatures are not compared.
     for (w, g) in want.iter().zip(got.iter()) {
-        let expected = w.ty.map(|t| substitute_self(ds, t, self_ty));
-        if expected != g.ty {
+        let Some(expected) = w.ty.map_or(Some(None), |t| normal_at(ds, t, self_ty).map(Some)) else {
+            return None;
+        };
+        let Some(actual) = g.ty.map_or(Some(None), |t| normalized(ds, t).map(Some)) else {
+            return None;
+        };
+        if expected != actual {
             return Some(mismatch("a parameter has a different type"));
         }
     }
-    let expected_ret = want_ret.map(|t| substitute_self(ds, t, self_ty));
-    if expected_ret != got_ret {
+    let expected_ret = want_ret.map_or(Some(None), |t| normal_at(ds, t, self_ty).map(Some))?;
+    let actual_ret = got_ret.map_or(Some(None), |t| normalized(ds, t).map(Some))?;
+    if expected_ret != actual_ret {
         return Some(mismatch("the result has a different type"));
     }
     None
+}
+
+/// The trait's type with `Self` replaced by `self_ty`, and its projections read where the
+/// implementations give them. A projection that does not normalize has an error reported where it is
+/// written, so it is left as it is.
+fn normal_at(ds: &mut Ds<'_>, ty: TypeId, self_ty: TypeId) -> Option<TypeId> {
+    let substituted = substitute_self(ds, ty, self_ty);
+    normalized(ds, substituted)
+}
+
+/// The type with its projections of known heads read through the implementations. `None` when a
+/// projection has no type, which is reported where it is declared, so no mismatch is.
+fn normalized(ds: &mut Ds<'_>, ty: TypeId) -> Option<TypeId> {
+    ds.program.normalize(ty).ok()
 }
 
 /// The parameters and result of a function or an intrinsic, which both have a signature.
@@ -593,6 +763,20 @@ fn substitute_self(ds: &mut Ds<'_>, ty: TypeId, self_ty: TypeId) -> TypeId {
         Ty::Ref(mode, inner) => {
             let inner = substitute_self(ds, inner, self_ty);
             ds.program.types.intern(Ty::Ref(mode, inner))
+        }
+        Ty::Proj {
+            trait_def,
+            slot,
+            name,
+            of,
+        } => {
+            let of = substitute_self(ds, of, self_ty);
+            ds.program.types.intern(Ty::Proj {
+                trait_def,
+                slot,
+                name,
+                of,
+            })
         }
         _ => ty,
     }
@@ -768,6 +952,9 @@ pub(crate) fn add_bounds(ds: &mut Ds<'_>, constraint: usize, def: DefId) {
         match ds.res_of(name) {
             Res::Def(rdef) if ds.rdef_kind(rdef) == RKind::Trait => {
                 if let Some(trait_def) = ds.core_of(rdef) {
+                    if let Some(subject) = subject_def {
+                        ds.param_bounds.entry(subject).or_default().push(trait_def);
+                    }
                     push_bound(ds, def, param, trait_def, name_span);
                 }
             }

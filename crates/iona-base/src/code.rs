@@ -378,6 +378,25 @@ codes! {
         "be one of the trait's, since a call to a method is resolved through the trait.\n\n",
         "For example, an `impl Show for Point` that defines `width`, which `Show` does not declare, is rejected.\n",
     );
+    MissingAssocType => "missing-assoc-type", Error, concat!(
+        "An implementation does not give a type for an associated type its trait declares. Each associated\n",
+        "type of the trait must be given once in the implementation, as `type Name = Type`.\n\n",
+        "For example, an `impl Iter for Counter` that does not give `type Item` is rejected when `Iter` declares it.\n",
+    );
+    ExtraAssocType => "extra-assoc-type", Error, concat!(
+        "An implementation gives a type for an associated type its trait does not declare.\n\n",
+        "For example, an `impl Iter for Counter` that gives `type Index` is rejected when `Iter` declares only `Item`.\n",
+    );
+    UnknownAssocType => "unknown-assoc-type", Error, concat!(
+        "A projection `S.Name` names an associated type that no trait bounding `S` declares, or that two\n",
+        "such traits both declare. A projection is resolved through the bounds of its type parameter.\n\n",
+        "For example, `S.Item` is rejected in a function whose `S` has no bound declaring `Item`.\n",
+    );
+    AssocTypeReference => "assoc-type-reference", Error, concat!(
+        "An associated type is given a reference type. A projection stands for a type of its own, so a\n",
+        "reference cannot be the value of an associated type; a reference is a parameter's mode, not a type.\n\n",
+        "For example, `type Item = view Point` is rejected.\n",
+    );
     SignatureMismatch => "signature-mismatch", Error, concat!(
         "An implementation's method has a different signature from the trait's. The parameters and the\n",
         "result must be the trait's with `Self` replaced by the type the implementation is for.\n\n",
