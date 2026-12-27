@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 pub mod call;
+mod effects;
 pub mod capability;
 pub mod exhaust;
 mod ids;
@@ -29,5 +30,6 @@ pub use program::{
     ScopeDrop, TestCase, UseMode, copyable_in, is_owned_in, occurrence_result, push_list,
     read_list,
 };
+pub use effects::{Atom, AtomId, Declared, EffectRow, Effects};
 pub use reader::{Read, read};
 pub use types::{RefMode, Ty, Types};

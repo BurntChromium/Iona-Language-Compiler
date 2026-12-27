@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use iona_base::Span;
 
+use crate::effects::{Atom, AtomId, Effects};
 use crate::ids::{DefId, SymbolId, TypeId};
 use crate::intrinsic::Primitive;
 use crate::lang::LangItems;
@@ -584,6 +585,8 @@ pub struct Def {
     /// evidence parameter of the definition is one bound, by its index here. A trait's required
     /// method is bounded by its trait at `Self`.
     pub bounds: Vec<Bound>,
+    /// The definition's effects: what its source declares, and the row it may perform.
+    pub effects: Effects,
 }
 
 /// The trait or implementation a method belongs to. A trait method names its trait and its position
@@ -684,6 +687,10 @@ pub struct Program {
     /// The names of the selectors ([`Kind::Member`], [`Kind::Method`], [`Kind::PipeName`]), by
     /// [`SymbolId`]. The reader interns the field names of its constructors here, as desugar does.
     pub symbols: Vec<String>,
+    /// The interned host labels, by [`AtomId`]. Desugar interns each label a declaration writes.
+    pub atoms: Vec<Atom>,
+    /// The id of each interned label, so that a label is interned once.
+    pub atom_ids: HashMap<Atom, AtomId>,
     /// The methods of each data type: a function in its body whose first parameter is `self`, by
     /// its data type and name. Desugar fills it; Infer resolves each method call through it.
     pub methods: HashMap<(DefId, SymbolId), DefId>,
@@ -736,6 +743,17 @@ impl Program {
     }
 
     /// The symbol of a selector name, interned on first use.
+    /// The id of a host label, interning it on first use.
+    pub fn intern_atom(&mut self, atom: Atom) -> AtomId {
+        if let Some(&id) = self.atom_ids.get(&atom) {
+            return id;
+        }
+        let id = AtomId::new(self.atoms.len());
+        self.atoms.push(atom.clone());
+        self.atom_ids.insert(atom, id);
+        id
+    }
+
     pub fn symbol(&mut self, text: &str) -> SymbolId {
         if let Some(&id) = self.symbol_ids.get(text) {
             return id;

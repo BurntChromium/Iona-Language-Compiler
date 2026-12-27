@@ -387,6 +387,7 @@ impl<'r> Ds<'r> {
             test_only: false,
             owner: None,
             bounds: Vec::new(),
+            effects: Default::default(),
         });
         id
     }
