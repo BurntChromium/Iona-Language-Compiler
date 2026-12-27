@@ -139,3 +139,12 @@ test programs, nearly all `Int` countdowns. The docs' `int_pred` measure would c
 the docs give no way to mark a function as not proven to terminate. Questions: add `int_pred`
 (it is visible in how people write countdowns), and what should the escape hatch be? The
 diagnostic code `unproven-termination` is my placeholder.
+
+## Reference-rule review
+
+Each reference rule in the docs was matched to its place in the checker. Five defects were fixed:
+buffers nested inside buffer elements escaped the alias kill; a trait call ignored an
+implementation's `disjoint`; a match arm's reference was killed by other arms (too strict); an
+early exit could return a reference to a local; and records holding references were not seen.
+Rules with nothing to check yet: strict owners, split parts, closures, `send`/`spawn`. The docs
+also describe `Slice` and `Frozen`, which don't exist yet.

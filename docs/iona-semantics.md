@@ -531,6 +531,12 @@ judgment. Not proven: calls with more than two reference arguments.
     that can hold it). If that proves too strict, a generic function's summary can record "what
     `T`'s method does" for its callers to fill in.
 
+- **Open from the reference-rule review:**
+  - missing because the feature is missing: strict owners, split parts, closures' captures, task
+    boundaries;
+  - MIR works out a buffer's element type again;
+  - checking a call scans every earlier write for each argument, and clones the callee's contract.
+
 - [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
   bounds and `where` clauses, associated types,
   [higher-kinded types and GATs](iona-implementation.md#higher-kinded-types-and-gats), trait
