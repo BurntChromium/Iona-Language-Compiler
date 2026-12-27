@@ -1,0 +1,8 @@
+// expect: 7
+type P { x : Int, y : Int }
+type W { | W P Int | Z }
+
+fn main () -> Int = {
+  let w = W (P 3 4) 0
+  match w { | W p k -> p.x + p.y + k | Z -> 0 }
+}

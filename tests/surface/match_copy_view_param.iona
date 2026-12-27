@@ -1,0 +1,9 @@
+// expect: 3
+type L { | Nil | Cons Int L }
+
+fn show (x : view Int) -> Int = x
+
+fn main () -> Int = {
+  let l = Cons 3 Nil
+  match l { | Nil -> 0 | Cons h t -> show h }
+}

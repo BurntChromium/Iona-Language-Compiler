@@ -8,6 +8,9 @@
 //! not change; so only the uses of a binder with fields, whose root carries its declared type, are
 //! revisited when the match decides.
 
+use std::collections::HashMap;
+
+use iona_base::Span;
 use iona_core::{Kind, MoveWhy, RefMode, Ty, TypeId, UseMode, occurrence_result};
 
 use super::super::diag;
@@ -21,6 +24,9 @@ struct Facts {
     /// Whether an arm moves the binder, or writes through it.
     moved: Vec<bool>,
     written: Vec<bool>,
+    /// Whether an arm uses the binder, or a path beneath it, where a reference is expected. Such a
+    /// binder stays a reference; any other binder of a copyable type is a copy.
+    referenced: Vec<bool>,
     /// The occurrences of a pending binder that have fields, whose root's type the match sets.
     fielded: Vec<Vec<u32>>,
 }
@@ -44,6 +50,7 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
         pending: vec![false; locals],
         moved: vec![false; locals],
         written: vec![false; locals],
+        referenced: vec![false; locals],
         fielded: vec![Vec::new(); locals],
     };
     // Every binder of an arm is pending until its match decides, before any of its uses is seen.
@@ -87,6 +94,9 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
             _ => {}
         }
     }
+    // The copies bound by a match are new nodes, so the types are settled over a postorder that has
+    // them.
+    let post = tree.postorder();
     settle_types(tree, &post);
     true
 }
@@ -186,8 +196,12 @@ fn set_path(
     if facts.pending[local] {
         match mode {
             UseMode::Move => facts.moved[local] = true,
-            UseMode::Edit => facts.written[local] = true,
-            _ => {}
+            UseMode::Edit => {
+                facts.written[local] = true;
+                facts.referenced[local] = true;
+            }
+            UseMode::View => facts.referenced[local] = true,
+            UseMode::Copy => {}
         }
         if has_fields {
             facts.fielded[local].push(node);
@@ -258,19 +272,35 @@ fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) 
     for &arm in arms {
         let pattern = tree.nodes[arm as usize].kids[1];
         let mut work = vec![pattern];
+        // The binders of this arm that are copies: the pattern node and the local each binds.
+        let mut copied: Vec<(u32, u32)> = Vec::new();
         while let Some(at) = work.pop() {
             let entry = &tree.nodes[at as usize];
             if entry.kind == Kind::PVar {
                 let local = entry.payload as usize;
                 let base = owned_part(cx, entry.ty);
-                let ty = match reference {
-                    Some(r) => cx.types.intern(Ty::Ref(r, base)),
-                    None => base,
-                };
-                tree.nodes[at as usize].ty = ty;
-                tree.local_ty[local] = Some(ty);
+                let by_copy = reference.is_some()
+                    && copyable(cx, base)
+                    && !facts.moved[local]
+                    && !facts.written[local]
+                    && !facts.referenced[local];
+                if by_copy {
+                    tree.nodes[at as usize].ty = base;
+                    tree.local_ty[local] = Some(base);
+                    copied.push((at, local as u32));
+                } else {
+                    let ty = match reference {
+                        Some(r) => cx.types.intern(Ty::Ref(r, base)),
+                        None => base,
+                    };
+                    tree.nodes[at as usize].ty = ty;
+                    tree.local_ty[local] = Some(ty);
+                }
             }
             work.extend(tree.nodes[at as usize].kids.iter().copied());
+        }
+        if let Some(r) = reference {
+            bind_copies(tree, cx, arm, &copied, r);
         }
     }
     for &b in &binders {
@@ -284,6 +314,61 @@ fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) 
             }
         }
     }
+}
+
+/// Makes each copied binder of an arm a reference under a fresh name, and binds the binder to a copy
+/// of that reference at the start of the arm: `let b = copy b'` wraps the arm's body, so the copy is
+/// taken on arm entry. The arm lists the fresh names in place of the copied ones.
+fn bind_copies(tree: &mut Tree, cx: &mut Cx<'_>, arm: u32, copied: &[(u32, u32)], mode: RefMode) {
+    if copied.is_empty() {
+        return;
+    }
+    let mut renamed: HashMap<u32, u32> = HashMap::with_capacity(copied.len());
+    let mut lets: Vec<(u32, u32, TypeId, Span)> = Vec::with_capacity(copied.len());
+    for &(at, local) in copied {
+        let base = tree.local_ty[local as usize].expect("a copied binder has its type");
+        let span = tree.nodes[at as usize].origin;
+        let name = tree.local_names[local as usize].clone();
+        let reference_ty = cx.types.intern(Ty::Ref(mode, base));
+        let fresh = tree.new_named_local(name, reference_ty, span);
+        tree.nodes[at as usize].payload = fresh;
+        tree.nodes[at as usize].ty = reference_ty;
+        renamed.insert(local, fresh);
+        lets.push((local, fresh, base, span));
+    }
+    let offset = tree.nodes[arm as usize].payload;
+    let list: Vec<u32> = tree
+        .list(offset)
+        .iter()
+        .map(|local| renamed.get(local).copied().unwrap_or(*local))
+        .collect();
+    tree.nodes[arm as usize].payload = tree.push_list(&list);
+    // The copies are nested in order: the first binder's let is the outermost.
+    let mut body = tree.nodes[arm as usize].kids[2];
+    let body_ty = tree.nodes[body as usize].ty;
+    for &(local, fresh, base, span) in lets.iter().rev() {
+        let value = tree.push(
+            Kind::Local,
+            fresh,
+            span,
+            base,
+            Ctx::Value(MoveWhy::LetValue),
+            Vec::new(),
+        );
+        tree.nodes[value as usize].mode = Some(UseMode::Copy);
+        let binder = tree.push(Kind::PVar, local, span, base, Ctx::Plain, Vec::new());
+        let marker = tree.push(Kind::LetIntro, 0, span, cx.unit, Ctx::Plain, Vec::new());
+        let scope = tree.push_list(&[local]);
+        body = tree.push(
+            Kind::Let,
+            scope,
+            span,
+            body_ty,
+            Ctx::Plain,
+            vec![marker, value, binder, body],
+        );
+    }
+    tree.nodes[arm as usize].kids[2] = body;
 }
 
 /// The type without a reference on it: the field's own type.

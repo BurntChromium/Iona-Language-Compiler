@@ -1,0 +1,10 @@
+// expect: 1
+type L { | Nil | Cons Int L }
+
+fn eat (l : L) -> Int = 0
+
+fn main () -> Int = {
+  let l = Cons 1 (Cons 2 Nil)
+  match l { | Nil -> 0 | Cons h t -> { let n = eat t
+ h } }
+}

@@ -1,0 +1,15 @@
+// expect: 14
+type Box { | Box Int Int }
+
+fn set (b : edit Box) -> Int = match b {
+  | Box x y -> {
+    x := 7
+    x
+  }
+}
+
+fn main () -> Int = {
+  let b = Box 1 2
+  let r = set b
+  match b { | Box x y -> x + r }
+}

@@ -1,0 +1,16 @@
+// expect: 10
+type Inner { | I Int }
+type Outer { | O Inner Int | E }
+
+fn f (o : edit Outer) -> Int = match o {
+  | O (I n) k -> {
+    n := n + 1
+    n + k
+  }
+  | E -> 0
+}
+
+fn main () -> Int = {
+  let o = O (I 4) 5
+  f o
+}

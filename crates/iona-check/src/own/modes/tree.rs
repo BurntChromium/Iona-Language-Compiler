@@ -115,9 +115,14 @@ impl Tree {
 
     /// Appends a local bound to a binder of type `ty`, and returns its id.
     pub fn new_local(&mut self, ty: TypeId, span: Span) -> u32 {
+        self.new_named_local("temporary".to_string(), ty, span)
+    }
+
+    /// Appends a local with the given name, bound to a binder of type `ty`, and returns its id.
+    pub fn new_named_local(&mut self, name: String, ty: TypeId, span: Span) -> u32 {
         let id = self.local_count;
         self.local_count += 1;
-        self.local_names.push("temporary".to_string());
+        self.local_names.push(name);
         self.local_ty.push(Some(ty));
         self.local_span.push(Some(span));
         id

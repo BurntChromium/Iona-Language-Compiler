@@ -1,0 +1,11 @@
+// expect: 4
+type P { | P Int Int }
+
+fn fst (p : view P) -> view Int = match p { | P a b -> a }
+
+fn show (x : view Int) -> Int = x
+
+fn main () -> Int = {
+  let p = P 4 5
+  show (fst p)
+}
