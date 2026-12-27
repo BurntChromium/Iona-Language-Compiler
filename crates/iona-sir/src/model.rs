@@ -653,6 +653,11 @@ impl Module {
         self.datas[data.ix()].lang == Some(Lang::Buf)
     }
 
+    /// Whether a data type is a slice: a range of a buffer's slots, which is only ever behind a reference.
+    pub fn is_slice(&self, data: DataId) -> bool {
+        self.datas[data.ix()].lang == Some(Lang::Slice)
+    }
+
     /// Whether an intrinsic is generic: one of its parameter or result types mentions a type parameter.
     /// A generic intrinsic is instantiated where it is called, as a generic function is.
     pub fn is_generic_intrinsic(&self, intrinsic: &Intrinsic) -> bool {

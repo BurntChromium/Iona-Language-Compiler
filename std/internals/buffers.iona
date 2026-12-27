@@ -3,6 +3,7 @@
 // so a program asks for it by importing it. Application code should use the library's containers
 // instead; these are for writing new ones.
 import std.unit with Unit
+import std.bool with Bool
 import std.option with Option, Some, None
 import std.result with Result, Ok, Err
 

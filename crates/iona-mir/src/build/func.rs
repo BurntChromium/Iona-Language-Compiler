@@ -91,11 +91,18 @@ struct Plan {
     views: Vec<Option<Place>>,
 }
 
+/// The layout of a slice header, a slot of three words: the buffer's object, the first slot it views
+/// and the number of slots. A reference to a slice is a pointer to its header.
+const SLICE_BUFFER: u32 = 0;
+const SLICE_START: u32 = 8;
+const SLICE_LEN: u32 = 16;
+const SLICE_HEADER: u32 = 24;
+
 /// The element type of a buffer type, seen through references: the `T` of `Buf[T]`.
 fn buffer_elem(m: &sir::Module, ty: sir::TyId) -> Option<sir::TyId> {
     match m.ty(ty) {
         STy::Ref(_, inner) => buffer_elem(m, inner),
-        STy::Data(d) if m.is_buffer(d) => m.datas[d.ix()].args.first().copied(),
+        STy::Data(d) if m.is_buffer(d) || m.is_slice(d) => m.datas[d.ix()].args.first().copied(),
         _ => None,
     }
 }
@@ -517,6 +524,8 @@ impl<'c, 'a> Lower<'c, 'a> {
                 | Primitive::BufGrow
                 | Primitive::BufAt
                 | Primitive::BufAtEdit
+                | Primitive::BufSlice
+                | Primitive::BufSliceEdit
         ) {
             vals[0] = self.load(vals[0], 0, Ty::Ptr);
         }
@@ -616,6 +625,99 @@ impl<'c, 'a> Lower<'c, 'a> {
                     |s, b| s.alloc_ctor(b, some, &[outs[1]]),
                     |s, b| s.alloc_ctor(b, none, &[]),
                 )
+            }
+            Primitive::BufSlice | Primitive::BufSliceEdit => {
+                // The slice is a header in a slot of this function: the buffer's object, the first
+                // slot it views, which is the first, and its length, the buffer's fill mark.
+                let len = crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    block,
+                    Runtime::BufLen,
+                    vals,
+                    word,
+                )[0];
+                let header = self.e.slot(SLICE_HEADER);
+                let p = self.slot_addr(header);
+                let first = self.const_i64(0);
+                self.store(p, SLICE_BUFFER, vals[0]);
+                self.store(p, SLICE_START, first);
+                self.store(p, SLICE_LEN, len);
+                Ok(p)
+            }
+            Primitive::SliceLen => Ok(self.load(vals[0], SLICE_LEN, Ty::I64)),
+            Primitive::SliceAt | Primitive::SliceAtEdit => {
+                // The element at `start + i` when `i` is below the length, which the buffer's own
+                // check then confirms; otherwise none.
+                let buffer = self.load(vals[0], SLICE_BUFFER, Ty::Ptr);
+                let start = self.load(vals[0], SLICE_START, Ty::I64);
+                let len = self.load(vals[0], SLICE_LEN, Ty::I64);
+                let inside = self.e.op1(
+                    block,
+                    Ty::I64,
+                    Op::Bin {
+                        op: BinOp::Ltu,
+                        a: vals[1],
+                        b: len,
+                    },
+                );
+                let at = self.e.op1(
+                    block,
+                    Ty::I64,
+                    Op::Bin {
+                        op: BinOp::Add,
+                        a: start,
+                        b: vals[1],
+                    },
+                );
+                let outs = crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    block,
+                    Runtime::BufAt,
+                    &[buffer, at],
+                    word,
+                );
+                let found = self.e.op1(
+                    block,
+                    Ty::I64,
+                    Op::Bin {
+                        op: BinOp::And,
+                        a: outs[0],
+                        b: inside,
+                    },
+                );
+                let (some, none) = self.option_ctors(ret)?;
+                self.branch_join(
+                    found,
+                    |s, b| s.alloc_ctor(b, some, &[outs[1]]),
+                    |s, b| s.alloc_ctor(b, none, &[]),
+                )
+            }
+            Primitive::SliceSwap => {
+                let (buffer, start, len) = self.slice_fields(vals[0]);
+                let out = crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    block,
+                    Runtime::SliceSwap,
+                    &[buffer, start, len, vals[1], vals[2]],
+                    word,
+                )[0];
+                Ok(out)
+            }
+            Primitive::SliceCopy => {
+                let (from, from_start, from_len) = self.slice_fields(vals[0]);
+                let (to, to_start, to_len) = self.slice_fields(vals[1]);
+                let out = crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    block,
+                    Runtime::SliceCopy,
+                    &[from, from_start, from_len, to, to_start, to_len],
+                    word,
+                )[0];
+                Ok(out)
             }
             Primitive::BufDelete => {
                 let outs = crate::build::glue::intrinsic_call(
@@ -800,6 +902,14 @@ impl<'c, 'a> Lower<'c, 'a> {
                 bits: v,
             },
         )
+    }
+
+    /// The buffer, first slot and length of a slice header, read from the reference to it.
+    fn slice_fields(&mut self, header: ValueId) -> (ValueId, ValueId, ValueId) {
+        let buffer = self.load(header, SLICE_BUFFER, Ty::Ptr);
+        let start = self.load(header, SLICE_START, Ty::I64);
+        let len = self.load(header, SLICE_LEN, Ty::I64);
+        (buffer, start, len)
     }
 
     fn slot_addr(&mut self, slot: SlotId) -> ValueId {
