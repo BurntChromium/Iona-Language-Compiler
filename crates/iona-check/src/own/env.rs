@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::store::{ELEMENT, Step};
+use super::store::{CONTENTS, ELEMENT, Step};
 use iona_core::{DefId, DefKind, Lang, Named, Program, RefMode, Ty, TypeId};
 
 /// Which references a type holds, as far as the reference rules need: whether any part of a value
@@ -171,7 +171,11 @@ impl<'a> Env<'a> {
     pub fn buffer_element(&self, ty: TypeId) -> Option<TypeId> {
         let inner = self.deref(ty).map_or(ty, |(_, inner)| inner);
         match self.ty(inner) {
-            Ty::Apply(_, elem) if self.data_of(inner) == self.program.lang.get(Lang::Buf) => {
+            Ty::Apply(_, elem)
+                if matches!(self.data_of(inner), Some(d)
+                    if Some(d) == self.program.lang.get(Lang::Buf)
+                        || Some(d) == self.program.lang.get(Lang::Slice)) =>
+            {
                 Some(elem)
             }
             _ => None,
@@ -184,6 +188,9 @@ impl<'a> Env<'a> {
     /// actual buffer. A type the step does not name keeps the step's own type.
     pub fn step_ty(&self, parent: TypeId, step: Step) -> TypeId {
         let inner = self.deref(parent).map_or(parent, |(_, inner)| inner);
+        if step.ctor == CONTENTS {
+            return inner;
+        }
         let Some(data) = self.data_of(inner) else {
             return step.ty;
         };
@@ -257,8 +264,10 @@ impl<'a> Env<'a> {
             let Some(data) = self.data_of(t) else {
                 continue;
             };
-            if let Some(elem) = self.buffer_element(t) {
-                elements.push(elem);
+            // A buffer is itself a payload of a write that reaches it: its contents, and so every slice
+            // of it, die with it. Its element follows in the closure below.
+            if self.buffer_element(t).is_some() {
+                elements.push(t);
             }
             let ctors = self.ctors(data);
             match ctors {

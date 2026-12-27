@@ -142,6 +142,14 @@ impl<'a, 'e> Walker<'a, 'e> {
                 let elem = arg_tops
                     .first()
                     .and_then(|&t| self.env.buffer_element(body.ty[t]));
+                // Copying a slice copies its elements' words, which is only a copy of plain values.
+                if *prim == Some(Primitive::SliceCopy)
+                    && elem.is_some_and(|e| !self.env.copyable(e))
+                {
+                    self.error(diag::not_copyable("the elements of this slice", call_span));
+                    self.vals.push(Val::Error);
+                    return;
+                }
                 let contract = intrinsic_contract(self.env, *prim, params, elem);
                 let none: Rc<[iona_core::Disjoint]> = Rc::from(Vec::new());
                 (def.name.clone(), *ret, none, contract)
@@ -264,7 +272,10 @@ impl<'a, 'e> Walker<'a, 'e> {
 }
 
 /// The contract of an intrinsic: it writes through each edit parameter at its root, and its
-/// result, when it is a reference, refers to every reference parameter.
+/// result, when it is a reference, refers to every reference parameter. Element references and
+/// slices are steps below the buffer's contents: a buffer's element is reached through
+/// [`CONTENTS`] then [`ELEMENT`], and a slice is the [`CONTENTS`] step alone, so a write of the
+/// buffer kills both and an element write kills neither the buffer nor the slice.
 pub(super) fn intrinsic_contract(
     env: &Env<'_>,
     prim: Option<Primitive>,
@@ -272,35 +283,62 @@ pub(super) fn intrinsic_contract(
     elem: Option<TypeId>,
 ) -> Contract {
     let mut contract = Contract::default();
+    let element = |ty: Option<TypeId>| {
+        ty.map(|ty| Step {
+            ctor: ELEMENT,
+            field: 0,
+            ty,
+        })
+    };
     for (i, param) in params.iter().enumerate() {
         let Some(ty) = param.ty else { continue };
-        if let Some((mode, _)) = env.deref(ty) {
-            // Only a change of the buffer's shape writes it: a pop or a grow. A push adds an element
-            // past the fill mark, and an edit reference to an element is a borrow of it.
-            let shape = !matches!(
-                prim,
-                Some(Primitive::BufPush | Primitive::BufAt | Primitive::BufAtEdit)
-            );
-            if mode == RefMode::Edit && shape {
-                contract.writes.push((i as u32, Vec::new()));
+        let Some((mode, buffer)) = env.deref(ty) else {
+            continue;
+        };
+        let i = i as u32;
+        // Only a change of the buffer's shape writes it: a pop or a grow. A push adds an element past
+        // the fill mark, a borrow is a read, and an element write is written at the element below.
+        let shape = !matches!(
+            prim,
+            Some(
+                Primitive::BufPush
+                    | Primitive::BufAt
+                    | Primitive::BufAtEdit
+                    | Primitive::BufSlice
+                    | Primitive::BufSliceEdit
+                    | Primitive::SliceLen
+                    | Primitive::SliceAt
+                    | Primitive::SliceAtEdit
+                    | Primitive::SliceSwap
+                    | Primitive::SliceCopy
+            )
+        );
+        if mode == RefMode::Edit && shape {
+            contract.writes.push((i, Vec::new()));
+        }
+        let contents = Step {
+            ctor: CONTENTS,
+            field: 0,
+            ty: buffer,
+        };
+        let steps: Option<Vec<Step>> = match (prim, i) {
+            (Some(Primitive::BufAt | Primitive::BufAtEdit), 0) => {
+                element(elem).map(|e| vec![contents, e])
             }
-            // A reference to a buffer's element refers into the buffer, one step below it.
-            let element = match prim {
-                Some(Primitive::BufAt | Primitive::BufAtEdit) if i == 0 => elem,
-                _ => None,
-            };
-            match element {
-                Some(ty) => contract.returns.push((
-                    i as u32,
-                    vec![Step {
-                        ctor: ELEMENT,
-                        field: 0,
-                        ty,
-                    }],
-                    false,
-                )),
-                None => contract.returns.push((i as u32, Vec::new(), false)),
+            (Some(Primitive::BufSlice | Primitive::BufSliceEdit), 0) => Some(vec![contents]),
+            (Some(Primitive::SliceAt | Primitive::SliceAtEdit), 0) => {
+                element(elem).map(|e| vec![e])
             }
+            _ => None,
+        };
+        contract.returns.push((i, steps.unwrap_or_default(), false));
+        match (prim, i) {
+            (Some(Primitive::SliceSwap), 0) | (Some(Primitive::SliceCopy), 1) => {
+                if let Some(e) = element(elem) {
+                    contract.writes.push((i, vec![e]));
+                }
+            }
+            _ => {}
         }
     }
     contract

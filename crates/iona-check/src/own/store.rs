@@ -56,6 +56,13 @@ pub struct Cause {
 /// not kill a reference to the element itself.
 pub const ELEMENT: u32 = u32::MAX;
 
+/// The constructor of a step from a buffer to its contents, the place a slice borrows. A slice is a
+/// step below its buffer, so a write of the buffer (a pop, grow, delete or overwrite) kills the slice,
+/// while a write to an element does not. Every element reference of a buffer, a slice's or not, is
+/// reached through this step, so an element write through either path kills the other. The step is
+/// typed as the buffer it leaves, which is what the element step under it reads the element from.
+pub const CONTENTS: u32 = u32::MAX - 1;
+
 /// One step into a place: a constructor and a field of it, and the field's type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Step {
@@ -282,7 +289,9 @@ impl Store {
             };
         }
         let parent = origin.node;
-        let repeats = self.type_on_path(parent, step.ty);
+        // The contents step has its buffer's type, so it is not a repeat of that type: only the
+        // element type, and the types inside it, can repeat.
+        let repeats = step.ctor != CONTENTS && self.type_on_path(parent, step.ty);
         let key = (parent, step);
         let node = match self.children.get(&key) {
             Some(&node) => node,

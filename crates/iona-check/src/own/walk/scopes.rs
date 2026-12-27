@@ -111,6 +111,17 @@ impl<'a, 'e> Walker<'a, 'e> {
                 self.error(diag::reference_escapes("a value", root_span, borrow));
                 return;
             }
+            // A slice is a header in the frame that took it, so a function cannot return one, even
+            // of its own reference parameter: no slice is returned from an accessor.
+            if self
+                .store
+                .steps_of(origin.node)
+                .last()
+                .is_some_and(|s| s.ctor == CONTENTS)
+            {
+                self.error(diag::reference_escapes("a slice", root_span, borrow));
+                return;
+            }
             match self.abstract_param_of(origin.node) {
                 Some(param) => {
                     let steps = self.store.steps_of(origin.node);

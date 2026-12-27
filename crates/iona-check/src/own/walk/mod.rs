@@ -17,7 +17,7 @@ use iona_core::{
 
 use super::diag;
 use super::env::Env;
-use super::store::{ANY, Cause, CauseKind, ELEMENT, Entry, Event, Origin, Step, Store};
+use super::store::{ANY, CONTENTS, Cause, CauseKind, ELEMENT, Entry, Event, Origin, Step, Store};
 use crate::terminate::{LE, LT, Matrix};
 
 mod calls;
