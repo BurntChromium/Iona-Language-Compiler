@@ -75,6 +75,20 @@ pub struct Vars {
     /// The pairs still to unify, kept here so that a unification allocates nothing. Each pair
     /// says whether a reference may be looked through.
     stack: Vec<(Var, Var, bool)>,
+    /// Whether a unification is recording its changes in `trail`, so that a failed one can be
+    /// undone for its message. Paths are not halved while it runs, so that undoing the links
+    /// restores every representative.
+    trailing: bool,
+    trail: Vec<Undo>,
+}
+
+/// A change a unification made to the table, which undoing it reverses.
+#[derive(Clone, Copy, Debug)]
+enum Undo {
+    /// A root's parent was set to the variable: the variable was unbound before.
+    Parent(u32),
+    /// A representative was bound: it had no term before.
+    Term(u32),
 }
 
 impl Vars {
@@ -97,6 +111,12 @@ impl Vars {
     /// The representative of a variable.
     pub fn find(&mut self, var: Var) -> u32 {
         let mut x = var.0;
+        if self.trailing {
+            while self.parent[x as usize] != x {
+                x = self.parent[x as usize];
+            }
+            return x;
+        }
         while self.parent[x as usize] != x {
             let up = self.parent[x as usize];
             self.parent[x as usize] = self.parent[up as usize];
@@ -119,6 +139,9 @@ impl Vars {
 
     /// Binds an unbound representative, and wakes the items waiting on it.
     fn bind(&mut self, root: u32, term: Term) {
+        if self.trailing {
+            self.trail.push(Undo::Term(root));
+        }
         self.term[root as usize] = Some(term);
         let woken = std::mem::take(&mut self.waiting[root as usize]);
         self.ready.extend(woken);
@@ -127,12 +150,20 @@ impl Vars {
     /// Links two unbound representatives. The waiting lists are merged smaller into larger, so
     /// a list is moved a bounded number of times.
     fn link(&mut self, keep: u32, drop: u32) {
+        self.set_parent(drop, keep);
         let mut moved = std::mem::take(&mut self.waiting[drop as usize]);
         if moved.len() > self.waiting[keep as usize].len() {
             std::mem::swap(&mut moved, &mut self.waiting[keep as usize]);
         }
         self.waiting[keep as usize].extend(moved);
-        self.parent[drop as usize] = keep;
+    }
+
+    /// Makes `parent` the parent of the root `root`, recording the change while a unification runs.
+    fn set_parent(&mut self, root: u32, parent: u32) {
+        if self.trailing {
+            self.trail.push(Undo::Parent(root));
+        }
+        self.parent[root as usize] = parent;
     }
 
     /// Whether binding `root` to the reference `term` would make a type contain itself. The
@@ -196,13 +227,13 @@ impl Vars {
                     (Term::Data(d), Term::Data(e)) => ok &= d == e,
                     (Term::Param { index: i, .. }, Term::Param { index: j, .. }) => ok &= i == j,
                     (Term::Apply(f, p), Term::Apply(g, q)) => {
-                        self.parent[rx as usize] = ry;
+                        self.set_parent(rx, ry);
                         self.stack.push((f, g, false));
                         self.stack.push((p, q, false));
                     }
                     (Term::Ref(m, p), Term::Ref(n, q)) => {
                         ok &= !self.exact || m == n;
-                        self.parent[rx as usize] = ry;
+                        self.set_parent(rx, ry);
                         self.stack.push((p, q, lz));
                     }
                     (Term::Ref(_, p), _) if lz => self.stack.push((p, y, lz)),
@@ -212,6 +243,37 @@ impl Vars {
             }
         }
         ok
+    }
+
+    /// Unifies an actual type with an expected one, as [`Vars::unify`] does. On a mismatch it
+    /// returns both types rendered as they were before the attempt, `(expected, actual)`, so that
+    /// a message shows the types that differ and not the partly unified ones. The unification is
+    /// then done again, so the table is left as `unify` leaves it.
+    pub fn unify_reporting(
+        &mut self,
+        actual: Var,
+        expected: Var,
+        loose: bool,
+        program: &Program,
+    ) -> Option<(String, String)> {
+        self.trail.clear();
+        self.trailing = true;
+        let ok = self.unify(actual, expected, loose);
+        self.trailing = false;
+        if ok {
+            self.trail.clear();
+            return None;
+        }
+        let trail = std::mem::take(&mut self.trail);
+        for undo in trail.into_iter().rev() {
+            match undo {
+                Undo::Parent(root) => self.parent[root as usize] = root,
+                Undo::Term(root) => self.term[root as usize] = None,
+            }
+        }
+        let shown = (self.show(expected, program), self.show(actual, program));
+        self.unify(actual, expected, loose);
+        Some(shown)
     }
 
     /// The head of an application spine and its arguments, from the left. `None` when the spine
@@ -451,3 +513,34 @@ impl Vars {
 
 /// The memo of a freeze walk: each term's state, shared by the walks of one body.
 pub type FreezeMemo = HashMap<u32, Walk>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rigid type named by a symbol, so that two of them differ unless they are the same parameter.
+    fn named(vars: &mut Vars, index: u32) -> Var {
+        vars.with_term(Term::Param {
+            index,
+            name: SymbolId::new(index as usize),
+        })
+    }
+
+    #[test]
+    fn a_failed_unification_shows_the_types_as_they_were() {
+        let mut program = Program::default();
+        program.symbols = vec!["List".into(), "Int".into(), "Bool".into()];
+        let mut vars = Vars::default();
+        let list = named(&mut vars, 0);
+        let int = named(&mut vars, 1);
+        let bool_ = named(&mut vars, 2);
+        // The actual is `List[Bool]`, the expected `List[Int]`: the failing argument must not leave
+        // the outer applications linked, or both would show as one of them.
+        let actual = vars.with_term(Term::Apply(list, bool_));
+        let expected = vars.with_term(Term::Apply(list, int));
+        assert_eq!(
+            vars.unify_reporting(actual, expected, false, &program),
+            Some(("List[Int]".to_string(), "List[Bool]".to_string()))
+        );
+    }
+}

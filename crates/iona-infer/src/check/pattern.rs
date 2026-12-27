@@ -88,10 +88,10 @@ pub(super) fn check_pattern(
                 }
                 // The scrutinee's mismatch is reported once: a later arm of the same scrutinee
                 // unifies as the first did, and is silent.
-                if !st.vars.unify(pattern_ty, base, false)
+                if let Some((want, got)) = st.vars.unify_reporting(pattern_ty, base, false, program)
                     && st.reported_scrutinees.insert(scrutinee_at)
                 {
-                    report_mismatch(st, program, pattern_ty, base, scrutinee_at, None, None);
+                    report_mismatch(st, &want, &got, scrutinee_at, None, None);
                 }
                 st.vars.unify(tv[node], exp, false);
                 // Desugaring checks the arity of a constructor it knows; a shared name is only known

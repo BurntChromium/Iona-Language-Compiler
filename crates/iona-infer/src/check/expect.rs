@@ -100,25 +100,22 @@ pub(super) fn expect_type(
     loose: bool,
     help: Option<String>,
 ) {
-    if st.vars.unify(actual, expected, loose) {
+    let Some((want, got)) = st.vars.unify_reporting(actual, expected, loose, program) else {
         return;
-    }
-    report_mismatch(st, program, actual, expected, at, secondary, help);
+    };
+    report_mismatch(st, &want, &got, at, secondary, help);
 }
 
-/// Reports that an actual type does not match an expected one, at the actual's node. The types have
-/// been unified already, and did not unify.
+/// Reports that an actual type does not match an expected one, at the actual's node, given both
+/// rendered as they were before the unification that failed.
 pub(super) fn report_mismatch(
     st: &mut State,
-    program: &Program,
-    actual: Var,
-    expected: Var,
+    want: &str,
+    got: &str,
     at: Span,
     secondary: Option<(Span, &str)>,
     help: Option<String>,
 ) {
-    let want = crate::show(&mut st.vars, program, expected);
-    let got = crate::show(&mut st.vars, program, actual);
     let mut diagnostic = Diagnostic::new(
         Code::TypeMismatch,
         format!("expected `{want}`, found `{got}`"),
