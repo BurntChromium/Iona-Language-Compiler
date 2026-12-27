@@ -39,7 +39,12 @@ use crate::model::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LowerError {
     /// A form the lowering does not handle yet. It is a limit of the compiler, not of the program.
-    Unsupported { what: &'static str, span: CoreSpan },
+    /// `item` is the roadmap item that adds it, or empty when there is none.
+    Unsupported {
+        what: &'static str,
+        span: CoreSpan,
+        item: &'static str,
+    },
     /// A fact the core or Own should have provided is missing or inconsistent: a compiler bug.
     Bug { check: &'static str, detail: String },
 }
@@ -146,12 +151,11 @@ fn lower_defs(
         if !lw.lowered(def) {
             continue;
         }
-        // A required method has no body, so it has no function; a default method has one.
-        if matches!(def.owner, Some(Owner::Trait { .. })) && body.is_none() {
-            continue;
-        }
+        // A body-less function has no function here: a trait's required method has its calls made
+        // at the implementation, and a resource operation is a host operation, which is not lowered
+        // yet (its calls are reported as unsupported, at the call).
         let Some(body) = body.as_deref() else {
-            return Err(bug("a function has no body", format!("`{}`", def.name)));
+            continue;
         };
         let fid = lw.fn_of[index].expect("a declared function has an id");
         lw.caller = index;
@@ -184,6 +188,12 @@ fn lower_defs(
             func: func_def,
         },
     ))
+}
+
+/// Whether a definition is a host operation: a function a resource declares, which has no body.
+/// A trait's required method also has no body, but it has an owner.
+fn is_host_operation(def: &iona_core::Def) -> bool {
+    matches!(def.kind, DefKind::Fn { body: None, .. }) && def.owner.is_none()
 }
 
 fn bug(check: &'static str, detail: impl Into<String>) -> LowerError {
@@ -563,6 +573,11 @@ impl<'a> Lowering<'a> {
                     self.global_of[index] = Some(self.push_global(name, GlobalDef::Intrinsic(iid)));
                 }
                 DefKind::Fn { ret, body, .. } => {
+                    // A body-less function that no trait declares is a resource operation: it is
+                    // not lowered, so it gets no global.
+                    if body.is_none() && def.owner.is_none() {
+                        continue;
+                    }
                     if let Some(Owner::Trait { slot, .. }) = def.owner {
                         // A required method has no function: its calls are made at the implementation.
                         let name = self.m.sym(&def.name);
@@ -1182,6 +1197,13 @@ impl<'a> Lowering<'a> {
                 let ty = self.ty(body.ty[i])?;
                 let roots = self.roots_of(i, ty)?;
                 let callee = body.payload[i] as usize;
+                if is_host_operation(&self.program.defs[callee]) {
+                    return Err(LowerError::Unsupported {
+                        what: "a call of a resource operation",
+                        span: body.origin[i],
+                        item: "16",
+                    });
+                }
                 let global = self.global_of[callee].ok_or_else(|| {
                     bug("a call names a definition with no global", String::new())
                 })?;

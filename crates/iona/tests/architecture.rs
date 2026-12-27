@@ -170,7 +170,16 @@ const RAISERS: &[(Code, &[(&str, &str)])] = &[
     ),
     (Code::PatersonCondition, &[("iona-desugar", "")]),
     (Code::SupertraitCycle, &[("iona-desugar", "")]),
-    (Code::NotSupportedYet, &[("iona-desugar", "")]),
+    (
+        Code::NotSupportedYet,
+        &[
+            ("iona-desugar", "a form the front end does not take yet"),
+            (
+                "iona",
+                "a form the run does not lower yet, reported where it runs",
+            ),
+        ],
+    ),
     (Code::InferredRowWithoutBody, &[("iona-desugar", "")]),
     (Code::UndeclaredEffect, &[("iona-infer", "")]),
     (Code::PolymorphicRecursion, &[("iona-infer", "")]),

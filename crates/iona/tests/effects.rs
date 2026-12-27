@@ -4,8 +4,9 @@
 
 use std::path::PathBuf;
 
-use iona::pipeline::load_program;
+use iona::pipeline::{Failure, load_program, run_main, run_main_and_tests, unsupported_diagnostic};
 use iona_base::{Severity, SourceMap};
+use iona_vm::Limits;
 
 /// The error codes a program gets, in order, and the bugs the compiler reports.
 fn errors(name: &str, text: &str) -> (Vec<&'static str>, Vec<&'static str>) {
@@ -242,4 +243,92 @@ fn an_inferred_row_on_a_trait_method_is_not_supported_yet() {
     let (found, bugs) = located("inferred-trait", text);
     assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
     assert_eq!(found, [("not-supported-yet", 2)]);
+}
+
+/// Loads a program, and runs `main` (and the tests, as `iona test` does, when `tests` is set). Returns
+/// the check errors by code, and the failure of the run, if any, as its code and the line and text
+/// of its span.
+fn run_failure(
+    name: &str,
+    text: &str,
+    tests: bool,
+) -> (Vec<&'static str>, Option<(&'static str, u32, String)>) {
+    let dir = std::env::temp_dir().join(format!("iona-effects-run-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a writable temporary directory");
+    let path: PathBuf = dir.join("effects.iona");
+    std::fs::write(&path, text).expect("the program is written");
+    let mut map = SourceMap::new();
+    let read = load_program(&mut map, &path).expect("the file reads");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        read.bugs.is_empty(),
+        "{name}: a compiler bug: {:?}",
+        read.bugs
+    );
+    let errors: Vec<&'static str> = read
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| d.code.name())
+        .collect();
+    if !errors.is_empty() {
+        return (errors, None);
+    }
+    let limits = Limits::default();
+    let failure = if tests {
+        run_main_and_tests(&read.program, &map, &limits, false).err()
+    } else {
+        run_main(&read.program, &map, &limits).err()
+    };
+    let failure = failure.map(|failure| match failure {
+        Failure::Unsupported { span, item, what } => {
+            let diagnostic = unsupported_diagnostic(what, item, span);
+            let line = map.line_col(span.file, span.start).line;
+            let at = map.text(span.file)[span.start as usize..span.end as usize].to_owned();
+            (diagnostic.code.name(), line, at)
+        }
+        other => panic!("{name}: not an unsupported form: {other:?}"),
+    });
+    (errors, failure)
+}
+
+#[test]
+fn a_resource_call_checks_and_is_reported_as_not_supported_by_run() {
+    let text =
+        "resource clock {\n  fn now -> Int\n}\nfn main () -> Int ! {clock.now} = clock.now\n";
+    let (check, run) = run_failure("main", text, false);
+    assert_eq!(check, Vec::<&str>::new(), "`iona check` stays clean");
+    assert_eq!(run, Some(("not-supported-yet", 4, "clock".to_owned())));
+}
+
+#[test]
+fn an_uncalled_function_with_a_resource_call_is_still_reported() {
+    let text = "resource clock {\n  fn now -> Int\n}\nfn helper () -> Int ! {clock.now} = clock.now\nfn main () -> Int = 1\n";
+    let (check, run) = run_failure("uncalled", text, false);
+    assert_eq!(check, Vec::<&str>::new());
+    assert_eq!(run, Some(("not-supported-yet", 4, "clock".to_owned())));
+}
+
+#[test]
+fn a_resource_call_in_an_implementation_is_reported_at_the_call() {
+    let text = "resource clock {\n  fn now -> Int\n}\ntype Point {\n  x : Int\n}\ntrait Store {\n  fn load (self : view Self) -> Int ! {clock.now}\n}\nimpl Store for Point {\n  fn load (self : view Point) -> Int !! = clock.now\n}\nfn main () -> Int = 1\n";
+    let (check, run) = run_failure("impl", text, false);
+    assert_eq!(check, Vec::<&str>::new());
+    assert_eq!(run, Some(("not-supported-yet", 11, "clock".to_owned())));
+}
+
+#[test]
+fn a_resource_call_in_a_generic_function_is_reported_at_the_call() {
+    let text = "resource clock {\n  fn now -> Int\n}\nfn g[T] (x : T) -> Int ! {clock.now} = clock.now\nfn main () -> Int = 1\n";
+    let (check, run) = run_failure("generic", text, false);
+    assert_eq!(check, Vec::<&str>::new());
+    assert_eq!(run, Some(("not-supported-yet", 4, "clock".to_owned())));
+}
+
+#[test]
+fn an_uncalled_resource_call_is_reported_by_iona_test_too() {
+    let text = "resource clock {\n  fn now -> Int\n}\nfn helper () -> Int ! {clock.now} = clock.now\nfn main () -> Int = 1\ntests {\n  test \"t\" {\n    1 == 1\n  }\n}\n";
+    let (check, run) = run_failure("test", text, true);
+    assert_eq!(check, Vec::<&str>::new());
+    assert_eq!(run, Some(("not-supported-yet", 4, "clock".to_owned())));
 }

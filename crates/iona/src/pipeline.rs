@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use iona_base::{Code, FileId, SourceMap, Span, has_errors, sort_diagnostics};
+use iona_base::{Code, Diagnostic, FileId, SourceMap, Span, has_errors, sort_diagnostics};
 use iona_bc::codec::{decode, encode};
 use iona_bc::unit::StopCode;
 use iona_bc::verify::verify as verify_unit;
@@ -28,8 +28,13 @@ pub enum Ran {
 /// A failure of a stage: the lowering's limit, or a compiler bug.
 #[derive(Debug)]
 pub enum Failure {
-    /// A form the compiler does not lower yet, at a source span.
-    Unsupported { what: &'static str, span: Span },
+    /// A form the compiler does not lower yet, at a source span. `item` is the roadmap item that
+    /// adds it, or empty when there is none.
+    Unsupported {
+        what: &'static str,
+        span: Span,
+        item: &'static str,
+    },
     /// The program faulted. A checked program does not fault, except at a `match` with no arm for
     /// its value, which is a fault the program states.
     Fault(String),
@@ -152,6 +157,7 @@ fn compile(
                     Some(span) => Failure::Unsupported {
                         what: "more instances of generic code than the compiler makes",
                         span,
+                        item: "",
                     },
                     None => Failure::Bug(format!("monomorphization passed its limit of {limit}")),
                 }
@@ -172,9 +178,29 @@ fn main_function(program: &Program, fn_defs: &[DefId]) -> Result<u32, Failure> {
         .ok_or_else(|| Failure::Bug("the program's `main` was not compiled".to_owned()))
 }
 
+/// The diagnostic for a form the run does not lower yet. It is a limit of the compiler, reported
+/// at the form as the front end reports its own unsupported forms, and the program is not run.
+pub fn unsupported_diagnostic(what: &str, item: &str, span: Span) -> Diagnostic {
+    let message = if item.is_empty() {
+        format!("{what} is not supported yet")
+    } else {
+        format!("{what} is not supported yet (roadmap item {item})")
+    };
+    let help = if item.is_empty() {
+        "the compiler does not run this form yet".to_owned()
+    } else {
+        format!("it arrives with roadmap item {item}")
+    };
+    Diagnostic::new(Code::NotSupportedYet, message)
+        .with_primary(span, "not supported yet")
+        .with_help(help)
+}
+
 fn lower_failure(error: iona_sir::LowerError) -> Failure {
     match error {
-        iona_sir::LowerError::Unsupported { what, span } => Failure::Unsupported { what, span },
+        iona_sir::LowerError::Unsupported { what, span, item } => {
+            Failure::Unsupported { what, span, item }
+        }
         iona_sir::LowerError::Bug { check, detail } => {
             Failure::Bug(format!("lowering: {check}: {detail}"))
         }

@@ -186,13 +186,10 @@ fn run_file(path: &str, stats: bool) -> ExitCode {
             eprintln!("iona: the run stopped: {name}");
             ExitCode::from(2)
         }
-        Err(Failure::Unsupported { what, span }) => {
-            let at = map
-                .text(span.file)
-                .get(span.start as usize..span.end as usize)
-                .unwrap_or("");
-            eprintln!("iona: compiler bug: not lowered: {what} (at `{at}`)");
-            ExitCode::from(101)
+        Err(Failure::Unsupported { what, span, item }) => {
+            let diagnostic = pipeline::unsupported_diagnostic(what, item, span);
+            report(&map, std::slice::from_ref(&diagnostic), &[]);
+            ExitCode::from(exit_status(std::slice::from_ref(&diagnostic), false))
         }
         Err(Failure::Fault(fault)) => {
             eprintln!("iona: compiler bug: the run faulted: {fault}");
@@ -230,13 +227,10 @@ fn test_file(path: &str) -> ExitCode {
     }
     let runs = match pipeline::run_tests(&read.program, &map, &Limits::default(), true) {
         Ok(runs) => runs,
-        Err(Failure::Unsupported { what, span }) => {
-            let at = map
-                .text(span.file)
-                .get(span.start as usize..span.end as usize)
-                .unwrap_or("");
-            eprintln!("iona: compiler bug: not lowered: {what} (at `{at}`)");
-            return ExitCode::from(101);
+        Err(Failure::Unsupported { what, span, item }) => {
+            let diagnostic = pipeline::unsupported_diagnostic(what, item, span);
+            report(&map, std::slice::from_ref(&diagnostic), &[]);
+            return ExitCode::from(exit_status(std::slice::from_ref(&diagnostic), false));
         }
         Err(Failure::Fault(message) | Failure::Bug(message)) => {
             eprintln!("iona: compiler bug: {message}");
