@@ -94,6 +94,12 @@ pub fn main_takes_parameters(span: Span) -> Diagnostic {
         .with_help("remove the parameters: `main` is run with none")
 }
 
+/// The diagnostic for a program with no entry `main`. Shared by the textual reader and the driver of
+/// `run`, so a program that cannot run reports the rule the same way on both paths.
+pub fn main_missing() -> Diagnostic {
+    Diagnostic::new(Code::UnknownName, "the program has no `main` function")
+}
+
 /// The diagnostic for an entry `main` that is not a function.
 pub fn main_not_function(span: Span) -> Diagnostic {
     Diagnostic::new(Code::UnknownName, "`main` is not a function")

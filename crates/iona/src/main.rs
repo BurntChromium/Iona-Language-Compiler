@@ -163,6 +163,12 @@ fn run_file(path: &str, stats: bool) -> ExitCode {
     if !read.bugs.is_empty() || has_errors {
         return ExitCode::from(exit_status(&read.diagnostics, !read.bugs.is_empty()));
     }
+    // A program with no `main` checks, but has nothing to run.
+    if read.program.main.is_none() {
+        let diagnostics = [iona_core::call::main_missing()];
+        report(&map, &diagnostics, &[]);
+        return ExitCode::from(exit_status(&diagnostics, false));
+    }
 
     match pipeline::run_main(&read.program, &map, &Limits::default()) {
         Ok(Ran::Value { text, run }) => {

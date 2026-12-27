@@ -115,10 +115,7 @@ pub(super) fn read_all(trees: &[Tree<'_>], all_parsed: bool, out: &mut Read) {
     }
     // The signature of `main` is inference's to check, as it is for a surface program.
     match names.values.get("main") {
-        None => diags.push(Diagnostic::new(
-            Code::UnknownName,
-            "the program has no `main` function",
-        )),
+        None => diags.push(crate::call::main_missing()),
         Some(&main) => {
             program.entry_main = Some(main);
             if let DefKind::Fn { params, .. } = &program.defs[main.index()].kind
