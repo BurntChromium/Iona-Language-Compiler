@@ -99,3 +99,10 @@ match-at-once rule. I have not started 15a.
 - No annotation means an empty row; `!!` on a function without a body is an error.
 - An index is compared by equality only; an absent index covers every index, `resource.*` every op.
 - The diagnostic points at the first call that brings in the undeclared label.
+
+## Element reads
+
+Three use-after-free faults were found by probing and fixed before merging (joins with owned
+values, and whole-element writes under a reference into the element). The matrix in
+`crates/iona/tests/element_kills.rs` crosses each kind of invalidation with each way of holding a
+reference. Since the proofs do not model the match-at-once step, this is where I would look next.

@@ -539,8 +539,11 @@ judgment. Not proven: calls with more than two reference arguments.
   - *Index syntax:* `v[i]` desugars to `v.get i`, so it gives an `Option`. A `[` after a local
     is an index; after a field, the receiver's type decides between an index and type arguments.
   - *First slice done:* owned `Buf[T]` in `std.internals.buffers`: create, push, pop, length,
-    capacity, grow, delete and drop. Left: element reads (needs references in returned sums),
+    capacity, grow, delete and drop. Left: ~~element reads (needs references in returned sums),~~
     slices, `Frozen`, `Vec`, strings, index syntax.
+  - *Second slice done:* element reads (`buf_at`, `buf_at_edit`) through references in returned
+    sums, matched at once, including forwarding accessors. References as type arguments exist
+    only there. Left: the rest of the list above but element reads.
 - [ ] **16. Build: effects and resources.** Effect rows, `!!` inferred per strongly connected
   component, and containment of each inferred row in the declared one. `resource` declarations,
   index domains through `Index` with their literals parsed at compile time, `commute`, and grants
