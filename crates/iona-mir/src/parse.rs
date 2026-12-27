@@ -642,6 +642,7 @@ impl<'a> Parser<'a> {
             func: Function {
                 name,
                 results: Vec::new(),
+                borrows: false,
                 slots: Vec::new(),
                 values: Vec::new(),
                 blocks: Vec::new(),
@@ -670,6 +671,10 @@ impl<'a> Parser<'a> {
         self.expect_punct(b'(')?;
         ctx.func.results = self.ty_list(b')')?;
         self.expect_punct(b')')?;
+        if self.is_keyword(self.peek(), "borrows") {
+            self.bump();
+            ctx.func.borrows = true;
+        }
         ctx.header_params = push_list(&mut ctx.func.lists, &params);
         self.expect_punct(b'{')?;
 

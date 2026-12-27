@@ -59,6 +59,7 @@ pub(super) fn decide_program(program: &mut Program) -> Vec<Diagnostic> {
                 unit,
                 diags: Vec::new(),
             };
+            decide::settle_copied_lets(&mut tree, &cx);
             let temporaries = context::assign(&mut tree, &mut cx, *ret);
             let surface = decide::decide(&mut tree, &mut cx);
             diags.append(&mut cx.diags);

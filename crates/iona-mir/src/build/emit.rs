@@ -25,6 +25,8 @@ struct Buf {
 pub struct Emit {
     pub name: Sym,
     pub results: Vec<Ty>,
+    /// Whether a result is a reference, as [`Function::borrows`] says.
+    pub borrows: bool,
     values: Vec<ValueDef>,
     slots: Vec<SlotDef>,
     blocks: Vec<Buf>,
@@ -41,6 +43,7 @@ impl Emit {
         Emit {
             name,
             results,
+            borrows: false,
             values: Vec::new(),
             slots: Vec::new(),
             blocks: Vec::new(),
@@ -221,6 +224,7 @@ impl Emit {
         Function {
             name: self.name,
             results: self.results,
+            borrows: self.borrows,
             slots,
             values,
             blocks,

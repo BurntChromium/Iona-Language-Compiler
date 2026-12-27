@@ -15,7 +15,7 @@ use iona_core::{Kind, MoveWhy, RefMode, Ty, TypeId, UseMode, copyable_in, occurr
 
 use super::super::diag;
 use super::Cx;
-use super::tree::{Ctx, Tree};
+use super::tree::{Ctx, Tree, is_place_kind};
 
 /// What the bottom-up pass knows of each local so far.
 struct Facts {
@@ -144,6 +144,44 @@ fn settle_types(tree: &mut Tree, cx: &Cx<'_>, post: &[u32]) {
     }
 }
 
+/// Settles the type of a `let` binder whose value is a place of reference type. A `let` holds a
+/// reference only when it is bound to a call that returns one, so such a `let` copies the place,
+/// which reads the value it names: the binder, and every occurrence of it, has the owned type of the
+/// place. Inference typed them as the reference, which made a result that names them a reference to
+/// a local. This runs before the contexts, which read the types.
+pub fn settle_copied_lets(tree: &mut Tree, cx: &Cx<'_>) {
+    let mut owned: HashMap<u32, TypeId> = HashMap::new();
+    for node in 0..tree.nodes.len() {
+        if tree.nodes[node].kind != Kind::Let {
+            continue;
+        }
+        let kids = tree.nodes[node].kids.clone();
+        let (value, binder) = (kids[1], kids[2]);
+        let is_path = matches!(tree.nodes[value as usize].kind, Kind::Local | Kind::Field);
+        if !is_path || tree.nodes[binder as usize].kind != Kind::PVar {
+            continue;
+        }
+        let value_ty = tree.nodes[value as usize].ty;
+        let inner = owned_part(cx, value_ty);
+        if inner != value_ty {
+            owned.insert(tree.nodes[binder as usize].payload, inner);
+        }
+    }
+    if owned.is_empty() {
+        return;
+    }
+    for entry in tree.nodes.iter_mut() {
+        if matches!(entry.kind, Kind::PVar | Kind::Local)
+            && let Some(&ty) = owned.get(&entry.payload)
+        {
+            entry.ty = ty;
+        }
+    }
+    for (local, ty) in owned {
+        tree.local_ty[local as usize] = Some(ty);
+    }
+}
+
 /// The mode of a path used as a value: a copy of a copyable place, and a move otherwise.
 fn value_mode(tree: &Tree, cx: &Cx<'_>, node: u32) -> UseMode {
     if copyable_in(cx.owned, place_type(tree, cx, node)) {
@@ -246,10 +284,7 @@ fn settle_root_type(tree: &mut Tree, facts: &mut Facts, node: u32, root: u32) {
 fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) {
     let kids = tree.nodes[node as usize].kids.clone();
     let scrutinee = kids[0];
-    let is_place = matches!(
-        tree.nodes[scrutinee as usize].kind,
-        Kind::Local | Kind::Field
-    );
+    let is_place = is_place_kind(tree.nodes[scrutinee as usize].kind);
     let arms = &kids[1..];
     let mut binders: Vec<u32> = Vec::new();
     for &arm in arms {

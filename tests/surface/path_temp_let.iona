@@ -1,0 +1,8 @@
+// expect: 3
+// A path of a temporary as the value of a let.
+type P { n : Int }
+type Q { p : P }
+fn main () -> Int = {
+  let x = (Q { p = P { n = 3 } }).p.n
+  x
+}

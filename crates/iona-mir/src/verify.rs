@@ -15,8 +15,10 @@
 //! - **Slot escape.** A pointer derived from one of the function's own stack slots is not passed
 //!   by a `tail`, carried around a back-edge, or returned. The frame that holds the slot is gone
 //!   or reused by then. The taint is a flow analysis over pointer values: it follows
-//!   `ptr.add`, block arguments, and, once a slot pointer is stored or passed on, loads and call
-//!   results of pointer type. It is conservative in that last step, and linear.
+//!   `ptr.add`, block arguments, and call and intrinsic results of pointer type that are given a
+//!   tainted argument (a direct callee that returns no reference gives none). A load gives a
+//!   tainted pointer only from a slot that a tainted pointer was stored into. The slot each
+//!   pointer may point into is tracked per value, so the analysis stays conservative but precise.
 //! - **Structure.** Every block is reachable, the entry block has no predecessors, and switch
 //!   keys are distinct.
 //!
@@ -824,12 +826,38 @@ fn check_function(
 /// The slot-escape analysis. See the module documentation.
 ///
 /// A pointer derived from one of the function's own slots is tainted. The taint flows through
-/// `ptr.add`, block arguments, and the pointer results of a call or intrinsic that is given a
-/// tainted argument. A load gives a tainted pointer only from a tainted address, and only once the
-/// function stores a tainted pointer somewhere: until then no memory holds one. A tainted pointer
-/// may be stored only into a tainted address, which is a slot. It may not be returned, passed by a
+/// `ptr.add`, block arguments, and the pointer results of an intrinsic or of a call that is given a
+/// tainted argument, unless the direct callee returns no reference ([`Function::borrows`]). A load
+/// gives a tainted pointer only from a slot that a tainted pointer was stored into: until then the
+/// slot holds none. A tainted pointer may be stored only into a tainted address, which is a slot. It may not be returned, passed by a
 /// tail call, or carried around a back edge, because the frame that holds the slot is gone or
 /// reused by then.
+/// The origin of a pointer that points into no slot: a heap pointer.
+const ORIGIN_NONE: u32 = u32::MAX;
+/// The origin of a pointer that may point into any slot of the function.
+const ORIGIN_ANY: u32 = u32::MAX - 1;
+
+/// The origin of a value that can point where either origin points.
+fn merge_origin(a: u32, b: u32) -> u32 {
+    if a == ORIGIN_NONE || a == b {
+        b
+    } else if b == ORIGIN_NONE {
+        a
+    } else {
+        ORIGIN_ANY
+    }
+}
+
+/// The origin of a pointer loaded from memory addressed by a value of the given origin: a loaded
+/// pointer may be any pointer the memory holds, so a slot-derived one may point into any slot.
+fn loaded_origin(base: u32) -> u32 {
+    if base == ORIGIN_NONE {
+        ORIGIN_NONE
+    } else {
+        ORIGIN_ANY
+    }
+}
+
 fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
     let func = checker.func;
     let nvals = func.values.len();
@@ -844,7 +872,8 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
     // The flow edges: `(from, to, through_load)`. A load's edge is followed only once the
     // function stores a tainted pointer.
     let mut edges: Vec<(u32, u32, bool)> = Vec::new();
-    let mut sources: Vec<u32> = Vec::new();
+    // Each slot address, with its slot.
+    let mut sources: Vec<(u32, u32)> = Vec::new();
     let ptr_result =
         |edges: &mut Vec<(u32, u32, bool)>, from: ValueId, result: ValueId, load: bool| {
             if func.values[result.ix()].ty == Ty::Ptr {
@@ -854,13 +883,18 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
     for inst in &func.insts {
         let results = func.list(inst.results);
         match inst.op {
-            Op::SlotAddr(_) => sources.extend(results.iter().map(|v| v.0)),
+            Op::SlotAddr(slot) => sources.extend(results.iter().map(|v| (v.0, slot.0))),
             Op::PtrAdd { p, .. } => ptr_result(&mut edges, p, results[0], false),
             Op::Load { base, .. } => {
                 for &r in results {
                     ptr_result(&mut edges, base, r, true);
                 }
             }
+            // A direct callee that returns no reference returns nothing derived from its arguments.
+            Op::Call {
+                callee: Callee::Direct(g),
+                ..
+            } if !checker.module.functions[g.ix()].borrows => {}
             Op::Call { args, .. } | Op::Intrinsic { args, .. } => {
                 for &a in func.list(args) {
                     for &r in results {
@@ -911,37 +945,104 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
         fill[from as usize] += 1;
     }
 
-    let closure = |with_loads: bool| -> Vec<bool> {
-        let mut tainted = vec![false; nvals];
-        let mut work: Vec<u32> = Vec::new();
-        for &v in &sources {
-            if !tainted[v as usize] {
-                tainted[v as usize] = true;
-                work.push(v);
+    // Where each pointer value points: into one slot, into some slot, or nowhere (a heap pointer).
+    // A value that can point into two slots points into some slot, and so does a loaded pointer.
+    let mut origin = vec![ORIGIN_NONE; nvals];
+    let mut work: Vec<u32> = Vec::new();
+    for &(v, slot) in &sources {
+        origin[v as usize] = merge_origin(origin[v as usize], slot);
+        work.push(v);
+    }
+    while let Some(v) = work.pop() {
+        let from = origin[v as usize];
+        for &(to, load) in &adjacent[start[v as usize] as usize..start[v as usize + 1] as usize] {
+            let arriving = if load { loaded_origin(from) } else { from };
+            let merged = merge_origin(origin[to as usize], arriving);
+            if merged != origin[to as usize] {
+                origin[to as usize] = merged;
+                work.push(to);
             }
         }
-        while let Some(v) = work.pop() {
-            for &(to, load) in &adjacent[start[v as usize] as usize..start[v as usize + 1] as usize]
-            {
-                if (with_loads || !load) && !tainted[to as usize] {
-                    tainted[to as usize] = true;
-                    work.push(to);
-                }
-            }
-        }
-        tainted
-    };
+    }
 
-    // A store of a tainted pointer turns on the load edges, once. The closure is then final.
-    let stores_tainted = |tainted: &[bool]| {
-        func.insts.iter().any(|inst| match inst.op {
-            Op::Store { value, .. } => tainted[value.ix()],
-            _ => false,
-        })
-    };
-    let mut tainted = closure(false);
-    if stores_tainted(&tainted) {
-        tainted = closure(true);
+    // One worklist over the values. A slot is held once a tainted pointer is stored into it, and a
+    // store into a pointer of unknown slot holds every slot. A load gives a tainted pointer only
+    // from a held slot: a load whose slot is not held yet waits in that slot's list, and is
+    // released when the slot becomes held. The list at index `nslots` holds the loads through a
+    // pointer of unknown slot, which are released once any slot is held. Each value is tainted
+    // once, each edge is followed once, and each waiting load is released once: linear.
+    let nslots = func.slots.len();
+    let any_list = nslots;
+    let mut stores_of: Vec<Vec<u32>> = vec![Vec::new(); nvals];
+    for inst in &func.insts {
+        if let Op::Store { base, value, .. } = inst.op {
+            stores_of[value.ix()].push(base.0);
+        }
+    }
+    let mut tainted = vec![false; nvals];
+    let mut held = vec![false; nslots];
+    let (mut all_held, mut any_held) = (false, false);
+    let mut waiting: Vec<Vec<u32>> = vec![Vec::new(); nslots + 1];
+    let mut work: Vec<u32> = Vec::new();
+    fn mark(tainted: &mut [bool], work: &mut Vec<u32>, value: u32) {
+        if !tainted[value as usize] {
+            tainted[value as usize] = true;
+            work.push(value);
+        }
+    }
+    for &(v, _) in &sources {
+        mark(&mut tainted, &mut work, v);
+    }
+    while let Some(v) = work.pop() {
+        for &base in &stores_of[v as usize] {
+            match origin[base as usize] {
+                ORIGIN_NONE => {}
+                ORIGIN_ANY if !all_held => {
+                    all_held = true;
+                    any_held = true;
+                    for list in &mut waiting {
+                        for to in std::mem::take(list) {
+                            mark(&mut tainted, &mut work, to);
+                        }
+                    }
+                }
+                ORIGIN_ANY => {}
+                slot if !held[slot as usize] && !all_held => {
+                    held[slot as usize] = true;
+                    let mut released = std::mem::take(&mut waiting[slot as usize]);
+                    if !any_held {
+                        any_held = true;
+                        released.extend(std::mem::take(&mut waiting[any_list]));
+                    }
+                    for to in released {
+                        mark(&mut tainted, &mut work, to);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let from = origin[v as usize];
+        for &(to, load) in &adjacent[start[v as usize] as usize..start[v as usize + 1] as usize] {
+            if !load {
+                mark(&mut tainted, &mut work, to);
+                continue;
+            }
+            let open = match from {
+                ORIGIN_NONE => continue,
+                ORIGIN_ANY => all_held || any_held,
+                slot => all_held || held[slot as usize],
+            };
+            if open {
+                mark(&mut tainted, &mut work, to);
+            } else {
+                let list = if from == ORIGIN_ANY {
+                    any_list
+                } else {
+                    from as usize
+                };
+                waiting[list].push(to);
+            }
+        }
     }
 
     for inst in &func.insts {

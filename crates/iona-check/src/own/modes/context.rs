@@ -44,9 +44,19 @@ pub(super) fn assign(tree: &mut Tree, cx: &mut Cx<'_>, ret: Option<TypeId>) -> u
         // copy through a reference that is the result.
         let outer = bind_root(tree, cx, root, root_ctx);
         tree.nodes[root as usize].ctx = Ctx::Value(MoveWhy::LetValue);
-        tree.root = outer;
+        // The body's value is read inside the item, and its reference, if any, is read there too, so
+        // the temporaries of a call that returns a reference are bound around the whole body.
+        let mut sites = Vec::new();
+        if tree.nodes[root as usize].summary.lends {
+            operand_sites(tree, cx, root, &mut sites);
+        }
+        let (wrapped, lifted) = wrap_sites(tree, cx, outer, Ctx::Value(MoveWhy::Result), &sites);
+        tree.root = wrapped;
+        for (_, _, value, let_) in lifted {
+            stack.push((value, Some(let_)));
+        }
         stack.push((root, Some(outer)));
-        bound += 1;
+        bound += 1 + sites.len();
     } else {
         stack.push((root, None));
     }
@@ -104,11 +114,21 @@ fn summarize(tree: &mut Tree, cx: &Cx<'_>, node: u32) {
                 Kind::Field => tree.nodes[base as usize].summary.root,
                 _ => base,
             };
+            // A path under a reference is a reference where a reference is expected: it names a place
+            // the reference reaches, so a match of such paths is a reference too.
             let root_entry = &tree.nodes[root as usize];
-            let arm_binder =
-                root_entry.kind == Kind::Local && tree.is_arm_binder(root_entry.payload);
+            let (arm_binder, root_ref) = if root_entry.kind == Kind::Local {
+                let local = root_entry.payload;
+                let declared = tree.local_ty[local as usize];
+                (
+                    tree.is_arm_binder(local),
+                    declared.is_some_and(|ty| is_ref_ty(cx, ty)),
+                )
+            } else {
+                (false, false)
+            };
             Summary {
-                reference: arm_binder || is_ref_ty(cx, ty),
+                reference: arm_binder || root_ref || is_ref_ty(cx, ty),
                 root,
                 ..Summary::leaf(ty, node)
             }
@@ -141,8 +161,44 @@ fn lends_call(tree: &Tree, cx: &Cx<'_>, node: u32, kids: &[u32]) -> bool {
     kids.iter().enumerate().any(|(slot, &kid)| {
         let ctx = slot_ctx(tree, cx, node, slot);
         passes_ref(ctx)
-            && (needs_temporary(tree, cx, kid, ctx) || tree.nodes[kid as usize].summary.lends)
+            && (needs_temporary(tree, cx, kid, ctx)
+                || rooted_path(tree, kid).is_some()
+                || tree.nodes[kid as usize].summary.lends)
     })
+}
+
+/// The bottom of a path whose root is a value rather than a local: the field node whose base is the
+/// root. Such a path is read from a temporary bound at the root, so the root is bound by the node
+/// that uses the path, and the path is then a place. Returns `None` for a place and for any node
+/// that is not a path. Once the root is bound, the path is a place again.
+fn rooted_path(tree: &Tree, node: u32) -> Option<u32> {
+    if tree.nodes[node as usize].kind != Kind::Field {
+        return None;
+    }
+    let mut bottom = node;
+    loop {
+        let base = tree.nodes[bottom as usize].kids[0];
+        if tree.nodes[base as usize].kind != Kind::Field {
+            break;
+        }
+        bottom = base;
+    }
+    let root = tree.nodes[bottom as usize].kids[0];
+    (tree.nodes[root as usize].kind != Kind::Local).then_some(bottom)
+}
+
+/// The sites that bind the root of a rooted path, whose bottom field is `bottom`. A root that lends
+/// a reference has its own operands bound first, so they outlive the root's value.
+fn chain_sites(tree: &mut Tree, cx: &Cx<'_>, bottom: u32, out: &mut Vec<Site>) {
+    let root = tree.nodes[bottom as usize].kids[0];
+    if tree.nodes[root as usize].summary.lends {
+        operand_sites(tree, cx, root, out);
+    }
+    out.push(Site {
+        owner: bottom,
+        slot: 0,
+        ctx: Ctx::Chain,
+    });
 }
 
 /// Whether a node in a context needs a temporary. Where a reference is expected, it is a non-place
@@ -399,28 +455,21 @@ fn operand_sites(tree: &mut Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
     tree.nodes[node as usize].collected = true;
     let kids = tree.nodes[node as usize].kids.clone();
     if tree.nodes[node as usize].kind == Kind::Field {
-        // The base of a path is a place, or a temporary that the path reads.
-        let base = kids[0];
-        if is_place(tree.nodes[base as usize].kind) {
-            return;
+        // A path binds its root when the path is a rooted one; a path of a place binds nothing.
+        if let Some(bottom) = rooted_path(tree, node) {
+            chain_sites(tree, cx, bottom, out);
         }
-        if tree.nodes[base as usize].summary.lends {
-            operand_sites(tree, cx, base, out);
-        }
-        out.push(Site {
-            owner: node,
-            slot: 0,
-            ctx: Ctx::Chain,
-        });
         return;
     }
     let slots: Vec<Ctx> = (0..kids.len())
         .map(|slot| slot_ctx(tree, cx, node, slot))
         .collect();
+    let rooted: Vec<Option<u32>> = kids.iter().map(|&kid| rooted_path(tree, kid)).collect();
     let needs: Vec<bool> = kids
         .iter()
         .zip(&slots)
-        .map(|(&kid, &ctx)| needs_temporary(tree, cx, kid, ctx))
+        .zip(&rooted)
+        .map(|((&kid, &ctx), root)| root.is_some() || needs_temporary(tree, cx, kid, ctx))
         .collect();
     let lifts: Vec<bool> = kids
         .iter()
@@ -434,6 +483,10 @@ fn operand_sites(tree: &mut Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
     };
     for slot in 0..=last {
         let child = kids[slot];
+        if let Some(bottom) = rooted[slot] {
+            chain_sites(tree, cx, bottom, out);
+            continue;
+        }
         if lifts[slot] {
             // The temporaries of a lending operand are bound around it, so they outlive its result.
             operand_sites(tree, cx, child, out);
@@ -442,8 +495,9 @@ fn operand_sites(tree: &mut Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
             }
         }
         let kind = tree.nodes[child as usize].kind;
-        // A literal before the last operand has no effect to reorder.
-        if kind == Kind::Lit && slot != last {
+        // A literal before the last operand has no effect to reorder, unless it is a temporary: a
+        // literal in a reference slot is bound like any other value.
+        if kind == Kind::Lit && slot != last && !needs[slot] {
             continue;
         }
         // A place passed by reference is taken when the call runs, so it stays where it is.
@@ -460,10 +514,17 @@ fn operand_sites(tree: &mut Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
 
 /// The operands a match binds: its scrutinee, when it needs a temporary. The arms are not operands:
 /// a temporary of an arm is bound in the arm, where it is evaluated.
-fn match_sites(tree: &Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
+fn match_sites(tree: &mut Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
     let scrut = tree.nodes[node as usize].kids[0];
     let ctx = slot_ctx(tree, cx, node, 0);
-    if needs_temporary(tree, cx, scrut, ctx) {
+    if let Some(bottom) = rooted_path(tree, scrut) {
+        chain_sites(tree, cx, bottom, out);
+    } else if needs_temporary(tree, cx, scrut, ctx) {
+        // A reference that the scrutinee's call returns is held by the match, so the temporaries of
+        // the call's own operands are bound around the match, and outlive the reference.
+        if tree.nodes[scrut as usize].summary.lends {
+            operand_sites(tree, cx, scrut, out);
+        }
         out.push(Site {
             owner: node,
             slot: 0,
@@ -498,6 +559,22 @@ fn wrap_sites(
     (cur, bound)
 }
 
+/// Puts `outer` in the place of `node` in its parent, or makes it the root of the body when there is
+/// no parent.
+fn replace_child(tree: &mut Tree, cx: &Cx<'_>, parent: Option<u32>, node: u32, outer: u32) {
+    match parent {
+        Some(parent) => {
+            for kid in tree.nodes[parent as usize].kids.iter_mut() {
+                if *kid == node {
+                    *kid = outer;
+                }
+            }
+            summarize(tree, cx, parent);
+        }
+        None => tree.root = outer,
+    }
+}
+
 /// Binds the operands in `sites` around a node, and queues the operands and the node's other children.
 /// The outermost let takes the node's place in its parent. Returns the number of operands bound.
 fn bind_sites(
@@ -510,21 +587,11 @@ fn bind_sites(
 ) -> usize {
     let node_ctx = tree.nodes[node as usize].ctx;
     let (outer, bound) = wrap_sites(tree, cx, node, node_ctx, sites);
-    if outer != node {
-        match parent {
-            Some(parent) => {
-                for kid in tree.nodes[parent as usize].kids.iter_mut() {
-                    if *kid == node {
-                        *kid = outer;
-                    }
-                }
-                summarize(tree, cx, parent);
-            }
-            None => tree.root = outer,
-        }
-    }
     // The operands the node binds itself are queued inside their lets, and its other children here.
     let kids = tree.nodes[node as usize].kids.clone();
+    if outer != node {
+        replace_child(tree, cx, parent, node, outer);
+    }
     for (slot, &kid) in kids.iter().enumerate() {
         if bound
             .iter()
@@ -556,8 +623,15 @@ fn expand(
         // The operands of a call, a constructor and a path are bound around the node, in order, so a
         // temporary that a reference returned by the node refers to outlives that reference.
         Kind::Call | Kind::Construct | Kind::Field => {
+            // The root of a chain of fields is bound by its top field, which is expanded first, so an
+            // inner field of a chain has no operands of its own: it only queues its children. Walking
+            // down to the root from each field would make a chain quadratic in its depth.
             let mut sites = Vec::new();
-            operand_sites(tree, cx, node, &mut sites);
+            let inner = tree.nodes[node as usize].kind == Kind::Field
+                && parent.is_some_and(|p| tree.nodes[p as usize].kind == Kind::Field);
+            if !inner {
+                operand_sites(tree, cx, node, &mut sites);
+            }
             bind_sites(tree, cx, node, parent, &sites, stack)
         }
         Kind::Match => {

@@ -1,0 +1,14 @@
+module slot_through_borrowing_call
+fn view(%p: ptr) -> (ptr) borrows {
+  ^entry():
+    return %p
+}
+fn main() -> (ptr) {
+  $buf: 8, 8;
+  ^entry():
+    %p = slot $buf;
+    %q = call view(%p) !pure;
+    return %q
+}
+# reject: slot-escape
+# at: return %q

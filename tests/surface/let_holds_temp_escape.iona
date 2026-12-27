@@ -1,0 +1,9 @@
+// expect-error: reference-escapes
+// A let holding a reference that a call returns into an argument temporary: the temporary ends with
+// the let, so the local cannot be read after it.
+type P { n : Int }
+fn g (a : view P) (b : view P) -> view P = a
+fn main () -> Int = {
+  let v = g (P { n = 1 }) (P { n = 2 })
+  v.n
+}

@@ -1,0 +1,6 @@
+// expect-error: partial-move
+// A list field moved out of a record temporary is a partial move, which the spec rejects.
+type L { | Nil | Cons Int L }
+type R { l : L, n : Int }
+fn f () -> L = (R { l = Nil, n = 1 }).l
+fn main () -> Int = 0

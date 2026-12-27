@@ -1,0 +1,6 @@
+// expect: 6
+// Field paths of temporaries as operands, and a path of a call's result.
+type P { n : Int }
+type Q { p : P }
+fn mk (k : Int) -> Q = Q { p = P { n = k } }
+fn main () -> Int = (P { n = 2 }).n + (mk 4).p.n

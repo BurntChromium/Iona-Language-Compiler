@@ -1,0 +1,6 @@
+// expect: 3
+// A path of a temporary passed by view: the temporary lives for the call.
+type P { n : Int }
+type Q { p : P }
+fn rd (p : view P) -> Int = p.n
+fn main () -> Int = rd (Q { p = P { n = 3 } }).p

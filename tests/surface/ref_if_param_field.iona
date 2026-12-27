@@ -1,0 +1,6 @@
+// expect: 4
+// A reference to a field of a view parameter, returned from both arms of an if.
+type P { n : Int }
+type Q { p : P }
+fn pick (q : view Q) -> view P = if True { q.p } else { q.p }
+fn main () -> Int = (pick (Q { p = P { n = 4 } })).n
