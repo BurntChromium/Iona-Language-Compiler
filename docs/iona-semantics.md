@@ -571,6 +571,9 @@ judgment. Not proven: calls with more than two reference arguments.
 - [ ] **17. Build: termination.** The [size-change check](iona-implementation.md#termination) per
   strongly connected component, with size contracts, and productivity of processes. Until it
   runs, totality is assumed rather than checked.
+  - *First slice done, switched off:* the size-change check for structural descent
+    (`terminate::ENFORCED`). It flags 29 of 220 programs, mostly `Int` countdowns, which need the
+    `int_pred` measure; also a merge that shrinks either argument, and growth up to a capacity.
 - [ ] **17a. Build: the optimizer** ([proposed design](iona-optimizer.md), awaiting approval). A framework and registry for passes over
   [MIR](iona-implementation.md#mir): each pass declares what it needs and preserves, passes are
   switched on by level and by name, and each is verified after it runs and benchmarked. Then the

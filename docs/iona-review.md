@@ -130,3 +130,12 @@ state it, as they do effects, and implementations checked against that.
 - A call of an indexed operation performs the unindexed label, so `file.read["x"]` doesn't cover it.
 - An implementation may declare a wider row than its trait if what it performs fits both.
 - A trait method with no annotation promises an empty row; `!!` on one is not supported.
+
+## Decision needed: turning on the termination check
+
+It is built and off. Turned on today it rejects all seven benchmarks, `Vec.push` and about twenty
+test programs, nearly all `Int` countdowns. The docs' `int_pred` measure would cover most;
+`merge` (either argument shrinks) and `Vec.push` (grows towards a capacity) would still fail, and
+the docs give no way to mark a function as not proven to terminate. Questions: add `int_pred`
+(it is visible in how people write countdowns), and what should the escape hatch be? The
+diagnostic code `unproven-termination` is my placeholder.
