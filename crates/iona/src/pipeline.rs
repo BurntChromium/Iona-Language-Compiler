@@ -117,7 +117,10 @@ pub fn generic_use(program: &Program) -> Option<(Span, &'static str)> {
     }
     let generic = generic_types(&program.types);
     for def in &program.defs {
-        let DefKind::Fn { params, ret, body, .. } = &def.kind else {
+        let DefKind::Fn {
+            params, ret, body, ..
+        } = &def.kind
+        else {
             continue;
         };
         let signature = params.iter().map(|p| p.ty).chain(std::iter::once(*ret));

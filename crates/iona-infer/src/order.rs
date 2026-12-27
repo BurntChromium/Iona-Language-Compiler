@@ -28,6 +28,5 @@ pub(crate) fn bottom_up(bodies: &[(DefId, Box<Body>)], slot_of: &[u32]) -> (Vec<
     let component = components(&edges);
     let mut order: Vec<usize> = (0..count).collect();
     order.sort_by_key(|&v| (component[v], v));
-    let component = component.into_iter().map(|c| c as u32).collect();
     (order, component)
 }

@@ -486,7 +486,9 @@ impl<'a, 'e> Walker<'a, 'e> {
             MoveWhy::Discarded => "discarded".to_string(),
             MoveWhy::Scrutinee => "matched by value".to_string(),
         };
-        let ty = program.types.show(reason.ty, &program.defs, &program.symbols);
+        let ty = program
+            .types
+            .show(reason.ty, &program.defs, &program.symbols);
         Some(format!("{how}, and `{ty}` is not copyable"))
     }
 }

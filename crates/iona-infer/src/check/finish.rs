@@ -68,6 +68,7 @@ pub(crate) fn finish(st: &mut State, program: &Program, bodies: &[(DefId, Box<Bo
 
 /// Each use of a generic definition whose type arguments are still unknown is reported: the
 /// argument is not fixed by anything in the program, so it needs an annotation.
+/// Reports each body's first use of a generic definition whose type arguments nothing fixes.
 fn instantiations(st: &mut State, program: &Program, bodies: &[(DefId, Box<Body>)]) {
     let mut memo = crate::Memo::new();
     let mut scratch = iona_core::Types::new();
@@ -94,6 +95,9 @@ fn instantiations(st: &mut State, program: &Program, bodies: &[(DefId, Box<Body>
                     .with_primary(span, format!("`{name}` is used here, and nothing fixes its type"))
                     .with_help("write a type annotation on the binding or the value it comes from, such as `let x : Option[Int] = None`"),
                 );
+                // One unfixed variable is the cause of every later use that shares it: the first is
+                // reported, and the body's other uses are not repeated.
+                break;
             }
         }
     }

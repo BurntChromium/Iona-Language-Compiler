@@ -4,9 +4,9 @@
 //! definition is a set of variables. A result that is not written is a fresh variable, which the
 //! body binds; the write-back then records what it bound.
 
-use std::collections::HashMap;
 use iona_base::{Code, Diagnostic, Span};
 use iona_core::{DefId, Named, Program, Ty, TypeId};
+use std::collections::HashMap;
 
 use crate::vars::{Frozen, Term, Var, Vars};
 use crate::{BodyVars, Sig, State};
@@ -105,9 +105,7 @@ pub(crate) fn var_of(program: &Program, vars: &mut Vars, ty: Option<TypeId>) -> 
                 stack.push((inner, false));
                 continue;
             }
-            Ty::Apply(head, arg) if ready => {
-                vars.with_term(Term::Apply(memo[&head], memo[&arg]))
-            }
+            Ty::Apply(head, arg) if ready => vars.with_term(Term::Apply(memo[&head], memo[&arg])),
             Ty::Apply(head, arg) => {
                 stack.push((t, true));
                 stack.push((arg, false));

@@ -33,7 +33,10 @@ pub enum Ty {
     Data(DefId),
     /// A type parameter of the declaration whose parameters are in scope, by its position in that
     /// declaration's list. Within a generic body it is rigid: it is equal only to itself.
-    Param { index: u32, name: SymbolId },
+    Param {
+        index: u32,
+        name: SymbolId,
+    },
     /// The application of a type constructor to one argument. `List[Int]` is `Apply(List, Int)`,
     /// and `Result[Int, String]` is `Apply(Apply(Result, Int), String)`: a spine, so a partial
     /// application is a type of its own.
@@ -94,14 +97,9 @@ impl Types {
     fn show_into(&self, id: TypeId, defs: &[Def], symbols: &[String], out: &mut String) {
         let mut refs = Vec::new();
         let mut current = id;
-        loop {
-            match self.get(current) {
-                Ty::Ref(mode, inner) => {
-                    refs.push(mode);
-                    current = inner;
-                }
-                _ => break,
-            }
+        while let Ty::Ref(mode, inner) = self.get(current) {
+            refs.push(mode);
+            current = inner;
         }
         for mode in &refs {
             out.push_str("ref ");

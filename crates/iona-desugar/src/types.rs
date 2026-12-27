@@ -67,9 +67,7 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                             ds.unsupported(span, "a type argument of a type parameter", "15");
                             return None;
                         }
-                        let Some(&index) = ds.tparams.get(&def) else {
-                            return None;
-                        };
+                        let &index = ds.tparams.get(&def)?;
                         let text = ds.text(last);
                         let name = ds.symbol(text);
                         break ds.program.types.intern(Ty::Param { index, name });

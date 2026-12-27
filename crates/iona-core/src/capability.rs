@@ -79,7 +79,10 @@ pub fn compute(program: &mut Program) -> Vec<DefId> {
     // A flagged edge inside a cycle lets the cycle's instances grow without bound.
     let mut nested: Vec<DefId> = Vec::new();
     for d in 0..n {
-        if is_data[d] && edges[d].iter().any(|&(e, flagged)| flagged && group_of[e] == group_of[d])
+        if is_data[d]
+            && edges[d]
+                .iter()
+                .any(|&(e, flagged)| flagged && group_of[e] == group_of[d])
         {
             nested.push(DefId::new(d));
         }
@@ -187,10 +190,12 @@ fn owned_of(
                 // A parameterized type that is named bare is not a type, and is kept owned.
                 _ if def.arity() > 0 || recursive[d.index()] => true,
                 DefKind::Data { ctors } => ctors.iter().any(|&ctor| {
-                    ctor_fields_of(defs, ctor).iter().any(|field| match field.ty {
-                        Some(ty) => owned_of(ty, types, defs, instances, recursive, memo),
-                        None => false,
-                    })
+                    ctor_fields_of(defs, ctor)
+                        .iter()
+                        .any(|field| match field.ty {
+                            Some(ty) => owned_of(ty, types, defs, instances, recursive, memo),
+                            None => false,
+                        })
                 }),
                 _ => false,
             }
@@ -305,9 +310,9 @@ fn mentions(types: &Types, root: TypeId, from: usize, edges: &mut [Vec<(usize, b
             Ty::Apply(..) => {
                 let (head, args) = spine(types, t);
                 if let Ty::Data(e) = types.get(head) {
-                    let flagged = args.iter().any(|&a| {
-                        !matches!(types.get(a), Ty::Param { .. }) && has_param(types, a)
-                    });
+                    let flagged = args
+                        .iter()
+                        .any(|&a| !matches!(types.get(a), Ty::Param { .. }) && has_param(types, a));
                     edges[from].push((e.index(), flagged));
                 }
                 stack.extend(args);

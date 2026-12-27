@@ -25,7 +25,10 @@ pub enum Term {
     Data(DefId),
     /// A type parameter of the declaration whose body is being checked. It is rigid: it unifies
     /// with itself, and with nothing else.
-    Param { index: u32, name: SymbolId },
+    Param {
+        index: u32,
+        name: SymbolId,
+    },
     /// An application of a type constructor to one argument.
     Apply(Var, Var),
     /// A reference to a place of the variable's type.

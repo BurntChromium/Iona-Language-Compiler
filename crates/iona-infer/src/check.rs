@@ -110,7 +110,17 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
                 check_pattern(st, program, body, &tv, &mut locals, i, expect, &mut insts);
             }
         } else {
-            forward(st, program, body, slot, &mut tv, &mut locals, exp[i], i, &calls);
+            forward(
+                st,
+                program,
+                body,
+                slot,
+                &mut tv,
+                &mut locals,
+                exp[i],
+                i,
+                &calls,
+            );
         }
         drain(st, program);
     }
@@ -163,10 +173,14 @@ fn instantiate_call(
         st.diags.push(
             Diagnostic::new(
                 Code::TypeAnnotationNeeded,
-                format!("the result type of `{name}` is not known where its recursive group uses it"),
+                format!(
+                    "the result type of `{name}` is not known where its recursive group uses it"
+                ),
             )
             .with_primary(span, "this use needs the result type")
-            .with_help(format!("write the result type of `{name}`, such as `-> Int`")),
+            .with_help(format!(
+                "write the result type of `{name}`, such as `-> Int`"
+            )),
         );
     }
     let params: Vec<Var> = sig
