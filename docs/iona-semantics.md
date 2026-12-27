@@ -578,6 +578,8 @@ judgment. Not proven: calls with more than two reference arguments.
     slices, `Frozen`, strings.
   - *Fourth slice done:* `Slice[T]` without split: borrow, length, element reads, swap, copy.
     Left: split (needs tuples), `Frozen`, strings.
+  - *Fifth slice done:* `Frozen[T]`: `freeze` and `frozen_slice`. Left: `freeze` accepts an
+    element type that is not plain (the checker should reject it), split, strings.
 - [ ] **16. Build: effects and resources.** Effect rows, `!!` inferred per strongly connected
   component, and containment of each inferred row in the declared one. `resource` declarations,
   index domains through `Index` with their literals parsed at compile time, `commute`, and grants

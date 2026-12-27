@@ -162,3 +162,9 @@ also describe `Slice` and `Frozen`, which don't exist yet.
 
 - `S.Item` finds its trait from `S`'s bounds; projection chains are cut off at depth 64.
 - `type Item = view X` is refused.
+
+## Frozen buffers
+
+`freeze` and `frozen_slice` in `std.internals.buffers`. The checker treats `Frozen[T]` as
+copyable and a copy shares the elements. One departure: `freeze` does not yet require a plain
+element type.
