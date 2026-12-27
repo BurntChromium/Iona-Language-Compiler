@@ -366,9 +366,12 @@ the features that need both. One item is worked on at a time, in this order.
   through parts nested with it, which the kill rule reaches; and writes through parts that are
   not nested commute. Also done (`Iona/Buffer/CoreSound`): the rules as commands of a small
   language of integer buffers, with split, element access, resize and a pending sum of a
-  reference that must be matched at once, sound against a store. Remaining: joining this to the
+  reference that must be matched at once, sound against a store. ~~Remaining: joining this to the
   core's paths and aliasing parameters, sums returned from calls, and elements that are not
-  integers.
+  integers.~~ Also done: owned elements (`Buffer/Owned`), and aliasing parameters, writes inside
+  a value, sequences and references returned from calls (`Buffer/Alias`). Remaining: joining
+  these to the core's paths, to each other and to the split-part rules of `Live`; declared
+  effects covering a callee's writes; the match-at-once rule; moves and drops with references.
 - [x] **8. Build: typed core and reference interpreter.** The core representation and
   interning of the [architecture](iona-architecture.md), a plain textual form of the
   typed core for tests (not the language's syntax), and an interpreter that runs it.

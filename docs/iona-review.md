@@ -85,3 +85,11 @@ Buf[Int])` called on one buffer twice, a slice taken through `a` survived a grow
 read freed memory. I extended the rule to the contents of `Buf` and `Frozen` (struck-through text
 in both docs). It is conservative: in such a function, resizing one buffer also kills element
 references under every parameter that may alias it, so such code needs `disjoint`.
+
+A second hole in the same area, also fixed: `buf_slice` borrowed at the buffer's own path, and a
+resize kills only what is strictly below it, so a slice survived `buf_grow`. Slices now borrow at
+a step below the buffer (`π⟨⟩`).
+
+**Question: is the buffer proof enough to start buffers (15a)?** Still unproven: the join to the
+core's paths and to the split-part rules, that declared effects cover a callee's writes, and the
+match-at-once rule. I have not started 15a.

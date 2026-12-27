@@ -1963,12 +1963,18 @@ Own sees buffers through paths with three steps beyond fields and variants:
 - `π[*]` is any element of the buffer or slice at π;
 - `π⟨L⟩` and `π⟨R⟩` are the two parts of a split of π.
 
+**A slice is a step below its buffer.** `buf_slice` and `frozen_slice` borrow at `π⟨⟩`, the
+buffer's contents, not at π, and elements and split parts extend that path (`π⟨⟩[*]`,
+`π⟨⟩⟨L⟩`). A `Write(π)` kills what strictly extends π, so without this step a slice would
+survive the resize or overwrite that frees what it points at. Read `π[*]` and `π⟨L⟩` above and
+below as steps from the contents.
+
 The operations act on them as follows:
 
 | Operation | Event |
 | --- | --- |
 | push | `Write(π.len)`: no existing reference is affected, since the new slot was empty |
-| pop, grow, delete | `Write(π)`: every part and element reference dies (resizing moves the elements) |
+| pop, grow, delete | `Write(π)`: every slice, part and element reference dies (resizing moves the elements) |
 | assign through an element reference, swap | `Write(π[*])`: references into element interiors die; element references stay valid, since an element's shape is its type |
 | split of π | kills the parts of any earlier split of π, then yields `π⟨L⟩` and `π⟨R⟩` |
 
@@ -2008,7 +2014,7 @@ yet.
 | `buf_pop` | `ref[edit] Buf[T]` → `Option[T]` | `Write(π)` |
 | `buf_grow`, `buf_try_grow` | `ref[edit] Buf[T]`, capacity → `()` (or `Bool`); never below the fill mark | `Write(π)` |
 | `buf_delete` | `Buf[T]` → `Result[(), Buf[T]]`; only an empty buffer, for strict `T` | consume |
-| `buf_slice` | `ref[m] Buf[T]` → `ref[m] Slice[T]` | borrow at π |
+| `buf_slice` | `ref[m] Buf[T]` → `ref[m] Slice[T]` | borrow at ~~π~~ `π⟨⟩` |
 | `slice_len` | `ref[view] Slice[T]` → `Int` | read |
 | `slice_at` | `ref[m] Slice[T]`, `Int` → `Option[ref[m] T]` | borrow at `π[*]` |
 | `slice_split` | `ref[m] Slice[T]`, `Int` → `Option[(ref[m] Slice[T], ref[m] Slice[T])]` | split |
@@ -2016,7 +2022,7 @@ yet.
 | `slice_copy` | `ref[view] Slice[T]`, `ref[edit] Slice[T]` → `Bool`; plain `T`, equal lengths | `Write(π[*])` of the target |
 | `bytes_compare` | two `ref[view] Slice[Byte]` → `Int` | read |
 | `freeze` | `Buf[T]` → `Frozen[T]`; plain `T` | consume |
-| `frozen_slice` | `ref[view] Frozen[T]` → `ref[view] Slice[T]` | borrow |
+| `frozen_slice` | `ref[view] Frozen[T]` → `ref[view] Slice[T]` | borrow at `π⟨⟩` |
 | `replace` | `ref[edit] T`, `T` → `T` | `Write`; generic, not buffer-specific: SIR's `replace` |
 
 A `Buf[T]` of droppable elements is dropped by generated code that drops its full slots and
