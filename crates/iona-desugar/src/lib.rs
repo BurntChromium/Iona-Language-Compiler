@@ -51,6 +51,7 @@ pub fn desugar(map: &SourceMap, res: &Resolution) -> Desugared {
     decls::declare(&mut ds);
     if ds.setup_consts() {
         traits::supertraits(&mut ds);
+        traits::impl_bounds(&mut ds);
         traits::impl_heads(&mut ds);
         decls::signatures(&mut ds);
         traits::check_impls(&mut ds);
@@ -150,6 +151,8 @@ pub(crate) struct Ds<'r> {
     pub impls: Vec<traits::ImplJob>,
     /// Every trait, in declaration order, until its supertraits are read.
     pub trait_jobs: Vec<traits::TraitJob>,
+    /// The required methods of traits that have a default body.
+    pub defaults: std::collections::HashSet<DefId>,
     /// The head type of each implementation, by its resolver definition, once it is read.
     pub impl_heads: HashMap<RDefId, DefId>,
 }
@@ -185,6 +188,7 @@ impl<'r> Ds<'r> {
             union_here: false,
             impls: Vec::new(),
             trait_jobs: Vec::new(),
+            defaults: std::collections::HashSet::new(),
             impl_heads: HashMap::new(),
         }
     }

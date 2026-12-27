@@ -300,6 +300,62 @@ fn bound_evidence(
     Ok(terms)
 }
 
+/// The evidence each entered implementation takes for the supertraits of its trait: each bound of
+/// the trait's default methods after the first (the trait itself), solved for the implementation's
+/// head at its own parameters. An implementation whose head does not implement a supertrait is
+/// reported where it is written.
+pub(crate) fn impl_supers(program: &mut Program, diags: &mut Vec<Diagnostic>) {
+    let unknown = program.types.intern(Ty::Unknown);
+    for index in 0..program.defs.len() {
+        let implementation = DefId::new(index);
+        let DefKind::Impl {
+            trait_def,
+            head,
+            head_params,
+            ..
+        } = program.defs[index].kind.clone()
+        else {
+            continue;
+        };
+        if program.impls.get(&(trait_def, head)) != Some(&implementation) {
+            continue;
+        }
+        let first_method = match &program.defs[trait_def.index()].kind {
+            DefKind::Trait { methods } => methods.first().copied(),
+            _ => None,
+        };
+        let mut supers = Vec::new();
+        if let Some(method) = first_method {
+            let names = program.defs[index].params.clone();
+            let mut head_ty = program.types.intern(Ty::Data(head));
+            for &p in &head_params {
+                let name = names[p as usize];
+                let arg = program.types.intern(Ty::Param { index: p, name });
+                head_ty = program.types.intern(Ty::Apply(head_ty, arg));
+            }
+            let bounds: Vec<DefId> = program.defs[method.index()]
+                .bounds
+                .iter()
+                .skip(1)
+                .map(|bound| bound.trait_def)
+                .collect();
+            for sup in bounds {
+                match solve(program, implementation, sup, head_ty, unknown) {
+                    Ok(evidence) => supers.push(evidence),
+                    Err(EvidenceFailure::Missing { trait_def, ty }) => {
+                        let span = program.defs[index].span;
+                        diags.push(not_implemented(program, trait_def, ty, span));
+                    }
+                    Err(EvidenceFailure::Unknown) => {}
+                }
+            }
+        }
+        if let DefKind::Impl { supers: slot, .. } = &mut program.defs[index].kind {
+            *slot = supers;
+        }
+    }
+}
+
 /// The evidence that `ty` implements `trait_def`, for a use in `caller`. An implementation for the
 /// type's head applies to the head's arguments, which are the implementation's parameters, and its
 /// own bounds are solved at those arguments. Each such sub-goal is a part of the goal, so the solver

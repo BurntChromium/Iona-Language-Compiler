@@ -163,16 +163,10 @@ const RAISERS: &[(Code, &[(&str, &str)])] = &[
     (Code::AmbiguousMethod, &[("iona-infer", "")]),
     (
         Code::TraitNotImplemented,
-        &[
-            (
-                "iona-infer",
-                "a use whose type does not implement a bound or a trait method's trait",
-            ),
-            (
-                "iona-desugar",
-                "an implementation whose trait has a supertrait the type does not implement",
-            ),
-        ],
+        &[(
+            "iona-infer",
+            "a use, or an implementation, whose type does not implement a bound, a trait or a supertrait",
+        )],
     ),
     (Code::PatersonCondition, &[("iona-desugar", "")]),
     (Code::SupertraitCycle, &[("iona-desugar", "")]),

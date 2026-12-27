@@ -550,12 +550,16 @@ pub enum DefKind {
     /// implementation: `head_params` is the parameter index of each argument of the head, in order. The
     /// implementation's parameters and bounds are its definition's [`Def::params`] and [`Def::bounds`].
     /// `methods` holds the implementation of each method of the trait, in the trait's order; one that
-    /// is not written is `None`, which is an error reported at the implementation.
+    /// is not written is `None`: a default method of the trait is used, when the trait has one, and
+    /// otherwise it is an error reported at the implementation. `supers` is the evidence that the
+    /// head implements each bound of a default method after its first, which is the trait's
+    /// supertraits, in the order of those bounds.
     Impl {
         trait_def: DefId,
         head: DefId,
         head_params: Vec<u32>,
         methods: Vec<Option<DefId>>,
+        supers: Vec<Evidence>,
     },
 }
 

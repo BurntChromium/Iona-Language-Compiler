@@ -217,6 +217,13 @@ pub struct ImplDef {
     pub trait_name: Sym,
     pub head: DataId,
     pub methods: Vec<GlobalId>,
+    /// Whether the method at each slot is the trait's default, which is a function of the trait's
+    /// `Self` (its first parameter) and takes this implementation as its evidence, rather than a
+    /// method of the implementation.
+    pub defaulted: Vec<bool>,
+    /// The witnesses of the default methods' bounds after the first: the implementation's evidence for
+    /// each supertrait, in the implementation's own parameters and bounds.
+    pub supers: Vec<Witness>,
 }
 
 /// A global name.

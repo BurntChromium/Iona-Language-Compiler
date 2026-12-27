@@ -155,6 +155,7 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
 
     check::finish(&mut st, program, &bodies);
     decl::write_results(&mut st, program, &mut bodies);
+    decl::impl_supers(program, &mut st.diags);
     for (def, body) in bodies {
         if let DefKind::Fn { body: slot, .. } = &mut program.defs[def.index()].kind {
             *slot = Some(body);

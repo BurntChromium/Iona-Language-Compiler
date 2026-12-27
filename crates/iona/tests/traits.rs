@@ -489,3 +489,53 @@ fn a_supertrait_cycle_is_refused_where_its_trait_is_declared() {
         &["supertrait-cycle 1:7", "supertrait-cycle 4:7"],
     );
 }
+
+// ----- Default methods -----
+
+const DEFAULTS: &str = "trait Show {\n  fn show (self : view Self) -> Int = 7\n  \
+    fn twice (self : view Self) -> Int = self.show + self.show\n}\n\
+    type Point {\n  x : Int\n}\n\
+    impl Show for Point {\n  fn show (self : view Point) -> Int = self.x\n}\n\
+    type Plain {\n  y : Int\n}\n\
+    impl Show for Plain {}\n";
+
+#[test]
+fn a_default_method_runs_where_the_implementation_does_not_define_it() {
+    assert_eq!(
+        run_value(
+            "default_run",
+            &format!(
+                "{DEFAULTS}fn main () -> Int = (Plain {{ y = 1 }}).show + (Plain {{ y = 1 }}).twice\n"
+            ),
+        ),
+        "21"
+    );
+}
+
+#[test]
+fn an_implementation_overrides_a_default_method() {
+    assert_eq!(
+        run_value(
+            "default_override",
+            &format!(
+                "{DEFAULTS}fn main () -> Int = (Point {{ x = 3 }}).show + (Point {{ x = 3 }}).twice\n"
+            ),
+        ),
+        "9"
+    );
+}
+
+#[test]
+fn a_default_method_of_a_generic_implementation_uses_the_supertrait_evidence() {
+    let text = "trait Named {\n  fn name (self : view Self) -> Int\n}\n\
+        trait Tagged where Self : Named {\n  fn tag (self : view Self) -> Int = self.name + 1\n}\n\
+        type Point {\n  x : Int\n}\n\
+        impl Named for Point {\n  fn name (self : view Point) -> Int = self.x\n}\n\
+        impl Tagged for Point {}\n\
+        type Box[A] {\n  | Full A\n  | Empty\n}\n\
+        impl[A] Named for Box[A] where A : Named {\n  fn name (self : view Box[A]) -> Int = match self {\n    \
+        | Full x -> x.name\n    | Empty -> 0\n  }\n}\n\
+        impl[A] Tagged for Box[A] where A : Tagged {}\n\
+        fn main () -> Int = (Point { x = 4 }).tag + (Full (Point { x = 2 })).tag\n";
+    assert_eq!(run_value("default_generic", text), "8");
+}

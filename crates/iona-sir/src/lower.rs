@@ -96,6 +96,7 @@ fn lower_defs(
     lw.declare_applied()?;
     lw.m.seal_applied()
         .map_err(|message| bug("an applied type", message))?;
+    lw.declare_supers()?;
     // The recursive groups: the strongly connected components of the call graph, once per program.
     let mut edges: Vec<Vec<usize>> = vec![Vec::new(); program.defs.len()];
     for (index, def) in program.defs.iter().enumerate() {
@@ -144,7 +145,8 @@ fn lower_defs(
         if !lw.lowered(def) {
             continue;
         }
-        if matches!(def.owner, Some(Owner::Trait { .. })) {
+        // A required method has no body, so it has no function; a default method has one.
+        if matches!(def.owner, Some(Owner::Trait { .. })) && body.is_none() {
             continue;
         }
         let Some(body) = body.as_deref() else {
@@ -328,6 +330,8 @@ struct Lowering<'a> {
     witnesses: Vec<Witness>,
     /// The index in the module's implementations of each implementation definition.
     impl_of: Vec<Option<u32>>,
+    /// The function of each trait method that has a default body, by the method's definition.
+    default_of: Vec<Option<GlobalId>>,
 
     /// The arm and match scopes enclosing the current point, innermost last.
     arm_scopes: Vec<ArmScope>,
@@ -374,6 +378,7 @@ impl<'a> Lowering<'a> {
             global_of: vec![None; program.defs.len()],
             fn_of: vec![None; program.defs.len()],
             impl_of: vec![None; program.defs.len()],
+            default_of: vec![None; program.defs.len()],
             ty_memo: HashMap::new(),
             file_syms: HashMap::new(),
             unit_ctor: None,
@@ -546,12 +551,22 @@ impl<'a> Lowering<'a> {
                     });
                     self.global_of[index] = Some(self.push_global(name, GlobalDef::Intrinsic(iid)));
                 }
-                DefKind::Fn { ret, .. } => {
+                DefKind::Fn { ret, body, .. } => {
                     if let Some(Owner::Trait { slot, .. }) = def.owner {
                         // A required method has no function: its calls are made at the implementation.
                         let name = self.m.sym(&def.name);
                         self.global_of[index] =
                             Some(self.push_global(name, GlobalDef::Method(slot)));
+                        // A default method is a function of `Self`, which an implementation that does not
+                        // define the method uses.
+                        if body.is_some() {
+                            let ret = self.ret_ty(*ret, def.name.as_str())?;
+                            let fid = FnId(self.m.fns.len() as u32);
+                            self.m.fns.push(Function::new(name, ret, self.result));
+                            self.fn_of[index] = Some(fid);
+                            self.default_of[index] =
+                                Some(self.push_global(name, GlobalDef::Fn(fid)));
+                        }
                         continue;
                     }
                     let ret = self.ret_ty(*ret, def.name.as_str())?;
@@ -585,16 +600,23 @@ impl<'a> Lowering<'a> {
                 return Err(bug("an implementation", "its trait is not a trait"));
             };
             let mut globals = Vec::with_capacity(trait_methods.len());
+            let mut defaulted = Vec::with_capacity(trait_methods.len());
             for slot in 0..trait_methods.len() {
-                let method = methods.get(slot).copied().flatten().ok_or_else(|| {
+                if let Some(method) = methods.get(slot).copied().flatten() {
+                    let global = self.global_of[method.index()]
+                        .ok_or_else(|| bug("an implementation", "a method has no global"))?;
+                    globals.push(global);
+                    defaulted.push(false);
+                    continue;
+                }
+                let default = self.default_of[trait_methods[slot].index()].ok_or_else(|| {
                     bug(
                         "an implementation",
                         "an implementation lacks a method of its trait",
                     )
                 })?;
-                let global = self.global_of[method.index()]
-                    .ok_or_else(|| bug("an implementation", "a method has no global"))?;
-                globals.push(global);
+                globals.push(default);
+                defaulted.push(true);
             }
             let data = self.data_of[head.index()]
                 .ok_or_else(|| bug("an implementation", "its type is not a data type"))?;
@@ -604,7 +626,29 @@ impl<'a> Lowering<'a> {
                 trait_name,
                 head: data,
                 methods: globals,
+                defaulted,
+                supers: Vec::new(),
             });
+        }
+        Ok(())
+    }
+
+    /// The evidence of each implementation's supertraits, once every implementation has its index:
+    /// the witnesses of the bounds its default methods take after the first.
+    fn declare_supers(&mut self) -> Result<(), LowerError> {
+        let program = self.program;
+        for (index, def) in program.defs.iter().enumerate() {
+            let DefKind::Impl { supers, .. } = &def.kind else {
+                continue;
+            };
+            let Some(at) = self.impl_of[index] else {
+                continue;
+            };
+            let mut out = Vec::with_capacity(supers.len());
+            for term in supers {
+                out.push(self.witness(term)?);
+            }
+            self.m.impls[at as usize].supers = out;
         }
         Ok(())
     }

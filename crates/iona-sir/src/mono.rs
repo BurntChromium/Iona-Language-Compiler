@@ -532,7 +532,16 @@ impl Mono<'_> {
                 let GlobalDef::Fn(f) = src.globals[method.ix()].def else {
                     return Err(bug("an implementation's method is not a function"));
                 };
-                let id = self.fn_instance(f, args, subs)?;
+                if !src.impls[index as usize].defaulted[slot as usize] {
+                    let id = self.fn_instance(f, args, subs)?;
+                    return Ok(self.fn_global[id.ix()]);
+                }
+                // A default method is a function of `Self`, at the implementation's type. Its evidence is
+                // the implementation itself, then the implementation's evidence for each supertrait.
+                let self_ty = self.impl_self(index as usize, &args)?;
+                let mut evidence = self.supers_of(index as usize, &args, &subs)?;
+                evidence.insert(0, Witness::Impl { index, args, subs });
+                let id = self.fn_instance(f, vec![self_ty], evidence)?;
                 Ok(self.fn_global[id.ix()])
             }
             GlobalDef::Intrinsic(_) => {
@@ -630,6 +639,47 @@ impl Mono<'_> {
             out.push(self.witness_in(witness)?);
         }
         Ok(out)
+    }
+
+    /// The output type of an implementation's head at the implementation's arguments.
+    fn impl_self(&mut self, index: usize, args: &[TyId]) -> Result<TyId, MonoError> {
+        let head = self.src.impls[index].head;
+        let id = if args.is_empty() {
+            self.nongeneric[head.ix()].ok_or_else(|| bug("an implementation's type is generic"))?
+        } else {
+            self.data_instance(head, args.to_vec())?
+        };
+        Ok(self.out.intern(Ty::Data(id)))
+    }
+
+    /// The witnesses of an implementation's supertraits, under its arguments and its bounds' witnesses.
+    /// The arguments and witnesses are the output's, so they are the instance's own: the implementation's
+    /// source witnesses are converted with them in place of the caller's.
+    fn supers_of(
+        &mut self,
+        index: usize,
+        args: &[TyId],
+        subs: &[Witness],
+    ) -> Result<Vec<Witness>, MonoError> {
+        let src = self.src;
+        let saved_env = std::mem::replace(&mut self.env, args.to_vec());
+        let saved_wenv = std::mem::replace(&mut self.wenv, subs.to_vec());
+        let saved_memo = std::mem::take(&mut self.memo);
+        let mut out = Vec::with_capacity(src.impls[index].supers.len());
+        let mut result = Ok(());
+        for witness in &src.impls[index].supers {
+            match self.witness_in(witness) {
+                Ok(w) => out.push(w),
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            }
+        }
+        self.env = saved_env;
+        self.wenv = saved_wenv;
+        self.memo = saved_memo;
+        result.map(|()| out)
     }
 
     /// One witness of the caller's source, in the instance in hand: a bound is the caller's own

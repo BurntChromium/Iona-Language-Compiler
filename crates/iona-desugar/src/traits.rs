@@ -94,10 +94,7 @@ fn declare_required(
         ds.unsupported(span, "a trait method with type parameters of its own", "15");
         return None;
     }
-    if ds.has_child(function, NodeKind::Body) {
-        ds.unsupported(span, "a default method body", "15");
-        return None;
-    }
+    let has_default = ds.has_child(function, NodeKind::Body);
     if !has_self_parameter(ds, function) {
         ds.unsupported(span, "a trait function that takes no `self`", "15");
         return None;
@@ -113,6 +110,9 @@ fn declare_required(
             body: None,
         },
     );
+    if has_default {
+        ds.defaults.insert(def);
+    }
     let self_sym = ds.symbol("Self");
     let method_sym = ds.symbol(text);
     let module = ds.module;
@@ -161,27 +161,11 @@ pub(crate) fn declare_impl(ds: &mut Ds<'_>, decl: usize) {
             head: DefId::new(0),
             head_params: Vec::new(),
             methods: Vec::new(),
+            supers: Vec::new(),
         },
     );
     ds.program.defs[def.index()].params = params.clone();
     ds.core[rdef.0 as usize] = Some(def);
-    // The implementation's bounds: each method has them first, before its own.
-    if let Some(where_node) = ds.child(decl, NodeKind::Where) {
-        for constraint in ds.kids(where_node) {
-            match ds.kind(constraint) {
-                NodeKind::ConstraintBound => add_bounds(ds, constraint, def),
-                _ => {
-                    let span = ds.span(constraint);
-                    ds.unsupported(
-                        span,
-                        "a constraint other than a trait bound on an implementation",
-                        "14",
-                    );
-                }
-            }
-        }
-    }
-    let bounds = ds.program.defs[def.index()].bounds.clone();
     let mut methods = Vec::new();
     for function in ds.kids(decl) {
         if ds.kind(function) != NodeKind::Fn {
@@ -205,7 +189,6 @@ pub(crate) fn declare_impl(ds: &mut Ds<'_>, decl: usize) {
         if let Some(rdef) = name_def(ds, function)
             && let Some(method) = ds.core_of(rdef)
         {
-            ds.program.defs[method.index()].bounds = bounds.clone();
             methods.push((method, name_span));
         }
     }
@@ -216,6 +199,36 @@ pub(crate) fn declare_impl(ds: &mut Ds<'_>, decl: usize) {
         def,
         methods,
     });
+}
+
+/// Reads each implementation's `where` clause, once the traits' supertraits are known, so that a
+/// bound implies its supertraits. Each method of the implementation has the bounds first, before its
+/// own.
+pub(crate) fn impl_bounds(ds: &mut Ds<'_>) {
+    let jobs = std::mem::take(&mut ds.impls);
+    for job in &jobs {
+        ds.module = job.module;
+        if let Some(where_node) = ds.child(job.decl, NodeKind::Where) {
+            for constraint in ds.kids(where_node) {
+                match ds.kind(constraint) {
+                    NodeKind::ConstraintBound => add_bounds(ds, constraint, job.def),
+                    _ => {
+                        let span = ds.span(constraint);
+                        ds.unsupported(
+                            span,
+                            "a constraint other than a trait bound on an implementation",
+                            "14",
+                        );
+                    }
+                }
+            }
+        }
+        let bounds = ds.program.defs[job.def.index()].bounds.clone();
+        for &(method, _) in &job.methods {
+            ds.program.defs[method.index()].bounds = bounds.clone();
+        }
+    }
+    ds.impls = jobs;
 }
 
 /// Pass 1.5: reads each implementation's trait and type, enters it in the program's tables, and
@@ -325,6 +338,7 @@ pub(crate) fn impl_heads(ds: &mut Ds<'_>) {
             head,
             head_params,
             methods,
+            supers: Vec::new(),
         };
         ds.impl_heads.insert(rdef, head);
         ds.program.impls.insert((trait_def, head), job.def);
@@ -464,7 +478,7 @@ fn match_methods(
         ds.program.defs[method.index()].owner = Some(Owner::Impl(job.def));
     }
     for (slot, &method) in required.iter().enumerate() {
-        if slots[slot].is_none() {
+        if slots[slot].is_none() && !ds.defaults.contains(&method) {
             let name = ds.program.defs[method.index()].name.clone();
             ds.diags.push(
                 Diagnostic::new(
@@ -488,6 +502,7 @@ pub(crate) fn check_impls(ds: &mut Ds<'_>) {
             head,
             head_params,
             methods,
+            ..
         } = ds.program.defs[job.def.index()].kind.clone()
         else {
             continue;
@@ -503,34 +518,6 @@ pub(crate) fn check_impls(ds: &mut Ds<'_>) {
             if let Some(diagnostic) = signature_mismatch(ds, declared, method, head_ty) {
                 ds.diags.push(diagnostic);
             }
-        }
-        // Each supertrait of the trait is implemented for the same type. Only an implementation that
-        // was entered is checked, so a rejected one is not reported twice.
-        if ds.program.impls.get(&(trait_def, head)) != Some(&job.def) {
-            continue;
-        }
-        let supers: Vec<DefId> = ds.program.defs[trait_def.index()]
-            .bounds
-            .iter()
-            .filter(|bound| bound.param == 0)
-            .map(|bound| bound.trait_def)
-            .collect();
-        for sup in supers {
-            if ds.program.impls.contains_key(&(sup, head)) {
-                continue;
-            }
-            let shown = ds.program.defs[head.index()].name.clone();
-            let trait_name = ds.program.defs[trait_def.index()].name.clone();
-            let sup_name = ds.program.defs[sup.index()].name.clone();
-            let span = ds.span(job.decl);
-            ds.diags.push(
-                Diagnostic::new(
-                    Code::TraitNotImplemented,
-                    format!("`{shown}` implements `{trait_name}`, which needs its supertrait `{sup_name}`"),
-                )
-                .with_primary(span, format!("`{shown}` does not implement `{sup_name}` here"))
-                .with_help(format!("write `impl {sup_name} for {shown}`")),
-            );
         }
     }
     ds.impls = jobs;
