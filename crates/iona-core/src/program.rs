@@ -203,10 +203,9 @@ pub struct Body {
     /// Own's residue: the locals each scope drops, sorted by scope, then by local in decreasing
     /// order, so that a scope drops its most recent binder first.
     pub scope_drops: Vec<ScopeDrop>,
-    /// Own's residue: the locals each early exit may still hold, sorted by exit, then by local in
-    /// decreasing order. An exit releases them before it leaves the function.
-    /// The owned locals that an early exit may hold, in increasing order: each is released once,
-    /// by the body's shared exit chain, so an exit's releases do not depend on the exit's place.
+    /// Own's residue: the owned locals an early exit may still hold, in increasing order. Each is
+    /// released once, by the body's shared exit chain, so an exit's releases do not depend on the
+    /// exit's place.
     pub exit_locals: Vec<u32>,
     /// Own's residue: the roots of each reference-valued node, sorted by node.
     pub node_roots: Vec<NodeRoots>,
