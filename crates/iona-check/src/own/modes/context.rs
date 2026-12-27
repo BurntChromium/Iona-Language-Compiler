@@ -141,8 +141,44 @@ fn lends_call(tree: &Tree, cx: &Cx<'_>, node: u32, kids: &[u32]) -> bool {
     kids.iter().enumerate().any(|(slot, &kid)| {
         let ctx = slot_ctx(tree, cx, node, slot);
         passes_ref(ctx)
-            && (needs_temporary(tree, cx, kid, ctx) || tree.nodes[kid as usize].summary.lends)
+            && (needs_temporary(tree, cx, kid, ctx)
+                || rooted_path(tree, kid).is_some()
+                || tree.nodes[kid as usize].summary.lends)
     })
+}
+
+/// The bottom of a path whose root is a value rather than a local: the field node whose base is the
+/// root. Such a path is read from a temporary bound at the root, so the root is bound by the node
+/// that uses the path, and the path is then a place. Returns `None` for a place and for any node
+/// that is not a path. Once the root is bound, the path is a place again.
+fn rooted_path(tree: &Tree, node: u32) -> Option<u32> {
+    if tree.nodes[node as usize].kind != Kind::Field {
+        return None;
+    }
+    let mut bottom = node;
+    loop {
+        let base = tree.nodes[bottom as usize].kids[0];
+        if tree.nodes[base as usize].kind != Kind::Field {
+            break;
+        }
+        bottom = base;
+    }
+    let root = tree.nodes[bottom as usize].kids[0];
+    (tree.nodes[root as usize].kind != Kind::Local).then_some(bottom)
+}
+
+/// The sites that bind the root of a rooted path, whose bottom field is `bottom`. A root that lends
+/// a reference has its own operands bound first, so they outlive the root's value.
+fn chain_sites(tree: &mut Tree, cx: &Cx<'_>, bottom: u32, out: &mut Vec<Site>) {
+    let root = tree.nodes[bottom as usize].kids[0];
+    if tree.nodes[root as usize].summary.lends {
+        operand_sites(tree, cx, root, out);
+    }
+    out.push(Site {
+        owner: bottom,
+        slot: 0,
+        ctx: Ctx::Chain,
+    });
 }
 
 /// Whether a node in a context needs a temporary. Where a reference is expected, it is a non-place
@@ -399,28 +435,21 @@ fn operand_sites(tree: &mut Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
     tree.nodes[node as usize].collected = true;
     let kids = tree.nodes[node as usize].kids.clone();
     if tree.nodes[node as usize].kind == Kind::Field {
-        // The base of a path is a place, or a temporary that the path reads.
-        let base = kids[0];
-        if is_place(tree.nodes[base as usize].kind) {
-            return;
+        // A path binds its root when the path is a rooted one; a path of a place binds nothing.
+        if let Some(bottom) = rooted_path(tree, node) {
+            chain_sites(tree, cx, bottom, out);
         }
-        if tree.nodes[base as usize].summary.lends {
-            operand_sites(tree, cx, base, out);
-        }
-        out.push(Site {
-            owner: node,
-            slot: 0,
-            ctx: Ctx::Chain,
-        });
         return;
     }
     let slots: Vec<Ctx> = (0..kids.len())
         .map(|slot| slot_ctx(tree, cx, node, slot))
         .collect();
+    let rooted: Vec<Option<u32>> = kids.iter().map(|&kid| rooted_path(tree, kid)).collect();
     let needs: Vec<bool> = kids
         .iter()
         .zip(&slots)
-        .map(|(&kid, &ctx)| needs_temporary(tree, cx, kid, ctx))
+        .zip(&rooted)
+        .map(|((&kid, &ctx), root)| root.is_some() || needs_temporary(tree, cx, kid, ctx))
         .collect();
     let lifts: Vec<bool> = kids
         .iter()
@@ -434,6 +463,10 @@ fn operand_sites(tree: &mut Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
     };
     for slot in 0..=last {
         let child = kids[slot];
+        if let Some(bottom) = rooted[slot] {
+            chain_sites(tree, cx, bottom, out);
+            continue;
+        }
         if lifts[slot] {
             // The temporaries of a lending operand are bound around it, so they outlive its result.
             operand_sites(tree, cx, child, out);
@@ -460,10 +493,12 @@ fn operand_sites(tree: &mut Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
 
 /// The operands a match binds: its scrutinee, when it needs a temporary. The arms are not operands:
 /// a temporary of an arm is bound in the arm, where it is evaluated.
-fn match_sites(tree: &Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
+fn match_sites(tree: &mut Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
     let scrut = tree.nodes[node as usize].kids[0];
     let ctx = slot_ctx(tree, cx, node, 0);
-    if needs_temporary(tree, cx, scrut, ctx) {
+    if let Some(bottom) = rooted_path(tree, scrut) {
+        chain_sites(tree, cx, bottom, out);
+    } else if needs_temporary(tree, cx, scrut, ctx) {
         out.push(Site {
             owner: node,
             slot: 0,
