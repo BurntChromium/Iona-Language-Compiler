@@ -140,3 +140,25 @@ fn main () -> Int = {
     let codes = codes("join_own_arm", text);
     assert!(codes.iter().any(|c| c == "use-after-kill"), "got {codes:?}");
 }
+
+/// Copies: a binder of a match by reference whose type is copyable is a copy taken on arm entry, so
+/// a write of the scrutinee after the entry does not reach it.
+#[test]
+fn a_copied_binder_of_a_match_by_reference_survives_a_write_of_the_scrutinee() {
+    let text = "type S { | A Int | B }
+fn go (s : edit S) -> Int = {
+  match s {
+    | A i -> {
+        s := B
+        i + 1
+      }
+    | B -> 0
+  }
+}
+fn main () -> Int = {
+  let s = A 3
+  go s
+}
+";
+    assert_eq!(value("copied_binder", text), "4");
+}
