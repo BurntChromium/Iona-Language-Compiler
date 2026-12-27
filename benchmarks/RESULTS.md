@@ -6,7 +6,7 @@ Times include process start-up and, for Iona, the driver's load and compile. Pea
 
 Machine:
 
-- OS: Linux 6.18.44-fc-v5705 (x86_64)
+- OS: Linux 6.18.44-fc-v5796 (x86_64)
 - CPU: Intel(R) Xeon(R) Processor @ 2.10GHz, 4 logical cores
 - Memory: 15.7 GiB
 - Python: 3.13.18 (CPython)
@@ -16,9 +16,9 @@ Results:
 
 | program | result | Iona time | Python time | Iona/Python | Iona peak RSS | Python peak RSS | RSS ratio | Iona allocations | Iona peak live objects | Iona peak live bytes | Python peak traced bytes |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| expr | 425012 | 0.192 s | 0.232 s | 0.8x | 23.9 MiB | 39.5 MiB | 0.61x | 393,214 | 262,144 | 5,242,880 | 27,238,423 |
-| fib | 2178309 | 1.188 s | 0.235 s | 5.0x | 3.7 MiB | 11.0 MiB | 0.34x | 0 | 0 | 0 | 972,100 |
-| list | 2000001000000 | 1.519 s | 0.179 s | 8.5x | 156.5 MiB | 87.6 MiB | 1.79x | 4,000,002 | 2,000,002 | 48,000,016 | 82,050,818 |
-| mergesort | 20241589 | 1.754 s | 0.234 s | 7.5x | 29.4 MiB | 18.1 MiB | 1.62x | 5,197,922 | 100,019 | 2,400,168 | 6,658,530 |
-| nbody | 10898583 | 1.737 s | 0.279 s | 6.2x | 4.0 MiB | 14.5 MiB | 0.28x | 2,400,009 | 12 | 432 | 2,161,763 |
-| tree | 137438691328 | 0.597 s | 0.637 s | 0.9x | 91.8 MiB | 78.6 MiB | 1.17x | 1,048,575 | 1,048,575 | 20,971,488 | 69,177,239 |
+| expr | 425012 | 0.397 s | 0.398 s | 1.0x | 24.1 MiB | 39.2 MiB | 0.61x | 393,214 | 262,144 | 5,242,880 | 27,238,061 |
+| fib | 2178309 | 2.229 s | 0.408 s | 5.5x | 3.9 MiB | 10.9 MiB | 0.36x | 0 | 0 | 0 | 972,100 |
+| list | 2000001000000 | 2.587 s | 0.345 s | 7.5x | 156.6 MiB | 87.5 MiB | 1.79x | 4,000,002 | 2,000,002 | 48,000,016 | 82,050,874 |
+| mergesort | 20241589 | 3.332 s | 0.418 s | 8.0x | 29.6 MiB | 18.0 MiB | 1.64x | 5,197,922 | 100,019 | 2,400,168 | 6,659,254 |
+| nbody | 10898583 | 3.727 s | 0.566 s | 6.6x | 4.2 MiB | 14.3 MiB | 0.29x | 3,000,009 | 14 | 512 | 2,161,603 |
+| tree | 137438691328 | 0.904 s | 1.046 s | 0.9x | 92.1 MiB | 78.4 MiB | 1.17x | 1,048,575 | 1,048,575 | 20,971,488 | 69,177,604 |
