@@ -7,7 +7,9 @@
 //! check with no error and no compiler bug, run to that value, and leave no object alive.
 //!
 //! The types are `Int`, `Bool`, records `P` and `Q` (copyable), an option `M`, a box of each of two
-//! types, and owned types `L` (a list) and `R` (a record holding a list). Some integer forms take
+//! types, and owned types `L` (a list) and `R` (a record holding a list). In `main`, an expression
+//! may be a postfix `?` on a result, whose `Err` leaves `run` early: the expected value is then the
+//! `Err`'s code, negated, and the owned values pending at the exit must each be dropped once. Some integer forms take
 //! containers whose element type nothing fixes (`GNil`, an empty generic list, and the `Ok` of a
 //! result whose error type nothing fixes), so those types are `Never` in the checked program. An owned value is moved
 //! when it is a value, so a variable of an owned type is only read where a reference is expected.
@@ -111,7 +113,13 @@ enum V {
     G(i64),
     /// The `Ok` of a result whose error type nothing fixes.
     Ok(Box<V>),
+    /// The `Err` of a result of `Int` errors.
+    Err(i64),
 }
+
+/// The unwinding payload of a `?` whose result is an `Err`: it leaves `run` with the code. A
+/// program is pure, so the first exit in evaluation order is the one the program takes.
+struct Exited(i64);
 
 /// An expression of a generated program.
 #[derive(Clone, Debug)]
@@ -142,6 +150,8 @@ enum E {
     Record(&'static str, Vec<(&'static str, E)>),
     /// A constructor with its arguments: `Just (k)`, `Nothing`, `Cons (h) (t)`, `Nil`.
     Ctor(&'static str, Vec<E>),
+    /// A postfix `?` on a result: `(value)?`.
+    Try(Box<E>),
 }
 
 fn boxed(e: E) -> Box<E> {
@@ -247,6 +257,11 @@ fn render(e: &E, out: &mut String) {
             out.push_str(name);
             render_args(args, out);
         }
+        E::Try(inner) => {
+            out.push('(');
+            render(inner, out);
+            out.push_str(")?");
+        }
     }
 }
 
@@ -347,6 +362,12 @@ fn bool_of(v: &V) -> bool {
 /// `funcs` the generated functions.
 fn eval(e: &E, env: &mut Vec<(String, V)>, funcs: &[Func]) -> V {
     match e {
+        E::Try(inner) => match eval(inner, env, funcs) {
+            V::Ok(value) => *value,
+            // An unwinding that carries no message: the exit is the program's outcome.
+            V::Err(code) => std::panic::resume_unwind(Box::new(Exited(code))),
+            v => panic!("generator: a `?` of {v:?}"),
+        },
         E::Int(n) => V::Int(*n),
         E::Bool(b) => V::Bool(*b),
         E::Var(name) => env
@@ -397,13 +418,20 @@ fn eval(e: &E, env: &mut Vec<(String, V)>, funcs: &[Func]) -> V {
             let (a, b) = (eval(a, env, funcs), eval(b, env, funcs));
             V::Bool(int_of(&a) == int_of(&b))
         }
+        // `and` and `or` are `if`s, so the right operand runs only when the left one does not decide.
         E::And(a, b) => {
-            let (a, b) = (eval(a, env, funcs), eval(b, env, funcs));
-            V::Bool(bool_of(&a) && bool_of(&b))
+            if bool_of(&eval(a, env, funcs)) {
+                V::Bool(bool_of(&eval(b, env, funcs)))
+            } else {
+                V::Bool(false)
+            }
         }
         E::Or(a, b) => {
-            let (a, b) = (eval(a, env, funcs), eval(b, env, funcs));
-            V::Bool(bool_of(&a) || bool_of(&b))
+            if bool_of(&eval(a, env, funcs)) {
+                V::Bool(true)
+            } else {
+                V::Bool(bool_of(&eval(b, env, funcs)))
+            }
         }
         E::If(c, t, f) => {
             if bool_of(&eval(c, env, funcs)) {
@@ -477,6 +505,7 @@ fn eval(e: &E, env: &mut Vec<(String, V)>, funcs: &[Func]) -> V {
                 ("GNil", []) => V::G(0),
                 ("GCons", [_, V::G(n)]) => V::G(*n + 1),
                 ("Ok", [v]) => V::Ok(Box::new(v.clone())),
+                ("Err", [V::Int(k)]) => V::Err(*k),
                 ("Cons", [V::Int(h), V::L(t)]) => {
                     let mut items = vec![*h];
                     items.extend(t.iter().copied());
@@ -510,6 +539,8 @@ struct Gen {
     rng: Rng,
     names: usize,
     sigs: Vec<Sig>,
+    /// Whether the expression being written is in `main`, where a `?` may leave `run`.
+    in_main: bool,
 }
 
 impl Gen {
@@ -528,6 +559,11 @@ impl Gen {
         if depth == 0 || self.rng.chance(4) {
             return self.leaf(ty, view, vars);
         }
+        // A `?` is a value of the type, so it is not a reference: it is not written where a
+        // reference of an owned type is expected.
+        if self.in_main && !(view && ty.owned()) && self.rng.chance(5) {
+            return self.try_expr(ty, depth - 1, vars);
+        }
         if self.rng.chance(4)
             && let Some(call) = self.helper(ty, view, depth - 1, vars)
         {
@@ -545,6 +581,19 @@ impl Gen {
             Ty::L => self.l_expr(view, d, vars),
             Ty::R => self.r_expr(view, d, vars),
         }
+    }
+
+    /// `(if (c) { Ok (value) } else { Err (code) })?`: a value of `ty`, or an exit of `run` with the
+    /// code. Either branch may be taken, and the value is written with the branch that gives it.
+    fn try_expr(&mut self, ty: Ty, d: u32, vars: &[Var]) -> E {
+        let cond = self.bool_expr(d, vars);
+        let value = self.expr(ty, false, d, vars);
+        let code = self.rng.below(50) as i64 + 1;
+        E::Try(boxed(E::If(
+            boxed(cond),
+            boxed(E::Ctor("Ok", vec![value])),
+            boxed(E::Ctor("Err", vec![E::Int(code)])),
+        )))
     }
 
     /// A variable of the type that may be read here, or a constant of the type.
@@ -980,6 +1029,7 @@ fn program(seed: u64) -> Program {
         rng: Rng::new(seed),
         names: 0,
         sigs: Vec::new(),
+        in_main: false,
     };
     let mut funcs = Vec::new();
     let mut text = String::from(PRELUDE);
@@ -994,7 +1044,9 @@ fn program(seed: u64) -> Program {
         generator.sigs.push(sig);
         funcs.push(func);
     }
-    // `main` binds some variables, and then computes an Int from them.
+    // `main` binds some variables, and then computes an Int from them. Its expression may hold a `?`,
+    // so it is the value of `run`, which returns a result.
+    generator.in_main = true;
     let lets = generator.rng.below(3) as usize;
     let mut vars: Vec<Var> = Vec::new();
     let mut bindings: Vec<(String, E)> = Vec::new();
@@ -1014,10 +1066,19 @@ fn program(seed: u64) -> Program {
         main = E::Let(name, boxed(value), boxed(main));
     }
     let mut env = Vec::new();
-    let expected = int_of(&eval(&main, &mut env, &funcs));
+    let expected = match catch_unwind(AssertUnwindSafe(|| int_of(&eval(&main, &mut env, &funcs)))) {
+        Ok(value) => value,
+        Err(payload) => match payload.downcast::<Exited>() {
+            Ok(exit) => -exit.0,
+            Err(other) => std::panic::resume_unwind(other),
+        },
+    };
     let mut rendered = String::new();
     render(&main, &mut rendered);
-    text.push_str(&format!("fn main () -> Int = {rendered}\n"));
+    text.push_str(&format!(
+        "fn run () -> Result[Int, Int] = Ok ({rendered})\n"
+    ));
+    text.push_str("fn main () -> Int = match run () {\n | Ok v -> v\n | Err e -> 0 - e\n}\n");
     Program { text, expected }
 }
 

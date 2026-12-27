@@ -442,8 +442,14 @@ fn expr(ds: &mut Ds<'_>, node: usize) {
         }
         NodeKind::Pipe => pipe(ds, node),
         NodeKind::Try => {
-            ds.unsupported(span, "`?`", "14");
-            ds.placeholder(span);
+            let operand = ds.kids(node).first().copied();
+            match operand {
+                Some(operand) => {
+                    let seq = try_match(ds, span, vec![Task::Expr(operand)]);
+                    ds.push_seq(seq);
+                }
+                None => ds.placeholder(span),
+            }
         }
         NodeKind::Record => record(ds, node),
         NodeKind::Block => block(ds, node),

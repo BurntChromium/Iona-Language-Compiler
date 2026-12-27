@@ -516,10 +516,14 @@ impl Store {
         }
     }
 
-    /// Binds a pattern's local. A binder is unique to its arm and out of scope after it, so a
-    /// rollback need not restore it, and nothing is recorded for it.
+    /// Binds a pattern's or a `let`'s local. Logged like any change while a match is open: the local
+    /// may end inside an arm, and the rollback that closes the arm must find it unbound again, not
+    /// bound to the entry it had when it ended.
     pub fn bind_local(&mut self, id: u32, entry: Entry) {
-        self.locals[id as usize] = Some(entry);
+        let old = self.locals[id as usize].replace(entry);
+        if self.logging {
+            self.undo.push(Undo::Local { id, old });
+        }
     }
 
     pub fn mark(&self) -> usize {

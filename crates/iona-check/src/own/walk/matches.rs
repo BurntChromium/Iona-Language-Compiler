@@ -22,8 +22,9 @@ impl<'a, 'e> Walker<'a, 'e> {
     pub(super) fn arm_end(&mut self, i: usize) {
         let body_top = i - 1;
         let mut result = self.pop();
-        self.check_escape(&mut result, body_top, body_top_bound(self.body, i));
-        self.end_locals(i, body_top_bound(self.body, i), body_top);
+        let bound = body_top_bound(self.body, i);
+        self.check_escape(&mut result, body_top, bound.clone());
+        self.end_locals(i, bound.clone(), body_top);
         let Some(frame) = self.frames.last_mut() else {
             return;
         };
@@ -36,11 +37,18 @@ impl<'a, 'e> Walker<'a, 'e> {
             .collect();
         let events = self.store.events.split_off(events_start);
         self.store.rollback(mark);
+        // The rollback restores the binders' entries as they were before the arm bound them, so
+        // they are unbound again: a binder is out of scope outside its arm.
+        for id in bound {
+            self.store.locals[id as usize] = None;
+        }
+        let exited = std::mem::take(&mut self.exited);
         if let Some(frame) = self.frames.last_mut() {
             frame.arms.push(ArmOutcome {
                 deltas,
                 events,
                 result,
+                exited,
             });
         }
     }
@@ -71,9 +79,14 @@ impl<'a, 'e> Walker<'a, 'e> {
         self.store.logging = !self.frames.is_empty();
         // Every (local, entry) an arm touched, grouped by local. A local's join then costs the
         // arms that touched it; an arm that did not touch it holds the entry from before the match.
-        let arms = frame.arms.len();
-        let mut rows: Vec<(u32, Option<Entry>)> = frame
-            .arms
+        // An arm that exited contributes nothing: the state after the match is the state of the
+        // arms that reach its end. When none does, the path after the match is dead too.
+        let live: Vec<&ArmOutcome> = frame.arms.iter().filter(|a| !a.exited).collect();
+        if live.is_empty() {
+            self.exited = true;
+        }
+        let arms = live.len();
+        let mut rows: Vec<(u32, Option<Entry>)> = live
             .iter()
             .flat_map(|a| a.deltas.iter().map(|(id, e)| (*id, e.clone())))
             .collect();
@@ -114,7 +127,7 @@ impl<'a, 'e> Walker<'a, 'e> {
         // copying every inner kill to every level above it.
         let mut latest: std::collections::HashMap<(u32, u8, usize), Event> =
             std::collections::HashMap::new();
-        for event in frame.arms.iter().flat_map(|a| a.events.iter()) {
+        for event in live.iter().flat_map(|a| a.events.iter()) {
             let (key, time) = match event {
                 Event::Consume {
                     node, time, kind, ..
@@ -162,10 +175,14 @@ impl<'a, 'e> Walker<'a, 'e> {
                 local: id,
             });
         }
-        let result = merge_vals(
-            frame.arms.iter().map(|a| a.result.clone()).collect(),
-            &mut self.store,
-        );
+        let result = if live.is_empty() {
+            Val::Error
+        } else {
+            merge_vals(
+                live.iter().map(|a| a.result.clone()).collect(),
+                &mut self.store,
+            )
+        };
         self.vals.push(result);
     }
 }

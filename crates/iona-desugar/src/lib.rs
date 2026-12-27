@@ -66,6 +66,9 @@ pub(crate) struct Consts {
     /// `False` and `True`, in that order.
     pub false_ctor: DefId,
     pub true_ctor: DefId,
+    /// `Ok` and `Err`, in that order: the constructors of a `Result`, which `?` matches on.
+    pub ok_ctor: DefId,
+    pub err_ctor: DefId,
 }
 
 /// A declared function whose core definition exists, and what is still to be read from it.
@@ -181,32 +184,37 @@ impl<'r> Ds<'r> {
     /// constructors. Returns false, with a bug, when a role is missing.
     fn setup_consts(&mut self) -> bool {
         let found = |lang| self.res.lang(lang).and_then(|def| self.core_of(def));
-        let (Some(boolean), Some(unit), Some(never)) = (
+        let (Some(boolean), Some(unit), Some(never), Some(result)) = (
             found(iona_resolve::Lang::Bool),
             found(iona_resolve::Lang::Unit),
             found(iona_resolve::Lang::Never),
+            found(iona_resolve::Lang::Result),
         ) else {
             self.bug(
                 "the standard library lacks a lang role",
-                "bool, unit and never are needed by desugaring",
+                "bool, unit, never and result are needed by desugaring",
             );
             return false;
         };
         self.program.lang.set(CoreLang::Bool, boolean);
         self.program.lang.set(CoreLang::Unit, unit);
         self.program.lang.set(CoreLang::Never, never);
+        self.program.lang.set(CoreLang::Result, result);
         let ctors = |def: DefId| match &self.program.defs[def.index()].kind {
             DefKind::Data { ctors } => ctors.clone(),
             _ => Vec::new(),
         };
         let bool_ctors = ctors(boolean);
         let unit_ctors = ctors(unit);
-        let (&[false_ctor, true_ctor], &[unit_ctor]) =
-            (bool_ctors.as_slice(), unit_ctors.as_slice())
-        else {
+        let result_ctors = ctors(result);
+        let (&[false_ctor, true_ctor], &[unit_ctor], &[ok_ctor, err_ctor]) = (
+            bool_ctors.as_slice(),
+            unit_ctors.as_slice(),
+            result_ctors.as_slice(),
+        ) else {
             self.bug(
                 "a lang role has the wrong shape",
-                "bool has two constructors and unit has one",
+                "bool has two constructors, unit has one and result has two",
             );
             return false;
         };
@@ -218,6 +226,8 @@ impl<'r> Ds<'r> {
             unit_ctor,
             false_ctor,
             true_ctor,
+            ok_ctor,
+            err_ctor,
         };
         self.consts = Some(consts);
         true

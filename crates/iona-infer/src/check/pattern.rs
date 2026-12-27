@@ -91,7 +91,12 @@ pub(super) fn check_pattern(
                 if let Some((want, got)) = st.vars.unify_reporting(pattern_ty, base, false, program)
                     && st.reported_scrutinees.insert(scrutinee_at)
                 {
-                    report_mismatch(st, &want, &got, scrutinee_at, None, None);
+                    // `?` matches on `Result`'s constructors, so a mismatch here is a `?` on another
+                    // type, which is not supported yet.
+                    let help = (program.lang.get(Lang::Result) == Some(data)).then(|| {
+                        "`?` takes a `Result`; `?` on an `Option` is not supported yet".to_string()
+                    });
+                    report_mismatch(st, &want, &got, scrutinee_at, None, help);
                 }
                 st.vars.unify(tv[node], exp, false);
                 // Desugaring checks the arity of a constructor it knows; a shared name is only known

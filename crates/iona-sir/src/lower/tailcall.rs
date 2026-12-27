@@ -206,6 +206,44 @@ impl Lowering<'_> {
         Ok(true)
     }
 
+    /// Leaves the function at an early exit: the value is already the result, and the path releases
+    /// what it still holds before it exits to the body's end, as a tail call does. Own says which
+    /// locals the exit may hold, and the owned operands that enclosing expressions have pending are
+    /// the temporaries on the value stack. Each release is conditional, so a local that an earlier
+    /// step moved out of is not dropped twice.
+    pub(super) fn release_exit(&mut self, node: usize) -> Result<(), LowerError> {
+        // A value on the stack is a temporary that holds what its expression made. A copyable one is
+        // a value too, and a constructed one is an object, so every temporary that is not a reference
+        // is released; releasing one that holds nothing is a no-op.
+        let mut order: Vec<LocalId> = self
+            .vals
+            .iter()
+            .rev()
+            .filter_map(|v| match v.op {
+                Operand::Move(p) if !p.deref && p.path.len == 0 && !self.m.is_ref(v.ty) => {
+                    Some(p.local)
+                }
+                _ => None,
+            })
+            .collect();
+        let body = self.body();
+        let drops = &body.exit_drops;
+        let mut k = drops.partition_point(|d| (d.exit as usize) < node);
+        while k < drops.len() && drops[k].exit as usize == node {
+            order.push(
+                self.local_of[drops[k].local as usize]
+                    .ok_or_else(|| bug("an exit drops an undeclared local", String::new()))?,
+            );
+            k += 1;
+        }
+        let mut seen: HashSet<LocalId> = HashSet::new();
+        order.retain(|&l| seen.insert(l));
+        for l in order {
+            self.emit(Stmt::Release(l), node);
+        }
+        Ok(())
+    }
+
     /// Emits the tail call: the assignment of the result, which the back end may make a tail call.
     fn emit_tail_call(&mut self, node: usize, global: GlobalId, targs: Range, args: &[Operand]) {
         let range = self.operand_range(args);

@@ -40,6 +40,8 @@ pub(super) enum Task {
     Expr(u32),
     /// Emits a sequence after both of its expressions.
     SeqEnd { start: usize, origin: Span },
+    /// Emits an early exit after its value.
+    ExitEnd { start: usize, origin: Span },
     /// Reads the pattern of a `let`, whose value is read.
     LetBind { pat: u32 },
     /// Emits a `let` after its body, and closes its scope.
@@ -228,6 +230,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
             match task {
                 Task::Expr(sx) => self.expr(sx)?,
                 Task::SeqEnd { start, origin } => self.emit(Kind::Seq, 0, origin, None, start),
+                Task::ExitEnd { start, origin } => self.emit(Kind::Exit, 0, origin, None, start),
                 Task::LetBind { pat } => {
                     let first_local = self.local_span.len() as u32;
                     self.tasks.push(Task::Pat {
@@ -378,6 +381,13 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                 }
                 self.tasks.push(Task::SeqEnd { start, origin });
                 self.tasks.push(Task::Expr(kids[2]));
+                self.tasks.push(Task::Expr(kids[1]));
+            }
+            Some("exit") => {
+                if kids.len() != 2 {
+                    return Err(self.syntax(origin, "an `exit` is `(exit value)`"));
+                }
+                self.tasks.push(Task::ExitEnd { start, origin });
                 self.tasks.push(Task::Expr(kids[1]));
             }
             Some("match") => {

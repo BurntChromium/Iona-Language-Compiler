@@ -14,8 +14,25 @@ pub(super) fn pipe(ds: &mut Ds<'_>, node: usize) {
     }
     let mut seq = Vec::new();
     for (k, &stage) in stages.iter().enumerate() {
+        // A `?` after a stage applies to the stage's call: the stage, with the value before it, is
+        // the scrutinee of the `?` match, so the value before it is inside that match.
+        let (call, question) = match ds.kind(stage) {
+            NodeKind::Try => match ds.kids(stage).first() {
+                Some(&inner) => (inner, true),
+                None => continue,
+            },
+            _ => (stage, false),
+        };
         // Only the first stage's value is written here; later stages take the value before them.
-        seq.extend(stage_tasks(ds, stage, (k == 0).then_some(first)));
+        let tasks = stage_tasks(ds, call, (k == 0).then_some(first));
+        if question {
+            let span = ds.span(stage);
+            let mut scrutinee = std::mem::take(&mut seq);
+            scrutinee.extend(tasks);
+            seq = try_match(ds, span, scrutinee);
+        } else {
+            seq.extend(tasks);
+        }
     }
     ds.push_seq(seq);
 }
@@ -40,20 +57,11 @@ pub(super) enum Stage {
 /// the first stage: its expression is written here, so that the stage can pass it or drop it. A
 /// later stage's value is on the stack already.
 pub(super) fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) -> Vec<Task> {
-    let mut stage = node;
-    if ds.kind(stage) == NodeKind::Try {
-        let span = ds.span(stage);
-        ds.unsupported(span, "`?` after a pipe stage", "14");
-        match ds.kids(stage).first() {
-            Some(&inner) => stage = inner,
-            None => return Vec::new(),
-        }
-    }
-    let kids = ds.kids(stage);
+    let kids = ds.kids(node);
     let Some((&path, args)) = kids.split_first() else {
         return Vec::new();
     };
-    let span = ds.span(stage);
+    let span = ds.span(node);
     let info = path_info(ds, path);
     let names: Vec<usize> = ds
         .kids(path)
@@ -160,9 +168,9 @@ pub(super) fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) ->
         seq.push(Task::Expr(value));
     }
     seq.extend(args.iter().map(|&a| Task::Expr(a)));
-    // The value is on the stack unless the stage took none: a later stage always has one.
+    // The value is on the stack unless the node took none: a later node always has one.
     let children = if sequenced { 0 } else { args.len() + 1 };
-    // A stage that may be a method, and whose candidate takes no parameter, passes its value on as
+    // A node that may be a method, and whose candidate takes no parameter, passes its value on as
     // the call of the candidate does, unless the value is a method's receiver. Which one it is
     // is decided by Infer, which has the value's type: the candidate's call follows the value, and
     // is removed when a method takes the value.
@@ -181,7 +189,7 @@ pub(super) fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) ->
         });
     }
     let children = children + usize::from(trailing);
-    // A stage that may be a method is reported at its name, where the method is looked up.
+    // A node that may be a method is reported at its name, where the method is looked up.
     match stage_target {
         Stage::Known { kind, callee, .. } => {
             if kind == Kind::Call {

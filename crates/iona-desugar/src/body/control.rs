@@ -151,3 +151,90 @@ pub(super) fn if_expr(ds: &mut Ds<'_>, node: usize) {
     );
     ds.push_seq(seq);
 }
+
+/// The postfix `?` over a scrutinee of type `Result`: `match scrutinee { | Ok v -> v | Err e -> exit
+/// (Err e) }`. The first arm is the value; the second leaves the function with the error, so the
+/// rest of the function is never copied into a branch. Both arms bind fresh locals.
+pub(super) fn try_match(ds: &mut Ds<'_>, span: Span, scrutinee: Vec<Task>) -> Vec<Task> {
+    let k = ds.k();
+    let ok = k.ok_ctor.raw();
+    let err = k.err_ctor.raw();
+    let value = ds.new_local("ok");
+    let error = ds.new_local("error");
+    let mut seq = scrutinee;
+    // `Ok value -> value`
+    seq.push(Task::Leaf {
+        kind: Kind::ArmIntro,
+        payload: 0,
+        span,
+    });
+    seq.push(Task::Leaf {
+        kind: Kind::PVar,
+        payload: value,
+        span,
+    });
+    seq.push(Task::Node {
+        kind: Kind::PCtor,
+        payload: ok,
+        span,
+        children: 1,
+    });
+    seq.push(Task::Leaf {
+        kind: Kind::Local,
+        payload: value,
+        span,
+    });
+    seq.push(Task::Scoped {
+        kind: Kind::Arm,
+        span,
+        children: 3,
+        pattern: 1,
+    });
+    // `Err error -> exit (Err error)`
+    seq.push(Task::Leaf {
+        kind: Kind::ArmIntro,
+        payload: 0,
+        span,
+    });
+    seq.push(Task::Leaf {
+        kind: Kind::PVar,
+        payload: error,
+        span,
+    });
+    seq.push(Task::Node {
+        kind: Kind::PCtor,
+        payload: err,
+        span,
+        children: 1,
+    });
+    seq.push(Task::Leaf {
+        kind: Kind::Local,
+        payload: error,
+        span,
+    });
+    seq.push(Task::Node {
+        kind: Kind::Construct,
+        payload: err,
+        span,
+        children: 1,
+    });
+    seq.push(Task::Node {
+        kind: Kind::Exit,
+        payload: 0,
+        span,
+        children: 1,
+    });
+    seq.push(Task::Scoped {
+        kind: Kind::Arm,
+        span,
+        children: 3,
+        pattern: 1,
+    });
+    seq.push(Task::Node {
+        kind: Kind::Match,
+        payload: 2,
+        span,
+        children: 3,
+    });
+    seq
+}

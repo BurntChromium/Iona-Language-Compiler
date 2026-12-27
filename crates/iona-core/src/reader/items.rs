@@ -196,13 +196,19 @@ fn check_lang_shapes(program: &Program, diags: &mut Vec<Diagnostic>) -> bool {
             Lang::Unit => (1, "exactly one constructor, with no fields"),
             Lang::Bool => (2, "exactly two constructors, with no fields, false first"),
             Lang::Never => (0, "no constructors"),
+            Lang::Result => (
+                2,
+                "exactly two constructors, `Ok` then `Err`, with one field each",
+            ),
         };
-        let fieldless = ctors.iter().all(|ctor| {
-            matches!(
-                &program.defs[ctor.index()].kind,
-                DefKind::Ctor { fields, .. } if fields.is_empty()
-            )
-        });
+        // A result's constructors carry the value and the error; the other roles have no fields.
+        let fieldless = lang == Lang::Result
+            || ctors.iter().all(|ctor| {
+                matches!(
+                    &program.defs[ctor.index()].kind,
+                    DefKind::Ctor { fields, .. } if fields.is_empty()
+                )
+            });
         if ctors.len() != count || !fieldless {
             fits_all = false;
             diags.push(

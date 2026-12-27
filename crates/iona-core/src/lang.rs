@@ -18,11 +18,14 @@ pub enum Lang {
     /// The type with no values. It has no constructors; a type parameter that nothing constrains is
     /// given it.
     Never,
+    /// The type of a fallible value: `Ok` with the value, then `Err` with the error. The postfix `?`
+    /// is a match on it, and returns its `Err` from the function.
+    Result,
 }
 
 impl Lang {
     /// Every role the core reads, in declaration order.
-    pub const ALL: [Lang; 3] = [Lang::Unit, Lang::Bool, Lang::Never];
+    pub const ALL: [Lang; 4] = [Lang::Unit, Lang::Bool, Lang::Never, Lang::Result];
 
     /// The shared role this one is.
     pub fn role(self) -> LangRole {
@@ -30,6 +33,7 @@ impl Lang {
             Lang::Unit => LangRole::Unit,
             Lang::Bool => LangRole::Bool,
             Lang::Never => LangRole::Never,
+            Lang::Result => LangRole::Result,
         }
     }
 

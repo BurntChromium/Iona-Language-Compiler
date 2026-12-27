@@ -109,6 +109,23 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
             }
         } else if let Some(index) = call_at[i] {
             call::close(st, program, index);
+        } else if body.kind[i] == Kind::Exit {
+            // The value of an early exit is the function's result, so it is checked against the
+            // declared result. The exit itself has no type of its own: its match gives it one.
+            let value = body.children(i)[0];
+            expect_value(
+                st,
+                program,
+                tv[value],
+                sig.ret,
+                body.origin[value],
+                Some((sig.ret_span, "the result type is declared here")),
+                Some(
+                    "`?` returns its error from the function, so the function must return a `Result`"
+                        .to_string(),
+                ),
+            );
+            drain(st, program);
         } else {
             forward(
                 st,
@@ -509,6 +526,8 @@ fn forward(
                 expect_value(st, program, tv[arm_body], result, at, secondary, None);
             }
         }
+        // Checked against the function's result in [`body`], which has the result type.
+        Kind::Exit => {}
         Kind::Field | Kind::PVar | Kind::PLit | Kind::PCtor | Kind::PCtorChoice => {
             // Patterns are checked from their roots, and a field read is produced here, so these
             // are not reached from the input.

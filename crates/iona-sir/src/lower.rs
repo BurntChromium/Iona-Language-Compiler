@@ -858,6 +858,10 @@ impl<'a> Lowering<'a> {
             }
             Kind::Match => self.start_match(i, &kids)?,
             Kind::Arm => self.start_arm(i, &kids)?,
+            Kind::Exit => {
+                self.tasks.push(Task::Finish(i));
+                self.tasks.push(Task::Visit(kids[0]));
+            }
             Kind::LetIntro | Kind::ArmIntro | Kind::PVar | Kind::PLit | Kind::PCtor => {
                 return Err(bug(
                     "a marker or pattern is visited as a value",
@@ -973,6 +977,20 @@ impl<'a> Lowering<'a> {
             }
             Kind::Arm => self.finish_arm(i)?,
             Kind::Match => self.finish_match(i)?,
+            Kind::Exit => {
+                let val = self.pop_val()?;
+                let result = self.result_local();
+                self.assign_result(result, val.op, i);
+                self.release_exit(i)?;
+                self.emit(Stmt::Exit(RegionId(0)), i);
+                // The path ends at the exit, so nothing reads this placeholder: it keeps the
+                // stack in the shape every other node leaves it in.
+                let ty = self.ty(body.ty[i])?;
+                self.vals.push(Val {
+                    op: Operand::Const(0),
+                    ty,
+                });
+            }
             _ => return Err(bug("a node has no effect to finish", String::new())),
         }
         Ok(())

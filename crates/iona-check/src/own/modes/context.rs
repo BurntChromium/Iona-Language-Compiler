@@ -280,8 +280,10 @@ fn slot_ctx(tree: &Tree, cx: &Cx<'_>, node: u32, slot: usize) -> Ctx {
             0 => Ctx::Value(MoveWhy::Discarded),
             _ => inherit,
         },
-        // The children of an arm are its marker, its pattern and its body.
+        // The children of an arm are its marker, its pattern and its body. An arm that leaves the
+        // function has no value to pass on, so its body is not held to the match's context.
         Kind::Arm => match slot {
+            2 if tree.nodes[entry.kids[2] as usize].kind == Kind::Exit => Ctx::Plain,
             2 => inherit,
             _ => Ctx::Plain,
         },
@@ -291,6 +293,8 @@ fn slot_ctx(tree: &Tree, cx: &Cx<'_>, node: u32, slot: usize) -> Ctx {
             _ => inherit,
         },
         Kind::Field => Ctx::Chain,
+        // The value of an early exit is the function's result.
+        Kind::Exit => Ctx::Value(MoveWhy::Result),
         _ => Ctx::Plain,
     }
 }
