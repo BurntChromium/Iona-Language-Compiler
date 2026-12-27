@@ -164,8 +164,11 @@ fn forced_slots(f: &sir::Function) -> Vec<bool> {
         if let Stmt::Exit(id) = *stmt {
             // An exit to the body ends the function: its join returns `_0`, which the paths that
             // reach it fill from different blocks, so `_0` lives in a slot.
+            // The body is not a block inside the function: its locals are not stored in slots
+            // for that reason.
             if id == sir::RegionId(0) {
                 forced[0] = true;
+                continue;
             }
             work.push(id);
         }
@@ -694,33 +697,9 @@ impl<'c, 'a> Lower<'c, 'a> {
         Ok(())
     }
 
-    /// Whether a reference local borrows from this frame's own storage: a reference rooted in a
-    /// local that is not a parameter. Such a reference points into a slot, so it may not be passed
-    /// to a tail call.
-    fn borrows_frame(&self, l: LocalId) -> bool {
-        let mut stack = vec![l];
-        while let Some(x) = stack.pop() {
-            let local = &self.f.locals[x.ix()];
-            if local.kind == LocalKind::Param {
-                continue;
-            }
-            if !matches!(self.sir().ty(local.ty), STy::Ref(..)) {
-                return true;
-            }
-            match local.roots {
-                sir::Roots::None => {}
-                sir::Roots::List(r) => stack.extend_from_slice(&self.f.lists[r.ix()]),
-                sir::Roots::Inherit(b) => stack.push(b),
-                // Unknown roots may be a frame local, so the reference is taken to borrow one.
-                sir::Roots::Unknown => return true,
-            }
-        }
-        false
-    }
-
-    /// Emits `_0 = call f(...)` as a tail call when it is in tail position, calls a function, and
-    /// passes no reference into this frame. Returns whether it did; the caller lowers it as an
-    /// ordinary call otherwise.
+    /// Emits `_0 = call f(...)` as a tail call, when the statement is marked as one and calls a
+    /// function. The mark is lowering's decision, which already checked the arguments. Returns
+    /// whether it did; the caller lowers it as an ordinary call otherwise.
     fn try_tail(&mut self, dst: Place, rv: Rvalue) -> Result<bool, BuildError> {
         let Rvalue::Call(global, args) = rv else {
             return Ok(false);
@@ -731,16 +710,6 @@ impl<'c, 'a> Lower<'c, 'a> {
         let sir::GlobalDef::Fn(fid) = self.sir().globals[global.ix()].def else {
             return Ok(false);
         };
-        let ops: Vec<Operand> = self.f.operands_of(args).to_vec();
-        for op in ops {
-            if let Operand::Move(p) | Operand::Copy(p) = op
-                && !p.deref
-                && matches!(self.sir().ty(self.ty_of(p.local)), STy::Ref(..))
-                && self.borrows_frame(p.local)
-            {
-                return Ok(false);
-            }
-        }
         let vals = self.operands(args)?;
         let list = self.e.list(&vals);
         self.e.tail_call(self.block, FuncId(fid.0), list);

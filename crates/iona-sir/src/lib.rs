@@ -22,7 +22,7 @@ pub mod verify;
 
 pub use iona_core::{Primitive, Scalar};
 pub use lower::{LowerError, lower};
-mod tail;
+
 pub use model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, GlobalDef, GlobalId, Local,
     LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode, Region, RegionId, Roots,

@@ -167,6 +167,8 @@ enum Frame {
         kind: RegionKind,
         locals: Vec<LocalId>,
         stmts: Vec<Stmt>,
+        /// The indices, in `stmts`, of the statements marked as tail calls.
+        tails: Vec<usize>,
         /// Whether declarations may still appear: they come first in a region.
         head: bool,
     },
@@ -641,6 +643,7 @@ impl<'a> Parser<'a> {
             kind,
             locals,
             stmts: Vec::new(),
+            tails: Vec::new(),
             head: true,
         });
     }
@@ -687,6 +690,7 @@ impl<'a> Parser<'a> {
             kind,
             locals,
             stmts,
+            tails,
             ..
         }) = st.frames.pop()
         else {
@@ -694,8 +698,13 @@ impl<'a> Parser<'a> {
         };
         let lstart = st.func.lists.len() as u32;
         st.func.lists.extend(locals);
-        let sstart = st.func.stmts.len() as u32;
+        let sstart = st.func.stmts.len();
         st.func.stmts.extend(stmts);
+        st.func.tail.resize(st.func.stmts.len(), false);
+        for k in tails {
+            st.func.tail[sstart + k] = true;
+        }
+        let sstart = sstart as u32;
         // Textual SIR has no source spans.
         st.func.spans.resize(st.func.stmts.len(), None);
         st.func.regions[id.ix()] = Region {
@@ -1075,17 +1084,32 @@ impl<'a> Parser<'a> {
             });
             return Ok(());
         }
-        // `place = rvalue ;`
+        // `place = [tail] rvalue ;`, where `tail` marks a call in tail position.
         let (dst, _) = self.place(st)?;
         self.expect_sym("=")?;
+        let tail = self.is_word("tail");
+        if tail {
+            self.pos += 1;
+        }
         let rv = self.rvalue(st)?;
         self.expect_sym(";")?;
-        self.push(st, Stmt::Assign { dst, rv })
+        if tail && !matches!(rv, Rvalue::Call(..)) {
+            return self.err("only a call can be a tail call");
+        }
+        self.push_marked(st, Stmt::Assign { dst, rv }, tail)
     }
 
     fn push(&mut self, st: &mut FnState<'a>, stmt: Stmt) -> Res<()> {
+        self.push_marked(st, stmt, false)
+    }
+
+    /// Adds a statement to the region being read, marked as a tail call when `tail` is set.
+    fn push_marked(&mut self, st: &mut FnState<'a>, stmt: Stmt, tail: bool) -> Res<()> {
         match st.frames.last_mut() {
-            Some(Frame::Region { stmts, .. }) => {
+            Some(Frame::Region { stmts, tails, .. }) => {
+                if tail {
+                    tails.push(stmts.len());
+                }
                 stmts.push(stmt);
                 Ok(())
             }
@@ -1251,6 +1275,5 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
     };
     p.items()?;
     p.finish()?;
-    p.m.seal();
     Ok(p.m)
 }

@@ -135,13 +135,17 @@ fn print_fn(m: &Module, func: &Function, out: &mut String) {
                 }
                 tasks.push(Task::Text(close(depth - 1)));
                 for i in (0..region.stmts.count()).rev() {
+                    let at = region.stmts.ix().start + i;
                     tasks.push(Task::Stmt {
-                        stmt: func.stmts[region.stmts.ix().start + i],
+                        stmt: func.stmts[at],
                         depth,
+                        tail: func.tail.get(at).copied().unwrap_or(false),
                     });
                 }
             }
-            Task::Stmt { stmt, depth } => print_stmt(m, func, stmt, depth, &mut tasks, out),
+            Task::Stmt { stmt, depth, tail } => {
+                print_stmt(m, func, stmt, depth, tail, &mut tasks, out)
+            }
             Task::Arm { arm, depth } => {
                 indent(out, depth);
                 match arm.key {
@@ -174,9 +178,19 @@ fn print_fn(m: &Module, func: &Function, out: &mut String) {
 /// A piece of printing still to do, popped from a stack so that nesting does not recurse.
 enum Task {
     Text(String),
-    Region { id: RegionId, depth: usize },
-    Stmt { stmt: Stmt, depth: usize },
-    Arm { arm: Arm, depth: usize },
+    Region {
+        id: RegionId,
+        depth: usize,
+    },
+    Stmt {
+        stmt: Stmt,
+        depth: usize,
+        tail: bool,
+    },
+    Arm {
+        arm: Arm,
+        depth: usize,
+    },
 }
 
 fn close(depth: usize) -> String {
@@ -192,6 +206,7 @@ fn print_stmt(
     func: &Function,
     stmt: Stmt,
     depth: usize,
+    tail: bool,
     tasks: &mut Vec<Task>,
     out: &mut String,
 ) {
@@ -200,6 +215,9 @@ fn print_stmt(
         Stmt::Assign { dst, rv } => {
             print_place(m, func, dst, out);
             out.push_str(" = ");
+            if tail {
+                out.push_str("tail ");
+            }
             print_rvalue(m, func, rv, out);
             out.push_str(";\n");
         }

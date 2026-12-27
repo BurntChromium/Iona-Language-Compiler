@@ -10,6 +10,7 @@ mod diagnostic;
 mod json;
 pub mod limits;
 mod render;
+pub mod scc;
 mod source;
 
 pub use code::{Code, Severity};

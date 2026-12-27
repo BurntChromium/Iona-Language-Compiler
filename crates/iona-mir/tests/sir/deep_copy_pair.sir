@@ -25,7 +25,7 @@ fn grow(n: Int, acc: Tree) -> Tree !{} {
       nil = construct FNil();
       cons = construct FCons(move acc, move nil);
       t = construct Node(move cons);
-      _0 = call grow(move m, move t);
+      _0 = tail call grow(move m, move t);
     }
   }
 }

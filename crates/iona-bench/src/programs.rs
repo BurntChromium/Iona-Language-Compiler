@@ -357,3 +357,75 @@ pub fn deep_chain_matches(n: usize) -> String {
     out.push('\n');
     out
 }
+
+/// A function with `n` live owned locals and a match of `n` arms. No arm uses a local, and each
+/// arm's value is a call, so every arm leaves the function with all `n` locals still to release.
+/// The arms are not tail calls.
+/// Lowering must release each local once, not once per arm.
+pub fn live_locals_match(n: usize) -> String {
+    let n = n.max(1);
+    let mut out =
+        String::from("(data L (Nil) (Cons (h Int) (t L)))\n(fn sink ((k Int)) Int (copy k))\n");
+    out.push_str("(fn f ((k Int)) Int\n");
+    for i in 0..n {
+        writeln!(out, "  (let (bind v{i} L) (new Cons 0 (new Nil))").unwrap();
+    }
+    out.push_str("    (match (copy k)\n");
+    for i in 0..n {
+        writeln!(out, "      ({i} (call add (call sink {i}) 0))").unwrap();
+    }
+    out.push_str("      (_ (call sink 0))");
+    for _ in 0..n {
+        out.push(')');
+    }
+    out.push_str("))\n(fn main () Int (call f 1))\n");
+    out
+}
+
+/// The same locals as [`live_locals_match`], and each arm is a tail call. A tail call must release
+/// the locals before it, so the releases are written once for the body, and each arm only exits
+/// to them and names its call.
+pub fn live_locals_tail_calls(n: usize) -> String {
+    let n = n.max(1);
+    let mut out =
+        String::from("(data L (Nil) (Cons (h Int) (t L)))\n(fn sink ((k Int)) Int (copy k))\n");
+    out.push_str("(fn f ((k Int)) Int\n");
+    for i in 0..n {
+        writeln!(out, "  (let (bind v{i} L) (new Cons 0 (new Nil))").unwrap();
+    }
+    out.push_str("    (match (copy k)\n");
+    for i in 0..n {
+        writeln!(out, "      ({i} (call sink {i}))").unwrap();
+    }
+    out.push_str("      (_ (call sink 0))");
+    for _ in 0..n {
+        out.push(')');
+    }
+    out.push_str("))\n(fn main () Int (call f 1))\n");
+    out
+}
+
+/// The same locals, and a self-recursive match: every arm but the first calls `f` in tail position
+/// with `k - 1`, and the first returns. A tail call to `f` releases the `n` locals before it, so
+/// the releases must be written once for the body, not once per arm. The call from `main` is
+/// short, so the run stays linear in `n`.
+pub fn live_locals_self_tail(n: usize) -> String {
+    let n = n.max(2);
+    let mut out =
+        String::from("(data L (Nil) (Cons (h Int) (t L)))\n(fn sink ((k Int)) Int (copy k))\n");
+    out.push_str("(fn f ((k Int)) Int\n");
+    for i in 0..n {
+        writeln!(out, "  (let (bind v{i} L) (new Cons 0 (new Nil))").unwrap();
+    }
+    out.push_str("    (match (copy k)\n");
+    out.push_str("      (0 (call sink 0))\n");
+    for i in 1..n {
+        writeln!(out, "      ({i} (call f (call sub (copy k) 1)))").unwrap();
+    }
+    out.push_str("      (_ (call f (call sub (copy k) 1)))");
+    for _ in 0..n {
+        out.push(')');
+    }
+    out.push_str("))\n(fn main () Int (call f 3))\n");
+    out
+}

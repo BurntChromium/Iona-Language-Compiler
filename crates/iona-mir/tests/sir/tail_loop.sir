@@ -17,7 +17,7 @@ fn count(n: Int, acc: Int) -> Int !{} {
     False => {
       m = call sub(move n, 1);
       a = call add(move acc, 1);
-      _0 = call count(move m, move a);
+      _0 = tail call count(move m, move a);
     }
   }
 }

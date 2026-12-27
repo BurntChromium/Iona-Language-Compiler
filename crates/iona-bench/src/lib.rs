@@ -137,6 +137,42 @@ pub const CASES: &[Case] = &[
         ],
     },
     Case {
+        name: "live-locals-match",
+        generate: programs::live_locals_match,
+        base: 250,
+        phases: &[
+            Phase::Read,
+            Phase::Own,
+            Phase::Lower,
+            Phase::Run,
+            Phase::Pipeline,
+        ],
+    },
+    Case {
+        name: "live-locals-self-tail",
+        generate: programs::live_locals_self_tail,
+        base: 250,
+        phases: &[
+            Phase::Read,
+            Phase::Own,
+            Phase::Lower,
+            Phase::Run,
+            Phase::Pipeline,
+        ],
+    },
+    Case {
+        name: "live-locals-tail-calls",
+        generate: programs::live_locals_tail_calls,
+        base: 250,
+        phases: &[
+            Phase::Read,
+            Phase::Own,
+            Phase::Lower,
+            Phase::Run,
+            Phase::Pipeline,
+        ],
+    },
+    Case {
         name: "wide-match-each-arm-moves-one",
         generate: programs::wide_match_each_arm_moves_one,
         base: 500,

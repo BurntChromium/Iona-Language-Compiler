@@ -20,7 +20,7 @@ fn grow(n: Int, acc: Tree) -> Tree !{} {
       m = call sub(move n, 1);
       leaf = construct Leaf();
       t = construct Node(move leaf, move acc);
-      _0 = call grow(move m, move t);
+      _0 = tail call grow(move m, move t);
     }
   }
 }

@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 
+use iona_base::scc::components;
 use iona_base::{FileId, SourceMap, Span as CoreSpan};
 use iona_core::{
     Body, DefId, DefKind, FUNCTION_SCOPE, Kind, Lang, Named, Program, RefMode as CoreRef, RefRoots,
@@ -20,8 +21,10 @@ use iona_core::{
 };
 
 mod chain;
+mod tailcall;
 
 use chain::{ChainArm, deref_of};
+use tailcall::{ArmScope, Shared};
 
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
@@ -43,6 +46,22 @@ pub enum LowerError {
 pub fn lower(program: &Program, map: &SourceMap) -> Result<Module, LowerError> {
     let mut lw = Lowering::new(program, map);
     lw.declare_items()?;
+    // The recursive groups: the strongly connected components of the call graph, once per program.
+    let mut edges: Vec<Vec<usize>> = vec![Vec::new(); program.defs.len()];
+    for (index, def) in program.defs.iter().enumerate() {
+        if let DefKind::Fn {
+            body: Some(body), ..
+        } = &def.kind
+        {
+            for i in 0..body.len() {
+                if body.kind[i] == Kind::Call {
+                    edges[index].push(body.payload[i] as usize);
+                }
+            }
+        }
+    }
+    lw.group = components(&edges);
+    lw.group_calls = vec![0; program.defs.len()];
     for (index, def) in program.defs.iter().enumerate() {
         let DefKind::Fn { params, body, .. } = &def.kind else {
             continue;
@@ -51,10 +70,10 @@ pub fn lower(program: &Program, map: &SourceMap) -> Result<Module, LowerError> {
             return Err(bug("a function has no body", format!("`{}`", def.name)));
         };
         let fid = lw.fn_of[index].expect("a declared function has an id");
+        lw.caller = index;
         let f = lw.function(body, params, def.name.as_str(), fid)?;
         lw.m.fns[fid.0 as usize] = f;
     }
-    lw.m.seal();
     Ok(lw.m)
 }
 
@@ -91,6 +110,8 @@ enum Task {
 struct Buf {
     locals: Vec<LocalId>,
     stmts: Vec<(Stmt, Option<Span>)>,
+    /// The indices of the statements that are tail calls: the function's tail column.
+    tails: Vec<usize>,
 }
 
 /// One arm as it is built, before its binders and body are placed in the function's arrays.
@@ -133,11 +154,12 @@ enum Frame {
         value_roots: Option<Roots>,
         /// The temporary that holds a reference value a destructuring `let` matches through.
         value_ref: Option<LocalId>,
+        /// The number of droppable lets in scope when the `let` began: its own binder, if it has
+        /// one, is the last of them.
+        lets_mark: usize,
     },
     Match(MatchFrame),
     Arm {
-        /// The arm node: its scope is the node.
-        node: usize,
         dst: LocalId,
         key: ArmKey,
         binders: Vec<LocalId>,
@@ -178,6 +200,32 @@ struct Lowering<'a> {
     /// a call there is a tail call. Only for a result that is not a reference.
     tail: Vec<bool>,
     tail_ok: bool,
+    /// The recursive group of each definition: its strongly connected component in the call
+    /// graph. A call is a tail call only when its callee is in the caller's group.
+    group: Vec<u32>,
+    /// The definition whose body is being lowered.
+    caller: usize,
+    /// For each definition, the calls in the body being lowered to callees of the caller's group.
+    group_calls: Vec<u32>,
+
+    /// The arm and match scopes enclosing the current point, innermost last.
+    arm_scopes: Vec<ArmScope>,
+    /// The droppable `let` binders in scope, innermost last. Each is hoisted to the body's region.
+    lets: Vec<LocalId>,
+    /// Whether each local is a droppable `let` binder or parameter in scope.
+    live: Vec<bool>,
+    /// The number of droppable parameters.
+    param_drops: usize,
+    /// The shared tail blocks of the body being lowered, one per callee that needs them.
+    shared: Vec<Shared>,
+    shared_of: HashMap<usize, usize>,
+    /// The node each callee's shared block wraps: the lowest common ancestor of its calls. The
+    /// block is placed there, so that its sites exit only the scopes between themselves and it.
+    wrap_at: HashMap<usize, Vec<usize>>,
+    /// The nodes being lowered that a shared block wraps, with where their statements begin.
+    marks: Vec<tailcall::Mark>,
+    /// The callees with a shared block planned at some node.
+    planned: std::collections::HashSet<usize>,
 }
 
 impl<'a> Lowering<'a> {
@@ -215,6 +263,19 @@ impl<'a> Lowering<'a> {
             frames: Vec::new(),
             tail: Vec::new(),
             tail_ok: false,
+            group: Vec::new(),
+            caller: 0,
+            group_calls: Vec::new(),
+
+            arm_scopes: Vec::new(),
+            lets: Vec::new(),
+            live: Vec::new(),
+            param_drops: 0,
+            shared: Vec::new(),
+            shared_of: HashMap::new(),
+            wrap_at: HashMap::new(),
+            marks: Vec::new(),
+            planned: std::collections::HashSet::new(),
         }
     }
 
@@ -425,6 +486,14 @@ impl<'a> Lowering<'a> {
         self.frames.clear();
         self.tail = vec![false; body.kind.len()];
         self.local_of = vec![None; body.local_count as usize];
+        self.lets.clear();
+        self.live.clear();
+        self.arm_scopes.clear();
+        self.shared.clear();
+        self.shared_of.clear();
+        self.count_group_calls(body);
+        self.marks.clear();
+        self.plan_shared(body);
 
         let ret = self.m.fns[fid.0 as usize].ret;
         self.tail_ok = !self.m.is_ref(ret);
@@ -446,6 +515,7 @@ impl<'a> Lowering<'a> {
             self.local_of[k] = Some(local);
             params_out.push(local);
         }
+        self.mark_param_drops()?;
         if self.m.is_ref(ret) {
             let mut list = Vec::with_capacity(body.returns.len());
             for &p in &body.returns {
@@ -531,6 +601,11 @@ impl<'a> Lowering<'a> {
     fn visit(&mut self, i: usize) -> Result<(), LowerError> {
         let body = self.body();
         let kids = body.children(i);
+        // A `let` and an arm mark their own region, which their statements go into; they mark it
+        // when they open it.
+        if !matches!(body.kind[i], Kind::Let | Kind::Arm) {
+            self.note_mark(i);
+        }
         match body.kind[i] {
             Kind::Lit => {
                 let value = body.literals[body.payload[i] as usize];
@@ -623,6 +698,7 @@ impl<'a> Lowering<'a> {
                     self.temp(ty, roots)
                 };
                 self.open_region();
+                self.note_mark(i);
                 let value_ty = self.ty(body.ty[value])?;
                 let value_roots = self.roots_of(value, value_ty)?;
                 self.frames.push(Frame::Let {
@@ -631,6 +707,7 @@ impl<'a> Lowering<'a> {
                     levels: Vec::new(),
                     value_roots,
                     value_ref: None,
+                    lets_mark: self.lets.len(),
                 });
                 self.tasks.push(Task::Finish(i));
                 self.tasks.push(Task::Visit(body_node));
@@ -656,6 +733,11 @@ impl<'a> Lowering<'a> {
     }
 
     fn finish_node(&mut self, i: usize) -> Result<(), LowerError> {
+        self.finish_kind(i)?;
+        self.finish_marks(i)
+    }
+
+    fn finish_kind(&mut self, i: usize) -> Result<(), LowerError> {
         let body = self.body();
         match body.kind[i] {
             Kind::Call => {
@@ -663,27 +745,24 @@ impl<'a> Lowering<'a> {
                 let args = self.pop_operands(n)?;
                 let ty = self.ty(body.ty[i])?;
                 let roots = self.roots_of(i, ty)?;
-                let global = self.global_of[body.payload[i] as usize].ok_or_else(|| {
+                let callee = body.payload[i] as usize;
+                let global = self.global_of[callee].ok_or_else(|| {
                     bug("a call names a definition with no global", String::new())
                 })?;
-                let range = self.operand_range(&args);
-                let t = if self.is_tail(i) {
-                    self.result_local()
-                } else {
-                    self.temp(ty, roots)
-                };
-                // A tail call drops what the scopes around it would drop after it, before it, and
-                // exits the body: the path ends at the call, so the call is a tail call.
-                let drops = if self.is_tail(i) {
-                    self.tail_drops(&args)?
-                } else {
-                    None
-                };
-                if let Some(drops) = &drops {
-                    for &l in drops {
-                        self.emit(Stmt::Release(l), i);
-                    }
+                // Only a call within the caller's recursive group can be a tail call: any other
+                // call keeps the drop order of its scopes.
+                if self.is_tail(i)
+                    && self.group[callee] == self.group[self.caller]
+                    && self.tail_call(i, callee, global, &args)?
+                {
+                    self.vals.push(Val {
+                        op: Operand::Move(whole(self.result_local())),
+                        ty,
+                    });
+                    return Ok(());
                 }
+                let range = self.operand_range(&args);
+                let t = self.temp(ty, roots);
                 self.emit(
                     Stmt::Assign {
                         dst: whole(t),
@@ -691,9 +770,6 @@ impl<'a> Lowering<'a> {
                     },
                     i,
                 );
-                if drops.is_some() {
-                    self.emit(Stmt::Exit(RegionId(0)), i);
-                }
                 self.vals.push(Val {
                     op: Operand::Move(whole(t)),
                     ty,
@@ -726,6 +802,7 @@ impl<'a> Lowering<'a> {
                     dst,
                     levels,
                     value_ref,
+                    lets_mark,
                     ..
                 }) = self.frames.pop()
                 else {
@@ -734,7 +811,12 @@ impl<'a> Lowering<'a> {
                 let val = self.pop_val()?;
                 self.assign_result(dst, val.op, i);
                 self.release_scope(i as u32, i)?;
+                let open_levels = !levels.is_empty();
                 self.finish_levels(levels, i)?;
+                if open_levels {
+                    self.arm_scopes.pop();
+                }
+                self.end_lets(lets_mark);
                 if let Some(r) = value_ref {
                     self.emit(Stmt::Release(r), i);
                 }
@@ -759,6 +841,10 @@ impl<'a> Lowering<'a> {
         let body = self.body();
         let val = self.pop_val()?;
         if body.kind[p] != Kind::PVar {
+            let node_of_let = match self.frames.last() {
+                Some(Frame::Let { node, .. }) => *node,
+                _ => return Err(bug("a let pattern has no let", String::new())),
+            };
             // A reference value is matched through, from a temporary that holds it; any other
             // value is moved into a temporary the pattern takes its parts from.
             let (place, mode, value_ref) = match self.m.ty(val.ty) {
@@ -799,7 +885,11 @@ impl<'a> Lowering<'a> {
             };
             *slot = value_ref;
             let mut levels = std::mem::take(levels);
+            let was_open = !levels.is_empty();
             let walked = self.bind_destructure(p, place, mode, &mut levels);
+            if !was_open && !levels.is_empty() {
+                self.arm_scopes.push(ArmScope::Arm(node_of_let));
+            }
             if let Some(Frame::Let { levels: slot, .. }) = self.frames.last_mut() {
                 *slot = levels;
             }
@@ -809,14 +899,18 @@ impl<'a> Lowering<'a> {
         let ty = self.ty(body.ty[p])?;
         let roots = self.roots_of(p, ty)?;
         let name = self.core_local_name(core);
+        // An owned binder lives in the body's region, so that a tail call anywhere in the body can
+        // release it through the body's shared block. Nothing else about its scope changes.
+        let region = if self.m.is_owned(ty) { 0 } else { self.cur() };
         let local = self.declare(
-            self.cur(),
+            region,
             name,
             ty,
             LocalKind::Decl,
             roots.unwrap_or(Roots::None),
         );
         self.local_of[core as usize] = Some(local);
+        self.begin_let_binder(core, local)?;
         self.emit(
             Stmt::Assign {
                 dst: whole(local),
@@ -948,6 +1042,7 @@ impl<'a> Lowering<'a> {
         };
         // The reader decided the route once; a chain is every match that is not one switch.
         let chain = !body.flat[i];
+        self.arm_scopes.push(ArmScope::Match(i));
         self.frames.push(Frame::Match(MatchFrame {
             node: i,
             dst,
@@ -1077,12 +1172,14 @@ impl<'a> Lowering<'a> {
             let scrut =
                 scrut_place.ok_or_else(|| bug("a chain has no scrutinee", String::new()))?;
             let arm = self.start_chain_arm(i, pattern, done, scrut, mode, dst)?;
+            self.arm_scopes.push(ArmScope::Arm(i));
             self.frames.push(Frame::ChainArm(arm));
             self.tasks.push(Task::Finish(i));
             self.tasks.push(Task::Visit(body_node));
             return Ok(());
         }
         self.open_region();
+        self.note_mark(i);
         let (key, binders) = match body.kind[pattern] {
             Kind::PCtor => {
                 if data.is_none() {
@@ -1154,12 +1251,8 @@ impl<'a> Lowering<'a> {
             }
             _ => return Err(bug("an arm has an unexpected pattern", String::new())),
         };
-        self.frames.push(Frame::Arm {
-            node: i,
-            dst,
-            key,
-            binders,
-        });
+        self.arm_scopes.push(ArmScope::Arm(i));
+        self.frames.push(Frame::Arm { dst, key, binders });
         self.tasks.push(Task::Finish(i));
         self.tasks.push(Task::Visit(body_node));
         Ok(())
@@ -1170,8 +1263,10 @@ impl<'a> Lowering<'a> {
             let Some(Frame::ChainArm(arm)) = self.frames.pop() else {
                 unreachable!("the frame is a chain arm");
             };
+            self.arm_scopes.pop();
             return self.finish_chain_arm(i, arm);
         }
+        self.arm_scopes.pop();
         let Some(Frame::Arm {
             dst, key, binders, ..
         }) = self.frames.pop()
@@ -1198,6 +1293,7 @@ impl<'a> Lowering<'a> {
         let Some(Frame::Match(mut frame)) = self.frames.pop() else {
             return Err(bug("a match ends without its frame", String::new()));
         };
+        self.arm_scopes.pop();
         if frame.chain {
             self.finish_chain_done(i, frame.done);
             return self.finish_match_releases(i, frame);
@@ -1497,93 +1593,13 @@ impl<'a> Lowering<'a> {
         self.bufs[region].stmts.push((stmt, None));
     }
 
-    /// The droppable locals a tail call at this point must drop before it: those the scopes around
-    /// the call drop at their ends, innermost first, except the owned locals the call moves. `None`
-    /// keeps the call an ordinary call, when a scope has state the call cannot drop early (a chain,
-    /// or a destructuring `let`), or when an argument borrows from a local that is dropped or a
-    /// local of this frame.
-    fn tail_drops(&self, args: &[Operand]) -> Result<Option<Vec<LocalId>>, LowerError> {
-        let body = self.body();
-        let mut pending = Vec::new();
-        for frame in self.frames.iter().rev() {
-            match frame {
-                Frame::Let { node, levels, .. } => {
-                    if !levels.is_empty() {
-                        return Ok(None);
-                    }
-                    self.scope_locals(*node as u32, &mut pending)?;
-                }
-                Frame::Arm { node, .. } => self.scope_locals(*node as u32, &mut pending)?,
-                Frame::Match(m) => {
-                    if m.chain {
-                        return Ok(None);
-                    }
-                    let drops = &body.drops;
-                    let mut k = drops.partition_point(|d| (d.matched as usize) < m.node);
-                    while k < drops.len() && drops[k].matched as usize == m.node {
-                        let local = self.local_of[drops[k].local as usize].ok_or_else(|| {
-                            bug("a match releases an undeclared local", String::new())
-                        })?;
-                        pending.push(local);
-                        k += 1;
-                    }
-                }
-                Frame::ChainArm(_) => return Ok(None),
-            }
-        }
-        self.scope_locals(FUNCTION_SCOPE, &mut pending)?;
-        let mut moved = Vec::new();
-        for op in args {
-            let (Operand::Move(p) | Operand::Copy(p)) = *op else {
-                continue;
-            };
-            let is_ref = self.m.is_ref(self.locals[p.local.ix()].ty);
-            if p.deref || is_ref {
-                if self.borrows_pending(p.local, &pending) {
-                    return Ok(None);
-                }
-            } else if pending.contains(&p.local) {
-                // A whole owned local moved into the call is the callee's, not dropped here.
-                if !matches!(op, Operand::Move(_)) || p.path.len != 0 {
-                    return Ok(None);
-                }
-                moved.push(p.local);
-            }
-        }
-        pending.retain(|l| !moved.contains(l));
-        Ok(Some(pending))
-    }
-
-    /// Whether a reference local borrows from a local that is dropped at a scope end (`pending`),
-    /// or from a local of this frame that is not a parameter, or from unknown roots.
-    fn borrows_pending(&self, l: LocalId, pending: &[LocalId]) -> bool {
-        let mut seen = vec![false; self.locals.len()];
-        let mut work = vec![l];
-        while let Some(x) = work.pop() {
-            if std::mem::replace(&mut seen[x.ix()], true) {
-                continue;
-            }
-            let roots: Vec<LocalId> = match self.locals[x.ix()].roots {
-                Roots::None => continue,
-                Roots::Unknown => return true,
-                Roots::Inherit(b) => vec![b],
-                Roots::List(r) => self.lists[r.start as usize..(r.start + r.len) as usize].to_vec(),
-            };
-            for root in roots {
-                if pending.contains(&root) {
-                    return true;
-                }
-                let local = &self.locals[root.ix()];
-                if local.kind == LocalKind::Param {
-                    continue;
-                }
-                if !self.m.is_ref(local.ty) {
-                    return true;
-                }
-                work.push(root);
-            }
-        }
-        false
+    /// Emits a tail call: an assignment to the result that the back end may make a tail call.
+    fn emit_tail(&mut self, stmt: Stmt, node: usize) {
+        let span = self.lower_span(self.body().origin[node]);
+        let region = self.cur();
+        let buf = &mut self.bufs[region];
+        buf.tails.push(buf.stmts.len());
+        buf.stmts.push((stmt, Some(span)));
     }
 
     /// The droppable locals a scope drops at its end, appended to `out` in Own's order.
@@ -1621,13 +1637,17 @@ impl<'a> Lowering<'a> {
         let mut stmts = Vec::new();
         let mut spans = Vec::new();
         let mut lists = std::mem::take(&mut self.lists);
+        let mut tail = Vec::new();
         for buf in std::mem::take(&mut self.bufs) {
             let lstart = lists.len() as u32;
             lists.extend(buf.locals);
             let sstart = stmts.len() as u32;
-            for (stmt, span) in buf.stmts {
+            let mut marks = buf.tails.iter().peekable();
+            for (k, (stmt, span)) in buf.stmts.into_iter().enumerate() {
+                let is_tail = marks.next_if(|&&m| m == k).is_some();
                 stmts.push(stmt);
                 spans.push(span);
+                tail.push(is_tail);
             }
             regions.push(Region {
                 locals: Range {
@@ -1653,7 +1673,7 @@ impl<'a> Lowering<'a> {
             operands: std::mem::take(&mut self.operands),
             steps: std::mem::take(&mut self.steps),
             spans,
-            tail: Vec::new(),
+            tail,
         }
     }
 }
