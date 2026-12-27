@@ -685,3 +685,24 @@ impl Module {
         &self.symbols[sym.ix()]
     }
 }
+
+/// Pushes the operands of an instruction (not its results) onto `out`.
+pub fn inst_operands(func: &Function, op: &Op, out: &mut Vec<ValueId>) {
+    match *op {
+        Op::Const { .. } | Op::FuncAddr(_) | Op::SlotAddr(_) | Op::Alloc(_) => {}
+        Op::Bin { a, b, .. } | Op::Ovf { a, b, .. } => out.extend([a, b]),
+        Op::Un { a, .. } => out.push(a),
+        Op::PtrAdd { p, n } => out.extend([p, n]),
+        Op::Load { base, .. } => out.push(base),
+        Op::Store { base, value, .. } => out.extend([base, value]),
+        Op::Free(x) | Op::Retain(x) => out.push(x),
+        Op::Release { value, .. } => out.push(value),
+        Op::Call { callee, args, .. } => {
+            if let Callee::Indirect { value: v, .. } = callee {
+                out.push(v);
+            }
+            out.extend_from_slice(func.list(args));
+        }
+        Op::Intrinsic { args, .. } => out.extend_from_slice(func.list(args)),
+    }
+}

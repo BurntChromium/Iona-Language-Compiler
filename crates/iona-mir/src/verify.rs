@@ -28,7 +28,7 @@
 
 use crate::cfg::Cfg;
 use crate::model::{
-    BlockId, Callee, Effect, Function, Module, Op, SpanId, Target, Term, Ty, ValueId,
+    BlockId, Callee, Effect, Function, Module, Op, SpanId, Target, Term, Ty, ValueId, inst_operands,
 };
 
 /// The class of a verification error. Each has a short name for tests and reports.
@@ -110,27 +110,6 @@ pub struct Verified {
 struct Sig {
     params: Vec<Ty>,
     results: Vec<Ty>,
-}
-
-/// Pushes the operands of an instruction (not its results) onto `out`.
-fn operands(func: &Function, op: &Op, out: &mut Vec<ValueId>) {
-    match *op {
-        Op::Const { .. } | Op::FuncAddr(_) | Op::SlotAddr(_) | Op::Alloc(_) => {}
-        Op::Bin { a, b, .. } | Op::Ovf { a, b, .. } => out.extend([a, b]),
-        Op::Un { a, .. } => out.push(a),
-        Op::PtrAdd { p, n } => out.extend([p, n]),
-        Op::Load { base, .. } => out.push(base),
-        Op::Store { base, value, .. } => out.extend([base, value]),
-        Op::Free(x) | Op::Retain(x) => out.push(x),
-        Op::Release { value, .. } => out.push(value),
-        Op::Call { callee, args, .. } => {
-            if let Callee::Indirect { value, .. } = callee {
-                out.push(value);
-            }
-            out.extend_from_slice(func.list(args));
-        }
-        Op::Intrinsic { args, .. } => out.extend_from_slice(func.list(args)),
-    }
 }
 
 fn signatures(module: &Module) -> (Vec<Sig>, Vec<Sig>) {
@@ -810,7 +789,7 @@ fn check_function(
         let block_id = BlockId(b as u32);
         for (k, inst) in func.block_insts(block_id).iter().enumerate() {
             ops.clear();
-            operands(func, &inst.op, &mut ops);
+            inst_operands(func, &inst.op, &mut ops);
             for &v in &ops {
                 checker.use_at(v, block_id, 1 + k as u32, inst.span)?;
             }
