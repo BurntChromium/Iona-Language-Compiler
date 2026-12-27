@@ -469,6 +469,10 @@ judgment. Not proven: calls with more than two reference arguments.
     behavior written as idiomatic Python, not as a transliteration. Both sets grow as features
     land.
   - *First slice done:* `iona run` takes surface programs.
+  - *Generics done:* type parameters on functions and data types, without bounds, monomorphized
+    on SIR. A program may have at most 20000 generic instances. Left: type-parameter bounds
+    (they need syntax and item 15), explicit type arguments on values, references as type
+    arguments, and generic aliases.
   - *Tail-call drops are still super-linear* in three corner cases: a recursive group whose
     members tail-call many different functions of the group while holding many values;
     callees with reference parameters, which drop at each call site; and the placement of the
