@@ -134,7 +134,7 @@ fn polymorphic_recursion(st: &mut State, program: &Program) {
             };
             let ok = match scratch.get(ty) {
                 Ty::Param { index, .. } => index < group_use.caller_arity,
-                _ => !mentions_param(&scratch, ty),
+                _ => !iona_core::capability::has_param(&scratch, ty),
             };
             if !ok {
                 let name = program.defs[group_use.callee.index()].name.clone();
@@ -151,21 +151,4 @@ fn polymorphic_recursion(st: &mut State, program: &Program) {
             }
         }
     }
-}
-
-/// Whether a type has a parameter anywhere in it. Its walk is an explicit stack.
-fn mentions_param(types: &iona_core::Types, ty: iona_core::TypeId) -> bool {
-    let mut stack = vec![ty];
-    while let Some(t) = stack.pop() {
-        match types.get(t) {
-            Ty::Param { .. } => return true,
-            Ty::Apply(f, a) => {
-                stack.push(f);
-                stack.push(a);
-            }
-            Ty::Ref(_, inner) => stack.push(inner),
-            Ty::Int | Ty::Data(_) | Ty::Unknown => {}
-        }
-    }
-    false
 }

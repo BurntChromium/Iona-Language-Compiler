@@ -294,7 +294,7 @@ fn subst(types: &mut Types, ty: TypeId, args: &[TypeId], unknown: TypeId) -> Typ
 }
 
 /// Whether a type contains a parameter, at any depth.
-fn has_param(types: &Types, ty: TypeId) -> bool {
+pub fn has_param(types: &Types, ty: TypeId) -> bool {
     let mut stack = vec![ty];
     while let Some(t) = stack.pop() {
         match types.get(t) {
