@@ -57,11 +57,70 @@ fn needs_temporary(tree: &Tree, cx: &Cx<'_>, node: u32, ctx: Ctx) -> bool {
     if is_place(entry.kind) || entry.kind == Kind::Arm {
         return false;
     }
-    let is_ref = matches!(cx.types.get(entry.ty), Ty::Ref(..));
     match ctx {
-        Ctx::Ref(_) => !is_ref,
-        Ctx::Value(_) | Ctx::Scrut => is_ref,
+        Ctx::Ref(_) => !is_reference(tree, cx, node),
+        Ctx::Value(_) | Ctx::Scrut => is_ref_ty(cx, entry.ty),
         Ctx::Plain | Ctx::Target | Ctx::Chain | Ctx::Holds => false,
+    }
+}
+
+/// Whether a type is a reference.
+fn is_ref_ty(cx: &Cx<'_>, ty: TypeId) -> bool {
+    matches!(cx.types.get(ty), Ty::Ref(..))
+}
+
+/// Whether a non-place node's value is a reference, decided before the modes are. A match, a let
+/// or a sequence is one when its tails are, and a match is one only when every arm is: a match with
+/// a value arm is bound as a whole, and its reference arms are copied through. The match's own type
+/// is not read, since inference gives a match the type its context expects, which is a reference
+/// where a reference is expected. A local or a path that is a binder of an arm is a reference when
+/// its type says so, and when it is not yet known: a binder of a match by reference is decided by
+/// its match, after this.
+fn is_reference(tree: &Tree, cx: &Cx<'_>, node: u32) -> bool {
+    let entry = &tree.nodes[node as usize];
+    match entry.kind {
+        Kind::Match => entry.kids[1..]
+            .iter()
+            .all(|&arm| is_reference(tree, cx, arm)),
+        Kind::Arm => is_reference(tree, cx, entry.kids[2]),
+        Kind::Let => is_reference(tree, cx, entry.kids[3]),
+        Kind::Seq => is_reference(tree, cx, entry.kids[1]),
+        Kind::Local => tree.is_arm_binder(entry.payload) || is_ref_ty(cx, entry.ty),
+        Kind::Field => {
+            let root = field_root(tree, node);
+            tree.is_arm_binder(tree.nodes[root as usize].payload) || is_ref_ty(cx, entry.ty)
+        }
+        _ => is_ref_ty(cx, entry.ty),
+    }
+}
+
+/// The local node a path starts from.
+fn field_root(tree: &Tree, node: u32) -> u32 {
+    let mut at = node;
+    while tree.nodes[at as usize].kind == Kind::Field {
+        at = tree.nodes[at as usize].kids[0];
+    }
+    at
+}
+
+/// The type a value has once it is bound to a local: a match, a let or a sequence has the type of
+/// its tail, which is the first value arm of a match, and any other node has its own type.
+fn value_ty_of(tree: &Tree, cx: &Cx<'_>, node: u32) -> TypeId {
+    let entry = &tree.nodes[node as usize];
+    let tail = match entry.kind {
+        Kind::Match => entry.kids[1..]
+            .iter()
+            .copied()
+            .find(|&arm| !is_reference(tree, cx, arm))
+            .or_else(|| entry.kids.get(1).copied()),
+        Kind::Arm => Some(entry.kids[2]),
+        Kind::Let => Some(entry.kids[3]),
+        Kind::Seq => Some(entry.kids[1]),
+        _ => None,
+    };
+    match tail {
+        Some(tail) => value_ty_of(tree, cx, tail),
+        None => entry.ty,
     }
 }
 
@@ -151,10 +210,8 @@ fn let_holds(tree: &Tree, node: u32) -> bool {
 /// Binds the body's result to a temporary, and returns the let that does it: the value is the
 /// result, and the body is a use of the temporary in the result's context.
 fn bind_root(tree: &mut Tree, cx: &mut Cx<'_>, root: u32, ctx: Ctx) -> u32 {
-    let (value_ty, span) = {
-        let entry = &tree.nodes[root as usize];
-        (entry.ty, entry.origin)
-    };
+    let value_ty = value_ty_of(tree, cx, root);
+    let span = tree.nodes[root as usize].origin;
     let local = tree.new_local(value_ty, span);
     let use_ty = use_type(cx, value_ty, ctx);
     let occurrence = tree.push(Kind::Local, local, span, use_ty, ctx, Vec::new());
@@ -182,10 +239,8 @@ fn bind_child(
     inner: Option<u32>,
     node_ctx: Ctx,
 ) -> (u32, u32) {
-    let (value_ty, span) = {
-        let entry = &tree.nodes[value as usize];
-        (entry.ty, entry.origin)
-    };
+    let value_ty = value_ty_of(tree, cx, value);
+    let span = tree.nodes[value as usize].origin;
     let local = tree.new_local(value_ty, span);
     let use_ty = use_type(cx, value_ty, ctx);
     let occurrence = tree.push(Kind::Local, local, span, use_ty, ctx, Vec::new());

@@ -101,7 +101,7 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
     // The copies bound by a match are new nodes, so the types are settled over a postorder that has
     // them.
     let post = tree.postorder();
-    settle_types(tree, &post);
+    settle_types(tree, cx, &post);
     true
 }
 
@@ -109,7 +109,7 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
 /// gave them may name a reference that a use no longer is: a copy of a binder that holds a reference
 /// reads the value it names. A let binder takes the type of its value, and a let, an arm, a
 /// sequence or a match takes the type of its result.
-fn settle_types(tree: &mut Tree, post: &[u32]) {
+fn settle_types(tree: &mut Tree, cx: &Cx<'_>, post: &[u32]) {
     for &node in post {
         let at = node as usize;
         let kids = tree.nodes[at].kids.clone();
@@ -127,7 +127,15 @@ fn settle_types(tree: &mut Tree, post: &[u32]) {
             Kind::Arm => tree.nodes[at].ty = tree.nodes[kids[2] as usize].ty,
             Kind::Seq => tree.nodes[at].ty = tree.nodes[kids[1] as usize].ty,
             Kind::Match => {
-                if let Some(&arm) = kids.get(1) {
+                // The match has the type of its first arm that is a value, as the temporary bound
+                // around it does (see `context::value_ty_of`); a match of references has the first.
+                let arms = &kids[1..];
+                let pick = arms
+                    .iter()
+                    .copied()
+                    .find(|&arm| !matches!(cx.types.get(tree.nodes[arm as usize].ty), Ty::Ref(..)))
+                    .or_else(|| arms.first().copied());
+                if let Some(arm) = pick {
                     tree.nodes[at].ty = tree.nodes[arm as usize].ty;
                 }
             }

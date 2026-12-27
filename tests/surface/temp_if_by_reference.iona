@@ -1,0 +1,8 @@
+// expect: 17
+// An if or a match that is not a reference, used where a reference is expected, is one temporary
+// for the whole expression: its arms are values, and the temporary is not bound inside an arm.
+fn show (n : view Int) -> Int = n + 0
+fn pick (a : Int) -> Int = show (if a == 0 { 1 } else { 2 })
+fn arms (a : Int) -> Int = show (match a { | 0 -> 1 | 1 -> a | _ -> 3 })
+fn bind (a : Int) -> Int = show (if a == 0 { a + 5 } else { a })
+fn main () -> Int = pick 0 + pick 5 + arms 0 + arms 1 + arms 7 + bind 0 + bind 4

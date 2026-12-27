@@ -53,11 +53,22 @@ pub(super) struct Tree {
     /// reference type here.
     pub local_ty: Vec<Option<TypeId>>,
     pub local_span: Vec<Option<Span>>,
+    /// Whether each local is a binder of a match arm, whose mode the match decides.
+    pub arm_binder: Vec<bool>,
     /// The moves the decisions make, with their reasons. Tree indices.
     pub moves: Vec<(u32, MoveWhy)>,
 }
 
 impl Tree {
+    /// Whether a local is a binder of a match arm. Its type is decided by the match, after the
+    /// contexts are.
+    pub fn is_arm_binder(&self, local: u32) -> bool {
+        self.arm_binder
+            .get(local as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+
     /// Reads a body. Its parameters are the first locals, typed and named by `params`.
     pub fn from_body(body: &Body, params: &[Named]) -> Tree {
         let n = body.len();
@@ -89,14 +100,23 @@ impl Tree {
                 local_span[i] = Some(param.span);
             }
         }
+        let mut arm_binder = vec![false; local_count];
         for node in &nodes {
             if node.kind == Kind::PVar {
                 let local = node.payload as usize;
                 local_ty[local] = Some(node.ty);
                 local_span[local] = Some(node.origin);
             }
+            if node.kind == Kind::Arm {
+                let offset = node.payload as usize;
+                let count = body.extra[offset] as usize;
+                for &local in &body.extra[offset + 1..offset + 1 + count] {
+                    arm_binder[local as usize] = true;
+                }
+            }
         }
         Tree {
+            arm_binder,
             root: n.saturating_sub(1) as u32,
             nodes,
             extra: body.extra.clone(),
