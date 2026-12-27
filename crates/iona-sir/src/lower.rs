@@ -16,8 +16,8 @@ use std::collections::HashMap;
 use iona_base::scc::components;
 use iona_base::{FileId, SourceMap, Span as CoreSpan};
 use iona_core::{
-    Body, DefId, DefKind, FUNCTION_SCOPE, Kind, Lang, Named, Program, RefMode as CoreRef, RefRoots,
-    Ty as CoreTy, TypeId as CoreTypeId, UseMode,
+    Body, DefId, DefKind, FUNCTION_SCOPE, Kind, Lang, NO_INST, Named, Program, RefMode as CoreRef,
+    RefRoots, Ty as CoreTy, TypeId as CoreTypeId, UseMode,
 };
 
 mod chain;
@@ -47,6 +47,9 @@ pub enum LowerError {
 pub fn lower(program: &Program, map: &SourceMap) -> Result<Module, LowerError> {
     let mut lw = Lowering::new(program, map);
     lw.declare_items()?;
+    lw.declare_applied()?;
+    lw.m.seal_applied()
+        .map_err(|message| bug("an applied type", message))?;
     // The recursive groups: the strongly connected components of the call graph, once per program.
     let mut edges: Vec<Vec<usize>> = vec![Vec::new(); program.defs.len()];
     for (index, def) in program.defs.iter().enumerate() {
@@ -72,7 +75,8 @@ pub fn lower(program: &Program, map: &SourceMap) -> Result<Module, LowerError> {
         };
         let fid = lw.fn_of[index].expect("a declared function has an id");
         lw.caller = index;
-        let f = lw.function(body, params, def.name.as_str(), fid)?;
+        let mut f = lw.function(body, params, def.name.as_str(), fid)?;
+        f.type_names = lw.param_names(&def.params);
         lw.m.fns[fid.0 as usize] = f;
     }
     Ok(lw.m)
@@ -211,6 +215,8 @@ struct Lowering<'a> {
     caller: usize,
     /// For each definition, the calls in the body being lowered to callees of the caller's group.
     group_calls: Vec<u32>,
+    /// The type arguments of the calls and constructions of the body being lowered, in one array.
+    type_args: Vec<TyId>,
 
     /// The arm and match scopes enclosing the current point, innermost last.
     arm_scopes: Vec<ArmScope>,
@@ -274,6 +280,7 @@ impl<'a> Lowering<'a> {
             group: Vec::new(),
             caller: 0,
             group_calls: Vec::new(),
+            type_args: Vec::new(),
 
             arm_scopes: Vec::new(),
             lets: Vec::new(),
@@ -292,15 +299,25 @@ impl<'a> Lowering<'a> {
     /// bodies can refer to any of them.
     fn declare_items(&mut self) -> Result<(), LowerError> {
         let program = self.program;
+        // A generic data type is declared only when some application names it: a type is used only
+        // through an application, so a generic type nothing applies is never needed, and a program
+        // that declares one and never uses it lowers as it did before generics.
+        let mut applied = vec![false; program.defs.len()];
+        for index in 0..program.types.len() {
+            if let CoreTy::Apply(head, _) = program.types.get(CoreTypeId::new(index))
+                && let CoreTy::Data(def) = program.types.get(head)
+            {
+                applied[def.index()] = true;
+            }
+        }
         // Data types first, so that field types can refer to any of them.
-        // A generic data type has no SIR form: the driver reports a program that uses one before it
-        // is lowered, and a generic type nothing uses is never needed.
         for (index, def) in program.defs.iter().enumerate() {
             if let DefKind::Data { .. } = def.kind
-                && def.arity() == 0
+                && (def.arity() == 0 || applied[index])
             {
                 let name = self.m.sym(&def.name);
                 let id = DataId(self.m.datas.len() as u32);
+                let param_names = self.param_names(&def.params);
                 self.m.datas.push(Data {
                     name,
                     owned: program.owned.get(index).copied().unwrap_or(false),
@@ -308,6 +325,7 @@ impl<'a> Lowering<'a> {
                     tag: false,
                     ctors: Range { start: 0, len: 0 },
                     lang: program.lang.role_of(DefId::new(index)),
+                    param_names,
                 });
                 self.data_of[index] = Some(id);
                 if self.m.datas[id.0 as usize].lang == Some(Lang::Unit) {
@@ -318,7 +336,7 @@ impl<'a> Lowering<'a> {
         // The groups, once every data type has its id: a group's representative is a data type.
         for (index, def) in program.defs.iter().enumerate() {
             if let DefKind::Data { .. } = def.kind
-                && def.arity() == 0
+                && self.data_of[index].is_some()
             {
                 let rep = program.group.get(index).map_or(index, |g| g.index());
                 let Some(group) = self.data_of.get(rep).copied().flatten() else {
@@ -332,19 +350,25 @@ impl<'a> Lowering<'a> {
             let DefKind::Data { ctors } = &def.kind else {
                 continue;
             };
-            if def.arity() > 0 {
+            let Some(data) = self.data_of[index] else {
                 continue;
-            }
-            let data = self.data_of[index].expect("a data type has an id");
+            };
             let start = self.m.ctors.len() as u32;
             for (tag, &ctor_def) in ctors.iter().enumerate() {
                 let DefKind::Ctor { fields, .. } = &program.defs[ctor_def.index()].kind else {
                     return Err(bug("a data type lists a non-constructor", def.name.clone()));
                 };
                 let field_start = self.m.fields.len() as u32;
-                for named in fields.iter() {
+                for (k, named) in fields.iter().enumerate() {
                     let ty = self.field_ty(named)?;
-                    let name = self.m.sym(&named.name);
+                    // A positional field has no name in the core; the textual form needs one, so it
+                    // is named by its position.
+                    let text = if named.name.is_empty() {
+                        format!("f{k}")
+                    } else {
+                        named.name.clone()
+                    };
+                    let name = self.m.sym(&text);
                     self.m.fields.push(Field { name, ty });
                 }
                 let cname = self.m.sym(&program.defs[ctor_def.index()].name);
@@ -405,6 +429,63 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
+    /// Declares every saturated application in the core, with its capability. A partial application
+    /// is on the way to one and is no value's type, so it is not declared.
+    fn declare_applied(&mut self) -> Result<(), LowerError> {
+        let program = self.program;
+        for index in 0..program.types.len() {
+            let core = CoreTypeId::new(index);
+            if !matches!(program.types.get(core), CoreTy::Apply(..)) {
+                continue;
+            }
+            let mut head = core;
+            let mut args = 0;
+            while let CoreTy::Apply(f, _) = program.types.get(head) {
+                args += 1;
+                head = f;
+            }
+            let saturated = match program.types.get(head) {
+                CoreTy::Data(def) => args == program.defs[def.index()].arity(),
+                _ => false,
+            };
+            if saturated {
+                let ty = self.ty(core)?;
+                self.m.declare_applied(ty, program.is_owned(core));
+            }
+        }
+        Ok(())
+    }
+
+    /// The names of a declaration's type parameters, interned.
+    fn param_names(&mut self, params: &[iona_core::SymbolId]) -> Vec<Sym> {
+        params
+            .iter()
+            .map(|p| {
+                let text = self.program.symbols[p.index()].clone();
+                self.m.sym(&text)
+            })
+            .collect()
+    }
+
+    /// The type arguments of a call or construction, read from its instantiation: a count, then the
+    /// core types. Appended to the function's array, and empty for a node with no instantiation.
+    fn type_args_of(&mut self, inst: u32) -> Result<Range, LowerError> {
+        if inst == NO_INST {
+            return Ok(Range::default());
+        }
+        let body = self.body();
+        let start = self.type_args.len() as u32;
+        for k in 0..body.list(inst).len() {
+            let raw = body.list(inst)[k];
+            let ty = self.ty(CoreTypeId::new(raw as usize))?;
+            self.type_args.push(ty);
+        }
+        Ok(Range {
+            start,
+            len: self.type_args.len() as u32 - start,
+        })
+    }
+
     fn push_global(&mut self, name: Sym, def: GlobalDef) -> GlobalId {
         self.m.globals.push(Global { name, def });
         GlobalId(self.m.globals.len() as u32 - 1)
@@ -446,11 +527,13 @@ impl<'a> Lowering<'a> {
                         String::new(),
                     ));
                 }
-                CoreTy::Param { .. } | CoreTy::Apply(..) => {
-                    return Err(bug(
-                        "a generic type reached lowering",
-                        "the driver reports generic code before it is lowered".to_string(),
-                    ));
+                CoreTy::Param { index, .. } => {
+                    break self.m.intern(Ty::Param { index });
+                }
+                CoreTy::Apply(f, a) => {
+                    let head = self.ty(f)?;
+                    let arg = self.ty(a)?;
+                    break self.m.intern(Ty::Apply(head, arg));
                 }
                 CoreTy::Data(def) => {
                     let data = self.data_of[def.index()]
@@ -513,6 +596,7 @@ impl<'a> Lowering<'a> {
         self.lets.clear();
         self.live.clear();
         self.arm_scopes.clear();
+        self.type_args.clear();
         self.shared.clear();
         self.shared_of.clear();
         self.count_group_calls(body);
@@ -773,11 +857,12 @@ impl<'a> Lowering<'a> {
                 let global = self.global_of[callee].ok_or_else(|| {
                     bug("a call names a definition with no global", String::new())
                 })?;
+                let targs = self.type_args_of(body.inst[i])?;
                 // Only a call within the caller's recursive group can be a tail call: any other
                 // call keeps the drop order of its scopes.
                 if self.is_tail(i)
                     && self.group[callee] == self.group[self.caller]
-                    && self.tail_call(i, callee, global, &args)?
+                    && self.tail_call(i, callee, global, targs, &args)?
                 {
                     self.vals.push(Val {
                         op: Operand::Move(whole(self.result_local())),
@@ -790,7 +875,7 @@ impl<'a> Lowering<'a> {
                 self.emit(
                     Stmt::Assign {
                         dst: whole(t),
-                        rv: Rvalue::Call(global, range),
+                        rv: Rvalue::Call(global, targs, range),
                     },
                     i,
                 );
@@ -806,12 +891,13 @@ impl<'a> Lowering<'a> {
                 let roots = self.roots_of(i, ty)?;
                 let ctor = self.ctor_of[body.payload[i] as usize]
                     .ok_or_else(|| bug("a construction names a non-constructor", String::new()))?;
+                let targs = self.type_args_of(body.inst[i])?;
                 let range = self.operand_range(&fields);
                 let t = self.temp(ty, roots);
                 self.emit(
                     Stmt::Assign {
                         dst: whole(t),
-                        rv: Rvalue::Construct(ctor, range),
+                        rv: Rvalue::Construct(ctor, targs, range),
                     },
                     i,
                 );
@@ -984,7 +1070,7 @@ impl<'a> Lowering<'a> {
         self.emit(
             Stmt::Assign {
                 dst: whole(t),
-                rv: Rvalue::Construct(unit_ctor, empty),
+                rv: Rvalue::Construct(unit_ctor, Range::default(), empty),
             },
             i,
         );
@@ -1263,6 +1349,8 @@ impl<'a> Lowering<'a> {
             steps: std::mem::take(&mut self.steps),
             spans,
             tail,
+            type_names: Vec::new(),
+            type_args: std::mem::take(&mut self.type_args),
         }
     }
 }

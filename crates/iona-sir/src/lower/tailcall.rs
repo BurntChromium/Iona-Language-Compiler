@@ -23,7 +23,8 @@ use std::collections::{HashMap, HashSet};
 use iona_core::{DefKind, FUNCTION_SCOPE, Kind};
 
 use super::{Body, Frame, LowerError, Lowering, bug, whole};
-use crate::model::{GlobalId, LocalId, LocalKind, Operand, RegionId, Roots, Rvalue, Stmt};
+use crate::model::{GlobalId, LocalId, LocalKind, Operand, Range, RegionId, Roots, Rvalue, Stmt};
+use iona_core::NO_INST;
 
 /// An arm, or a match, whose droppable locals a tail call inside it releases at the call. A chain
 /// arm, a chain match and a destructuring `let` with open levels are scopes of this kind too.
@@ -68,7 +69,9 @@ impl Lowering<'_> {
         }
         let caller_group = self.group[self.caller];
         for i in 0..body.len() {
-            if body.kind[i] == Kind::Call {
+            // A call of a generic callee is never shared: each site releases its own scopes, so a
+            // shared block needs no type arguments.
+            if body.kind[i] == Kind::Call && body.inst[i] == NO_INST {
                 let callee = body.payload[i] as usize;
                 if self.group[callee] == caller_group {
                     self.group_calls[callee] += 1;
@@ -118,6 +121,7 @@ impl Lowering<'_> {
         node: usize,
         callee: usize,
         global: GlobalId,
+        targs: Range,
         args: &[Operand],
     ) -> Result<bool, LowerError> {
         if !self.call_args_ok(args) {
@@ -145,7 +149,7 @@ impl Lowering<'_> {
         let live_moved = moved.iter().filter(|&&l| self.is_live(l)).count();
         let needs = !inner.is_empty() || self.lets.len() + self.param_drops > live_moved;
         if !needs {
-            self.emit_tail_call(node, global, args);
+            self.emit_tail_call(node, global, targs, args);
             return Ok(true);
         }
         if !self.planned.contains(&callee) || !self.no_ref_params(callee)? {
@@ -162,7 +166,7 @@ impl Lowering<'_> {
             for l in params.into_iter().filter(|l| !moved.contains(l)) {
                 self.emit(Stmt::Release(l), node);
             }
-            self.emit_tail_call(node, global, args);
+            self.emit_tail_call(node, global, targs, args);
             self.emit(Stmt::Exit(RegionId(0)), node);
             return Ok(true);
         }
@@ -203,12 +207,12 @@ impl Lowering<'_> {
     }
 
     /// Emits the tail call: the assignment of the result, which the back end may make a tail call.
-    fn emit_tail_call(&mut self, node: usize, global: GlobalId, args: &[Operand]) {
+    fn emit_tail_call(&mut self, node: usize, global: GlobalId, targs: Range, args: &[Operand]) {
         let range = self.operand_range(args);
         self.emit_tail(
             Stmt::Assign {
                 dst: whole(self.result_local()),
-                rv: Rvalue::Call(global, range),
+                rv: Rvalue::Call(global, targs, range),
             },
             node,
         );
@@ -309,7 +313,7 @@ impl Lowering<'_> {
         let caller_group = self.group[self.caller];
         let mut span: HashMap<usize, (usize, usize)> = HashMap::new();
         for i in 0..n {
-            if body.kind[i] != Kind::Call {
+            if body.kind[i] != Kind::Call || body.inst[i] != NO_INST {
                 continue;
             }
             let callee = body.payload[i] as usize;
@@ -436,7 +440,7 @@ impl Lowering<'_> {
         let range = self.operand_range(&ops);
         let call = Stmt::Assign {
             dst: whole(self.result_local()),
-            rv: Rvalue::Call(self.shared[s].global, range),
+            rv: Rvalue::Call(self.shared[s].global, Range::default(), range),
         };
         after.push((call, None));
         let tail_at = after.len() - 1;

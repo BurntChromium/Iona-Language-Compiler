@@ -52,6 +52,9 @@ pub fn repr(m: &sir::Module, ty: sir::TyId) -> Ty {
                 Ty::Ptr
             }
         }
+        sir::Ty::Param { .. } | sir::Ty::Apply(..) => {
+            unreachable!("the back end sees no type parameter: build checks the module first")
+        }
     }
 }
 
@@ -145,11 +148,19 @@ fn desc_ty(m: &sir::Module, ty: sir::TyId) -> DescTy {
         sir::Ty::Int => DescTy::Int,
         sir::Ty::Ref(..) => DescTy::Ref,
         sir::Ty::Data(d) => DescTy::Data(TypeDescId(d.0)),
+        sir::Ty::Param { .. } | sir::Ty::Apply(..) => {
+            unreachable!("the back end sees no type parameter: build checks the module first")
+        }
     }
 }
 
 /// Builds a verified SIR module into MIR.
 pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
+    if let Some(what) = generic_form(src) {
+        return Err(BuildError {
+            message: format!("generic code reached the back end: {what}"),
+        });
+    }
     let mut cx = Ctx {
         sir: src,
         symbols: vec![String::new()],
@@ -335,4 +346,25 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         functions,
         entries,
     })
+}
+
+/// The first generic form in a module, if there is one: monomorphization removes them all before
+/// the back end, and a module that still has one is a compiler bug.
+fn generic_form(m: &sir::Module) -> Option<&'static str> {
+    if m.datas.iter().any(|d| !d.param_names.is_empty()) {
+        return Some("a generic data type");
+    }
+    if m.fns
+        .iter()
+        .any(|f| !f.type_names.is_empty() || !f.type_args.is_empty())
+    {
+        return Some("a generic function or call");
+    }
+    if m.types
+        .iter()
+        .any(|t| matches!(t, sir::Ty::Param { .. } | sir::Ty::Apply(..)))
+    {
+        return Some("a type parameter or an application");
+    }
+    None
 }

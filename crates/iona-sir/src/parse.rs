@@ -63,6 +63,8 @@ const KEYWORDS: &[&str] = &[
     "edit",
     "ref",
     "Int",
+    "applied",
+    "plain",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +83,7 @@ struct Tok {
 }
 
 const SYMBOLS: &[&str] = &[
-    "->", "=>", "(", ")", "{", "}", "[", "]", ",", ":", ";", "=", "!", "*", ".", "|",
+    "->", "=>", "(", ")", "{", "}", "[", "]", ",", ":", ";", "=", "!", "*", ".", "|", "$",
 ];
 
 fn lex(src: &str) -> Res<Vec<Tok>> {
@@ -174,6 +176,8 @@ enum Frame {
     },
     Match {
         scrut: Place,
+        /// The type of the scrutinee, which gives the field types of each arm.
+        ty: TyId,
         mode: MatchMode,
         /// The matched data type, or `None` for a match on `Int`.
         data: Option<DataId>,
@@ -199,6 +203,12 @@ struct Parser<'a> {
     ctor_ids: HashMap<&'a str, CtorId>,
     global_ids: HashMap<&'a str, GlobalId>,
     global_first_use: Vec<usize>,
+    /// The type parameters in scope: those of the declaration being read. A name among them is a
+    /// parameter, by its position.
+    params: Vec<&'a str>,
+    /// Each use of a data type with its number of arguments and offset, checked once every
+    /// declaration is read.
+    arity_uses: Vec<(DataId, usize, usize)>,
 }
 
 impl<'a> Parser<'a> {
@@ -292,6 +302,7 @@ impl<'a> Parser<'a> {
             tag: false,
             ctors: Range::default(),
             lang: None,
+            param_names: Vec::new(),
         });
         self.data_defined.push(false);
         self.data_first_use.push(self.offset());
@@ -314,8 +325,25 @@ impl<'a> Parser<'a> {
         id
     }
 
-    /// A type: `Int`, a data type, or `ref [view|edit]` of `Int` or a data type.
+    /// A type: `Int`, a type parameter in scope, a data type, an application `T[ARGS]` of a data
+    /// type, or `ref [view|edit] T` of any type but a reference. A parameter may also be written by
+    /// its position, `$N`, which is how the printer writes one.
     fn ty(&mut self) -> Res<TyId> {
+        let at = self.offset();
+        if self.is_sym("$") {
+            self.pos += 1;
+            let index = match self.peek() {
+                Kind::Int(v) if v >= 0 => v as u32,
+                _ => {
+                    return self.err(format!(
+                        "expected a parameter index, found {}",
+                        self.describe()
+                    ));
+                }
+            };
+            self.pos += 1;
+            return Ok(self.m.intern(Ty::Param { index }));
+        }
         let word = self.word()?;
         match word {
             "Int" => Ok(self.m.intern(Ty::Int)),
@@ -323,22 +351,88 @@ impl<'a> Parser<'a> {
                 self.expect_sym("[")?;
                 let mode = self.ref_mode()?;
                 self.expect_sym("]")?;
-                let inner = self.word()?;
-                let target = match inner {
-                    "Int" => self.m.intern(Ty::Int),
-                    name if !KEYWORDS.contains(&name) => {
-                        let d = self.data_ref(name);
-                        self.m.intern(Ty::Data(d))
-                    }
-                    _ => return self.err(format!("`{inner}` is not a type")),
-                };
-                Ok(self.m.intern(Ty::Ref(mode, target)))
+                let inner = self.ty()?;
+                if matches!(self.m.ty(inner), Ty::Ref(..)) {
+                    return self.err("a reference to a reference has no use");
+                }
+                Ok(self.m.intern(Ty::Ref(mode, inner)))
             }
             name if !KEYWORDS.contains(&name) => {
+                if let Some(index) = self.params.iter().position(|p| *p == name) {
+                    return Ok(self.m.intern(Ty::Param {
+                        index: index as u32,
+                    }));
+                }
                 let d = self.data_ref(name);
-                Ok(self.m.intern(Ty::Data(d)))
+                let args = self.type_args()?.unwrap_or_default();
+                self.arity_uses.push((d, args.len(), at));
+                let mut ty = self.m.intern(Ty::Data(d));
+                for arg in args {
+                    ty = self.m.intern(Ty::Apply(ty, arg));
+                }
+                Ok(ty)
             }
             _ => self.err(format!("`{word}` is not a type")),
+        }
+    }
+
+    /// The arguments of an application written in brackets, when there are brackets.
+    fn type_args(&mut self) -> Res<Option<Vec<TyId>>> {
+        if !self.is_sym("[") {
+            return Ok(None);
+        }
+        self.pos += 1;
+        let mut list = Vec::new();
+        if !self.is_sym("]") {
+            loop {
+                list.push(self.ty()?);
+                if self.is_sym(",") {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        self.expect_sym("]")?;
+        Ok(Some(list))
+    }
+
+    /// The type parameters of a declaration, in brackets when it has any.
+    fn type_params(&mut self) -> Res<Vec<&'a str>> {
+        let mut names: Vec<&'a str> = Vec::new();
+        if !self.is_sym("[") {
+            return Ok(names);
+        }
+        self.pos += 1;
+        loop {
+            let at = self.offset();
+            let name = self.name()?;
+            if names.contains(&name) {
+                return Err(ParseError {
+                    offset: at,
+                    message: format!("type parameter `{name}` is declared twice"),
+                });
+            }
+            names.push(name);
+            if self.is_sym(",") {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        self.expect_sym("]")?;
+        Ok(names)
+    }
+
+    /// The type a field has in a value of type `ty`: the declared field with the arguments of `ty`
+    /// substituted for the parameters.
+    fn field_type_of(&mut self, ty: TyId, ctor: CtorId, index: usize) -> TyId {
+        let template = self.m.fields_of(ctor)[index].ty;
+        let (_, args) = self.m.spine(ty);
+        if args.is_empty() {
+            template
+        } else {
+            self.m.subst(template, &args)
         }
     }
 
@@ -362,6 +456,8 @@ impl<'a> Parser<'a> {
             });
         }
         self.data_defined[id.ix()] = true;
+        self.params = self.type_params()?;
+        let param_names = self.params.iter().map(|p| self.m.sym(p)).collect();
         let lang = if self.is_word("lang") {
             self.pos += 1;
             let at = self.offset();
@@ -461,15 +557,47 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+        self.params.clear();
         let data = &mut self.m.datas[id.ix()];
         data.owned = declared_owned;
         data.group = declared_group.unwrap_or(id);
         data.lang = lang;
+        data.param_names = param_names;
         data.ctors = Range {
             start: first,
             len: self.m.ctors.len() as u32 - first,
         };
         self.m.seal_data(id);
+        Ok(())
+    }
+
+    /// An applied type with its capability: `applied T[ARGS] owned|plain ;`.
+    fn applied_decl(&mut self) -> Res<()> {
+        self.expect_word("applied")?;
+        let at = self.offset();
+        let ty = self.ty()?;
+        if !matches!(self.m.ty(ty), Ty::Apply(..)) {
+            return Err(ParseError {
+                offset: at,
+                message: "an applied declaration names an application, such as `Box[Int]`"
+                    .to_owned(),
+            });
+        }
+        let owned = match self.word()? {
+            "owned" => true,
+            "plain" => false,
+            other => {
+                return self.err(format!("expected `owned` or `plain`, found `{other}`"));
+            }
+        };
+        self.expect_sym(";")?;
+        if self.m.applied.contains_key(&ty) {
+            return Err(ParseError {
+                offset: at,
+                message: format!("`{}` is declared twice", self.m.show(ty)),
+            });
+        }
+        self.m.declare_applied(ty, owned);
         Ok(())
     }
 
@@ -527,6 +655,7 @@ impl<'a> Parser<'a> {
         }
         let fid = FnId(self.m.fns.len() as u32);
         self.m.globals[gid.ix()].def = GlobalDef::Fn(fid);
+        self.params = self.type_params()?;
         let unit = self.m.intern(Ty::Int);
         let result_name = self.m.sym("_0");
         let mut st = FnState {
@@ -534,6 +663,7 @@ impl<'a> Parser<'a> {
             names: HashMap::new(),
             frames: Vec::new(),
         };
+        st.func.type_names = self.params.iter().map(|p| self.m.sym(p)).collect();
         st.names.insert("_0", LocalId(0));
         self.expect_sym("(")?;
         let mut params = Vec::new();
@@ -624,6 +754,7 @@ impl<'a> Parser<'a> {
         self.open_region(&mut st, RegionKind::Body, params);
         self.expect_sym("{")?;
         self.run_body(&mut st)?;
+        self.params.clear();
         // The body's close stored the function's arrays; the function itself goes last so that
         // its id is the position it was declared at.
         let func = st.func;
@@ -869,7 +1000,7 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             let at = self.offset();
             let field = self.word()?;
-            let Ty::Data(d) = self.m.ty(ty) else {
+            let Some(d) = self.m.data_head(ty) else {
                 return Err(ParseError {
                     offset: at,
                     message: format!("`{field}`: a field step needs a record"),
@@ -888,7 +1019,8 @@ impl<'a> Parser<'a> {
                     message: "a field step needs a single-constructor type; a sum payload is reached by a match".to_owned(),
                 });
             }
-            let fields = self.m.fields_of(CtorId(self.m.datas[d.ix()].ctors.start));
+            let ctor = CtorId(self.m.datas[d.ix()].ctors.start);
+            let fields = self.m.fields_of(ctor);
             let Some(index) = fields.iter().position(|f| self.m.name(f.name) == field) else {
                 return Err(ParseError {
                     offset: at,
@@ -896,7 +1028,7 @@ impl<'a> Parser<'a> {
                 });
             };
             st.func.steps.push(index as u32);
-            ty = fields[index].ty;
+            ty = self.field_type_of(ty, ctor, index);
         }
         let path = Range {
             start,
@@ -946,6 +1078,18 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// The type arguments of a call or construction, in brackets when there are any, appended to the
+    /// function's array.
+    fn type_arg_list(&mut self, st: &mut FnState<'a>) -> Res<Range> {
+        let list = self.type_args()?.unwrap_or_default();
+        let start = st.func.type_args.len() as u32;
+        st.func.type_args.extend(list);
+        Ok(Range {
+            start,
+            len: st.func.type_args.len() as u32 - start,
+        })
+    }
+
     fn rvalue(&mut self, st: &mut FnState<'a>) -> Res<Rvalue> {
         if self.is_word("borrow") {
             self.pos += 1;
@@ -963,15 +1107,17 @@ impl<'a> Parser<'a> {
                     message: format!("no constructor `{name}`"),
                 });
             };
+            let targs = self.type_arg_list(st)?;
             let args = self.operand_list(st)?;
-            return Ok(Rvalue::Construct(ctor, args));
+            return Ok(Rvalue::Construct(ctor, targs, args));
         }
         if self.is_word("call") {
             self.pos += 1;
             let name = self.name()?;
             let gid = self.global_ref(name);
+            let targs = self.type_arg_list(st)?;
             let args = self.operand_list(st)?;
-            return Ok(Rvalue::Call(gid, args));
+            return Ok(Rvalue::Call(gid, targs, args));
         }
         Ok(Rvalue::Use(self.operand(st)?))
     }
@@ -1066,7 +1212,8 @@ impl<'a> Parser<'a> {
             self.expect_sym("{")?;
             let data = match self.m.ty(ty) {
                 Ty::Int => None,
-                Ty::Data(data) => {
+                Ty::Data(_) | Ty::Apply(..) => {
+                    let data = self.m.data_head(ty).expect("a data type has a head");
                     if !self.data_defined[data.ix()] {
                         return self.err("a match on a type that is not declared yet");
                     }
@@ -1075,9 +1222,13 @@ impl<'a> Parser<'a> {
                 Ty::Ref(..) => {
                     return self.err("a match needs a data type or Int, not a reference");
                 }
+                Ty::Param { .. } => {
+                    return self.err("a match needs a data type or Int, not a type parameter");
+                }
             };
             st.frames.push(Frame::Match {
                 scrut,
+                ty,
                 mode,
                 data,
                 arms: Vec::new(),
@@ -1119,14 +1270,18 @@ impl<'a> Parser<'a> {
 
     /// One arm of the innermost match: `CTOR [ ( NAME, ... ) ] => { region`.
     fn arm(&mut self, st: &mut FnState<'a>) -> Res<()> {
-        let (scrut, mode, data) = match st.frames.last() {
+        let (scrut, scrut_ty, mode, data) = match st.frames.last() {
             Some(Frame::Match {
-                scrut, mode, data, ..
-            }) => (*scrut, *mode, *data),
+                scrut,
+                ty,
+                mode,
+                data,
+                ..
+            }) => (*scrut, *ty, *mode, *data),
             _ => unreachable!("an arm is read in a match"),
         };
         let at = self.offset();
-        let (key, fields, name) = match data {
+        let (key, fields, name): (ArmKey, Vec<TyId>, &str) = match data {
             Some(_) if self.is_word("_") => {
                 self.pos += 1;
                 (ArmKey::Default, Vec::new(), "_")
@@ -1145,7 +1300,10 @@ impl<'a> Parser<'a> {
                         message: format!("`{name}` is not a constructor of the matched type"),
                     });
                 }
-                (ArmKey::Ctor(ctor), self.m.fields_of(ctor).to_vec(), name)
+                let fields = (0..self.m.fields_of(ctor).len())
+                    .map(|k| self.field_type_of(scrut_ty, ctor, k))
+                    .collect();
+                (ArmKey::Ctor(ctor), fields, name)
             }
             None => match self.peek() {
                 Kind::Int(v) => {
@@ -1188,7 +1346,7 @@ impl<'a> Parser<'a> {
         self.expect_sym("{")?;
         let body = RegionId(st.func.regions.len() as u32);
         let mut binders = Vec::new();
-        for (binder, field) in names.iter().zip(&fields) {
+        for (binder, &field_ty) in names.iter().zip(&fields) {
             let lid = LocalId(st.func.locals.len() as u32);
             if st.names.insert(binder, lid).is_some() {
                 return Err(ParseError {
@@ -1197,9 +1355,9 @@ impl<'a> Parser<'a> {
                 });
             }
             let (ty, roots) = match mode {
-                MatchMode::Move => (field.ty, Roots::None),
+                MatchMode::Move => (field_ty, Roots::None),
                 MatchMode::Ref(r) => (
-                    self.m.intern(Ty::Ref(r, field.ty)),
+                    self.m.intern(Ty::Ref(r, field_ty)),
                     Roots::Inherit(scrut.local),
                 ),
             };
@@ -1218,6 +1376,18 @@ impl<'a> Parser<'a> {
     }
 
     fn finish(&mut self) -> Res<()> {
+        for &(d, args, at) in &self.arity_uses {
+            let params = self.m.datas[d.ix()].param_names.len();
+            if params != args {
+                let name = self.m.name(self.m.datas[d.ix()].name).to_owned();
+                return Err(ParseError {
+                    offset: at,
+                    message: format!(
+                        "`{name}` takes {params} type arguments, and is used with {args}"
+                    ),
+                });
+            }
+        }
         for (i, defined) in self.data_defined.iter().enumerate() {
             if !defined {
                 let name = self.m.name(self.m.datas[i].name).to_owned();
@@ -1236,7 +1406,9 @@ impl<'a> Parser<'a> {
                 });
             }
         }
-        Ok(())
+        self.m
+            .seal_applied()
+            .map_err(|message| ParseError { offset: 0, message })
     }
 
     fn items(&mut self) -> Res<()> {
@@ -1245,6 +1417,7 @@ impl<'a> Parser<'a> {
                 Kind::End => return Ok(()),
                 Kind::Word => match self.text(self.toks[self.pos]) {
                     "data" => self.data_decl()?,
+                    "applied" => self.applied_decl()?,
                     "intrinsic" => self.intrinsic_decl()?,
                     "fn" => self.fn_decl()?,
                     _ => return self.err(format!("expected an item, found {}", self.describe())),
@@ -1272,6 +1445,8 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
         ctor_ids: HashMap::new(),
         global_ids: HashMap::new(),
         global_first_use: Vec::new(),
+        params: Vec::new(),
+        arity_uses: Vec::new(),
     };
     p.items()?;
     p.finish()?;

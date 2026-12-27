@@ -171,10 +171,27 @@ impl<'a> Lowering<'a> {
         let body = self.body();
         let ctor = self.ctor_of[body.payload[p] as usize]
             .ok_or_else(|| bug("a pattern names a non-constructor", String::new()))?;
-        let fields: Vec<Field> = self.m.fields_of(ctor).to_vec();
         let data = self.m.ctors[ctor.ix()].data;
         let subs = body.children(p);
-        if subs.len() != fields.len() {
+        // Each field's type is the constructor's field at the matched type: an application's fields
+        // are its instance's, and a plain data type's are its declaration's.
+        let matched = self.ty(body.ty[p])?;
+        let matched = match self.m.ty(matched) {
+            Ty::Ref(_, inner) => inner,
+            _ => matched,
+        };
+        let fields = self.m.fields_of(ctor).len();
+        let mut field_tys = Vec::with_capacity(fields);
+        for k in 0..fields {
+            let ty = self.m.field_ty(matched, ctor, k).ok_or_else(|| {
+                bug(
+                    "a constructor's field has no type at the match",
+                    String::new(),
+                )
+            })?;
+            field_tys.push(ty);
+        }
+        if subs.len() != fields {
             return Err(bug(
                 "a constructor pattern has the wrong arity",
                 String::new(),
@@ -212,13 +229,13 @@ impl<'a> Lowering<'a> {
 
         // The binders of the selected arm: one per field. A nested pattern's field is bound to a
         // temporary, which the nested walk then matches.
-        let mut binders = Vec::with_capacity(fields.len());
+        let mut binders = Vec::with_capacity(fields);
         let mut nested = Vec::new();
-        for (&sub, field) in subs.iter().zip(&fields) {
+        for (&sub, &field_ty) in subs.iter().zip(&field_tys) {
             let sub_kind = body.kind[sub];
             match (phase, sub_kind) {
                 (Phase::Test(_), _) => {
-                    let ty = self.m.intern(Ty::Ref(RefMode::View, field.ty));
+                    let ty = self.m.intern(Ty::Ref(RefMode::View, field_ty));
                     let t = self.declare(
                         selected,
                         self.tmp,
@@ -250,8 +267,8 @@ impl<'a> Lowering<'a> {
                 (Phase::Bind, _) => {
                     let by_ref = matches!(mode, MatchMode::Ref(_));
                     let ty = match mode {
-                        MatchMode::Move => field.ty,
-                        MatchMode::Ref(r) => self.m.intern(Ty::Ref(r, field.ty)),
+                        MatchMode::Move => field_ty,
+                        MatchMode::Ref(r) => self.m.intern(Ty::Ref(r, field_ty)),
                     };
                     let roots = if by_ref {
                         Roots::Inherit(place.local)
@@ -297,10 +314,11 @@ impl<'a> Lowering<'a> {
         let rv = match self.m.ty(ty) {
             Ty::Ref(r, _) => Rvalue::Borrow(r, scrut),
             Ty::Int => Rvalue::Use(Operand::Copy(scrut)),
-            Ty::Data(_) => {
+            Ty::Data(_) | Ty::Apply(..) => {
                 debug_assert_eq!(mode, MatchMode::Move, "an owned catch-all is by move");
                 Rvalue::Use(Operand::Move(scrut))
             }
+            Ty::Param { .. } => unreachable!("a parameter is not lowered until monomorphization"),
         };
         self.emit(
             Stmt::Assign {

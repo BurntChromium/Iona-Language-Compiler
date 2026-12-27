@@ -4,17 +4,40 @@
 //! Rust stack. Field steps are printed as names, which takes the type each place steps into, so
 //! the printer walks the place's type as the parser did.
 
+use std::collections::HashSet;
+
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, DataId, Function, LocalKind, MatchMode, Module, Operand, Place,
     Range, RefMode, Region, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
 };
 
+/// Writes a list of type parameter names in brackets, when there are any.
+fn print_names(m: &Module, names: &[crate::model::Sym], out: &mut String) {
+    if names.is_empty() {
+        return;
+    }
+    out.push('[');
+    for (i, &name) in names.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(m.name(name));
+    }
+    out.push(']');
+}
+
 /// Prints a module as SIR text.
 pub fn print(m: &Module) -> String {
+    // The lowering names its temporaries and binders alike, so one name can repeat in a function.
+    // The textual form gives each local its own name, so the printed copy is renamed first.
+    let mut m = m.clone();
+    unique_local_names(&mut m);
+    let m = &m;
     let mut out = String::new();
     for (d, data) in m.datas.iter().enumerate() {
         out.push_str("data ");
         out.push_str(m.name(data.name));
+        print_names(m, &data.param_names, &mut out);
         if let Some(lang) = data.lang {
             out.push_str(" lang ");
             out.push_str(lang.word());
@@ -32,6 +55,15 @@ pub fn print(m: &Module) -> String {
             print_ctor(m, ctor, &mut out);
         }
         out.push('\n');
+    }
+    for &(ty, applied) in &sorted_applied(m) {
+        out.push_str("applied ");
+        print_ty(m, ty, &mut out);
+        out.push_str(if applied.owned {
+            " owned;\n"
+        } else {
+            " plain;\n"
+        });
     }
     for intrinsic in &m.intrinsics {
         out.push_str("intrinsic ");
@@ -54,6 +86,14 @@ pub fn print(m: &Module) -> String {
     out
 }
 
+/// The applied types, by id, so that the printed declarations are in a fixed order.
+fn sorted_applied(m: &Module) -> Vec<(TyId, &crate::model::Applied)> {
+    let mut out: Vec<(TyId, &crate::model::Applied)> =
+        m.applied.iter().map(|(&t, a)| (t, a)).collect();
+    out.sort_by_key(|&(t, _)| t);
+    out
+}
+
 fn print_ctor(m: &Module, ctor: &Ctor, out: &mut String) {
     out.push_str(m.name(ctor.name));
     if ctor.fields.len > 0 {
@@ -70,10 +110,54 @@ fn print_ctor(m: &Module, ctor: &Ctor, out: &mut String) {
     }
 }
 
+/// Gives each local of each function a name no other local of that function has. A local keeps its
+/// name when it is the first with it; a later one is renamed `name_k` for the least `k` that is free.
+/// Linear in the number of locals, and only the printed copy changes.
+fn unique_local_names(m: &mut Module) {
+    let mut plans: Vec<(usize, usize, String)> = Vec::new();
+    for (f, func) in m.fns.iter().enumerate() {
+        let names: Vec<&str> = func.locals.iter().map(|l| m.name(l.name)).collect();
+        let mut taken: HashSet<String> = names.iter().map(|n| n.to_string()).collect();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for (l, &name) in names.iter().enumerate() {
+            if seen.insert(name) {
+                continue;
+            }
+            let mut k = 1usize;
+            let candidate = loop {
+                let c = format!("{name}_{k}");
+                if !taken.contains(&c) {
+                    break c;
+                }
+                k += 1;
+            };
+            taken.insert(candidate.clone());
+            plans.push((f, l, candidate));
+        }
+    }
+    for (f, l, candidate) in plans {
+        let sym = m.sym(&candidate);
+        m.fns[f].locals[l].name = sym;
+    }
+}
+
 fn print_ty(m: &Module, ty: TyId, out: &mut String) {
     match m.ty(ty) {
         Ty::Int => out.push_str("Int"),
         Ty::Data(d) => out.push_str(m.name(m.datas[d.ix()].name)),
+        Ty::Param { index } => out.push_str(&format!("${index}")),
+        Ty::Apply(..) => {
+            let (head, args) = m.spine(ty);
+            print_ty(m, head, out);
+            out.push('[');
+            for (i, &arg) in args.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                print_ty(m, arg, out);
+            }
+            out.push(']');
+        }
         Ty::Ref(mode, inner) => {
             out.push_str("ref[");
             out.push_str(mode.word());
@@ -86,6 +170,7 @@ fn print_ty(m: &Module, ty: TyId, out: &mut String) {
 fn print_fn(m: &Module, func: &Function, out: &mut String) {
     out.push_str("fn ");
     out.push_str(m.name(func.name));
+    print_names(m, &func.type_names, out);
     out.push('(');
     for (i, &p) in func.params.iter().enumerate() {
         if i > 0 {
@@ -287,11 +372,12 @@ fn print_place(m: &Module, func: &Function, place: Place, out: &mut String) {
         ty = target;
     }
     for &step in func.steps_of(&place) {
-        let Ty::Data(d) = m.ty(ty) else { break };
-        let field = m.fields_of(CtorId(m.datas[d.ix()].ctors.start))[step as usize];
+        let Some(d) = m.data_head(ty) else { break };
+        let ctor = CtorId(m.datas[d.ix()].ctors.start);
+        let field = m.fields_of(ctor)[step as usize];
         out.push('.');
         out.push_str(m.name(field.name));
-        ty = field.ty;
+        ty = m.field_ty(ty, ctor, step as usize).unwrap_or(field.ty);
     }
 }
 
@@ -320,6 +406,22 @@ fn print_operands(m: &Module, func: &Function, range: Range, out: &mut String) {
     out.push(')');
 }
 
+/// The type arguments of a call or construction, in brackets when there are any.
+fn print_type_args(m: &Module, func: &Function, range: Range, out: &mut String) {
+    let args = &func.type_args[range.ix()];
+    if args.is_empty() {
+        return;
+    }
+    out.push('[');
+    for (i, &arg) in args.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        print_ty(m, arg, out);
+    }
+    out.push(']');
+}
+
 fn print_rvalue(m: &Module, func: &Function, rv: Rvalue, out: &mut String) {
     match rv {
         Rvalue::Use(op) => print_operand(m, func, op, out),
@@ -329,14 +431,16 @@ fn print_rvalue(m: &Module, func: &Function, rv: Rvalue, out: &mut String) {
             out.push(' ');
             print_place(m, func, place, out);
         }
-        Rvalue::Construct(ctor, args) => {
+        Rvalue::Construct(ctor, targs, args) => {
             out.push_str("construct ");
             out.push_str(m.name(m.ctors[ctor.ix()].name));
+            print_type_args(m, func, targs, out);
             print_operands(m, func, args, out);
         }
-        Rvalue::Call(global, args) => {
+        Rvalue::Call(global, targs, args) => {
             out.push_str("call ");
             out.push_str(m.name(m.globals[global.ix()].name));
+            print_type_args(m, func, targs, out);
             print_operands(m, func, args, out);
         }
     }

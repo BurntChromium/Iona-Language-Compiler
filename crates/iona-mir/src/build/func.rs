@@ -591,7 +591,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                     Loc::Val(_) => self.err("a borrow of a value that is not in memory"),
                 }
             }
-            Rvalue::Construct(ctor, args) => {
+            Rvalue::Construct(ctor, _, args) => {
                 let c = self.sir().ctors[ctor.ix()];
                 let vals = self.operands(args)?;
                 if self.sir().is_tag_type(c.data) {
@@ -607,7 +607,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 }
                 Ok(n)
             }
-            Rvalue::Call(global, args) => {
+            Rvalue::Call(global, _, args) => {
                 let def = self.sir().globals[global.ix()].def;
                 let vals = self.operands(args)?;
                 match def {
@@ -702,7 +702,7 @@ impl<'c, 'a> Lower<'c, 'a> {
     /// decision, and the marked statements are the ones this lowers; a statement that breaks that
     /// contract is a broken invariant of the SIR, reported as a build error.
     fn tail_call(&mut self, rv: Rvalue) -> Result<(), BuildError> {
-        let Rvalue::Call(global, args) = rv else {
+        let Rvalue::Call(global, _, args) = rv else {
             return self.err("a tail mark on a statement that is not a call");
         };
         let sir::GlobalDef::Fn(fid) = self.sir().globals[global.ix()].def else {

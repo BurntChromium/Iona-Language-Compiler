@@ -1,0 +1,12 @@
+# expect-error: type
+# A constructor's type arguments must be the arguments of the type it fills.
+data Own owned = Own(x: Int)
+data List[A] = Nil | Cons(head: $0, tail: List[$0])
+applied List[$0] owned;
+applied List[Int] plain;
+fn main() -> Int !{} {
+  let l: List[Int];
+  l = construct Nil[Own]();
+  drop l;
+  _0 = 0;
+}

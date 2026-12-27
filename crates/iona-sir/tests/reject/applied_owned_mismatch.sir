@@ -1,0 +1,8 @@
+# expect-error: capability
+# A box of an owned value has an owned field, so the declaration must not call it plain.
+data Own owned = Own(x: Int)
+data Box[A] = Box(v: $0)
+applied Box[Own] plain;
+fn main() -> Int !{} {
+  _0 = 0;
+}

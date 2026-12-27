@@ -3,6 +3,19 @@
 use super::*;
 
 impl<'a> Lowering<'a> {
+    /// The data type a core type is an instance of: its declared type, or the head of an application.
+    pub(super) fn core_data_head(&self, core: CoreTypeId) -> Result<DataId, LowerError> {
+        let mut head = core;
+        while let CoreTy::Apply(f, _) = self.program.types.get(head) {
+            head = f;
+        }
+        match self.program.types.get(head) {
+            CoreTy::Data(def) => self.data_of[def.index()]
+                .ok_or_else(|| bug("a type names a non-data definition", String::new())),
+            _ => Err(bug("a match on a type that is not data", String::new())),
+        }
+    }
+
     pub(super) fn start_match(&mut self, i: usize, kids: &[usize]) -> Result<(), LowerError> {
         let body = self.body();
         let scrut = kids[0];
@@ -24,9 +37,8 @@ impl<'a> Lowering<'a> {
                 // A reference is matched through. A data referent is matched by reference, from
                 // the reference's own value (match_scrut); an integer referent is copied out of it.
                 match self.program.types.get(inner) {
-                    CoreTy::Data(def) => {
-                        let data = self.data_of[def.index()]
-                            .ok_or_else(|| bug("a reference to a non-data type", String::new()))?;
+                    CoreTy::Data(_) | CoreTy::Apply(..) => {
+                        let data = self.core_data_head(inner)?;
                         let mode = MatchMode::Ref(ref_mode(ref_mode_of));
                         let placed = if matches!(body.kind[scrut], Kind::Local | Kind::Field) {
                             let (place, _) = self.place_of(scrut, true)?;
@@ -53,9 +65,8 @@ impl<'a> Lowering<'a> {
                     _ => return Err(bug("a reference to a reference is matched", String::new())),
                 }
             }
-            CoreTy::Data(def) => {
-                let data = self.data_of[def.index()]
-                    .ok_or_else(|| bug("a match names a non-data type", String::new()))?;
+            CoreTy::Data(_) | CoreTy::Apply(..) => {
+                let data = self.core_data_head(scrut_ty)?;
                 match body.kind[scrut] {
                     Kind::Local | Kind::Field if body.mode[scrut].is_some() => {
                         let (place, _) = self.place_of(scrut, false)?;
@@ -65,11 +76,8 @@ impl<'a> Lowering<'a> {
                 }
             }
             CoreTy::Int => (None, MatchMode::Move, None),
-            CoreTy::Param { .. } | CoreTy::Apply(..) => {
-                return Err(bug(
-                    "a generic type reached lowering",
-                    "the driver reports generic code before it is lowered".to_string(),
-                ));
+            CoreTy::Param { .. } => {
+                return Err(bug("a match on a type parameter", String::new()));
             }
             CoreTy::Unknown => {
                 return Err(bug(
@@ -376,6 +384,13 @@ impl<'a> Lowering<'a> {
         // An arm the match lacks is unreachable: a value nothing matches is a fault.
         let mut arms = std::mem::take(&mut frame.arms);
         if let Some(data) = frame.data {
+            // The matched type, with its references taken off: a default arm binds its fields at it.
+            let body = self.body();
+            let mut core = body.ty[body.children(i)[0]];
+            while let CoreTy::Ref(_, inner) = self.program.types.get(core) {
+                core = inner;
+            }
+            let applied = self.ty(core)?;
             let range = self.m.datas[data.0 as usize].ctors;
             // Which of the type's constructors the arms name: one pass over the arms, then one
             // over the constructors, so the cost is linear in both.
@@ -394,8 +409,8 @@ impl<'a> Lowering<'a> {
                     let fields = self.m.ctors[k as usize].fields;
                     let region = self.new_region();
                     let mut binders = Vec::with_capacity(fields.len as usize);
-                    for f in fields.start..fields.start + fields.len {
-                        let fty = self.m.fields[f as usize].ty;
+                    for (k, _) in (fields.start..fields.start + fields.len).enumerate() {
+                        let fty = self.m.field_ty(applied, cid, k).unwrap_or(applied);
                         let name = self.tmp;
                         binders.push(self.declare(
                             region,

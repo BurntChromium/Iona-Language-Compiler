@@ -1,0 +1,11 @@
+# expect-error: type
+# A generic function is called with the wrong number of type arguments.
+fn id[A](x: A) -> A !{} {
+  _0 = move x;
+}
+
+fn main() -> Int !{} {
+  let a: Int;
+  a = 1;
+  _0 = call id[Int, Int](move a);
+}

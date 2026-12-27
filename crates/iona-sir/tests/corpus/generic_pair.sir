@@ -1,0 +1,23 @@
+# A generic record: its fields are read by path and moved out, and a pair of one type is swapped
+# into a pair of the other. The applications are declared with their capabilities.
+data Pair[A, B] owned = P(fst: $0, snd: $1)
+applied Pair[$0, $1] owned;
+applied Pair[$1, $0] owned;
+applied Pair[Int, Int] plain;
+
+fn swap[A, B](p: Pair[A, B]) -> Pair[B, A] !{} {
+  let a: $0;
+  let b: $1;
+  a = move p.fst;
+  b = move p.snd;
+  _0 = construct P[$1, $0](move b, move a);
+}
+
+fn main() -> Int !{} {
+  let p: Pair[Int, Int];
+  let q: Pair[Int, Int];
+  p = construct P[Int, Int](1, 2);
+  q = call swap[Int, Int](move p);
+  drop q;
+  _0 = 0;
+}

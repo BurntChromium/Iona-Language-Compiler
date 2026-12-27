@@ -101,10 +101,17 @@ impl RefMode {
 
 /// A type. A reference's target is never a reference: references are not stored in data, and a
 /// reference to a reference has no use in the first-order core.
+///
+/// A generic declaration's type parameters are [`Ty::Param`], by their position in the declaration.
+/// A data type with parameters is applied to its arguments by [`Ty::Apply`], a spine as in the core:
+/// `Pair[Int, Bool]` is `Apply(Apply(Data(Pair), Int), Bool)`. A parameter is rigid, and the
+/// ownership of a value of a parameter's type is the one the generic body was checked with: owned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Int,
     Data(DataId),
+    Param { index: u32 },
+    Apply(TyId, TyId),
     Ref(RefMode, TyId),
 }
 
@@ -135,6 +142,20 @@ pub struct Data {
     /// The lang role the type plays, if the prelude marks it. Set by the core's reader and given
     /// to the module; the rules that depend on a role read it here, never the name.
     pub lang: Option<Lang>,
+    /// The names of the type parameters the declaration has, in order: a type with parameters is
+    /// used only applied to that many arguments. A parameter's type is `Ty::Param` of its position.
+    pub param_names: Vec<Sym>,
+}
+
+/// An applied type, declared with its capability and, once [`Module::seal_applied`] has run, the
+/// types of its fields: one run per constructor of its data type, in declaration order, each
+/// field with the arguments substituted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Applied {
+    /// Whether a value of the type is owned. Decided by the core, once, and given to the module;
+    /// the verifier checks it agrees with the fields.
+    pub owned: bool,
+    pub fields: Vec<Vec<TyId>>,
 }
 
 /// A constructor: its name, its data type, its tag (its index among the data type's
@@ -274,10 +295,12 @@ pub enum Operand {
 pub enum Rvalue {
     Use(Operand),
     Borrow(RefMode, Place),
-    /// A constructor applied to operands, a run of [`Function::operands`].
-    Construct(CtorId, Range),
-    /// A call of a global with operands, a run of [`Function::operands`].
-    Call(GlobalId, Range),
+    /// A constructor applied to operands, a run of [`Function::operands`]. The first range is the
+    /// type arguments of its data type, a run of [`Function::type_args`], empty when it has none.
+    Construct(CtorId, Range, Range),
+    /// A call of a global with operands, a run of [`Function::operands`]. The first range is the
+    /// type arguments of the callee, a run of [`Function::type_args`].
+    Call(GlobalId, Range, Range),
 }
 
 /// A statement.
@@ -339,6 +362,10 @@ pub struct Function {
     /// Whether each statement is in tail position: nothing that matters runs after it on its path
     /// before the function returns. Decided once, by [`Module::seal`], and read by the back end.
     pub tail: Vec<bool>,
+    /// The names of the type parameters the function declares, in order. Its types may mention them.
+    pub type_names: Vec<Sym>,
+    /// Type arguments of calls and constructions, a run of this array per node.
+    pub type_args: Vec<TyId>,
 }
 
 impl Function {
@@ -363,6 +390,8 @@ impl Function {
             steps: Vec::new(),
             spans: Vec::new(),
             tail: Vec::new(),
+            type_names: Vec::new(),
+            type_args: Vec::new(),
         }
     }
 
@@ -415,6 +444,9 @@ pub struct Module {
     pub globals: Vec<Global>,
     pub intrinsics: Vec<Intrinsic>,
     pub fns: Vec<Function>,
+    /// The applied types, by id: each is declared before use with its capability, and sealed with
+    /// its field types. An applied type that is interned but not declared is an error.
+    pub applied: HashMap<TyId, Applied>,
 }
 
 impl Module {
@@ -465,9 +497,14 @@ impl Module {
         &self.fields[self.ctors[ctor.ix()].fields.ix()]
     }
 
-    /// Whether a type is a heap object: a data type with a field in some constructor.
+    /// Whether a type is a heap object: a data type, or an application of one, with a field in some
+    /// constructor. A parameter is not decided until monomorphization gives it a type.
     pub fn is_heap(&self, ty: TyId) -> bool {
-        matches!(self.ty(ty), Ty::Data(d) if !self.is_tag_type(d))
+        match self.ty(ty) {
+            Ty::Data(d) => !self.is_tag_type(d),
+            Ty::Apply(..) => self.data_head(ty).is_some_and(|d| !self.is_tag_type(d)),
+            _ => false,
+        }
     }
 
     /// Whether a type is a reference: `ref[mode] T`, which owns nothing.
@@ -475,17 +512,207 @@ impl Module {
         matches!(self.ty(ty), Ty::Ref(..))
     }
 
-    /// Whether a type is owned: a data type that is owned, and never a scalar or a reference.
+    /// Whether a type is owned: a data type that is owned, an applied type declared owned, or a
+    /// parameter, which the generic body was checked as. Never a scalar or a reference.
     pub fn is_owned(&self, ty: TyId) -> bool {
         match self.ty(ty) {
             Ty::Data(d) => self.datas[d.ix()].owned,
-            _ => false,
+            Ty::Apply(..) => self.applied.get(&ty).is_some_and(|a| a.owned),
+            Ty::Param { .. } => true,
+            Ty::Int | Ty::Ref(..) => false,
+        }
+    }
+
+    /// The head of an application spine and its arguments, from the left. A type that is not an
+    /// application is its own head, with none.
+    pub fn spine(&self, ty: TyId) -> (TyId, Vec<TyId>) {
+        let mut args = Vec::new();
+        let mut head = ty;
+        while let Ty::Apply(f, arg) = self.ty(head) {
+            args.push(arg);
+            head = f;
+        }
+        args.reverse();
+        (head, args)
+    }
+
+    /// The data type a value of a type is an instance of: a declared type, or the head of an
+    /// application. `None` for `Int`, a reference and a parameter.
+    pub fn data_head(&self, ty: TyId) -> Option<DataId> {
+        match self.ty(self.spine(ty).0) {
+            Ty::Data(d) => Some(d),
+            _ => None,
         }
     }
 
     /// Whether a data type has no field in any constructor, so that its values are tags.
     pub fn is_tag_type(&self, data: DataId) -> bool {
         self.datas[data.ix()].tag
+    }
+
+    /// The type of field `field` of constructor `ctor` in a value of type `ty`: the declared field
+    /// for a plain type, and for an applied type its sealed field. `None` when there is none.
+    pub fn field_ty(&self, ty: TyId, ctor: CtorId, field: usize) -> Option<TyId> {
+        match self.ty(ty) {
+            Ty::Data(_) => self.fields_of(ctor).get(field).map(|f| f.ty),
+            Ty::Apply(..) => {
+                let tag = self.ctors[ctor.ix()].tag as usize;
+                self.applied.get(&ty)?.fields.get(tag)?.get(field).copied()
+            }
+            _ => None,
+        }
+    }
+
+    /// Declares an applied type, with its capability. Its fields are computed by
+    /// [`Module::seal_applied`].
+    pub fn declare_applied(&mut self, ty: TyId, owned: bool) {
+        self.applied.entry(ty).or_insert(Applied {
+            owned,
+            fields: Vec::new(),
+        });
+    }
+
+    /// Substitutes arguments for the parameters of a type, interning each new application. The
+    /// walk is an explicit stack, so a type of any depth substitutes without recursion.
+    pub fn subst(&mut self, ty: TyId, args: &[TyId]) -> TyId {
+        let mut memo: HashMap<TyId, TyId> = HashMap::new();
+        let mut stack = vec![(ty, false)];
+        while let Some((t, ready)) = stack.pop() {
+            if memo.contains_key(&t) {
+                continue;
+            }
+            match self.ty(t) {
+                Ty::Param { index } => {
+                    let out = args.get(index as usize).copied().unwrap_or(t);
+                    memo.insert(t, out);
+                }
+                Ty::Apply(f, a) if ready => {
+                    let out = self.intern(Ty::Apply(memo[&f], memo[&a]));
+                    memo.insert(t, out);
+                }
+                Ty::Ref(mode, inner) if ready => {
+                    let out = self.intern(Ty::Ref(mode, memo[&inner]));
+                    memo.insert(t, out);
+                }
+                Ty::Apply(f, a) => {
+                    stack.push((t, true));
+                    stack.push((a, false));
+                    stack.push((f, false));
+                }
+                Ty::Ref(_, inner) => {
+                    stack.push((t, true));
+                    stack.push((inner, false));
+                }
+                Ty::Int | Ty::Data(_) => {
+                    memo.insert(t, t);
+                }
+            }
+        }
+        memo[&ty]
+    }
+
+    /// Whether `ty` is `pattern` with the arguments substituted for its parameters. A parameter with
+    /// no argument stands for itself, so a type of the body that mentions it is compared as it is.
+    /// Both are compared structurally, so nothing is interned.
+    pub fn is_instance(&self, ty: TyId, pattern: TyId, args: &[TyId]) -> bool {
+        let mut stack = vec![(ty, pattern)];
+        while let Some((t, p)) = stack.pop() {
+            if let Ty::Param { index } = self.ty(p) {
+                let want = args.get(index as usize).copied().unwrap_or(p);
+                if t != want {
+                    return false;
+                }
+                continue;
+            }
+            match (self.ty(t), self.ty(p)) {
+                (Ty::Apply(f, a), Ty::Apply(g, b)) => {
+                    stack.push((f, g));
+                    stack.push((a, b));
+                }
+                (Ty::Ref(m, x), Ty::Ref(n, y)) if m == n => stack.push((x, y)),
+                (x, y) if x == y => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// Computes the field types of every declared applied type, and checks that every type they
+    /// need is declared too. Every applied type the module interns must be declared, so the set is
+    /// finite: an expansion that is not declared is an error, which is how an applied type that
+    /// instantiates without bound is refused.
+    pub fn seal_applied(&mut self) -> Result<(), String> {
+        let mut declared: Vec<TyId> = self.applied.keys().copied().collect();
+        declared.sort_unstable();
+        for &t in &declared {
+            let (head, args) = self.spine(t);
+            let Ty::Data(d) = self.ty(head) else {
+                return Err(format!("applied type {t:?} has no data type at its head"));
+            };
+            let params = self.datas[d.ix()].param_names.len();
+            if args.len() != params {
+                return Err(format!(
+                    "`{}` is applied to {} arguments, and takes {params}",
+                    self.name(self.datas[d.ix()].name),
+                    args.len()
+                ));
+            }
+            let ctors = self.datas[d.ix()].ctors;
+            let mut fields = Vec::new();
+            for c in ctors.ix() {
+                let template: Vec<TyId> = self.ctors[c]
+                    .fields
+                    .ix()
+                    .map(|f| self.fields[f].ty)
+                    .collect();
+                fields.push(
+                    template
+                        .into_iter()
+                        .map(|ty| self.subst(ty, &args))
+                        .collect(),
+                );
+            }
+            self.applied.get_mut(&t).expect("declared above").fields = fields;
+        }
+        // A partial application, such as `Pair[Int]` on the way to `Pair[Int, Bool]`, is interned as
+        // a type but is no value's type, so only the saturated ones need a declaration.
+        for t in 0..self.types.len() {
+            let t = TyId(t as u32);
+            if matches!(self.ty(t), Ty::Apply(..))
+                && self.is_saturated(t)
+                && !self.applied.contains_key(&t)
+            {
+                return Err(format!(
+                    "the applied type `{}` is used but not declared",
+                    self.show(t)
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether an application has all the arguments its data type takes.
+    pub fn is_saturated(&self, ty: TyId) -> bool {
+        let (head, args) = self.spine(ty);
+        match self.ty(head) {
+            Ty::Data(d) => args.len() == self.datas[d.ix()].param_names.len(),
+            _ => false,
+        }
+    }
+
+    /// Renders a type for a message or the textual form.
+    pub fn show(&self, ty: TyId) -> String {
+        match self.ty(ty) {
+            Ty::Int => "Int".to_owned(),
+            Ty::Data(d) => self.name(self.datas[d.ix()].name).to_owned(),
+            Ty::Param { index } => format!("${index}"),
+            Ty::Ref(mode, inner) => format!("ref[{}] {}", mode.word(), self.show(inner)),
+            Ty::Apply(..) => {
+                let (head, args) = self.spine(ty);
+                let args: Vec<String> = args.into_iter().map(|a| self.show(a)).collect();
+                format!("{}[{}]", self.show(head), args.join(", "))
+            }
+        }
     }
 
     /// Decides the data type's tag flag from its constructors. Called once each time a data type

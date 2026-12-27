@@ -1,0 +1,5 @@
+# expect-error: copy-owned
+# A parameter is owned in its generic body, so it has no copy.
+fn f[A](x: A) -> A !{} {
+  _0 = copy x;
+}

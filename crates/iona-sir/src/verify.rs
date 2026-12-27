@@ -205,30 +205,111 @@ pub fn verify(m: &Module) -> Result<(), VerifyError> {
             });
         }
     }
-    // A data type is owned when one of its fields is: the core decides it, and this checks it.
+    // A data type is owned when one of its fields is: the core decides it, and this checks it. A
+    // data type with parameters has no capability of its own: each application has one.
     for (d, data) in m.datas.iter().enumerate() {
-        if data.owned {
+        if data.owned || !data.param_names.is_empty() {
             continue;
         }
         for ctor in &m.ctors[data.ctors.ix()] {
             for field in &m.fields[ctor.fields.ix()] {
-                if let Ty::Data(e) = m.ty(field.ty)
-                    && m.datas[e.ix()].owned
-                {
+                if m.is_owned(field.ty) {
                     return Err(VerifyError {
                         code: Code::Capability,
                         function: m.name(data.name).to_owned(),
                         message: format!(
                             "data type {d} has an owned field of type {}, so it must be owned",
-                            m.name(m.datas[e.ix()].name)
+                            m.show(field.ty)
                         ),
                     });
                 }
             }
         }
     }
+    // Each applied type is owned when one of its fields, with the arguments substituted, is. The
+    // fields were sealed from the declarations; this checks the capabilities against them.
+    for (&t, applied) in &m.applied {
+        let (head, _) = m.spine(t);
+        let Ty::Data(d) = m.ty(head) else {
+            return Err(VerifyError {
+                code: Code::Type,
+                function: String::new(),
+                message: format!("applied type {} has no data type at its head", m.show(t)),
+            });
+        };
+        if applied.fields.len() != m.ctors_of(d).len() {
+            return Err(VerifyError {
+                code: Code::Type,
+                function: m.name(m.datas[d.ix()].name).to_owned(),
+                message: format!("applied type {} is not sealed", m.show(t)),
+            });
+        }
+        if !applied.owned
+            && applied
+                .fields
+                .iter()
+                .flatten()
+                .any(|&field| m.is_owned(field))
+        {
+            return Err(VerifyError {
+                code: Code::Capability,
+                function: m.name(m.datas[d.ix()].name).to_owned(),
+                message: format!(
+                    "applied type {} has an owned field, so it must be owned",
+                    m.show(t)
+                ),
+            });
+        }
+    }
     for func in &m.fns {
+        check_params_in_scope(m, func)?;
         Checker::new(m, func).run()?;
+    }
+    Ok(())
+}
+
+/// Whether every parameter a type mentions is one of the first `count` parameters in scope.
+fn params_in_scope(m: &Module, ty: TyId, count: usize) -> bool {
+    let mut stack = vec![ty];
+    while let Some(t) = stack.pop() {
+        match m.ty(t) {
+            Ty::Param { index } => {
+                if index as usize >= count {
+                    return false;
+                }
+            }
+            Ty::Apply(f, a) => {
+                stack.push(f);
+                stack.push(a);
+            }
+            Ty::Ref(_, inner) => stack.push(inner),
+            Ty::Int | Ty::Data(_) => {}
+        }
+    }
+    true
+}
+
+/// Checks that a function's types mention only its own type parameters, and that its type
+/// arguments are not references, which no data can store.
+fn check_params_in_scope(m: &Module, func: &Function) -> Result<(), VerifyError> {
+    let count = func.type_names.len();
+    let mut tys: Vec<TyId> = func.locals.iter().map(|l| l.ty).collect();
+    tys.push(func.ret);
+    tys.extend(func.type_args.iter().copied());
+    for t in tys {
+        if !params_in_scope(m, t, count) {
+            return Err(err(
+                Code::Type,
+                func,
+                m,
+                "a type mentions a type parameter the function does not declare",
+            ));
+        }
+    }
+    for &t in &func.type_args {
+        if matches!(m.ty(t), Ty::Ref(..)) {
+            return Err(err(Code::Type, func, m, "a reference is a type argument"));
+        }
     }
     Ok(())
 }
@@ -381,9 +462,9 @@ impl<'a> Checker<'a> {
             ty = target;
         }
         for &step in self.f.steps_of(&place) {
-            if let Ty::Data(d) = self.m.ty(ty) {
+            if let Some(d) = self.m.data_head(ty) {
                 let ctor = CtorId(self.m.datas[d.ix()].ctors.start);
-                ty = self.m.fields_of(ctor)[step as usize].ty;
+                ty = self.m.field_ty(ty, ctor, step as usize).unwrap_or(ty);
             }
         }
         ty
@@ -406,7 +487,7 @@ impl<'a> Checker<'a> {
         let Some((&step, rest)) = path.split_first() else {
             return value;
         };
-        let Ty::Data(d) = self.m.ty(ty) else {
+        let Some(d) = self.m.data_head(ty) else {
             return value;
         };
         let ctor = CtorId(self.m.datas[d.ix()].ctors.start);
@@ -415,7 +496,7 @@ impl<'a> Checker<'a> {
             St::Partial(v) => v.clone(),
             whole => vec![whole.clone(); fields.len()],
         };
-        let child_ty = fields[step as usize].ty;
+        let child_ty = self.m.field_ty(ty, ctor, step as usize).unwrap_or(ty);
         kids[step as usize] = self.set_path(&kids[step as usize], child_ty, rest, value);
         normalize(kids)
     }
@@ -626,10 +707,12 @@ impl<'a> Checker<'a> {
     }
 
     /// Checks an operand against the type its construct requires, and applies its effect.
-    fn operand(&mut self, op: Operand, expected: TyId) -> Result<(), VerifyError> {
+    /// `expected` may mention the type parameters of the callee, whose arguments are `targs`.
+    fn operand(&mut self, op: Operand, expected: TyId, targs: &[TyId]) -> Result<(), VerifyError> {
         match op {
             Operand::Const(_) => {
-                if self.m.ty(expected) != Ty::Int {
+                let int = self.m.type_ids.get(&Ty::Int).copied();
+                if !int.is_some_and(|int| self.m.is_instance(int, expected, targs)) {
                     return Err(self.e(
                         Code::Type,
                         "an integer constant where another type is required",
@@ -642,7 +725,7 @@ impl<'a> Checker<'a> {
                     return Err(self.e(Code::Mode, "a move out of a reference"));
                 }
                 self.require_full(place)?;
-                if self.place_ty(place) != expected {
+                if !self.m.is_instance(self.place_ty(place), expected, targs) {
                     return Err(self.e(Code::Type, "a moved place has the wrong type"));
                 }
                 self.consume(place);
@@ -651,7 +734,7 @@ impl<'a> Checker<'a> {
             Operand::Copy(place) => {
                 self.require_full(place)?;
                 let ty = self.place_ty(place);
-                if ty != expected {
+                if !self.m.is_instance(ty, expected, targs) {
                     return Err(self.e(Code::Type, "a copied place has the wrong type"));
                 }
                 if self.m.is_owned(ty) {
@@ -678,7 +761,7 @@ impl<'a> Checker<'a> {
     ) -> Result<(), VerifyError> {
         match rv {
             Rvalue::Use(op) => {
-                self.operand(op, expected)?;
+                self.operand(op, expected, &[])?;
                 if let (Some(dst), Ty::Ref(..)) = (dst, self.m.ty(expected)) {
                     let src = match op {
                         Operand::Move(p) | Operand::Copy(p) if !p.deref => Some(p.local),
@@ -728,9 +811,14 @@ impl<'a> Checker<'a> {
                 }
                 Ok(())
             }
-            Rvalue::Construct(ctor, args) => {
+            Rvalue::Construct(ctor, targs, args) => {
                 let c = self.m.ctors[ctor.ix()];
-                if self.m.ty(expected) != Ty::Data(c.data) {
+                let targs = self.f.type_args[targs.ix()].to_vec();
+                let (head, args_of_dst) = self.m.spine(expected);
+                if self.m.type_ids.get(&Ty::Data(c.data)) != Some(&head)
+                    || args_of_dst != targs
+                    || targs.len() != self.m.datas[c.data.ix()].param_names.len()
+                {
                     return Err(self.e(Code::Type, "a constructor fills a value of another type"));
                 }
                 let fields = self.m.fields_of(ctor).to_vec();
@@ -741,12 +829,14 @@ impl<'a> Checker<'a> {
                         "a constructor is applied to the wrong number of fields",
                     ));
                 }
+                // The declared field types, instantiated with the type arguments.
                 for (op, field) in ops.into_iter().zip(fields) {
-                    self.operand(op, field.ty)?;
+                    self.operand(op, field.ty, &targs)?;
                 }
                 Ok(())
             }
-            Rvalue::Call(global, args) => {
+            Rvalue::Call(global, targs, args) => {
+                let targs = self.f.type_args[targs.ix()].to_vec();
                 let (params, ret): (Vec<TyId>, TyId) = match self.m.globals[global.ix()].def {
                     GlobalDef::Fn(fid) => {
                         let callee = &self.m.fns[fid.ix()];
@@ -763,8 +853,18 @@ impl<'a> Checker<'a> {
                     }
                     GlobalDef::Undefined => unreachable!("the parser defines every global"),
                 };
-                if ret != expected {
+                if !self.m.is_instance(expected, ret, &targs) {
                     return Err(self.e(Code::Type, "a call fills a value of another type"));
+                }
+                let declared = match self.m.globals[global.ix()].def {
+                    GlobalDef::Fn(fid) => self.m.fns[fid.ix()].type_names.len(),
+                    _ => 0,
+                };
+                if declared != targs.len() {
+                    return Err(self.e(
+                        Code::Type,
+                        "a call gives the wrong number of type arguments",
+                    ));
                 }
                 let ops = self.f.operands_of(args).to_vec();
                 if ops.len() != params.len() {
@@ -791,7 +891,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 for (op, ty) in ops.into_iter().zip(params) {
-                    self.operand(op, ty)?;
+                    self.operand(op, ty, &targs)?;
                 }
                 Ok(())
             }
@@ -922,7 +1022,7 @@ impl<'a> Checker<'a> {
     fn check_tail(&self, stmt: Stmt) -> Result<(), VerifyError> {
         let Stmt::Assign {
             dst,
-            rv: Rvalue::Call(global, _),
+            rv: Rvalue::Call(global, _, _),
         } = stmt
         else {
             return Err(self.e(
@@ -953,7 +1053,7 @@ impl<'a> Checker<'a> {
                 }
                 self.require_full(dst)?;
                 let dst_ty = self.place_ty(dst);
-                self.operand(src, dst_ty)?;
+                self.operand(src, dst_ty, &[])?;
                 self.require_full(dst)?;
                 self.check_place_use(Place {
                     deref: false,
@@ -1195,7 +1295,7 @@ impl<'a> Checker<'a> {
         if self.m.ty(scrut_ty) == Ty::Int {
             return self.int_match(scrut, mode, arms);
         }
-        let Ty::Data(data) = self.m.ty(scrut_ty) else {
+        let Some(data) = self.m.data_head(scrut_ty) else {
             return Err(self.e(Code::Type, "a match on a value that is not data"));
         };
         match mode {
@@ -1315,18 +1415,20 @@ impl<'a> Checker<'a> {
         let ArmKey::Ctor(ctor) = arm.key else {
             return Err(self.e(Code::Match, "a literal or default arm on a data type"));
         };
-        let fields = self.m.fields_of(ctor);
+        let scrut_ty = self.place_ty(scrut);
+        let fields = self.m.fields_of(ctor).len();
         let binders = self.f.binders_of(arm);
-        if binders.len() != fields.len() {
+        if binders.len() != fields {
             return Err(self.e(Code::Type, "an arm binds the wrong number of fields"));
         }
-        for (&b, field) in binders.iter().zip(fields) {
+        for (k, &b) in binders.iter().enumerate() {
+            let field_ty = self.m.field_ty(scrut_ty, ctor, k).unwrap_or(scrut_ty);
             let want = match mode {
-                MatchMode::Move => field.ty,
+                MatchMode::Move => field_ty,
                 MatchMode::Ref(r) => self
                     .m
                     .type_ids
-                    .get(&Ty::Ref(r, field.ty))
+                    .get(&Ty::Ref(r, field_ty))
                     .copied()
                     .unwrap_or(TyId(u32::MAX)),
             };

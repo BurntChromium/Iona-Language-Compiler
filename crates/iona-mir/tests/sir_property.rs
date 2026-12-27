@@ -201,7 +201,7 @@ impl<'m> Eval<'m> {
         Ok(match rv {
             Rvalue::Use(op) => self.operand(f, *op),
             Rvalue::Borrow(_, p) => Val::Ref(self.cell(f, *p)),
-            Rvalue::Construct(ctor, args) => {
+            Rvalue::Construct(ctor, _, args) => {
                 let vals = self.operands(f, *args);
                 let c = m.ctors[ctor.ix()];
                 if m.is_tag_type(c.data) {
@@ -210,7 +210,7 @@ impl<'m> Eval<'m> {
                     Val::Obj(self.alloc(*ctor, vals))
                 }
             }
-            Rvalue::Call(global, args) => {
+            Rvalue::Call(global, _, args) => {
                 let vals = self.operands(f, *args);
                 match m.globals[global.ix()].def {
                     GlobalDef::Fn(fid) => self.call(fid.ix(), vals)?,

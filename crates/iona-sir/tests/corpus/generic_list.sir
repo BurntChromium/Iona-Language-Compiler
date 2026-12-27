@@ -1,0 +1,29 @@
+# A generic list, a generic walk over it that drops each element (an owned parameter), and a call
+# at Int. The applications are declared with their capabilities: a list of a parameter is owned,
+# since a parameter is.
+data List[A] = Nil | Cons(head: $0, tail: List[$0])
+applied List[$0] owned;
+applied List[Int] owned;
+intrinsic add(a: Int, b: Int) -> Int
+
+fn len[A](xs: List[A]) -> Int !{} {
+  match xs by move {
+    Nil => {
+      _0 = 0;
+    }
+    Cons(h, t) => {
+      let r: Int;
+      drop h;
+      r = call len[$0](move t);
+      _0 = call add(1, move r);
+    }
+  }
+}
+
+fn main() -> Int !{} {
+  let l: List[Int];
+  let t: List[Int];
+  t = construct Nil[Int]();
+  l = construct Cons[Int](7, move t);
+  _0 = call len[Int](move l);
+}

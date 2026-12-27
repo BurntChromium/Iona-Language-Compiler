@@ -1,0 +1,9 @@
+# expect-error: parse
+# An application is used but not declared with its capability.
+data Box[A] = Box(v: $0)
+fn main() -> Int !{} {
+  let b: Box[Int];
+  b = construct Box[Int](1);
+  drop b;
+  _0 = 0;
+}
