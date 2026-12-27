@@ -15,7 +15,7 @@ use iona_core::{Kind, MoveWhy, RefMode, Ty, TypeId, UseMode, copyable_in, occurr
 
 use super::super::diag;
 use super::Cx;
-use super::tree::{Ctx, Tree};
+use super::tree::{Ctx, Tree, is_place_kind};
 
 /// What the bottom-up pass knows of each local so far.
 struct Facts {
@@ -246,10 +246,7 @@ fn settle_root_type(tree: &mut Tree, facts: &mut Facts, node: u32, root: u32) {
 fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) {
     let kids = tree.nodes[node as usize].kids.clone();
     let scrutinee = kids[0];
-    let is_place = matches!(
-        tree.nodes[scrutinee as usize].kind,
-        Kind::Local | Kind::Field
-    );
+    let is_place = is_place_kind(tree.nodes[scrutinee as usize].kind);
     let arms = &kids[1..];
     let mut binders: Vec<u32> = Vec::new();
     for &arm in arms {

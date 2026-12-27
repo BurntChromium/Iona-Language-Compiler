@@ -89,15 +89,22 @@ pub(super) struct Tree {
     /// reference type here.
     pub local_ty: Vec<Option<TypeId>>,
     pub local_span: Vec<Option<Span>>,
-    /// Whether each local is a binder of a match arm, whose mode the match decides.
+    /// Whether each local is a binder of an arm of a match on a place. Such a binder is a reference
+    /// or a copy as the match's mode decides; a binder of a match on any other expression is owned.
     pub arm_binder: Vec<bool>,
     /// The moves the decisions make, with their reasons. Tree indices.
     pub moves: Vec<(u32, MoveWhy)>,
 }
 
+/// Whether an expression of this kind is a place: a local or a field path, which a match takes by
+/// reference rather than moving.
+pub fn is_place_kind(kind: Kind) -> bool {
+    matches!(kind, Kind::Local | Kind::Field)
+}
+
 impl Tree {
-    /// Whether a local is a binder of a match arm. Its type is decided by the match, after the
-    /// contexts are.
+    /// Whether a local is a binder of an arm of a match on a place. Its type is decided by the
+    /// match, after the contexts are.
     pub fn is_arm_binder(&self, local: u32) -> bool {
         self.arm_binder
             .get(local as usize)
@@ -146,11 +153,13 @@ impl Tree {
                 local_ty[local] = Some(node.ty);
                 local_span[local] = Some(node.origin);
             }
-            if node.kind == Kind::Arm {
-                let offset = node.payload as usize;
-                let count = body.extra[offset] as usize;
-                for &local in &body.extra[offset + 1..offset + 1 + count] {
-                    arm_binder[local as usize] = true;
+            if node.kind == Kind::Match && is_place_kind(nodes[node.kids[0] as usize].kind) {
+                for &arm in &node.kids[1..] {
+                    let offset = nodes[arm as usize].payload as usize;
+                    let count = body.extra[offset] as usize;
+                    for &local in &body.extra[offset + 1..offset + 1 + count] {
+                        arm_binder[local as usize] = true;
+                    }
                 }
             }
         }

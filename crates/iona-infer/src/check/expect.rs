@@ -106,11 +106,11 @@ pub(super) fn expect_type(
     report_mismatch(st, &want, &got, at, secondary, help);
 }
 
-/// Checks an argument against its parameter's type. A value passed for a parameter whose type is not
-/// known yet (a generic parameter's) takes the type the reference refers to, not the reference: the
-/// argument is read as a value, which Own copies or moves from the place. Any other parameter is
-/// checked loosely, as a value that meets a place.
-pub(super) fn expect_argument(
+/// Checks a value against its expected type. A value whose expected type is not known yet (a generic
+/// parameter's, or the result of a match whose type is still open) takes the type the reference it
+/// may be refers to, not the reference: the value is read as a value, which Own copies or moves from
+/// the place. Any other expected type is checked loosely, as a value that meets a place.
+pub(super) fn expect_value(
     st: &mut State,
     program: &Program,
     actual: Var,

@@ -1,0 +1,4 @@
+// expect: 3
+// Two literals passed by view: each is a temporary, bound in order.
+fn add (a : view Int) (b : view Int) -> Int = a + b
+fn main () -> Int = add (1) (2)

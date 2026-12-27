@@ -1,0 +1,11 @@
+// expect: 5
+// An if whose arms are views of a parameter, passed to a generic: the generic takes the value.
+type P { n : Int }
+type Box[A] { | Full A | Empty }
+fn wrap[A] (x : A) -> Box[A] = Full x
+fn unwrap[A] (b : Box[A]) (d : A) -> A = match b {
+  | Full x -> x
+  | Empty -> d
+}
+fn f (a : view P) -> Box[P] = wrap (if True { a } else { a })
+fn main () -> Int = (unwrap (f (P { n = 5 })) (P { n = 0 })).n

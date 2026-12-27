@@ -495,8 +495,9 @@ fn operand_sites(tree: &mut Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
             }
         }
         let kind = tree.nodes[child as usize].kind;
-        // A literal before the last operand has no effect to reorder.
-        if kind == Kind::Lit && slot != last {
+        // A literal before the last operand has no effect to reorder, unless it is a temporary: a
+        // literal in a reference slot is bound like any other value.
+        if kind == Kind::Lit && slot != last && !needs[slot] {
             continue;
         }
         // A place passed by reference is taken when the call runs, so it stays where it is.
@@ -622,8 +623,15 @@ fn expand(
         // The operands of a call, a constructor and a path are bound around the node, in order, so a
         // temporary that a reference returned by the node refers to outlives that reference.
         Kind::Call | Kind::Construct | Kind::Field => {
+            // The root of a chain of fields is bound by its top field, which is expanded first, so an
+            // inner field of a chain has no operands of its own: it only queues its children. Walking
+            // down to the root from each field would make a chain quadratic in its depth.
             let mut sites = Vec::new();
-            operand_sites(tree, cx, node, &mut sites);
+            let inner = tree.nodes[node as usize].kind == Kind::Field
+                && parent.is_some_and(|p| tree.nodes[p as usize].kind == Kind::Field);
+            if !inner {
+                operand_sites(tree, cx, node, &mut sites);
+            }
             bind_sites(tree, cx, node, parent, &sites, stack)
         }
         Kind::Match => {

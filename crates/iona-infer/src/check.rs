@@ -430,7 +430,7 @@ fn forward(
                 if let (Some(&param), Some(&at)) =
                     (inst.params.get(k), callee_sig.param_spans.get(k))
                 {
-                    expect_argument(
+                    expect_value(
                         st,
                         program,
                         tv[kid],
@@ -506,7 +506,7 @@ fn forward(
                 if first.is_none() {
                     first = Some(at);
                 }
-                expect_type(st, program, tv[arm_body], result, at, secondary, true, None);
+                expect_value(st, program, tv[arm_body], result, at, secondary, None);
             }
         }
         Kind::Field | Kind::PVar | Kind::PLit | Kind::PCtor | Kind::PCtorChoice => {

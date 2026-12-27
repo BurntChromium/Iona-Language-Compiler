@@ -495,7 +495,7 @@ fn check_args(st: &mut State, program: &Program, index: usize) {
     }
     st.calls[index].checked = true;
     for (actual, expected, at, declared) in checks {
-        expect_argument(
+        expect_value(
             st,
             program,
             actual,

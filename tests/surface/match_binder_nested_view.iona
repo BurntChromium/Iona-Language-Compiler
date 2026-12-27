@@ -1,0 +1,9 @@
+// expect: 2
+// A match on a temporary moves its binders. An arm's value is a copy, so a view of a nested match
+// whose arms are binders is a temporary of the enclosing arm, not a reference into the inner arm.
+type Maybe { | Nothing | Just Int }
+fn sh (k : view Int) -> Int = k
+fn main () -> Int = match (Just 2) {
+  | Nothing -> 1
+  | Just b -> sh (match (Nothing) { | Nothing -> b | Just c -> c })
+}
