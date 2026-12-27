@@ -380,3 +380,43 @@ fn a_type_argument_list_still_names_a_function_instance() {
     );
     assert!(!codes("targs", &text).is_empty());
 }
+
+#[test]
+fn a_reference_dies_when_a_helper_pops_the_vector_it_was_taken_from() {
+    // The helper's contract says it pops the field, so the caller's reference into the field dies.
+    let text = format!(
+        "{IMPORT}type Bag {{ items : Vec[Int] }}
+fn drop_last (b : edit Bag) -> Unit = {{
+  let q = b.items.pop
+}}
+fn main () -> Int = {{
+  let b = Bag {{ items = Vec.new () }}
+  b.items.push 3
+  match b.items[0] {{
+    | Some e -> {{
+        drop_last b
+        e
+      }}
+    | None -> 0
+  }}
+}}\n"
+    );
+    assert_eq!(codes("helper", &text), vec!["use-after-kill".to_owned()]);
+}
+
+#[test]
+fn an_index_past_the_end_after_pops_is_none_not_a_fault() {
+    let text = format!(
+        "{IMPORT}fn main () -> Int = {{
+  let v = Vec.new ()
+  v.push 1
+  let q = v.pop
+  let r = v.pop
+  match v[0] {{
+    | Some e -> e
+    | None -> 42
+  }}
+}}\n"
+    );
+    assert_eq!(value("empty_index", &text), "42");
+}
