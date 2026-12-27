@@ -41,7 +41,7 @@ impl Gen {
                 self.rng.below(10).to_string()
             };
         }
-        match self.rng.below(7) {
+        match self.rng.below(9) {
             0 => format!(
                 "({} + {})",
                 self.int(depth - 1, ints, lists),
@@ -56,6 +56,13 @@ impl Gen {
             2 => {
                 let field = if self.rng.below(2) == 0 { "x" } else { "y" };
                 format!("(mk ({})).{field}", self.int(depth - 1, ints, lists))
+            }
+            // A method of the record, called with its receiver written first, and a pipe into a method.
+            7 => format!("(mk ({})).sum", self.int(depth - 1, ints, lists)),
+            8 => {
+                let a = self.int(depth - 1, ints, lists);
+                let b = self.int(depth - 1, ints, lists);
+                format!("(mk ({a})) |> scale ({b})")
             }
             3 if !lists.is_empty() => {
                 let scrut = lists[self.rng.below(lists.len() as u64) as usize].clone();
@@ -105,7 +112,9 @@ fn program(seed: u64) -> String {
     };
     let mut text = String::from(
         "type List { | Nil | Cons Int List }\n\
-         type Point { x : Int, y : Int }\n\
+         type Point {\n  x : Int\n  y : Int\n\
+         \x20 pub fn sum (self : view Self) -> Int = self.x + self.y\n\
+         \x20 pub fn scale (self : view Self) (k : Int) -> Int = self.x * k\n}\n\
          fn mk (n : Int) = Point { x = n, y = n * 2 }\n",
     );
     let count = 1 + generator.rng.below(4) as usize;

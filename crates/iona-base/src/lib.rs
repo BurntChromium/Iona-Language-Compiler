@@ -12,6 +12,7 @@ pub mod limits;
 mod render;
 pub mod scc;
 mod source;
+pub mod suggest;
 
 pub use code::{Code, Severity};
 pub use diagnostic::{

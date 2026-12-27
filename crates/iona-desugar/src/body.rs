@@ -70,6 +70,8 @@ pub(crate) enum Task {
         candidate: u32,
         span: Span,
         children: usize,
+        /// Whether the last child is the candidate's call, which takes no argument.
+        trailing: bool,
     },
 }
 
@@ -162,11 +164,14 @@ fn run(ds: &mut Ds<'_>) {
                 candidate,
                 span,
                 children,
+                trailing,
             } => {
-                // Two entries, the symbol then the candidate, at an offset of the extra entries.
+                // Three entries, the symbol, the candidate and whether the candidate's call trails,
+                // at an offset of the extra entries.
                 let offset = ds.body.extra.len() as u32;
                 ds.body.extra.push(symbol.raw());
                 ds.body.extra.push(candidate);
+                ds.body.extra.push(u32::from(trailing));
                 ds.push_node(Kind::PipeName, offset, span, children);
             }
         }

@@ -29,7 +29,7 @@ pub(crate) fn declare(ds: &mut Ds<'_>) {
                 continue;
             };
             match ds.kind(decl) {
-                NodeKind::Fn => declare_fn(ds, decl),
+                NodeKind::Fn => declare_fn(ds, decl, &[]),
                 NodeKind::TypeDecl | NodeKind::Newtype => declare_type(ds, decl),
                 NodeKind::Alias => declare_alias(ds, decl),
                 NodeKind::Trait => {
@@ -67,10 +67,20 @@ fn name_def(ds: &Ds<'_>, decl: usize) -> Option<RDefId> {
 /// index of [`Ty::Param`] for it. Returns their names, or `None` when one of them is of a kind
 /// other than `Type`, which is not supported yet. A declaration with no list has none.
 fn register_generics(ds: &mut Ds<'_>, decl: usize) -> Option<Vec<iona_core::SymbolId>> {
+    register_generics_after(ds, decl, &[])
+}
+
+/// As [`register_generics`], for a method: the type's parameters come first, so that they keep the
+/// indices they have in the type, and the method's own follow them. Returns all of them.
+fn register_generics_after(
+    ds: &mut Ds<'_>,
+    decl: usize,
+    inherited: &[iona_core::SymbolId],
+) -> Option<Vec<iona_core::SymbolId>> {
+    let mut names = inherited.to_vec();
     let Some(list) = ds.child(decl, NodeKind::Generics) else {
-        return Some(Vec::new());
+        return Some(names);
     };
-    let mut names = Vec::new();
     for param in ds.kids(list) {
         if ds.kind(param) != NodeKind::GParam {
             continue;
@@ -169,20 +179,48 @@ fn declare_type(ds: &mut Ds<'_>, decl: usize) {
         module: ds.module,
         ctors,
     });
-    // The functions declared in the type's body.
+    // The functions declared in the type's body. One whose first parameter is `self` is a method:
+    // it is found through its receiver's type, and a bare pipe stage of its name may be one.
     for member in kids {
         if ds.kind(member) != NodeKind::Member {
             continue;
         }
-        if let Some(function) = ds.child(member, NodeKind::Fn) {
-            // A function in a type body is a method, so a bare pipe stage of its name may be one.
-            if let Some(def) = name_def(ds, function) {
-                let sym = ds.res.def(def).name;
-                ds.method_names.insert(sym);
-            }
-            declare_fn(ds, function);
+        let Some(function) = ds.child(member, NodeKind::Fn) else {
+            continue;
+        };
+        declare_fn(ds, function, &params);
+        let Some(rdef) = name_def(ds, function) else {
+            continue;
+        };
+        let Some(declared) = ds.core_of(rdef) else {
+            continue;
+        };
+        ds.program.declared_in.insert(declared, data);
+        if !has_self_parameter(ds, function) {
+            continue;
         }
+        let sym = ds.res.def(rdef).name;
+        ds.method_names.insert(sym);
+        let Some(name) = ds.child(function, NodeKind::Name) else {
+            continue;
+        };
+        let symbol = ds.symbol(ds.text(name));
+        ds.program.methods.insert((data, symbol), declared);
     }
+}
+
+/// Whether a function's first parameter is named `self`: such a function is a method.
+fn has_self_parameter(ds: &Ds<'_>, function: usize) -> bool {
+    let Some(list) = ds.child(function, NodeKind::Params) else {
+        return false;
+    };
+    let first = ds
+        .kids(list)
+        .into_iter()
+        .find(|&k| ds.kind(k) == NodeKind::Param);
+    first
+        .and_then(|param| ds.child(param, NodeKind::Name))
+        .is_some_and(|name| ds.text(name) == "self")
 }
 
 /// The constructor of a record or of a distinct type, named after its type. It is the type's
@@ -219,7 +257,7 @@ fn ctor_kind(data: iona_core::DefId, index: u32) -> DefKind {
 
 /// Declares a function, or an intrinsic in the standard library. A body-less function outside
 /// the standard library was reported by resolution.
-fn declare_fn(ds: &mut Ds<'_>, decl: usize) {
+fn declare_fn(ds: &mut Ds<'_>, decl: usize, inherited: &[iona_core::SymbolId]) {
     let Some(rdef) = name_def(ds, decl) else {
         return;
     };
@@ -228,7 +266,7 @@ fn declare_fn(ds: &mut Ds<'_>, decl: usize) {
     };
     let text = ds.text(name);
     let span = ds.span(name);
-    let Some(params) = register_generics(ds, decl) else {
+    let Some(params) = register_generics_after(ds, decl, inherited) else {
         return;
     };
     let has_body = ds.has_child(decl, NodeKind::Body);

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::vars::Frozen;
+use call::CallState;
 use iona_core::Ty;
 
 /// The end of the program: each type that is still unknown is reported, asking for an annotation.
@@ -32,6 +33,7 @@ pub(crate) fn finish(st: &mut State, program: &Program, bodies: &[(DefId, Box<Bo
     if !st.diags.is_empty() {
         return;
     }
+    call::finish_unresolved(st, program);
     for member in &st.members {
         if !member.done {
             st.diags.push(
@@ -72,15 +74,29 @@ pub(crate) fn finish(st: &mut State, program: &Program, bodies: &[(DefId, Box<Bo
 fn instantiations(st: &mut State, program: &Program, bodies: &[(DefId, Box<Body>)]) {
     let mut memo = crate::Memo::new();
     let mut scratch = iona_core::Types::new();
+    // The resolved method calls of each body, grouped once, so that each body reads only its own.
+    let mut calls_of: Vec<Vec<usize>> = vec![Vec::new(); bodies.len()];
+    for (index, call) in st.calls.iter().enumerate() {
+        calls_of[call.slot as usize].push(index);
+    }
     for (k, (_, _)) in bodies.iter().enumerate() {
         let Some(vars) = st.bodies[k].as_ref() else {
             continue;
         };
-        let instances: Vec<(Vec<crate::Var>, DefId, Span)> = vars
+        let mut instances: Vec<(Vec<crate::Var>, DefId, Span)> = vars
             .insts
             .iter()
             .map(|instance| (instance.args.clone(), instance.callee, instance.span))
             .collect();
+        instances.extend(calls_of[k].iter().filter_map(|&index| {
+            let call = &st.calls[index];
+            match &call.state {
+                CallState::Resolved(r) if !r.inst.is_empty() => {
+                    Some((r.inst.clone(), r.callee, call.name_span))
+                }
+                _ => None,
+            }
+        }));
         for (args, callee, span) in instances {
             let unknown = args
                 .iter()

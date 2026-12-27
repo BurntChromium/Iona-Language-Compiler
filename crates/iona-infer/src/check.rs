@@ -11,18 +11,22 @@
 
 use iona_base::{Code, Diagnostic, Span};
 
-use iona_core::{Body, DefId, DefKind, Kind, Lang, PIPED_SEQ, Primitive, Program, UseMode};
+use iona_core::{
+    Body, DefId, DefKind, Kind, Lang, PIPED_SEQ, Primitive, Program, SymbolId, UseMode,
+};
 
 use crate::vars::{Term, Var};
 
 use crate::{BodyVars, GroupUse, Instance, Member, State, decl};
 
+pub(crate) mod call;
 mod choice;
 mod expect;
 mod finish;
 mod member;
 mod pattern;
 
+pub(crate) use call::CALL_WAIT;
 use choice::*;
 use expect::*;
 pub(crate) use finish::finish;
@@ -36,14 +40,17 @@ pub(crate) struct Inst {
 }
 
 /// Checks the body of a function, which is `def`, and records its variables under `slot`.
+///
+/// The expectations flow down from the root, except through the arguments of a method call: their
+/// types are the method's parameters, which are known only once the receiver is typed. Those
+/// subtrees are skipped here and swept when the forward pass reaches the receiver's end, in
+/// [`Frame::range`].
 pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefId, slot: u32) {
     let Some(sig) = st.sigs[def.index()].clone() else {
         return;
     };
     let n = body.len();
     let mut tv: Vec<Var> = (0..n).map(|_| st.vars.new_var()).collect();
-    let mut calls: Vec<Option<Inst>> = (0..n).map(|_| None).collect();
-    let mut insts: Vec<Instance> = Vec::new();
     let mut locals: Vec<Option<Var>> = vec![None; body.local_count as usize];
     for (local, param) in sig
         .params
@@ -53,62 +60,55 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
     {
         locals[local] = Some(*param);
     }
-    let mut exp: Vec<Option<Var>> = vec![None; n];
-    let mut is_pat = vec![false; n];
-    let mut pat_root = vec![false; n];
+    let mut frame = Frame::new(n, slot);
     if n > 0 {
-        exp[n - 1] = Some(sig.ret);
+        frame.exp[n - 1] = Some(sig.ret);
     }
 
-    // The expectations, from the root down.
-    for i in (0..n).rev() {
-        if is_pat[i] {
-            continue;
-        }
-        match body.kind[i] {
-            Kind::Let => {
-                let kids = body.children(i);
-                let (value, pattern, rest) = (kids[1], kids[2], kids[3]);
-                mark_pattern(body, pattern, &mut is_pat, &mut pat_root);
-                exp[value] = annotation(st, program, body, pattern);
-                exp[pattern] = Some(tv[value]);
-                exp[rest] = exp[i];
-            }
-            Kind::Match => {
-                let kids = body.children(i);
-                let scrutinee = kids[0];
-                for &arm in &kids[1..] {
-                    let parts = body.children(arm);
-                    let (pattern, arm_body) = (parts[1], parts[2]);
-                    mark_pattern(body, pattern, &mut is_pat, &mut pat_root);
-                    exp[pattern] = Some(tv[scrutinee]);
-                    exp[arm_body] = exp[i];
-                }
-            }
-            Kind::Seq => {
-                let kids = body.children(i);
-                exp[kids[1]] = exp[i];
-            }
-            Kind::Call | Kind::Construct => {
-                instantiate_call(st, program, body, slot, i, &mut calls, &mut exp, &mut insts);
-            }
-            Kind::CtorChoice => {
-                resolve_choice(st, program, body, i, exp[i]);
-                if body.kind[i] == Kind::Construct {
-                    instantiate_call(st, program, body, slot, i, &mut calls, &mut exp, &mut insts);
-                }
-            }
-            _ => {}
+    // The method calls of the body: each one's arguments start after its receiver, so the node
+    // after the receiver is where the call is resolved.
+    let mut call_at: Vec<Option<usize>> = vec![None; n];
+    let mut resolve_at: Vec<Option<usize>> = vec![None; n];
+    for i in 0..n {
+        if matches!(body.kind[i], Kind::Method | Kind::PipeName) {
+            let index = st.calls.len();
+            st.calls
+                .push(call::pending(program, body, slot, i, &tv, body.param_count));
+            call_at[i] = Some(index);
+            let start = body.children(i)[0] + 1;
+            resolve_at[start] = Some(index);
+            frame.args_start[i] = start as u32;
         }
     }
+    frame.range(st, program, body, &tv, 0, n);
 
     // The types, in evaluation order.
     for i in 0..n {
-        if is_pat[i] {
-            if pat_root[i] {
-                let expect = exp[i].unwrap_or_else(|| st.vars.new_var());
-                check_pattern(st, program, body, &tv, &mut locals, i, expect, &mut insts);
+        if let Some(index) = resolve_at[i] {
+            if call::start(st, program, index) {
+                for (node, param) in call::expected_args(st, index) {
+                    frame.exp[node as usize] = Some(param);
+                }
             }
+            let end = st.calls[index].node as usize;
+            frame.range(st, program, body, &tv, i, end);
+        }
+        if frame.is_pat[i] {
+            if frame.pat_root[i] {
+                let expect = frame.exp[i].unwrap_or_else(|| st.vars.new_var());
+                check_pattern(
+                    st,
+                    program,
+                    body,
+                    &tv,
+                    &mut locals,
+                    i,
+                    expect,
+                    &mut frame.insts,
+                );
+            }
+        } else if let Some(index) = call_at[i] {
+            call::close(st, program, index);
         } else {
             forward(
                 st,
@@ -117,9 +117,9 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
                 slot,
                 &mut tv,
                 &mut locals,
-                exp[i],
+                frame.exp[i],
                 i,
-                &calls,
+                &frame.calls,
             );
         }
         drain(st, program);
@@ -140,7 +140,120 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
         );
         drain(st, program);
     }
-    st.bodies[slot as usize] = Some(BodyVars { nodes: tv, insts });
+    st.bodies[slot as usize] = Some(BodyVars {
+        nodes: tv,
+        insts: frame.insts,
+    });
+}
+
+/// The side tables of one body's backward pass, which its ranges share.
+struct Frame {
+    slot: u32,
+    exp: Vec<Option<Var>>,
+    is_pat: Vec<bool>,
+    pat_root: Vec<bool>,
+    calls: Vec<Option<Inst>>,
+    insts: Vec<Instance>,
+    /// For each method call or pipe stage, the first node of its arguments; `u32::MAX` otherwise.
+    args_start: Vec<u32>,
+}
+
+impl Frame {
+    fn new(n: usize, slot: u32) -> Self {
+        Frame {
+            slot,
+            exp: vec![None; n],
+            is_pat: vec![false; n],
+            pat_root: vec![false; n],
+            calls: (0..n).map(|_| None).collect(),
+            insts: Vec::new(),
+            args_start: vec![u32::MAX; n],
+        }
+    }
+
+    /// The expectations of the nodes in `lo..hi`, from the root of the range down. A method call's
+    /// arguments are skipped: they are swept when the call is resolved.
+    fn range(
+        &mut self,
+        st: &mut State,
+        program: &Program,
+        body: &mut Body,
+        tv: &[Var],
+        lo: usize,
+        hi: usize,
+    ) {
+        let mut i = hi;
+        while i > lo {
+            i -= 1;
+            if self.is_pat[i] {
+                continue;
+            }
+            if self.args_start[i] != u32::MAX {
+                i = self.args_start[i] as usize;
+                continue;
+            }
+            self.node(st, program, body, tv, i);
+        }
+    }
+
+    /// The expectation one node gives its children, from the node's own type.
+    fn node(&mut self, st: &mut State, program: &Program, body: &mut Body, tv: &[Var], i: usize) {
+        match body.kind[i] {
+            Kind::Let => {
+                let kids = body.children(i);
+                let (value, pattern, rest) = (kids[1], kids[2], kids[3]);
+                mark_pattern(body, pattern, &mut self.is_pat, &mut self.pat_root);
+                self.exp[value] = annotation(st, program, body, pattern);
+                self.exp[pattern] = Some(tv[value]);
+                self.exp[rest] = self.exp[i];
+            }
+            Kind::Match => {
+                let kids = body.children(i);
+                let scrutinee = kids[0];
+                for &arm in &kids[1..] {
+                    let parts = body.children(arm);
+                    let (pattern, arm_body) = (parts[1], parts[2]);
+                    mark_pattern(body, pattern, &mut self.is_pat, &mut self.pat_root);
+                    self.exp[pattern] = Some(tv[scrutinee]);
+                    self.exp[arm_body] = self.exp[i];
+                }
+            }
+            Kind::Seq => {
+                let kids = body.children(i);
+                self.exp[kids[1]] = self.exp[i];
+            }
+            Kind::Call | Kind::Construct => {
+                let slot = self.slot;
+                instantiate_call(
+                    st,
+                    program,
+                    body,
+                    slot,
+                    i,
+                    &mut self.calls,
+                    &mut self.exp,
+                    &mut self.insts,
+                );
+            }
+            Kind::CtorChoice => {
+                resolve_choice(st, program, body, i, self.exp[i]);
+                if body.kind[i] == Kind::Construct {
+                    let slot = self.slot;
+                    instantiate_call(
+                        st,
+                        program,
+                        body,
+                        slot,
+                        i,
+                        &mut self.calls,
+                        &mut self.exp,
+                        &mut self.insts,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Instantiates a use of a function or a constructor: fresh variables for its type parameters, and
@@ -275,6 +388,10 @@ fn forward(
                 tv[i]
             };
             let index = st.members.len();
+            let call = st
+                .method_names
+                .contains(&SymbolId::new(body.payload[i] as usize))
+                .then(|| call::member(st, body, slot, i, tv[kids[0]], result, body.param_count));
             st.members.push(Member {
                 body: slot,
                 node: i as u32,
@@ -284,6 +401,7 @@ fn forward(
                 span,
                 field: None,
                 done: false,
+                call,
             });
             try_member(st, program, index);
             if let Some(mode) = mode {
@@ -291,16 +409,9 @@ fn forward(
                 st.vars.unify(tv[i], out, false);
             }
         }
-        Kind::Method => {
-            not_supported(st, span, "a method call", "14");
-            let error = st.vars.with_term(Term::Err);
-            st.vars.unify(tv[i], error, false);
-        }
-        Kind::PipeName => {
-            not_supported(st, span, "a pipe stage whose name is also a method", "14");
-            let error = st.vars.with_term(Term::Err);
-            st.vars.unify(tv[i], error, false);
-        }
+        // A method call or a pipe stage that may name one is resolved and checked by its
+        // [`call`], which the body's loop reaches instead of this arm.
+        Kind::Method | Kind::PipeName => {}
         Kind::Call | Kind::Construct => {
             let callee = DefId::new(body.payload[i] as usize);
             let Some(callee_sig) = st.sigs[callee.index()].clone() else {
