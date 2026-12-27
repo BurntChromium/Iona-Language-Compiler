@@ -466,9 +466,7 @@ judgment. Not proven: calls with more than two reference arguments.
     peak live bytes and allocations) over a few programs, each with a Python program of the same
     behavior written as idiomatic Python, not as a transliteration. Both sets grow as features
     land.
-  - *First slice done:* `iona run` takes surface programs. Left from it: a piped `()` into a
-    function with no parameters (`unit () |> f`) is still an arity error.
-  - *Copied binders* ([Use modes](#use-modes)): not yet built.
+  - *First slice done:* `iona run` takes surface programs.
   - *Tail-call drops are still super-linear* in three corner cases: a recursive group whose
     members tail-call many different functions of the group while holding many values;
     callees with reference parameters, which drop at each call site; and the placement of the
