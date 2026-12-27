@@ -212,3 +212,20 @@ fn main () -> Int = 0\n"
     let codes = codes("mutual_contract", &text);
     assert!(codes.iter().any(|c| c == "use-after-kill"), "got {codes:?}");
 }
+
+/// Callee aliasing at a call: the arguments are references that come from accessor calls. Two
+/// accessors of different fields are disjoint, so the call is accepted; the same field twice is not.
+#[test]
+fn a_disjointness_check_sees_references_returned_by_accessors() {
+    let head = "type P { x : Int, y : Int }\ntype W { l : P, r : P }\n\
+fn lft (w : edit W) -> edit P = w.l\n\
+fn rgt (w : edit W) -> edit P = w.r\n\
+fn two (a : edit P) (b : edit P) -> Int where disjoint a b = {\n  a.x := 1\n  b.x\n}\n";
+    let good =
+        format!("{head}fn ok (w : edit W) -> Int = two (lft w) (rgt w)\nfn main () -> Int = 0\n");
+    let bad =
+        format!("{head}fn bad (w : edit W) -> Int = two (lft w) (lft w)\nfn main () -> Int = 0\n");
+    assert!(codes("accessor_disjoint_ok", &good).is_empty());
+    let codes = codes("accessor_disjoint_bad", &bad);
+    assert!(codes.iter().any(|c| c == "not-disjoint"), "got {codes:?}");
+}
