@@ -564,6 +564,8 @@ judgment. Not proven: calls with more than two reference arguments.
     only there. Left: the rest of the list above but element reads.
   - *Third slice done:* `Vec[T]` in `std.vec` as library code, and `v[i]` for `v.get i`. Left:
     slices, `Frozen`, strings.
+  - *Fourth slice done:* `Slice[T]` without split: borrow, length, element reads, swap, copy.
+    Left: split (needs tuples), `Frozen`, strings.
 - [ ] **16. Build: effects and resources.** Effect rows, `!!` inferred per strongly connected
   component, and containment of each inferred row in the declared one. `resource` declarations,
   index domains through `Index` with their literals parsed at compile time, `commute`, and grants

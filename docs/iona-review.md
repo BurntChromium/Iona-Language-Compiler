@@ -148,3 +148,12 @@ implementation's `disjoint`; a match arm's reference was killed by other arms (t
 early exit could return a reference to a local; and records holding references were not seen.
 Rules with nothing to check yet: strict owners, split parts, closures, `send`/`spawn`. The docs
 also describe `Slice` and `Frozen`, which don't exist yet.
+
+## Slices
+
+- The edit forms are `buf_slice_edit` and `slice_at_edit`: the docs' `ref[m]` can't be written.
+- A function can't return a slice, even of its own parameter: the slice header lives in the
+  caller's frame. This will matter for library accessors.
+- `Slice` is "owned" in the capability table where the docs say "none", so `let c = s` is refused.
+- A slice parameter survived an overwrite through an aliasing parameter (use-after-free), found
+  by probing and fixed. The elements were already covered; the slice type itself was not.
