@@ -8,6 +8,7 @@
 use iona_base::{Code, Diagnostic, Span};
 
 use super::expr::{Checker, Stop, Task};
+use crate::call::plural;
 use crate::ids::TypeId;
 use crate::program::Kind;
 
@@ -124,24 +125,17 @@ impl Checker<'_, '_, '_> {
                     Code::WrongArgumentCount,
                     format!(
                         "`{name}` has {count} field{}, but the pattern has {}",
-                        super::expr::plural(count),
+                        plural(count),
                         subs.len()
                     ),
                 )
                 .with_primary(
                     origin,
-                    format!(
-                        "{} sub-pattern{} here",
-                        subs.len(),
-                        super::expr::plural(subs.len())
-                    ),
+                    format!("{} sub-pattern{} here", subs.len(), plural(subs.len())),
                 )
                 .with_secondary(
                     decl_span,
-                    format!(
-                        "`{name}` is declared with {count} field{}",
-                        super::expr::plural(count)
-                    ),
+                    format!("`{name}` is declared with {count} field{}", plural(count)),
                 ),
             );
         }

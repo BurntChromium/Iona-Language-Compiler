@@ -616,7 +616,3 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
         }
     }
 }
-
-pub(super) fn plural(count: usize) -> &'static str {
-    if count == 1 { "" } else { "s" }
-}

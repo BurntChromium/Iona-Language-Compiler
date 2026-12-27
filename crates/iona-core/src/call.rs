@@ -5,7 +5,8 @@
 
 use iona_base::{Code, Diagnostic, Span, limits};
 
-fn plural(count: usize) -> &'static str {
+/// The plural ending for a count: `""` for one, `"s"` otherwise.
+pub(crate) fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
 }
 
