@@ -584,6 +584,9 @@ exists.
 
 - [ ] **Effects, categorically.** An older Iona repository (the last before IsoRev) has a
   categorical semantics of ROI effects. Bring it in, with the foreign call as the top effect.
+- [ ] **Early exit in the main development.** `Iona/Exit/EarlyExit.lean` proves, over a
+  reduced calculus of owned values, that a labelled block and `exit` leave early and drop each
+  value once. References, calls and speculation are not covered.
 - [ ] **Recursion.** A function table with each body checked once, recursive calls and
   any number of parameters.
 - [ ] **P3 Linear soundness.** Every strict owner is consumed exactly once, and no

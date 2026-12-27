@@ -27,3 +27,11 @@ Choices made where the docs were silent. Say if any is wrong.
 - Dumped MIR writes a name that is not a bare identifier in double quotes.
 - Desugar words record-field mistakes the same way for literals and patterns: "field `x` is named
   twice", "the field `x` is not named".
+
+## Early exit and `?`
+
+- The core leaves early by a labelled block and `exit`, proven only for owned values (no
+  references, calls or speculation).
+- **Question, needed before `speculate` is built:** does a `?` that fails inside `speculate`
+  abandon the speculation (restore, then take the error arm) or return from the function and
+  keep the writes? I recommend the first.
