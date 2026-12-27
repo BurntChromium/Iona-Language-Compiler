@@ -4,11 +4,21 @@
 //! other bodies, once the constants exist.
 
 use iona_base::Span;
-use iona_core::{DefKind, Ty};
+use iona_core::{DefId, DefKind, Ty};
 use iona_syntax::NodeKind;
 
 use crate::body::{comparison_of, test_function};
-use crate::{Ds, FnJob, Outcome};
+use crate::{Ds, ModId, Outcome};
+
+/// A `test` whose body is still to be desugared.
+pub(crate) struct TestJob {
+    pub module: ModId,
+    /// The `Test` node.
+    pub decl: usize,
+    pub def: DefId,
+    /// The comparison that ends the block, when there is one.
+    pub comparison: Option<usize>,
+}
 
 /// Declares one `test`. Its function gets its core definition now, so that the names in its
 /// block resolve to it, and its body is desugared in [`bodies`].
@@ -18,10 +28,10 @@ pub(crate) fn declare(ds: &mut Ds<'_>, node: usize) {
     };
     let span = ds.span(name_node);
     let name = unescape(ds.text(name_node));
-    let compare = ds
+    let comparison = ds
         .kids(node)
         .last()
-        .is_some_and(|&block| comparison_of(ds, block).is_some());
+        .and_then(|&block| comparison_of(ds, block));
     let index = ds.program.tests.len();
     let def = ds.new_def(
         &format!("test {index}"),
@@ -40,12 +50,13 @@ pub(crate) fn declare(ds: &mut Ds<'_>, node: usize) {
         name,
         span,
         entry: ds.res.entry == Some(ds.module),
-        compare,
+        compare: comparison.is_some(),
     });
-    ds.tests.push(FnJob {
+    ds.tests.push(TestJob {
         module: ds.module,
         decl: node,
         def,
+        comparison,
     });
 }
 
@@ -59,13 +70,12 @@ pub(crate) fn bodies(ds: &mut Ds<'_>) {
             continue;
         };
         let span = ds.span(job.decl);
-        let compare = comparison_of(ds, block).is_some();
-        let ret = if compare {
+        let ret = if job.comparison.is_some() {
             ds.outcome(span).ty
         } else {
             ds.k().boolean
         };
-        let body = test_function(ds, job.decl, block);
+        let body = test_function(ds, job.decl, block, job.comparison);
         if let DefKind::Fn {
             ret: slot,
             body: body_slot,

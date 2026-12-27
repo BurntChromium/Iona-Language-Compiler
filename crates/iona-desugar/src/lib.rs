@@ -126,7 +126,7 @@ pub(crate) struct Ds<'r> {
     pub locals: Vec<Vec<u32>>,
     pub fns: Vec<FnJob>,
     /// The `test` declarations, whose bodies are desugared once the constants exist.
-    pub tests: Vec<FnJob>,
+    pub tests: Vec<tests::TestJob>,
     pub datas: Vec<DataJob>,
     /// The outcome type of comparison tests, created on the first one.
     pub outcome: Option<Outcome>,

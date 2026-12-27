@@ -406,8 +406,13 @@ pub(crate) fn comparison_of(ds: &Ds<'_>, block: usize) -> Option<usize> {
 /// Desugars the body of a test, whose block is `block`. A block that ends in a comparison binds
 /// its operands once, and returns `Pass`, or `Fail` over both operands, so that the runner can
 /// show them. Any other block is an ordinary body returning `Bool`.
-pub(crate) fn test_function(ds: &mut Ds<'_>, decl: usize, block: usize) -> Option<Body> {
-    let Some(binary) = comparison_of(ds, block) else {
+pub(crate) fn test_function(
+    ds: &mut Ds<'_>,
+    decl: usize,
+    block: usize,
+    comparison: Option<usize>,
+) -> Option<Body> {
+    let Some(binary) = comparison else {
         return function(ds, decl, block);
     };
     let span = ds.span(binary);
