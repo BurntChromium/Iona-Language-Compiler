@@ -145,6 +145,9 @@ pub struct Store {
     /// Pairs of abstract roots this body declares disjoint, smaller id first.
     disjoint: Vec<(u32, u32)>,
     pub locals: Vec<Option<Entry>>,
+    /// The locals that were ever bound to an owned value, on any path. An early exit may hold any
+    /// of them, so Own's residue lists them once for the whole body.
+    owned_ever: Vec<bool>,
     undo: Vec<Undo>,
     /// Whether changes are recorded for a rollback. True while a match is open.
     pub logging: bool,
@@ -164,6 +167,7 @@ impl Store {
             buckets: HashMap::new(),
             disjoint,
             locals: vec![None; local_count as usize],
+            owned_ever: vec![false; local_count as usize],
             undo: Vec::new(),
             logging: false,
             events: Vec::new(),
@@ -500,7 +504,21 @@ impl Store {
     }
 
     /// Sets a local's entry, recording the old one when a match is open.
+    fn note_owned(&mut self, id: u32, entry: &Entry) {
+        if matches!(entry, Entry::Owned) {
+            self.owned_ever[id as usize] = true;
+        }
+    }
+
+    /// The locals that were bound to an owned value on some path, in increasing order.
+    pub fn owned_locals(&self) -> Vec<u32> {
+        (0..self.local_count)
+            .filter(|&id| self.owned_ever[id as usize])
+            .collect()
+    }
+
     pub fn set_local(&mut self, id: u32, entry: Entry) {
+        self.note_owned(id, &entry);
         let old = self.locals[id as usize].replace(entry);
         if self.logging {
             self.undo.push(Undo::Local { id, old });
@@ -520,6 +538,7 @@ impl Store {
     /// may end inside an arm, and the rollback that closes the arm must find it unbound again, not
     /// bound to the entry it had when it ended.
     pub fn bind_local(&mut self, id: u32, entry: Entry) {
+        self.note_owned(id, &entry);
         let old = self.locals[id as usize].replace(entry);
         if self.logging {
             self.undo.push(Undo::Local { id, old });

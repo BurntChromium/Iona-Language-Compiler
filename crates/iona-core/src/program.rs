@@ -151,14 +151,6 @@ pub struct ScopeDrop {
     pub local: u32,
 }
 
-/// A local that an early exit may still hold, and so releases there: Own's residue for each
-/// [`Kind::Exit`]. The exit's node, and the local.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ExitDrop {
-    pub exit: u32,
-    pub local: u32,
-}
-
 /// The roots of a reference: the locals it borrows from, or, when Own summarized its origins
 /// past the cap, every place of the body. A reference with unknown roots is dead after any
 /// consumption of an owned local or a reference parameter, which is how Own kills it.
@@ -213,7 +205,9 @@ pub struct Body {
     pub scope_drops: Vec<ScopeDrop>,
     /// Own's residue: the locals each early exit may still hold, sorted by exit, then by local in
     /// decreasing order. An exit releases them before it leaves the function.
-    pub exit_drops: Vec<ExitDrop>,
+    /// The owned locals that an early exit may hold, in increasing order: each is released once,
+    /// by the body's shared exit chain, so an exit's releases do not depend on the exit's place.
+    pub exit_locals: Vec<u32>,
     /// Own's residue: the roots of each reference-valued node, sorted by node.
     pub node_roots: Vec<NodeRoots>,
     /// Own's residue: the parameters the result may refer to, sorted. Empty when the result is
@@ -270,7 +264,7 @@ impl Body {
             local_names: std::mem::take(&mut self.local_names),
             drops: std::mem::take(&mut self.drops),
             scope_drops: std::mem::take(&mut self.scope_drops),
-            exit_drops: std::mem::take(&mut self.exit_drops),
+            exit_locals: std::mem::take(&mut self.exit_locals),
             node_roots: std::mem::take(&mut self.node_roots),
             returns: std::mem::take(&mut self.returns),
             assigns_full: std::mem::take(&mut self.assigns_full),

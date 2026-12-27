@@ -260,7 +260,8 @@ impl<'a> Lowering<'a> {
                         Roots::None
                     };
                     let name = self.core_local_name(core);
-                    let local = self.declare(selected, name, ty, LocalKind::Binder, roots);
+                    let region = self.binder_region(ty, selected);
+                    let local = self.declare(region, name, ty, LocalKind::Binder, roots);
                     self.local_of[core as usize] = Some(local);
                     binders.push(local);
                 }
@@ -275,7 +276,8 @@ impl<'a> Lowering<'a> {
                     } else {
                         Roots::None
                     };
-                    let t = self.declare(selected, self.tmp, ty, LocalKind::Binder, roots);
+                    let region = self.binder_region(ty, selected);
+                    let t = self.declare(region, self.tmp, ty, LocalKind::Binder, roots);
                     binders.push(t);
                     nested.push((sub, t, by_ref));
                 }
@@ -309,7 +311,8 @@ impl<'a> Lowering<'a> {
         let ty = self.ty(body.ty[p])?;
         let roots = self.roots_of(p, ty)?.unwrap_or(Roots::None);
         let name = self.core_local_name(core);
-        let local = self.declare(self.cur(), name, ty, LocalKind::Binder, roots);
+        let region = self.binder_region(ty, self.cur());
+        let local = self.declare(region, name, ty, LocalKind::Binder, roots);
         self.local_of[core as usize] = Some(local);
         let rv = match self.m.ty(ty) {
             Ty::Ref(r, _) => Rvalue::Borrow(r, scrut),

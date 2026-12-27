@@ -11,8 +11,8 @@ use std::rc::Rc;
 
 use iona_base::{Diagnostic, Span};
 use iona_core::{
-    Body, DefId, DefKind, Disjoint, ExitDrop, FUNCTION_SCOPE, Kind, MatchDrop, MoveWhy, Named,
-    NodeRoots, RefMode, RefRoots, ScopeDrop, Ty, TypeId, UseMode,
+    Body, DefId, DefKind, Disjoint, FUNCTION_SCOPE, Kind, MatchDrop, MoveWhy, Named, NodeRoots,
+    RefMode, RefRoots, ScopeDrop, Ty, TypeId, UseMode,
 };
 
 use super::diag;
@@ -30,7 +30,7 @@ mod scopes;
 pub struct Residue {
     pub drops: Vec<MatchDrop>,
     pub scope_drops: Vec<ScopeDrop>,
-    pub exit_drops: Vec<ExitDrop>,
+    pub exit_locals: Vec<u32>,
     pub node_roots: Vec<NodeRoots>,
     pub returns: Vec<u32>,
     pub assigns_full: Vec<u32>,
@@ -132,8 +132,6 @@ pub struct Walker<'a, 'e> {
     /// The locals each scope drops at its end, and the roots of each reference-valued node. Both
     /// are kept only when the diagnostics are reported, since only that pass leaves residue.
     scope_drops: Vec<ScopeDrop>,
-    /// The locals each early exit may still hold, which the exit releases.
-    exit_drops: Vec<ExitDrop>,
     node_roots: Vec<NodeRoots>,
     /// The assignments whose target held a value, so that the old value is dropped.
     assigns_full: Vec<u32>,
@@ -171,8 +169,7 @@ pub fn check_body(
     drops.sort_unstable_by_key(|d| (d.matched, d.local));
     let mut scope_drops = walker.scope_drops;
     scope_drops.sort_unstable_by_key(|d| (d.scope, std::cmp::Reverse(d.local)));
-    let mut exit_drops = walker.exit_drops;
-    exit_drops.sort_unstable_by_key(|d| (d.exit, std::cmp::Reverse(d.local)));
+    let exit_locals = walker.store.owned_locals();
     let mut node_roots = walker.node_roots;
     node_roots.sort_unstable_by_key(|r| r.node);
     let mut assigns_full = walker.assigns_full;
@@ -188,7 +185,7 @@ pub fn check_body(
     let residue = Residue {
         drops,
         scope_drops,
-        exit_drops,
+        exit_locals,
         node_roots,
         returns,
         assigns_full,
@@ -227,7 +224,6 @@ impl<'a, 'e> Walker<'a, 'e> {
             drops: Vec::new(),
             report,
             scope_drops: Vec::new(),
-            exit_drops: Vec::new(),
             node_roots: Vec::new(),
             assigns_full: Vec::new(),
             frames: Vec::new(),
@@ -374,9 +370,6 @@ impl<'a, 'e> Walker<'a, 'e> {
                 // The value is the function's result, and the path ends here. The placeholder
                 // stands for the value that no path after the exit ever uses.
                 self.pop();
-                if self.report {
-                    self.record_exit_drops(i);
-                }
                 self.exited = true;
                 self.vals.push(Val::Value);
             }
@@ -385,22 +378,6 @@ impl<'a, 'e> Walker<'a, 'e> {
             // Only desugared programs contain these, and inference replaces each before Own runs.
             Kind::Member | Kind::Method | Kind::PipeName | Kind::CtorChoice | Kind::PCtorChoice => {
                 unreachable!("a selector reached Own before inference resolved it")
-            }
-        }
-    }
-
-    /// The locals an exit at `node` may still hold: every bound local that is not a reference, in
-    /// scope on this path. The path is ended by the exit, so a local that it has moved is released
-    /// as a no-op by the back end; a local that another path moved is released there.
-    fn record_exit_drops(&mut self, node: usize) {
-        for id in 0..self.body.local_count {
-            if let Some(entry) = &self.store.locals[id as usize]
-                && !matches!(entry, Entry::Ref { .. })
-            {
-                self.exit_drops.push(ExitDrop {
-                    exit: node as u32,
-                    local: id,
-                });
             }
         }
     }

@@ -212,3 +212,19 @@ fn a_question_on_a_view_parameter_matches_by_reference() {
     );
     assert_eq!(run_value("view_parameter", &text), "-95");
 }
+
+#[test]
+fn an_exit_does_not_drop_a_local_declared_after_it() {
+    // `b` is declared after the exit, and the exit's chain releases every owned local of the body:
+    // on the exit path `b` was never bound, so it holds nothing and is not dropped. In `g`, the
+    // local `d` is bound only on the other branch, so the exit of the first branch leaves it alone.
+    let text = program(
+        "fn f (n : Int) -> Result[Int, Int] = {\n  let a = Cons 1 Nil\n  let k = check n?\n  \
+         let b = Cons k (Cons 2 Nil)\n  Ok (len a + len b)\n}\n\
+         fn g (n : Int) -> Result[Int, Int] = if n > 0 {\n  let c = Cons 3 Nil\n  \
+         Ok (len c + check (n - 3)?)\n} else {\n  let d = Cons 5 Nil\n  Ok (len d)\n}\n",
+        &["f 4", "f 0", "g 3", "g 0"],
+    );
+    // f 4 = 1 + 2 = 3, f 0 = -99, g 3 = -99, g 0 = 1.
+    assert_eq!(run_value("later_local", &text), "-194");
+}

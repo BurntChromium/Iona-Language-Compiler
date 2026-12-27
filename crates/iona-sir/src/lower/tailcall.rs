@@ -207,10 +207,10 @@ impl Lowering<'_> {
     }
 
     /// Leaves the function at an early exit: the value is already the result, and the path releases
-    /// what it still holds before it exits to the body's end, as a tail call does. Own says which
-    /// locals the exit may hold, and the owned operands that enclosing expressions have pending are
-    /// the temporaries on the value stack. Each release is conditional, so a local that an earlier
-    /// step moved out of is not dropped twice.
+    /// what enclosing expressions have pending before it leaves the body's labelled block. Those
+    /// temporaries are on the value stack, and each release is conditional, so a temporary that an
+    /// earlier step moved out of is not dropped twice. The locals the body may hold are released by
+    /// the exit chain after the block, which every exit reaches once.
     pub(super) fn release_exit(&mut self, node: usize) -> Result<(), LowerError> {
         // A value on the stack is a temporary that holds what its expression made. A copyable one is
         // a value too, and a constructed one is an object, so every temporary that is not a reference
@@ -226,20 +226,38 @@ impl Lowering<'_> {
                 _ => None,
             })
             .collect();
-        let body = self.body();
-        let drops = &body.exit_drops;
-        let mut k = drops.partition_point(|d| (d.exit as usize) < node);
-        while k < drops.len() && drops[k].exit as usize == node {
-            order.push(
-                self.local_of[drops[k].local as usize]
-                    .ok_or_else(|| bug("an exit drops an undeclared local", String::new()))?,
-            );
-            k += 1;
-        }
         let mut seen: HashSet<LocalId> = HashSet::new();
         order.retain(|&l| seen.insert(l));
         for l in order {
             self.emit(Stmt::Release(l), node);
+        }
+        Ok(())
+    }
+
+    /// The shared exit chain: the releases of the body's owned locals, written once after the
+    /// labelled block that holds the body. An exit leaves the block and runs them. Each local is
+    /// released only if it holds a value, so a local the exit's path never bound, or already moved
+    /// or released, is a no-op. That covers a local declared after the exit: the path has not bound
+    /// it, so it holds nothing here.
+    pub(super) fn release_exit_chain(&mut self) -> Result<(), LowerError> {
+        let body = self.body();
+        for &core in body.exit_locals.iter().rev() {
+            // Own lists every local that held a value. A reference holds none, and every other
+            // binder lives in the body's region (see `binder_region`), so it is in scope here.
+            let Some(l) = self.local_of[core as usize] else {
+                continue;
+            };
+            let ty = self.locals[l.ix()].ty;
+            if self.m.is_ref(ty) || !self.m.is_heap(ty) {
+                continue;
+            }
+            if self.locals[l.ix()].region != RegionId(0) {
+                return Err(bug(
+                    "an exit chain releases a local out of the body's region",
+                    String::new(),
+                ));
+            }
+            self.emit_here(Stmt::Release(l));
         }
         Ok(())
     }

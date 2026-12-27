@@ -323,6 +323,12 @@ struct Checker<'a> {
     clock: u32,
     /// Whether each region is open: its locals are in scope.
     open: Vec<bool>,
+    /// Whether each local is owned, and never the result: the locals an exit must find released.
+    owned: Vec<bool>,
+    /// For each region, how many of its owned locals hold a value now. An exit checks these counts
+    /// rather than every local of the regions it leaves, so a body with many exits costs no more
+    /// per exit than the regions it leaves hold open.
+    held: Vec<u32>,
     /// A stamp per local, to collect the locals an arm changed once each.
     stamp: Vec<u32>,
     stamp_now: u32,
@@ -396,6 +402,18 @@ impl<'a> Checker<'a> {
         for &p in &f.params {
             states[p.ix()].st = St::Full;
         }
+        let owned: Vec<bool> = f
+            .locals
+            .iter()
+            .enumerate()
+            .map(|(i, l)| LocalId(i as u32) != f.result() && m.is_owned(l.ty))
+            .collect();
+        let mut held = vec![0u32; f.regions.len()];
+        for (i, state) in states.iter().enumerate() {
+            if owned[i] && state.st != St::Empty {
+                held[f.locals[i].region.ix()] += 1;
+            }
+        }
         Checker {
             m,
             f,
@@ -403,6 +421,8 @@ impl<'a> Checker<'a> {
             log: Vec::new(),
             clock: 0,
             open: vec![false; f.regions.len()],
+            owned,
+            held,
             stamp: vec![0; f.locals.len()],
             flat: RefCell::new(vec![None; f.locals.len()]),
             stamp_now: 0,
@@ -430,7 +450,24 @@ impl<'a> Checker<'a> {
 
     fn set(&mut self, l: LocalId, state: LState) {
         let old = std::mem::replace(&mut self.states[l.ix()], state);
+        self.count_held(l, &old);
         self.log.push((l, old));
+    }
+
+    /// Counts a change of `l`'s state, which replaced `old`: the owned locals of its region that
+    /// hold a value.
+    fn count_held(&mut self, l: LocalId, old: &LState) {
+        if !self.owned[l.ix()] {
+            return;
+        }
+        let region = self.f.locals[l.ix()].region.ix();
+        let was = old.st != St::Empty;
+        let now = self.states[l.ix()].st != St::Empty;
+        match (was, now) {
+            (false, true) => self.held[region] += 1,
+            (true, false) => self.held[region] -= 1,
+            _ => {}
+        }
     }
 
     /// The locals an open block has changed on the current path, with their current states. The
@@ -447,7 +484,8 @@ impl<'a> Checker<'a> {
     fn undo_to(&mut self, base: usize) {
         while self.log.len() > base {
             let (l, old) = self.log.pop().expect("the log is longer than the base");
-            self.states[l.ix()] = old;
+            let current = std::mem::replace(&mut self.states[l.ix()], old);
+            self.count_held(l, &current);
         }
     }
 
@@ -1167,27 +1205,36 @@ impl<'a> Checker<'a> {
         else {
             return Err(self.e(Code::Scope, "an exit names a block that is not open"));
         };
+        // The result is the value the exiting path delivers, so it is full, and is not counted.
         for frame in &self.frames[index + 1..] {
-            if let Frame::Region { id, .. } = frame {
-                for &l in self.f.region_locals(*id) {
-                    let ty = self.ty_of(l);
-                    // The result is the value the exiting path delivers, so it is full.
-                    if l != self.f.result()
-                        && self.m.is_owned(ty)
-                        && self.states[l.ix()].st != St::Empty
-                    {
-                        return Err(self.e(
-                            Code::Scope,
-                            format!(
-                                "`{}` still holds a value where the path exits its block",
-                                self.local_name(l)
-                            ),
-                        ));
-                    }
-                }
+            if let Frame::Region { id, .. } = frame
+                && self.held[id.ix()] > 0
+            {
+                let l = self
+                    .f
+                    .region_locals(*id)
+                    .iter()
+                    .copied()
+                    .find(|l| self.owned[l.ix()] && self.states[l.ix()].st != St::Empty)
+                    .expect("a held count names a held local");
+                return Err(self.e(
+                    Code::Scope,
+                    format!(
+                        "`{}` still holds a value where the path exits its block",
+                        self.local_name(l)
+                    ),
+                ));
             }
         }
-        let ends = self.block_changes(index);
+        // The exit block of a function is left for its exit chain, which reads only the result, so
+        // an exit delivers the result alone: the states of every other local would cost a log scan
+        // per exit, and a body with many exits would then cost quadratic time to verify.
+        let ends = if self.f.exit_block == Some(target) {
+            let result = self.f.result();
+            vec![(result, self.states[result.ix()].clone())]
+        } else {
+            self.block_changes(index)
+        };
         let Frame::Block(block) = &mut self.frames[index] else {
             unreachable!("the found frame is a block");
         };

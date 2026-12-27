@@ -260,6 +260,9 @@ struct Lowering<'a> {
     live: Vec<bool>,
     /// The number of droppable parameters.
     param_drops: usize,
+    /// The labelled block that holds the body when it has early exits, which exits leave; the
+    /// shared exit chain follows it.
+    exit_block: Option<usize>,
     /// The shared tail blocks of the body being lowered, one per callee that needs them.
     shared: Vec<Shared>,
     shared_of: HashMap<usize, usize>,
@@ -320,6 +323,7 @@ impl<'a> Lowering<'a> {
             lets: Vec::new(),
             live: Vec::new(),
             param_drops: 0,
+            exit_block: None,
             shared: Vec::new(),
             shared_of: HashMap::new(),
             wrap_at: HashMap::new(),
@@ -658,6 +662,15 @@ impl<'a> Lowering<'a> {
             params_out.push(local);
         }
         self.mark_param_drops()?;
+        // The body of a function with early exits is a labelled block, so that every exit leaves
+        // it for the one exit chain after it, which releases what the exits may hold.
+        let has_exit = body.kind.contains(&Kind::Exit);
+        if has_exit {
+            let block = self.new_region();
+            self.exit_block = Some(block);
+            self.emit_here(Stmt::Block(RegionId(block as u32)));
+            self.open.push(block);
+        }
         if self.m.is_ref(ret) {
             let mut list = Vec::with_capacity(body.returns.len());
             for &p in &body.returns {
@@ -680,6 +693,10 @@ impl<'a> Lowering<'a> {
         };
         let result = self.result_local();
         self.assign_result(result, val.op, root_node);
+        if has_exit {
+            self.close_region();
+            self.release_exit_chain()?;
+        }
         self.release_scope(FUNCTION_SCOPE, root_node)?;
         self.close_region();
         let function = self.finish(name, ret, params_out);
@@ -982,7 +999,10 @@ impl<'a> Lowering<'a> {
                 let result = self.result_local();
                 self.assign_result(result, val.op, i);
                 self.release_exit(i)?;
-                self.emit(Stmt::Exit(RegionId(0)), i);
+                let block = self
+                    .exit_block
+                    .ok_or_else(|| bug("an exit has no block to leave", String::new()))?;
+                self.emit(Stmt::Exit(RegionId(block as u32)), i);
                 // The path ends at the exit, so nothing reads this placeholder: it keeps the
                 // stack in the shape every other node leaves it in.
                 let ty = self.ty(body.ty[i])?;
@@ -1061,9 +1081,9 @@ impl<'a> Lowering<'a> {
         let ty = self.ty(body.ty[p])?;
         let roots = self.roots_of(p, ty)?;
         let name = self.core_local_name(core);
-        // An owned binder lives in the body's region, so that a tail call anywhere in the body can
-        // release it through the body's shared block. Nothing else about its scope changes.
-        let region = if self.m.is_owned(ty) { 0 } else { self.cur() };
+        // A binder that is not a reference lives in the body's region, so that a tail call or an exit
+        // anywhere in the body can release it. Nothing else about its scope changes.
+        let region = self.binder_region(ty, self.cur());
         let local = self.declare(
             region,
             name,
@@ -1286,6 +1306,13 @@ impl<'a> Lowering<'a> {
         self.m.sym(&text)
     }
 
+    /// The region a binder is declared in. A binder that holds a heap object lives in the body's
+    /// region, so that the exit chain, which runs after the block its exits leave, can release it.
+    /// Any other binder lives in the region it is bound in.
+    fn binder_region(&self, ty: TyId, bound_in: usize) -> usize {
+        if self.m.is_heap(ty) { 0 } else { bound_in }
+    }
+
     fn open_region(&mut self) -> usize {
         let region = self.new_region();
         self.open.push(region);
@@ -1392,6 +1419,7 @@ impl<'a> Lowering<'a> {
             name,
             ret,
             params,
+            exit_block: self.exit_block.map(|b| RegionId(b as u32)),
             locals: std::mem::take(&mut self.locals),
             regions,
             stmts,

@@ -368,6 +368,11 @@ pub struct Function {
     pub tail: Vec<bool>,
     /// The names of the type parameters the function declares, in order. Its types may mention them.
     pub type_names: Vec<Sym>,
+    /// The labelled block that holds the body of a function with early exits, if it has any. Its
+    /// exits leave it for the exit chain that follows, which releases every owned local, so the
+    /// state an exit delivers beyond the result is never read. Not printed: a parsed function has
+    /// none, and its exits are checked the general way.
+    pub exit_block: Option<RegionId>,
     /// Type arguments of calls and constructions, a run of this array per node.
     pub type_args: Vec<TyId>,
 }
@@ -395,6 +400,7 @@ impl Function {
             spans: Vec::new(),
             tail: Vec::new(),
             type_names: Vec::new(),
+            exit_block: None,
             type_args: Vec::new(),
         }
     }

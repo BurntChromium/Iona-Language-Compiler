@@ -277,7 +277,8 @@ impl<'a> Lowering<'a> {
                         Roots::None
                     };
                     let name = self.core_local_name(core);
-                    let local = self.declare(self.cur(), name, ty, LocalKind::Binder, roots);
+                    let region = self.binder_region(ty, self.cur());
+                    let local = self.declare(region, name, ty, LocalKind::Binder, roots);
                     self.local_of[core as usize] = Some(local);
                     binders.push(local);
                 }
@@ -307,7 +308,8 @@ impl<'a> Lowering<'a> {
                     let place = int_place
                         .ok_or_else(|| bug("an integer binder has no place", String::new()))?;
                     let roots = self.roots_of(pattern, ty)?.unwrap_or(Roots::None);
-                    let local = self.declare(self.cur(), name, ty, LocalKind::Binder, roots);
+                    let region = self.binder_region(ty, self.cur());
+                    let local = self.declare(region, name, ty, LocalKind::Binder, roots);
                     self.local_of[core as usize] = Some(local);
                     self.emit(
                         Stmt::Assign {
@@ -318,7 +320,8 @@ impl<'a> Lowering<'a> {
                     );
                 } else {
                     let int = self.int_ty;
-                    let local = self.declare(self.cur(), name, int, LocalKind::Binder, Roots::None);
+                    let region = self.binder_region(int, self.cur());
+                    let local = self.declare(region, name, int, LocalKind::Binder, Roots::None);
                     self.local_of[core as usize] = Some(local);
                     let source = int_temp
                         .ok_or_else(|| bug("an integer match has no copy", String::new()))?;
