@@ -41,6 +41,9 @@ pub(super) struct Summary {
     pub tail_ty: TypeId,
     /// The node a path starts from, its leftmost node. A node that is not a path is its own root.
     pub root: u32,
+    /// The local the value is read from: the root of a place, or what the tail of a let, a sequence
+    /// or an arm is read from. A reference to the value points into that local. `None` otherwise.
+    pub read: Option<u32>,
 }
 
 /// One node of the tree.
@@ -71,6 +74,7 @@ impl Summary {
             lends: false,
             tail_ty: ty,
             root: index,
+            read: None,
         }
     }
 }
@@ -192,11 +196,11 @@ impl Tree {
     }
 
     /// Appends a temporary that holds the value of `value`, bound to a binder of type `ty`, and
-    /// returns its id. When the value is read from a local (see [`Tree::read_local`]), the
+    /// returns its id. When the value is read from a local (see [`Summary::read`]), the
     /// temporary takes that local's name and temporary flag, so that a message about it names what
     /// the source names. Any other value is a temporary with no name of its own.
     pub fn new_temporary(&mut self, value: u32, ty: TypeId, span: Span) -> u32 {
-        let (name, temporary) = match self.read_local(value) {
+        let (name, temporary) = match self.nodes[value as usize].summary.read {
             Some(local) => (
                 self.local_names[local as usize].clone(),
                 self.local_temporary[local as usize],
@@ -204,25 +208,6 @@ impl Tree {
             None => ("temporary".to_string(), true),
         };
         self.new_named_local(name, temporary, ty, span)
-    }
-
-    /// The local a value is read from: the root of a place, or of the tail of a let, a sequence or
-    /// an arm, which is where a reference to the value points. `None` for any other node, such as
-    /// a match, a call or a literal.
-    pub fn read_local(&self, node: u32) -> Option<u32> {
-        let mut at = node;
-        loop {
-            let entry = &self.nodes[at as usize];
-            at = match entry.kind {
-                Kind::Let => entry.kids[3],
-                Kind::Seq => entry.kids[1],
-                Kind::Arm => entry.kids[2],
-                // A field path's base is its first child, down to the local it starts from.
-                Kind::Field => entry.kids[0],
-                Kind::Local => return Some(entry.payload),
-                _ => return None,
-            };
-        }
     }
 
     /// Appends a local with the given name, bound to a binder of type `ty`, and returns its id.

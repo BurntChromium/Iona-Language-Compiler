@@ -105,6 +105,7 @@ fn summarize(tree: &mut Tree, cx: &Cx<'_>, node: u32) {
         Kind::Seq => tail_of(child(1), node),
         Kind::Local => Summary {
             reference: tree.is_arm_binder(tree.nodes[at].payload) || is_ref_ty(cx, ty),
+            read: Some(tree.nodes[at].payload),
             ..Summary::leaf(ty, node)
         },
         Kind::Field => {
@@ -130,6 +131,7 @@ fn summarize(tree: &mut Tree, cx: &Cx<'_>, node: u32) {
             Summary {
                 reference: arm_binder || root_ref || is_ref_ty(cx, ty),
                 root,
+                read: child(0).read,
                 ..Summary::leaf(ty, node)
             }
         }
@@ -151,6 +153,7 @@ fn tail_of(tail: Summary, node: u32) -> Summary {
     Summary {
         reference: tail.reference,
         tail_ty: tail.tail_ty,
+        read: tail.read,
         ..Summary::leaf(tail.tail_ty, node)
     }
 }
