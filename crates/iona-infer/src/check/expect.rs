@@ -87,6 +87,22 @@ pub(super) fn pipe_into_no_parameters(
     );
 }
 
+/// Whether a value of type `actual` is widened to `expected`: `expected` is an error union, and
+/// `actual` is one of its member data types. Such a value is not unified with the union. Its node
+/// records the widening, which lowering performs, and the node keeps the member's type.
+pub(super) fn widens_to(st: &mut State, program: &Program, actual: Var, expected: Var) -> bool {
+    let (Some(Term::Union(index)), Some(Term::Data(member))) =
+        (st.vars.term(expected), st.vars.term(actual))
+    else {
+        return false;
+    };
+    program
+        .types
+        .union_members(index)
+        .binary_search(&member)
+        .is_ok()
+}
+
 /// Unifies an actual type with an expected one, reporting a mismatch at the actual's node. A loose
 /// comparison looks through references on either side, since Own checks the mode.
 #[allow(clippy::too_many_arguments)]

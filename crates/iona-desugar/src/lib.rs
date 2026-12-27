@@ -121,6 +121,9 @@ pub(crate) struct Ds<'r> {
     /// The body being built, and the tasks that remain for it.
     pub body: Body,
     pub tasks: Vec<body::Task>,
+    /// Whether the type being translated sits in the error position of `Result`, where an error
+    /// union may be written. Set by [`types::translate`]'s caller for that argument alone.
+    pub union_here: bool,
 }
 
 impl<'r> Ds<'r> {
@@ -148,6 +151,7 @@ impl<'r> Ds<'r> {
             module: ModId(0),
             body: Body::default(),
             tasks: Vec::new(),
+            union_here: false,
         }
     }
 

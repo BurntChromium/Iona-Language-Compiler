@@ -115,6 +115,7 @@ pub(crate) fn var_of(program: &Program, vars: &mut Vars, ty: Option<TypeId>) -> 
             }
             Ty::Int => vars.with_term(Term::Int),
             Ty::Data(def) => vars.with_term(Term::Data(def)),
+            Ty::Union(index) => vars.with_term(Term::Union(index)),
             Ty::Param { index, name } => vars.with_term(Term::Param { index, name }),
             Ty::Unknown => vars.with_term(Term::Err),
         };
@@ -152,7 +153,11 @@ pub(crate) fn write_results(
         let Some(vars) = st.bodies[k].take() else {
             continue;
         };
-        let BodyVars { nodes, mut insts } = vars;
+        let BodyVars {
+            nodes,
+            mut insts,
+            widen,
+        } = vars;
         // Each resolved call is a call of its callee, with the use's instantiation, as a direct
         // call is. A pipe into a function with no parameters is a call, or a sequence of its value
         // and the call; the `()` or the trailing call that a method takes the place of is removed.
@@ -201,6 +206,12 @@ pub(crate) fn write_results(
                     unknown
                 }
             };
+        }
+        // Widened nodes are sorted by node, as the nodes are visited in order.
+        for (node, var) in widen {
+            if let Frozen::Ty(ty) = st.vars.freeze(var, &mut program.types, &mut memo) {
+                body.widen.push((node, ty));
+            }
         }
         for instance in insts {
             let mut args = Vec::with_capacity(instance.args.len());

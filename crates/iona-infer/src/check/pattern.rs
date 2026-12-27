@@ -86,9 +86,21 @@ pub(super) fn check_pattern(
                         span: at,
                     });
                 }
+                // A member's constructor matches an error union that has the member: the pattern's
+                // value is the member, which the union's match reads as one of its members.
+                let in_union = matches!(
+                    st.vars.term(base),
+                    Some(Term::Union(index))
+                        if program.types.union_members(index).binary_search(&data).is_ok()
+                );
                 // The scrutinee's mismatch is reported once: a later arm of the same scrutinee
                 // unifies as the first did, and is silent.
-                if let Some((want, got)) = st.vars.unify_reporting(pattern_ty, base, false, program)
+                let mismatch = if in_union {
+                    None
+                } else {
+                    st.vars.unify_reporting(pattern_ty, base, false, program)
+                };
+                if let Some((want, got)) = mismatch
                     && st.reported_scrutinees.insert(scrutinee_at)
                 {
                     // `?` matches on `Result`'s constructors, so a mismatch here is a `?` on another
@@ -98,6 +110,7 @@ pub(super) fn check_pattern(
                     });
                     report_mismatch(st, &want, &got, scrutinee_at, None, help);
                 }
+                // The pattern has the type it matches, which for a member's constructor is the union.
                 st.vars.unify(tv[node], exp, false);
                 // Desugaring checks the arity of a constructor it knows; a shared name is only known
                 // here, so its arity is checked here.

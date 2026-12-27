@@ -43,6 +43,9 @@ pub enum Ty {
     Apply(TypeId, TypeId),
     /// `ref[mode] T`: a reference to a place of type `T`.
     Ref(RefMode, TypeId),
+    /// An error union `A | B`: its members are data types, two or more, by index into
+    /// [`Types::unions`]. Only [`Types::union`] builds one, so equal unions share an index.
+    Union(u32),
     /// The type of a node that no pass has decided yet. Desugaring leaves each node it cannot
     /// type for inference, which replaces it; no later pass may read it.
     Unknown,
@@ -53,6 +56,9 @@ pub enum Ty {
 pub struct Types {
     table: Vec<Ty>,
     map: HashMap<Ty, TypeId>,
+    /// The members of each union, sorted and without repeats, by [`Ty::Union`]'s index.
+    unions: Vec<Box<[DefId]>>,
+    union_map: HashMap<Box<[DefId]>, u32>,
 }
 
 impl Types {
@@ -73,6 +79,39 @@ impl Types {
 
     pub fn get(&self, id: TypeId) -> Ty {
         self.table[id.index()]
+    }
+
+    /// The type of an error union of the given data types. Identity is decided here and nowhere
+    /// else: the members are sorted and deduplicated, so the order and repetition of the written
+    /// members do not matter, and a single member is that data type itself. Sorting is by definition
+    /// index, so the result does not depend on the order the front end reads the members in.
+    pub fn union(&mut self, members: &mut Vec<DefId>) -> TypeId {
+        members.sort_unstable();
+        members.dedup();
+        if let [only] = members.as_slice() {
+            return self.intern(Ty::Data(*only));
+        }
+        let key: Box<[DefId]> = members.as_slice().into();
+        let index = match self.union_map.get(&key) {
+            Some(&index) => index,
+            None => {
+                let index = self.unions.len() as u32;
+                self.unions.push(key.clone());
+                self.union_map.insert(key, index);
+                index
+            }
+        };
+        self.intern(Ty::Union(index))
+    }
+
+    /// The members of a union, in canonical order.
+    pub fn union_members(&self, index: u32) -> &[DefId] {
+        &self.unions[index as usize]
+    }
+
+    /// The number of unions built so far.
+    pub fn union_count(&self) -> usize {
+        self.unions.len()
     }
 
     /// The id of a type that is already interned, without interning it.
@@ -122,6 +161,14 @@ impl Types {
             Ty::Int => out.push_str("Int"),
             Ty::Unknown => out.push('?'),
             Ty::Data(def) => out.push_str(&defs[def.index()].name),
+            Ty::Union(index) => {
+                for (k, member) in self.unions[index as usize].iter().enumerate() {
+                    if k > 0 {
+                        out.push_str(" | ");
+                    }
+                    out.push_str(&defs[member.index()].name);
+                }
+            }
             Ty::Param { name, .. } => out.push_str(&symbols[name.index()]),
             Ty::Apply(..) | Ty::Ref(..) => unreachable!("the spine and the references are unwound"),
         }

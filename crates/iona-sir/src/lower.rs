@@ -559,6 +559,9 @@ impl<'a> Lowering<'a> {
                     current = inner;
                 }
                 CoreTy::Int => break self.int_ty,
+                CoreTy::Union(_) => {
+                    return Err(bug("an error union is not lowered yet", String::new()));
+                }
                 CoreTy::Unknown => {
                     return Err(bug(
                         "a type was not inferred before lowering",

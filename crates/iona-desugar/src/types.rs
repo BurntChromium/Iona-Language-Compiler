@@ -2,7 +2,7 @@
 //! Anything else is a construct the compiler does not implement yet.
 
 use iona_base::{Code, Diagnostic};
-use iona_core::{RefMode, Ty, TypeId};
+use iona_core::{DefId, Lang, RefMode, Ty, TypeId};
 use iona_resolve::{DefKind as RKind, Res};
 use iona_syntax::{NodeKind, TokenKind};
 
@@ -25,6 +25,9 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
     let mut modes: Vec<RefMode> = Vec::new();
     let mut node = node;
     let mut steps = 0usize;
+    // An error union is written only in the error position of `Result`; an alias that names one
+    // keeps the position it is written in.
+    let error_position = std::mem::take(&mut ds.union_here);
     let base = loop {
         match ds.kind(node) {
             NodeKind::TyRef => {
@@ -97,6 +100,7 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                         let &(module, decl) = ds.aliases.get(&def)?;
                         ds.module = module;
                         node = alias_body(ds, decl)?;
+                        ds.union_here = error_position;
                     }
                     RKind::Trait => {
                         let span = ds.span(last);
@@ -120,9 +124,21 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                 }
             }
             NodeKind::TyUnion => {
-                let span = ds.span(node);
-                ds.unsupported(span, "an error union", "14");
-                return None;
+                if !error_position {
+                    let span = ds.span(node);
+                    ds.diags.push(
+                        Diagnostic::new(
+                            Code::TypeMismatch,
+                            "an error union is written outside the error position of `Result`",
+                        )
+                        .with_primary(span, "this union is not an error type")
+                        .with_help(
+                            "an error union `A | B` may only be the second argument of `Result`, as in `Result[T, A | B]`",
+                        ),
+                    );
+                    return None;
+                }
+                break union(ds, node)?;
             }
             NodeKind::TyFn => {
                 let span = ds.span(node);
@@ -193,12 +209,15 @@ fn applied(
         return None;
     }
     let mut ty = ds.program.types.intern(Ty::Data(data));
-    for arg in written {
+    let result = ds.program.lang.get(Lang::Result);
+    for (position, arg) in written.into_iter().enumerate() {
         if ds.kind(arg) == NodeKind::Row {
             let span = ds.span(arg);
             ds.unsupported(span, "a row as a type argument", "16");
             return None;
         }
+        // The error argument of `Result` is the one position an error union may occupy.
+        ds.union_here = Some(data) == result && position == 1;
         let value = translate(ds, arg)?;
         if matches!(ds.program.types.get(value), Ty::Ref(..)) {
             let span = ds.span(arg);
@@ -245,4 +264,34 @@ fn alias_body(ds: &mut Ds<'_>, decl: usize) -> Option<usize> {
             }
         }
     }
+}
+
+/// The error union written at `node`: its members are data types, and the union is their
+/// canonical set (see [`iona_core::Types::union`]). A member that is not a plain data type is an
+/// error, since members are data types and a union is not a member of a union.
+fn union(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
+    let mut members: Vec<DefId> = Vec::new();
+    for member in ds.kids(node) {
+        let span = ds.span(member);
+        let ty = translate(ds, member)?;
+        match ds.program.types.get(ty) {
+            Ty::Data(def) if ds.program.defs[def.index()].arity() == 0 => members.push(def),
+            Ty::Data(_) | Ty::Apply(..) => {
+                ds.unsupported(span, "a generic error union member", "14");
+                return None;
+            }
+            _ => {
+                ds.diags.push(
+                    Diagnostic::new(
+                        Code::TypeMismatch,
+                        "an error union's member is not a data type",
+                    )
+                    .with_primary(span, "this member must be a data type")
+                    .with_help("a member of `A | B` is a declared data type such as `IoError`"),
+                );
+                return None;
+            }
+        }
+    }
+    Some(ds.program.types.union(&mut members))
 }

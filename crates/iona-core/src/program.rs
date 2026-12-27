@@ -222,6 +222,10 @@ pub struct Body {
     /// For each path occurrence whose inferred use mode is a move: why it moves. Sorted by node.
     /// Written with the modes of a surface body; empty for a textual body, whose modes are written.
     pub move_why: Vec<(u32, MoveWhy)>,
+    /// The nodes whose value is widened to an error union, sorted by node, with the union: a member's
+    /// value in a union position (an error of `?`, or a constructor's field of a union type). The
+    /// node's own type is the member's; lowering converts it to the union. Written by inference.
+    pub widen: Vec<(u32, TypeId)>,
 }
 
 impl Body {
@@ -256,6 +260,13 @@ impl Body {
             gone[i + 1] = gone[i] + usize::from(is_gone[i]);
         }
         let kept: Vec<usize> = (0..n).filter(|&i| !is_gone[i]).collect();
+        // A widened node that is kept moves down by the leaves removed before it; order is kept.
+        let widen: Vec<(u32, TypeId)> = self
+            .widen
+            .iter()
+            .filter(|&&(node, _)| !is_gone[node as usize])
+            .map(|&(node, ty)| (node - gone[node as usize] as u32, ty))
+            .collect();
         let mut out = Body {
             extra: std::mem::take(&mut self.extra),
             literals: std::mem::take(&mut self.literals),
@@ -269,6 +280,7 @@ impl Body {
             returns: std::mem::take(&mut self.returns),
             assigns_full: std::mem::take(&mut self.assigns_full),
             move_why: std::mem::take(&mut self.move_why),
+            widen,
             ..Body::default()
         };
         for &i in &kept {
@@ -340,6 +352,15 @@ impl Body {
         self.mode.push(mode);
         self.flat.push(false);
         index
+    }
+
+    /// The union a node's value is widened to, when it is widened.
+    pub fn widened_to(&self, node: usize) -> Option<TypeId> {
+        let at = self
+            .widen
+            .binary_search_by_key(&(node as u32), |&(n, _)| n)
+            .ok()?;
+        Some(self.widen[at].1)
     }
 
     /// The entries of a variable-length payload at `offset` in [`Body::extra`].

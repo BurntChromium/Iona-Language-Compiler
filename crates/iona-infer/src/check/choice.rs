@@ -10,6 +10,8 @@ pub(super) enum Expected {
     Error,
     /// A data type, applied or not: the constructors of the candidates are compared by it.
     Data(DefId),
+    /// An error union, by its index: a constructor is chosen among the members' constructors.
+    Union(u32),
     /// A type that no constructor belongs to, by its name: `Int`, or a type parameter.
     Other(String),
 }
@@ -35,6 +37,7 @@ pub(super) fn expected_of(st: &mut State, program: &Program, expected: Option<Va
                 };
             }
             Some(Term::Int) => return Expected::Other("Int".to_string()),
+            Some(Term::Union(index)) => return Expected::Union(index),
             Some(Term::Param { name, .. }) => {
                 return Expected::Other(crate::symbol_name(program, name).to_string());
             }
@@ -52,6 +55,23 @@ pub(super) fn pick(program: &Program, candidates: &[DefId], data: DefId) -> Opti
             DefKind::Ctor { data: owner, .. } if owner == data
         )
     })
+}
+
+/// The constructor of a candidate set that belongs to one member of an error union, when exactly one
+/// member has one: two members with a constructor of the name make it ambiguous, and the name must
+/// then be written qualified.
+pub(super) fn pick_member(program: &Program, candidates: &[DefId], union: u32) -> Option<DefId> {
+    let members = program.types.union_members(union);
+    let mut inside =
+        candidates
+            .iter()
+            .copied()
+            .filter(|&ctor| match program.defs[ctor.index()].kind {
+                DefKind::Ctor { data, .. } => members.binary_search(&data).is_ok(),
+                _ => false,
+            });
+    let found = inside.next()?;
+    inside.next().is_none().then_some(found)
 }
 
 /// Resolves a constructor name that several types share, by the type the context expects. A
@@ -88,6 +108,26 @@ pub(super) fn resolve_choice(
                     )
                     .with_primary(span, format!("`{name}` is read as a constructor here"))
                     .with_help(format!("none of the candidates belongs to `{shown}`")),
+                );
+                return;
+            }
+        },
+        Expected::Union(union) => match pick_member(program, &candidates, union) {
+            Some(ctor) => ctor,
+            None => {
+                let shown = call::union_name(program, union);
+                st.diags.push(
+                    ambiguous(
+                        program,
+                        &candidates,
+                        &name,
+                        span,
+                        Code::AmbiguousConstructor,
+                    )
+                    .with_primary(span, format!("`{name}` is read as a constructor here"))
+                    .with_help(format!(
+                        "`{name}` names a constructor of none of the members of `{shown}`, or of more than one: write it qualified, as `Type.{name}`"
+                    )),
                 );
                 return;
             }
@@ -205,6 +245,26 @@ pub(super) fn choose_pattern(
             }
         },
         Expected::Error => None,
+        Expected::Union(union) => match pick_member(program, &candidates, union) {
+            Some(ctor) => Some(ctor),
+            None => {
+                let shown = call::union_name(program, union);
+                st.diags.push(
+                    ambiguous(
+                        program,
+                        &candidates,
+                        &name,
+                        span,
+                        Code::AmbiguousConstructor,
+                    )
+                    .with_primary(span, format!("`{name}` is matched here"))
+                    .with_help(format!(
+                        "`{name}` names a constructor of none of the members of `{shown}`, or of more than one: write it qualified, as `Type.{name}`"
+                    )),
+                );
+                None
+            }
+        },
         Expected::Other(shown) => {
             st.diags.push(
                 ambiguous(

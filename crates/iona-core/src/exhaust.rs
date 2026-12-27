@@ -19,6 +19,7 @@ use iona_base::{Code, Diagnostic, Span};
 
 use crate::ids::DefId;
 use crate::program::{Body, DefKind, Kind, Program};
+use crate::types::Ty;
 
 /// The steps one body may spend on exhaustiveness. A match of flat patterns spends a step per arm
 /// and per constructor, so the budget is only reached by nests that split many times.
@@ -30,7 +31,13 @@ const BUDGET: u32 = 1 << 20;
 enum Pat {
     Wild,
     Lit,
-    Ctor { ctor: DefId, subs: Vec<Pat> },
+    /// A constructor, and the error union the pattern matches when it is a member's constructor: the
+    /// union's constructors are all the members' constructors.
+    Ctor {
+        ctor: DefId,
+        union: Option<u32>,
+        subs: Vec<Pat>,
+    },
 }
 
 /// Why the check could not answer: the budget ran out, or a pattern is nested too deeply.
@@ -86,7 +93,7 @@ pub fn check_body(program: &Program, body: &Body) -> Vec<Diagnostic> {
 
 /// Reads a pattern node into the checker's form. The recursion is bounded by the pattern depth
 /// limit, which the reader enforces before a body reaches this check.
-fn build(body: &Body, node: usize) -> Pat {
+fn build(program: &Program, body: &Body, node: usize) -> Pat {
     match body.kind[node] {
         Kind::PVar => Pat::Wild,
         Kind::PLit => Pat::Lit,
@@ -94,10 +101,15 @@ fn build(body: &Body, node: usize) -> Pat {
             let subs = body
                 .children(node)
                 .into_iter()
-                .map(|sub| build(body, sub))
+                .map(|sub| build(program, body, sub))
                 .collect();
+            let union = match program.types.get(body.ty[node]) {
+                Ty::Union(index) => Some(index),
+                _ => None,
+            };
             Pat::Ctor {
                 ctor: DefId::new(body.payload[node] as usize),
+                union,
                 subs,
             }
         }
@@ -132,7 +144,10 @@ fn too_complex(span: Span) -> Diagnostic {
 impl Check<'_> {
     /// Whether the arm patterns, one column, cover every value of their type.
     fn exhaustive(&mut self, body: &Body, arms: &[usize]) -> Result<bool, Stop> {
-        let rows: Vec<Vec<Pat>> = arms.iter().map(|&p| vec![build(body, p)]).collect();
+        let rows: Vec<Vec<Pat>> = arms
+            .iter()
+            .map(|&p| vec![build(self.program, body, p)])
+            .collect();
         Ok(!self.useful(&rows, 1)?)
     }
 
@@ -156,11 +171,12 @@ impl Check<'_> {
         }
         let mut groups: BTreeMap<DefId, Vec<Vec<Pat>>> = BTreeMap::new();
         let mut wild: Vec<Vec<Pat>> = Vec::new();
-        let mut data = None;
+        // The column's type: a data type, or an error union, whose constructors are its members'.
+        let mut column: Option<(DefId, Option<u32>)> = None;
         for row in rows {
             match &row[0] {
-                Pat::Ctor { ctor, subs } => {
-                    data.get_or_insert_with(|| self.data_of(*ctor));
+                Pat::Ctor { ctor, union, subs } => {
+                    column.get_or_insert_with(|| (self.data_of(*ctor), *union));
                     let mut tail = subs.clone();
                     tail.extend_from_slice(&row[1..]);
                     groups.entry(*ctor).or_default().push(tail);
@@ -170,8 +186,9 @@ impl Check<'_> {
                 Pat::Lit => {}
             }
         }
-        let complete = match data {
-            Some(data) => groups.len() == self.ctor_count(data),
+        let complete = match column {
+            Some((data, None)) => groups.len() == self.ctor_count(data),
+            Some((_, Some(union))) => groups.len() == self.union_ctor_count(union),
             None => false,
         };
         if !complete {
@@ -197,6 +214,16 @@ impl Check<'_> {
             DefKind::Ctor { data, .. } => *data,
             _ => unreachable!("a pattern names a constructor"),
         }
+    }
+
+    /// The constructors of an error union: the members' constructors, one after another.
+    fn union_ctor_count(&self, union: u32) -> usize {
+        self.program
+            .types
+            .union_members(union)
+            .iter()
+            .map(|&member| self.ctor_count(member))
+            .sum()
     }
 
     fn ctor_count(&self, data: DefId) -> usize {

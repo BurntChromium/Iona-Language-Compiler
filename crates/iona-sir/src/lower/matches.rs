@@ -76,6 +76,12 @@ impl<'a> Lowering<'a> {
                 }
             }
             CoreTy::Int => (None, MatchMode::Move, None),
+            CoreTy::Union(_) => {
+                return Err(bug(
+                    "a match on an error union is not lowered yet",
+                    String::new(),
+                ));
+            }
             CoreTy::Param { .. } => {
                 return Err(bug("a match on a type parameter", String::new()));
             }

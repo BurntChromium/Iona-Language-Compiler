@@ -64,6 +64,15 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
     if n > 0 {
         frame.exp[n - 1] = Some(sig.ret);
     }
+    // The value of an early exit is the function's result, so its constructor is expected to be it:
+    // that is how an error of `?` meets the union in the result's error position.
+    for i in 0..n {
+        if body.kind[i] == Kind::Exit {
+            frame.exp[body.children(i)[0]] = Some(sig.ret);
+        }
+    }
+    // The arguments widened to a union, as (node, the union's variable), in node order.
+    let mut widen: Vec<(u32, Var)> = Vec::new();
 
     // The method calls of the body: each one's arguments start after its receiver, so the node
     // after the receiver is where the call is resolved.
@@ -137,6 +146,7 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
                 frame.exp[i],
                 i,
                 &frame.calls,
+                &mut widen,
             );
         }
         drain(st, program);
@@ -160,6 +170,7 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
     st.bodies[slot as usize] = Some(BodyVars {
         nodes: tv,
         insts: frame.insts,
+        widen,
     });
 }
 
@@ -251,6 +262,18 @@ impl Frame {
                     &mut self.exp,
                     &mut self.insts,
                 );
+                // A constructor expected to be an error union (`Err` in `Result[T, A | B]`) has its
+                // result known before its fields are read, so an error of a member meets the union.
+                if body.kind[i] == Kind::Construct
+                    && let Some(expected) = self.exp[i]
+                    && let Some(inst) = self.calls[i].as_ref()
+                    && let Some((_, args)) = st.vars.spine(expected)
+                    && args
+                        .iter()
+                        .any(|&arg| matches!(st.vars.term(arg), Some(Term::Union(_))))
+                {
+                    st.vars.unify(inst.ret, expected, true);
+                }
             }
             Kind::CtorChoice => {
                 resolve_choice(st, program, body, i, self.exp[i]);
@@ -370,6 +393,7 @@ fn forward(
     expect: Option<Var>,
     i: usize,
     calls: &[Option<Inst>],
+    widen: &mut Vec<(u32, Var)>,
 ) {
     let kids = body.children(i);
     let span = body.origin[i];
@@ -447,6 +471,12 @@ fn forward(
                 if let (Some(&param), Some(&at)) =
                     (inst.params.get(k), callee_sig.param_spans.get(k))
                 {
+                    // A member's value in a union position is widened to the union, as the field of
+                    // a constructor is; the node keeps its member type.
+                    if widens_to(st, program, tv[kid], param) {
+                        widen.push((kid as u32, param));
+                        continue;
+                    }
                     expect_value(
                         st,
                         program,

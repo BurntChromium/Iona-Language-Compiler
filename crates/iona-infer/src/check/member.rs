@@ -48,6 +48,22 @@ pub(super) fn try_member(st: &mut State, program: &Program, index: usize) {
                 fail_member(st, index);
                 return;
             }
+            Some(Term::Union(union)) => {
+                let span = st.members[index].span;
+                let type_name = call::union_name(program, union);
+                st.diags.push(
+                    Diagnostic::new(
+                        Code::TypeMismatch,
+                        format!("`{type_name}` is an error union, which has no fields"),
+                    )
+                    .with_primary(span, "this field is read here")
+                    .with_help(
+                        "read a field of one of the member types, after a `match` on the union",
+                    ),
+                );
+                fail_member(st, index);
+                return;
+            }
             Some(Term::Param { name, .. }) => {
                 let span = st.members[index].span;
                 let type_name = crate::symbol_name(program, name).to_string();

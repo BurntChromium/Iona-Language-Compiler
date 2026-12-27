@@ -544,11 +544,25 @@ fn receiver_head(st: &mut State, program: &Program, receiver: Var, index: usize)
                 };
             }
             Some(Term::Int) => return Receiver::Other("Int".to_string()),
+            Some(Term::Union(index)) => {
+                return Receiver::Other(union_name(program, index));
+            }
             Some(Term::Param { name, .. }) => {
                 return Receiver::Other(crate::symbol_name(program, name).to_string());
             }
         }
     }
+}
+
+/// The name of an error union as a type, its members in canonical order.
+pub(crate) fn union_name(program: &Program, index: u32) -> String {
+    let names: Vec<&str> = program
+        .types
+        .union_members(index)
+        .iter()
+        .map(|m| program.defs[m.index()].name.as_str())
+        .collect();
+    names.join(" | ")
 }
 
 /// The diagnostic for a method that the receiver's type does not have. A field of that name, or a

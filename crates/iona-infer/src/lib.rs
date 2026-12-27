@@ -70,6 +70,8 @@ pub(crate) struct Member {
 pub(crate) struct BodyVars {
     pub nodes: Vec<Var>,
     pub insts: Vec<Instance>,
+    /// The nodes whose value is widened to an error union, in node order, with the union.
+    pub widen: Vec<(u32, Var)>,
 }
 
 /// A use of a generic definition or constructor, or a pattern that matches one: the node, the

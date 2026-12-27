@@ -29,6 +29,8 @@ pub enum Term {
         index: u32,
         name: SymbolId,
     },
+    /// An error union, by its index in the interner. Its members are fixed, so it has no children.
+    Union(u32),
     /// An application of a type constructor to one argument.
     Apply(Var, Var),
     /// A reference to a place of the variable's type.
@@ -243,6 +245,7 @@ impl Vars {
                     (Term::Err, _) | (_, Term::Err) => {}
                     (Term::Int, Term::Int) => {}
                     (Term::Data(d), Term::Data(e)) => ok &= d == e,
+                    (Term::Union(i), Term::Union(j)) => ok &= i == j,
                     (Term::Param { index: i, .. }, Term::Param { index: j, .. }) => ok &= i == j,
                     (Term::Apply(f, p), Term::Apply(g, q)) => {
                         self.set_parent(rx, ry);
@@ -360,6 +363,9 @@ impl Vars {
         match self.term[head.0 as usize] {
             Some(Term::Int) => out.push_str("Int"),
             Some(Term::Data(def)) => out.push_str(&program.defs[def.index()].name),
+            Some(Term::Union(index)) => {
+                out.push_str(&crate::check::call::union_name(program, index))
+            }
             Some(Term::Param { name, .. }) => out.push_str(&program.symbols[name.index()]),
             Some(Term::Err) => out.push('?'),
             Some(Term::Apply(..) | Term::Ref(..)) => out.push('…'),
@@ -406,7 +412,7 @@ impl Vars {
                 continue;
             }
             match self.term[r as usize] {
-                None | Some(Term::Int | Term::Data(_) | Term::Err) => {
+                None | Some(Term::Int | Term::Data(_) | Term::Union(_) | Term::Err) => {
                     copies.insert(r, Var(r));
                 }
                 Some(Term::Param { index, .. }) => {
@@ -462,7 +468,7 @@ impl Vars {
                 None | Some(Term::Err) => {
                     memo.insert(r, Walk::Done(Frozen::Unknown, 0));
                 }
-                Some(Term::Int | Term::Data(_) | Term::Param { .. }) => {
+                Some(Term::Int | Term::Data(_) | Term::Union(_) | Term::Param { .. }) => {
                     let (result, depth) = self.combine(r, types, memo);
                     memo.insert(r, Walk::Done(result, depth));
                 }
@@ -511,6 +517,7 @@ impl Vars {
         let ty = match (self.term[r as usize], children.as_slice()) {
             (Some(Term::Int), _) => Ty::Int,
             (Some(Term::Data(def)), _) => Ty::Data(def),
+            (Some(Term::Union(index)), _) => Ty::Union(index),
             (Some(Term::Param { index, name }), _) => Ty::Param { index, name },
             (Some(Term::Ref(mode, _)), [inner]) => Ty::Ref(mode, *inner),
             (Some(Term::Apply(..)), [head, arg]) => Ty::Apply(*head, *arg),

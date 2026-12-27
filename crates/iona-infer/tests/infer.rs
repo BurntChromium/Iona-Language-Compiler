@@ -96,6 +96,14 @@ fn show(c: &Checked, ty: Ty) -> String {
         Ty::Apply(head, arg) => format!("{}[{}]", show_id(c, head), show_id(c, arg)),
         Ty::Unknown => "unknown".to_string(),
         Ty::Data(def) => c.program.defs[def.index()].name.clone(),
+        Ty::Union(index) => c
+            .program
+            .types
+            .union_members(index)
+            .iter()
+            .map(|m| c.program.defs[m.index()].name.clone())
+            .collect::<Vec<_>>()
+            .join(" | "),
         Ty::Ref(mode, inner) => {
             let word = match mode {
                 iona_core::RefMode::View => "view",

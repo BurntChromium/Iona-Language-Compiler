@@ -195,22 +195,13 @@ fn owned_of(
     let owned = match types.get(t) {
         Ty::Int | Ty::Ref(..) | Ty::Unknown => false,
         Ty::Param { .. } => true,
-        Ty::Data(d) => {
-            let def = &defs[d.index()];
-            match &def.kind {
-                // A parameterized type that is named bare is not a type, and is kept owned.
-                _ if def.arity() > 0 || recursive[d.index()] => true,
-                DefKind::Data { ctors } => ctors.iter().any(|&ctor| {
-                    ctor_fields_of(defs, ctor)
-                        .iter()
-                        .any(|field| match field.ty {
-                            Some(ty) => owned_of(ty, types, defs, instances, recursive, memo),
-                            None => false,
-                        })
-                }),
-                _ => false,
-            }
-        }
+        Ty::Data(d) => owned_data(d, types, defs, instances, recursive, memo),
+        // An error union is owned when one of its members is: its capability is the meet of theirs,
+        // and a value of a member is plain only when that member is.
+        Ty::Union(index) => types
+            .union_members(index)
+            .iter()
+            .any(|&m| owned_data(m, types, defs, instances, recursive, memo)),
         Ty::Apply(..) => {
             let (head, _) = spine(types, t);
             match types.get(head) {
@@ -229,6 +220,32 @@ fn owned_of(
     };
     memo[t.index()] = Some(owned);
     owned
+}
+
+/// Whether a declared data type is owned: a recursive or parameterized one always is, and any
+/// other is when one of its constructors has an owned field.
+fn owned_data(
+    d: DefId,
+    types: &Types,
+    defs: &[crate::program::Def],
+    instances: &HashMap<TypeId, Box<[Box<[TypeId]>]>>,
+    recursive: &[bool],
+    memo: &mut [Option<bool>],
+) -> bool {
+    let def = &defs[d.index()];
+    match &def.kind {
+        // A parameterized type that is named bare is not a type, and is kept owned.
+        _ if def.arity() > 0 || recursive[d.index()] => true,
+        DefKind::Data { ctors } => ctors.iter().any(|&ctor| {
+            ctor_fields_of(defs, ctor)
+                .iter()
+                .any(|field| match field.ty {
+                    Some(ty) => owned_of(ty, types, defs, instances, recursive, memo),
+                    None => false,
+                })
+        }),
+        _ => false,
+    }
 }
 
 /// The fields of a constructor, or none when the definition is not one.
@@ -304,7 +321,7 @@ pub fn has_param(types: &Types, ty: TypeId) -> bool {
                 stack.push(a);
             }
             Ty::Ref(_, inner) => stack.push(inner),
-            Ty::Int | Ty::Data(_) | Ty::Unknown => {}
+            Ty::Int | Ty::Data(_) | Ty::Union(_) | Ty::Unknown => {}
         }
     }
     false
@@ -317,6 +334,12 @@ fn mentions(types: &Types, root: TypeId, from: usize, edges: &mut [Vec<(usize, b
     while let Some(t) = stack.pop() {
         match types.get(t) {
             Ty::Data(e) => edges[from].push((e.index(), false)),
+            Ty::Union(index) => edges[from].extend(
+                types
+                    .union_members(index)
+                    .iter()
+                    .map(|m| (m.index(), false)),
+            ),
             Ty::Ref(_, inner) => stack.push(inner),
             Ty::Apply(..) => {
                 let (head, args) = spine(types, t);
