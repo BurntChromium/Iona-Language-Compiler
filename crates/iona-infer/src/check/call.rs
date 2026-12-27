@@ -97,11 +97,9 @@ enum Receiver {
 pub(super) fn pending(
     program: &Program,
     body: &Body,
-    slot: u32,
-    caller: DefId,
+    caller: Caller,
     node: usize,
     tv: &[Var],
-    caller_arity: u32,
 ) -> PendingCall {
     let kids = body.children(node);
     let (name, candidate, trailing) = if body.kind[node] == Kind::Method {
@@ -121,8 +119,8 @@ pub(super) fn pending(
         None => (kids[1..].to_vec(), None),
     };
     PendingCall {
-        slot,
-        caller,
+        slot: caller.slot,
+        caller: caller.def,
         node: node as u32,
         name,
         name_span: body.origin[node],
@@ -138,7 +136,7 @@ pub(super) fn pending(
         group_wait: None,
         member: None,
         member_base: None,
-        caller_arity,
+        caller_arity: caller.arity,
         state: CallState::Waiting,
         closed: false,
         checked: false,
@@ -292,19 +290,17 @@ pub(super) fn dormant(st: &mut State, index: usize) {
 pub(super) fn member(
     st: &mut State,
     body: &Body,
-    slot: u32,
-    caller: DefId,
+    caller: Caller,
     node: usize,
     base: Var,
     result: Var,
-    caller_arity: u32,
 ) -> u32 {
     // The read is the next one pushed, which is the one it is recorded in.
     let member = st.members.len() as u32;
     let index = st.calls.len() as u32;
     st.calls.push(PendingCall {
-        slot,
-        caller,
+        slot: caller.slot,
+        caller: caller.def,
         node: node as u32,
         name: SymbolId::new(body.payload[node] as usize),
         name_span: body.origin[node],
@@ -320,7 +316,7 @@ pub(super) fn member(
         group_wait: None,
         member: Some(member),
         member_base: None,
-        caller_arity,
+        caller_arity: caller.arity,
         state: CallState::Waiting,
         closed: true,
         checked: false,
@@ -809,6 +805,14 @@ pub(super) fn method_named(program: &Program, data: DefId, name: SymbolId) -> Op
         .get(&(data, name))
         .copied()
         .or_else(|| trait_method_of_type(program, data, name).ok().flatten())
+}
+
+/// The body a call is in: its slot among the bodies, its definition, and its number of parameters.
+#[derive(Clone, Copy)]
+pub(super) struct Caller {
+    pub slot: u32,
+    pub def: DefId,
+    pub arity: u32,
 }
 
 /// The call of a method that a bound of the caller declares on the type parameter `param`, as a field

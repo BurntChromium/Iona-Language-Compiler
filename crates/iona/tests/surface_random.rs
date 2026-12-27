@@ -790,10 +790,9 @@ fn trait_program(seed: u64) -> (String, i64) {
             }
         }
     }
-    for k in 0..traits {
+    for (k, extra) in extra.iter().enumerate() {
         text.push_str(&format!(
-            "fn g{k}[T] (v : view T) -> Int where T : T{k} = v.m{k} + {}\n",
-            extra[k]
+            "fn g{k}[T] (v : view T) -> Int where T : T{k} = v.m{k} + {extra}\n"
         ));
         text.push_str(&format!(
             "fn f{k}[U] (v : view U) -> Int where U : T{k} = g{k} v\n"

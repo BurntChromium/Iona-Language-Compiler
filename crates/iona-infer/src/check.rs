@@ -88,15 +88,12 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
     for i in 0..n {
         if matches!(body.kind[i], Kind::Method | Kind::PipeName) {
             let index = st.calls.len();
-            st.calls.push(call::pending(
-                program,
-                body,
+            let caller = call::Caller {
                 slot,
                 def,
-                i,
-                &tv,
-                body.param_count,
-            ));
+                arity: body.param_count,
+            };
+            st.calls.push(call::pending(program, body, caller, i, &tv));
             call_at[i] = Some(index);
             let start = body.children(i)[0] + 1;
             resolve_at[start] = Some(index);
@@ -454,12 +451,14 @@ fn forward(
                     call::member(
                         st,
                         body,
-                        slot,
-                        def,
+                        call::Caller {
+                            slot,
+                            def,
+                            arity: body.param_count,
+                        },
                         i,
                         tv[kids[0]],
                         result,
-                        body.param_count,
                     )
                 });
             st.members.push(Member {
