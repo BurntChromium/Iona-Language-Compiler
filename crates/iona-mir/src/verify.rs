@@ -15,8 +15,10 @@
 //! - **Slot escape.** A pointer derived from one of the function's own stack slots is not passed
 //!   by a `tail`, carried around a back-edge, or returned. The frame that holds the slot is gone
 //!   or reused by then. The taint is a flow analysis over pointer values: it follows
-//!   `ptr.add`, block arguments, and, once a slot pointer is stored or passed on, loads and call
-//!   results of pointer type. It is conservative in that last step, and linear.
+//!   `ptr.add`, block arguments, and call and intrinsic results of pointer type that are given a
+//!   tainted argument (a direct callee that returns no reference gives none). A load gives a
+//!   tainted pointer only from a slot that a tainted pointer was stored into. The slot each
+//!   pointer may point into is tracked per value, so the analysis stays conservative but precise.
 //! - **Structure.** Every block is reachable, the entry block has no predecessors, and switch
 //!   keys are distinct.
 //!
@@ -825,11 +827,37 @@ fn check_function(
 ///
 /// A pointer derived from one of the function's own slots is tainted. The taint flows through
 /// `ptr.add`, block arguments, and the pointer results of an intrinsic or of a call that is given a
-/// tainted argument, unless the direct callee returns no reference ([`Function::borrows`]). A load gives a tainted pointer only from a tainted address, and only once the
-/// function stores a tainted pointer somewhere: until then no memory holds one. A tainted pointer
-/// may be stored only into a tainted address, which is a slot. It may not be returned, passed by a
+/// tainted argument, unless the direct callee returns no reference ([`Function::borrows`]). A load
+/// gives a tainted pointer only from a slot that a tainted pointer was stored into: until then the
+/// slot holds none. A tainted pointer may be stored only into a tainted address, which is a slot. It may not be returned, passed by a
 /// tail call, or carried around a back edge, because the frame that holds the slot is gone or
 /// reused by then.
+/// The origin of a pointer that points into no slot: a heap pointer.
+const ORIGIN_NONE: u32 = u32::MAX;
+/// The origin of a pointer that may point into any slot of the function.
+const ORIGIN_ANY: u32 = u32::MAX - 1;
+
+/// The origin of a value that can point where either origin points.
+fn merge_origin(a: u32, b: u32) -> u32 {
+    if a == ORIGIN_NONE || a == b {
+        b
+    } else if b == ORIGIN_NONE {
+        a
+    } else {
+        ORIGIN_ANY
+    }
+}
+
+/// The origin of a pointer loaded from memory addressed by a value of the given origin: a loaded
+/// pointer may be any pointer the memory holds, so a slot-derived one may point into any slot.
+fn loaded_origin(base: u32) -> u32 {
+    if base == ORIGIN_NONE {
+        ORIGIN_NONE
+    } else {
+        ORIGIN_ANY
+    }
+}
+
 fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
     let func = checker.func;
     let nvals = func.values.len();
@@ -844,7 +872,8 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
     // The flow edges: `(from, to, through_load)`. A load's edge is followed only once the
     // function stores a tainted pointer.
     let mut edges: Vec<(u32, u32, bool)> = Vec::new();
-    let mut sources: Vec<u32> = Vec::new();
+    // Each slot address, with its slot.
+    let mut sources: Vec<(u32, u32)> = Vec::new();
     let ptr_result =
         |edges: &mut Vec<(u32, u32, bool)>, from: ValueId, result: ValueId, load: bool| {
             if func.values[result.ix()].ty == Ty::Ptr {
@@ -854,7 +883,7 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
     for inst in &func.insts {
         let results = func.list(inst.results);
         match inst.op {
-            Op::SlotAddr(_) => sources.extend(results.iter().map(|v| v.0)),
+            Op::SlotAddr(slot) => sources.extend(results.iter().map(|v| (v.0, slot.0))),
             Op::PtrAdd { p, .. } => ptr_result(&mut edges, p, results[0], false),
             Op::Load { base, .. } => {
                 for &r in results {
@@ -916,10 +945,39 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
         fill[from as usize] += 1;
     }
 
-    let closure = |with_loads: bool| -> Vec<bool> {
+    // Where each pointer value points: into one slot, into some slot, or nowhere (a heap pointer).
+    // A value that can point into two slots points into some slot, and so does a loaded pointer.
+    let mut origin = vec![ORIGIN_NONE; nvals];
+    let mut work: Vec<u32> = Vec::new();
+    for &(v, slot) in &sources {
+        origin[v as usize] = merge_origin(origin[v as usize], slot);
+        work.push(v);
+    }
+    while let Some(v) = work.pop() {
+        let from = origin[v as usize];
+        for &(to, load) in &adjacent[start[v as usize] as usize..start[v as usize + 1] as usize] {
+            let arriving = if load { loaded_origin(from) } else { from };
+            let merged = merge_origin(origin[to as usize], arriving);
+            if merged != origin[to as usize] {
+                origin[to as usize] = merged;
+                work.push(to);
+            }
+        }
+    }
+
+    // Which slots hold a tainted pointer: a slot is held once a tainted pointer is stored into it.
+    // A store into a pointer of unknown slot holds every slot. A load gives a tainted pointer only
+    // from a held slot, so the closure grows with the held set until the set stops growing. Each
+    // round holds at least one more slot, so it ends after at most one round per slot.
+    let closure = |held: &[bool], all: bool, any: bool| -> Vec<bool> {
+        let loads_held = |base: u32| match origin[base as usize] {
+            ORIGIN_NONE => false,
+            ORIGIN_ANY => all || any,
+            slot => all || held[slot as usize],
+        };
         let mut tainted = vec![false; nvals];
         let mut work: Vec<u32> = Vec::new();
-        for &v in &sources {
+        for &(v, _) in &sources {
             if !tainted[v as usize] {
                 tainted[v as usize] = true;
                 work.push(v);
@@ -928,7 +986,10 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
         while let Some(v) = work.pop() {
             for &(to, load) in &adjacent[start[v as usize] as usize..start[v as usize + 1] as usize]
             {
-                if (with_loads || !load) && !tainted[to as usize] {
+                if load && !loads_held(v) {
+                    continue;
+                }
+                if !tainted[to as usize] {
                     tainted[to as usize] = true;
                     work.push(to);
                 }
@@ -937,17 +998,34 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
         tainted
     };
 
-    // A store of a tainted pointer turns on the load edges, once. The closure is then final.
-    let stores_tainted = |tainted: &[bool]| {
-        func.insts.iter().any(|inst| match inst.op {
-            Op::Store { value, .. } => tainted[value.ix()],
-            _ => false,
-        })
+    let mut held = vec![false; func.slots.len()];
+    let (mut all_held, mut any_held) = (false, false);
+    let tainted = loop {
+        let tainted = closure(&held, all_held, any_held);
+        let mut grew = false;
+        for inst in &func.insts {
+            if let Op::Store { base, value, .. } = inst.op
+                && tainted[value.ix()]
+            {
+                match origin[base.ix()] {
+                    ORIGIN_NONE => {}
+                    ORIGIN_ANY => {
+                        grew |= !all_held;
+                        all_held = true;
+                        any_held = true;
+                    }
+                    slot => {
+                        grew |= !held[slot as usize];
+                        held[slot as usize] = true;
+                        any_held = true;
+                    }
+                }
+            }
+        }
+        if !grew {
+            break tainted;
+        }
     };
-    let mut tainted = closure(false);
-    if stores_tainted(&tainted) {
-        tainted = closure(true);
-    }
 
     for inst in &func.insts {
         if let Op::Store { base, value, .. } = inst.op
