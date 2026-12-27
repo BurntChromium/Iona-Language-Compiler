@@ -182,7 +182,7 @@ fn a_long_call_chain_is_inferred_and_each_caller_reports_once() {
         };
         text.push_str(&format!("(fn f{i} () Int (call {callee}))\n"));
     }
-    text.push_str(&format!("(fn main () Int (call f0))\n"));
+    text.push_str("(fn main () Int (call f0))\n");
     let found = errors(&text, |p| leaf(p, "leaf", &[("fs", "read")]));
     // One report per caller, and `main`'s is the last.
     assert_eq!(found.len(), n + 1);
