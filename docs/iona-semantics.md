@@ -177,8 +177,12 @@ consumed and invalidated.
   roots may alias unless the signature declares them `disjoint`, which callers must
   satisfy. A write through ρᵢ of a value of type τ kills the references that strictly
   extend the written path, and every reference under another, not disjoint, root
-  whose type sits inside a sum payload of τ, the parameter reference itself included.
-  Nothing else can dangle, because a write never changes the shape of a record.
+  whose type sits inside a sum payload of τ ~~, the parameter reference itself included.
+  Nothing else can dangle, because a write never changes the shape of a record.~~
+  or inside the contents of a buffer in τ, the parameter reference itself included. The
+  contents of a `Buf[E]` or `Frozen[E]` are `Slice[E]`, `E` and every type inside `E`: a
+  resize moves or removes elements, and overwriting a buffer frees it. Nothing else can
+  dangle, because a write never changes the shape of a record.
 - **Join**: Γ₁ ⊓ Γ₂ pointwise, with `†` dominating, except that references of one mode
   and type join to a reference holding both sets of origins. A droppable owner consumed on
   one branch is dropped on the other; a strict one is an error.
