@@ -16,12 +16,14 @@
 
 pub mod lower;
 pub mod model;
+pub mod mono;
 pub mod parse;
 pub mod print;
 pub mod verify;
 
 pub use iona_core::{Primitive, Scalar};
-pub use lower::{LowerError, lower};
+pub use lower::{LowerError, Origins, lower, lower_with_defs};
+pub use mono::{INSTANCE_LIMIT, MonoError, monomorphize, monomorphize_with_limit};
 
 pub use model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, GlobalDef, GlobalId, Local,

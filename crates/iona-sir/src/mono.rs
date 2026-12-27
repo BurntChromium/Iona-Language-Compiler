@@ -1,0 +1,560 @@
+//! Monomorphization: a module with generic declarations becomes one with none. Each generic function
+//! is copied once per instance, with its type parameters replaced by the type arguments it is
+//! called at, and each generic data type once per instance too, with its own constructors and its
+//! own recursive group. The output has no type parameter, no application and no type argument.
+//!
+//! The work is a worklist. A function instance is keyed by its function and its type arguments, a
+//! data instance by its data type and its type arguments, and each is made once, on its first use.
+//! The arguments are types of the output, which are interned, so a key is two integers and a vector
+//! of them. A function's body is copied with its types and its matches' constructors rewritten, so
+//! the work per instance is linear in its size.
+//!
+//! The capability of an instance is the core's: a data instance's type is interned in the core
+//! program, and [`iona_core::capability::extend`] decides its capability with the rules that decide
+//! every other type. Nothing here decides an ownership fact.
+//!
+//! The recursive groups of the output are recomputed from its fields, since an instance can be
+//! recursive with a type that its declaration is not in a cycle with.
+
+use std::collections::HashMap;
+
+use iona_core::{Program, Ty as CoreTy, TypeId as CoreTypeId, capability};
+
+use crate::lower::Origins;
+use crate::model::{
+    ArmKey, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId, Module, Range,
+    Rvalue, Stmt, Ty, TyId,
+};
+
+/// The most instances of one program that are made. Each instance is a function or a data type, so
+/// this bounds the size of the output. A program's instances are finite (a recursive call may not
+/// instantiate a type parameter with a type that mentions a new one), so the limit is reached only by
+/// a program that instantiates without bound through calls outside its recursive groups.
+pub const INSTANCE_LIMIT: usize = 20_000;
+
+/// Why monomorphization stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MonoError {
+    /// The program makes more instances than the limit. `function` is a generic function whose
+    /// instances were being made, when there is one.
+    TooMany {
+        function: Option<FnId>,
+        limit: usize,
+    },
+    /// The module is not what lowering makes. A compiler bug.
+    Bug(String),
+}
+
+/// Monomorphizes a lowered module with the default instance limit.
+pub fn monomorphize(
+    program: &mut Program,
+    module: &Module,
+    origins: &Origins,
+) -> Result<Module, MonoError> {
+    monomorphize_with_limit(program, module, origins, INSTANCE_LIMIT)
+}
+
+/// Monomorphizes a lowered module, making at most `limit` instances.
+pub fn monomorphize_with_limit(
+    program: &mut Program,
+    module: &Module,
+    origins: &Origins,
+    limit: usize,
+) -> Result<Module, MonoError> {
+    let mut mono = Mono {
+        src: module,
+        origins,
+        core: program,
+        out: Module::new(),
+        limit,
+        count: 0,
+        nongeneric: vec![None; module.datas.len()],
+        data_instances: HashMap::new(),
+        data_queue: Vec::new(),
+        core_of_data: Vec::new(),
+        fn_instances: HashMap::new(),
+        fn_queue: Vec::new(),
+        fn_global: Vec::new(),
+        global_map: vec![None; module.globals.len()],
+        memo: HashMap::new(),
+        env: Vec::new(),
+        current: None,
+    };
+    mono.run()
+}
+
+struct Mono<'a> {
+    src: &'a Module,
+    origins: &'a Origins,
+    core: &'a mut Program,
+    out: Module,
+    limit: usize,
+    count: usize,
+    /// The output data type of each non-generic data type of the source.
+    nongeneric: Vec<Option<DataId>>,
+    /// The output data type of each instance of a generic data type, by its source type and its
+    /// arguments.
+    data_instances: HashMap<(DataId, Vec<TyId>), DataId>,
+    /// The data types allocated and not yet filled in, with their source type and arguments.
+    data_queue: Vec<(DataId, Vec<TyId>, DataId)>,
+    /// The core type of each output data type, by its id.
+    core_of_data: Vec<CoreTypeId>,
+    /// The output function of each source function instance, by its arguments.
+    fn_instances: HashMap<(FnId, Vec<TyId>), FnId>,
+    /// The functions allocated and not yet copied, with their source function and arguments.
+    fn_queue: Vec<(FnId, Vec<TyId>, FnId)>,
+    /// The global of each output function, by its id.
+    fn_global: Vec<GlobalId>,
+    /// The output global of each source global, when it is not a function.
+    global_map: Vec<Option<GlobalId>>,
+    /// The output type of each source type, for the instance in hand.
+    memo: HashMap<TyId, TyId>,
+    /// The type arguments of the instance in hand, as output types.
+    env: Vec<TyId>,
+    /// The source function whose instance is being made, for a message.
+    current: Option<FnId>,
+}
+
+fn bug(what: &str) -> MonoError {
+    MonoError::Bug(what.to_owned())
+}
+
+impl Mono<'_> {
+    fn run(&mut self) -> Result<Module, MonoError> {
+        let src = self.src;
+        // The names are the source's, so a symbol of a copied span or name means the same in the output.
+        self.out.names = src.names.clone();
+        self.out.name_ids = src.name_ids.clone();
+        // The data types that are not generic: each one, with no arguments.
+        for (d, data) in src.datas.iter().enumerate() {
+            if data.param_names.is_empty() {
+                let id = self.alloc_data(DataId(d as u32), Vec::new())?;
+                self.nongeneric[d] = Some(id);
+            }
+        }
+        // The intrinsics, copied: their types are concrete.
+        for intrinsic in &src.intrinsics {
+            self.env.clear();
+            self.memo.clear();
+            let params = intrinsic
+                .params
+                .iter()
+                .map(|&t| self.conc(t))
+                .collect::<Result<Vec<_>, _>>()?;
+            let ret = self.conc(intrinsic.ret)?;
+            self.out.intrinsics.push(crate::model::Intrinsic {
+                prim: intrinsic.prim,
+                params,
+                ret,
+            });
+        }
+        // The globals: each non-generic function is instantiated with no arguments, each intrinsic
+        // is copied, and a generic function is instantiated where it is called.
+        for (g, global) in src.globals.iter().enumerate() {
+            match global.def {
+                GlobalDef::Fn(f) => {
+                    if src.fns[f.ix()].type_names.is_empty() {
+                        let id = self.fn_instance(f, Vec::new())?;
+                        self.global_map[g] = Some(self.fn_global[id.ix()]);
+                    }
+                }
+                GlobalDef::Intrinsic(i) => {
+                    let name = self.out.sym(src.name(global.name));
+                    let id = GlobalId(self.out.globals.len() as u32);
+                    self.out.globals.push(Global {
+                        name,
+                        def: GlobalDef::Intrinsic(i),
+                    });
+                    self.global_map[g] = Some(id);
+                }
+                GlobalDef::Undefined => {
+                    return Err(bug("a global names nothing"));
+                }
+            }
+        }
+        // Every instance made so far is filled in, and each one made while filling adds to the queues.
+        loop {
+            if let Some((d, args, id)) = self.data_queue.pop() {
+                self.fill_data(d, args, id)?;
+            } else if let Some((f, env, id)) = self.fn_queue.pop() {
+                self.fill_fn(f, env, id)?;
+            } else {
+                break;
+            }
+        }
+        self.groups();
+        // The capabilities of the data types made here, decided by the core in one pass over the types
+        // interned since its last decision.
+        capability::extend(self.core);
+        for (d, data) in self.out.datas.iter_mut().enumerate() {
+            let core = self.core_of_data[d];
+            data.owned = self.core.owned_ty[core.index()];
+        }
+        Ok(std::mem::take(&mut self.out))
+    }
+
+    /// The output type of a source type, under the arguments of the instance in hand.
+    fn conc(&mut self, t: TyId) -> Result<TyId, MonoError> {
+        if let Some(&done) = self.memo.get(&t) {
+            return Ok(done);
+        }
+        let src = self.src;
+        let out = match src.ty(t) {
+            Ty::Int => self.out.intern(Ty::Int),
+            Ty::Param { index } => *self
+                .env
+                .get(index as usize)
+                .ok_or_else(|| bug("a type parameter has no argument"))?,
+            Ty::Ref(mode, inner) => {
+                // A chain of references is walked in turn, so a deep one does not deepen the stack.
+                let mut modes = vec![mode];
+                let mut base = inner;
+                while let Ty::Ref(m, x) = src.ty(base) {
+                    modes.push(m);
+                    base = x;
+                }
+                let mut out = self.conc(base)?;
+                for m in modes.into_iter().rev() {
+                    out = self.out.intern(Ty::Ref(m, out));
+                }
+                out
+            }
+            Ty::Data(d) => {
+                let id = self.nongeneric[d.ix()]
+                    .ok_or_else(|| bug("a generic data type is used without arguments"))?;
+                self.out.intern(Ty::Data(id))
+            }
+            Ty::Apply(..) => {
+                let (head, args) = src.spine(t);
+                let Ty::Data(d) = src.ty(head) else {
+                    return Err(bug("an application has no data type at its head"));
+                };
+                let args = args
+                    .into_iter()
+                    .map(|a| self.conc(a))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let id = self.data_instance(d, args)?;
+                self.out.intern(Ty::Data(id))
+            }
+        };
+        self.memo.insert(t, out);
+        Ok(out)
+    }
+
+    /// Counts one instance, and stops when the limit is passed.
+    fn count_instance(&mut self) -> Result<(), MonoError> {
+        self.count += 1;
+        if self.count > self.limit {
+            return Err(MonoError::TooMany {
+                function: self.current,
+                limit: self.limit,
+            });
+        }
+        Ok(())
+    }
+
+    /// The output data type of an instance of a generic data type, made on its first use.
+    fn data_instance(&mut self, d: DataId, args: Vec<TyId>) -> Result<DataId, MonoError> {
+        if let Some(&id) = self.data_instances.get(&(d, args.clone())) {
+            return Ok(id);
+        }
+        self.count_instance()?;
+        let id = self.alloc_data(d, args.clone())?;
+        self.data_instances.insert((d, args), id);
+        Ok(id)
+    }
+
+    /// Allocates an output data type with its constructors, which are filled in later, and records
+    /// its core type: the applied type of the core, which decides its capability.
+    fn alloc_data(&mut self, d: DataId, args: Vec<TyId>) -> Result<DataId, MonoError> {
+        let src = self.src;
+        let source = &src.datas[d.ix()];
+        let text = if args.is_empty() {
+            src.name(source.name).to_owned()
+        } else {
+            let shown: Vec<String> = args.iter().map(|&a| self.out.show(a)).collect();
+            format!("{}[{}]", src.name(source.name), shown.join(", "))
+        };
+        let name = self.out.sym(&text);
+        let mut core = self
+            .core
+            .types
+            .intern(CoreTy::Data(self.origins.data[d.ix()]));
+        for &a in &args {
+            let arg = self.core_of_out(a)?;
+            core = self.core.types.intern(CoreTy::Apply(core, arg));
+        }
+        let id = DataId(self.out.datas.len() as u32);
+        let start = self.out.ctors.len() as u32;
+        for (tag, c) in source.ctors.ix().enumerate() {
+            let ctor_name = self.out.sym(src.name(src.ctors[c].name));
+            self.out.ctors.push(crate::model::Ctor {
+                name: ctor_name,
+                data: id,
+                tag: tag as u32,
+                fields: Range::default(),
+            });
+        }
+        self.out.datas.push(Data {
+            name,
+            owned: false,
+            group: id,
+            tag: false,
+            ctors: Range {
+                start,
+                len: source.ctors.len,
+            },
+            lang: source.lang,
+            param_names: Vec::new(),
+        });
+        self.core_of_data.push(core);
+        self.data_queue.push((d, args, id));
+        Ok(id)
+    }
+
+    /// The core type of an output type that is a type argument: `Int`, or a data type.
+    fn core_of_out(&mut self, t: TyId) -> Result<CoreTypeId, MonoError> {
+        match self.out.ty(t) {
+            Ty::Int => Ok(self.core.types.intern(CoreTy::Int)),
+            Ty::Data(d) => Ok(self.core_of_data[d.ix()]),
+            _ => Err(bug("a type argument is not a data type or Int")),
+        }
+    }
+
+    /// Fills in the fields of an output data type: each constructor's fields, with the arguments
+    /// substituted, in one run per constructor.
+    fn fill_data(&mut self, d: DataId, args: Vec<TyId>, id: DataId) -> Result<(), MonoError> {
+        let src = self.src;
+        self.env = args;
+        self.memo.clear();
+        let source = &src.datas[d.ix()];
+        for (k, c) in source.ctors.ix().enumerate() {
+            let mut fields = Vec::new();
+            for f in src.ctors[c].fields.ix() {
+                let field = src.fields[f];
+                let ty = self.conc(field.ty)?;
+                let name = self.out.sym(src.name(field.name));
+                fields.push(Field { name, ty });
+            }
+            let start = self.out.fields.len() as u32;
+            let len = fields.len() as u32;
+            self.out.fields.extend(fields);
+            let ctor = self.out.datas[id.ix()].ctors.start as usize + k;
+            self.out.ctors[ctor].fields = Range { start, len };
+        }
+        let ctors = self.out.datas[id.ix()].ctors;
+        let tag = ctors.ix().all(|c| self.out.ctors[c].fields.len == 0);
+        self.out.datas[id.ix()].tag = tag;
+        Ok(())
+    }
+
+    /// The output function of an instance of a source function, made on its first use.
+    fn fn_instance(&mut self, f: FnId, env: Vec<TyId>) -> Result<FnId, MonoError> {
+        if let Some(&id) = self.fn_instances.get(&(f, env.clone())) {
+            return Ok(id);
+        }
+        // A function with no type parameters is one instance, which is not a copy of anything.
+        if !env.is_empty() {
+            self.count_instance()?;
+        }
+        let src = self.src;
+        let source = &src.fns[f.ix()];
+        if env.len() != source.type_names.len() {
+            return Err(bug(
+                "a call gives a generic function the wrong number of type arguments",
+            ));
+        }
+        let text = if env.is_empty() {
+            src.name(source.name).to_owned()
+        } else {
+            let shown: Vec<String> = env.iter().map(|&a| self.out.show(a)).collect();
+            format!("{}[{}]", src.name(source.name), shown.join(", "))
+        };
+        let name = self.out.sym(&text);
+        let ret = self.out.intern(Ty::Int);
+        let ret_name = self.out.sym("_0");
+        let id = FnId(self.out.fns.len() as u32);
+        self.out.fns.push(Function::new(name, ret, ret_name));
+        let global = GlobalId(self.out.globals.len() as u32);
+        self.out.globals.push(Global {
+            name,
+            def: GlobalDef::Fn(id),
+        });
+        self.fn_global.push(global);
+        self.fn_instances.insert((f, env.clone()), id);
+        self.fn_queue.push((f, env, id));
+        Ok(id)
+    }
+
+    /// Copies a source function under its arguments: its locals' types, its calls and constructions,
+    /// and the constructors its matches name, are rewritten; everything else is the source's.
+    fn fill_fn(&mut self, f: FnId, env: Vec<TyId>, id: FnId) -> Result<(), MonoError> {
+        let src = self.src;
+        let source = &src.fns[f.ix()];
+        self.current = Some(f);
+        self.env = env.clone();
+        self.memo.clear();
+        let mut func = source.clone();
+        func.name = self.out.fns[id.ix()].name;
+        func.type_names.clear();
+        func.type_args.clear();
+        func.ret = self.conc(source.ret)?;
+        for (l, local) in source.locals.iter().enumerate() {
+            func.locals[l].ty = self.conc(local.ty)?;
+        }
+        for i in 0..func.stmts.len() {
+            match func.stmts[i] {
+                Stmt::Assign {
+                    dst,
+                    rv: Rvalue::Call(g, targs, ops),
+                } => {
+                    let callee = self.call_global(g, targs, source)?;
+                    func.stmts[i] = Stmt::Assign {
+                        dst,
+                        rv: Rvalue::Call(callee, Range::default(), ops),
+                    };
+                }
+                Stmt::Assign {
+                    dst,
+                    rv: Rvalue::Construct(c, targs, ops),
+                } => {
+                    let data = src.ctors[c.ix()].data;
+                    let out_data = if src.datas[data.ix()].param_names.is_empty() {
+                        self.nongeneric[data.ix()]
+                            .ok_or_else(|| bug("a constructor names no data type"))?
+                    } else {
+                        let args = self.type_args(targs, source)?;
+                        self.data_instance(data, args)?
+                    };
+                    let ctor = self.ctor_of(out_data, c);
+                    func.stmts[i] = Stmt::Assign {
+                        dst,
+                        rv: Rvalue::Construct(ctor, Range::default(), ops),
+                    };
+                }
+                _ => {}
+            }
+        }
+        // The constructors of a match are those of its scrutinee's data type, which the output types
+        // of the locals and fields give.
+        for i in 0..func.stmts.len() {
+            if let Stmt::Match { scrut, arms, .. } = func.stmts[i] {
+                let range = arms.ix();
+                if !func.arms[range.clone()]
+                    .iter()
+                    .any(|a| matches!(a.key, ArmKey::Ctor(_)))
+                {
+                    continue;
+                }
+                let data = self.scrutinee_data(&func, scrut)?;
+                for k in range {
+                    if let ArmKey::Ctor(c) = func.arms[k].key {
+                        func.arms[k].key = ArmKey::Ctor(self.ctor_of(data, c));
+                    }
+                }
+            }
+        }
+        func.spans = source.spans.clone();
+        self.out.fns[id.ix()] = func;
+        Ok(())
+    }
+
+    /// The output global of a call's callee: an intrinsic's copy, or the instance of the function.
+    fn call_global(
+        &mut self,
+        g: GlobalId,
+        targs: Range,
+        caller: &Function,
+    ) -> Result<GlobalId, MonoError> {
+        let src = self.src;
+        match src.globals[g.ix()].def {
+            GlobalDef::Fn(f) => {
+                let args = self.type_args(targs, caller)?;
+                let id = self.fn_instance(f, args)?;
+                Ok(self.fn_global[id.ix()])
+            }
+            GlobalDef::Intrinsic(_) => {
+                self.global_map[g.ix()].ok_or_else(|| bug("an intrinsic has no global"))
+            }
+            GlobalDef::Undefined => Err(bug("a call names a global that is not defined")),
+        }
+    }
+
+    /// The output types of a node's type arguments, under the instance in hand. The arguments are
+    /// read from the caller's own array, and converted with the caller's own types.
+    fn type_args(&mut self, targs: Range, caller: &Function) -> Result<Vec<TyId>, MonoError> {
+        let mut out = Vec::with_capacity(targs.count());
+        for &t in &caller.type_args[targs.ix()] {
+            out.push(self.conc(t)?);
+        }
+        Ok(out)
+    }
+
+    /// The output constructor for a source constructor of an output data type: the constructors of
+    /// an output data type are a run in tag order.
+    fn ctor_of(&self, data: DataId, c: crate::model::CtorId) -> crate::model::CtorId {
+        let tag = self.src.ctors[c.ix()].tag;
+        crate::model::CtorId(self.out.datas[data.ix()].ctors.start + tag)
+    }
+
+    /// The output data type a match's scrutinee has: the type of its place, through a reference, with
+    /// the field steps followed.
+    fn scrutinee_data(
+        &self,
+        func: &Function,
+        scrut: crate::model::Place,
+    ) -> Result<DataId, MonoError> {
+        let mut t = func.locals[scrut.local.ix()].ty;
+        if scrut.deref {
+            let Ty::Ref(_, inner) = self.out.ty(t) else {
+                return Err(bug("a reference place is not a reference"));
+            };
+            t = inner;
+        }
+        for &step in func.steps_of(&scrut) {
+            let Ty::Data(d) = self.out.ty(t) else {
+                return Err(bug("a field step leaves a non-data type"));
+            };
+            let ctor = self.out.datas[d.ix()].ctors.start as usize;
+            let field = self.out.ctors[ctor].fields;
+            t = self.out.fields[field.start as usize + step as usize].ty;
+        }
+        if let Ty::Ref(_, inner) = self.out.ty(t) {
+            t = inner;
+        }
+        match self.out.ty(t) {
+            Ty::Data(d) => Ok(d),
+            _ => Err(bug("a match scrutinee is not a data type")),
+        }
+    }
+
+    /// The recursive groups of the output: the strongly connected components of its field graph,
+    /// with each data type's group its representative.
+    fn groups(&mut self) {
+        let n = self.out.datas.len();
+        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (d, edge) in edges.iter_mut().enumerate() {
+            let ctors = self.out.datas[d].ctors;
+            for c in ctors.ix() {
+                let fields = self.out.ctors[c].fields;
+                for f in fields.ix() {
+                    let mut ty = self.out.fields[f].ty;
+                    loop {
+                        match self.out.ty(ty) {
+                            Ty::Data(e) => {
+                                edge.push(e.ix());
+                                break;
+                            }
+                            Ty::Ref(_, inner) => ty = inner,
+                            _ => break,
+                        }
+                    }
+                }
+            }
+        }
+        let group = capability::components(&edges);
+        for (d, &rep) in group.iter().enumerate() {
+            self.out.datas[d].group = DataId(rep as u32);
+        }
+    }
+}

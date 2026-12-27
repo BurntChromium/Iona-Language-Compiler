@@ -30,34 +30,25 @@ use crate::types::{Ty, Types};
 /// substituted, and the substituted field types are interned here, once per applied type, in
 /// [`Program::instances`]. A recursive data type is owned whatever its arguments.
 pub fn compute(program: &mut Program) -> Vec<DefId> {
-    let Program {
-        types,
-        defs,
-        owned,
-        owned_ty,
-        instances,
-        group,
-        ..
-    } = program;
-    let n = defs.len();
+    let n = program.defs.len();
 
     // The data-to-data edges: each data type to every data type its fields mention, at any depth.
     // An edge is flagged when its occurrence applies the type to an argument that is not one of
     // the declaration's own parameters, so that the instances of the target grow with the source.
     let mut edges: Vec<Vec<(usize, bool)>> = vec![Vec::new(); n];
     let mut is_data = vec![false; n];
-    for (d, def) in defs.iter().enumerate() {
+    for (d, def) in program.defs.iter().enumerate() {
         let DefKind::Data { ctors } = &def.kind else {
             continue;
         };
         is_data[d] = true;
         for ctor in ctors {
-            let DefKind::Ctor { fields, .. } = &defs[ctor.index()].kind else {
+            let DefKind::Ctor { fields, .. } = &program.defs[ctor.index()].kind else {
                 continue;
             };
             for field in fields.iter() {
                 if let Some(ty) = field.ty {
-                    mentions(types, ty, d, &mut edges);
+                    mentions(&program.types, ty, d, &mut edges);
                 }
             }
         }
@@ -78,6 +69,7 @@ pub fn compute(program: &mut Program) -> Vec<DefId> {
 
     // A flagged edge inside a cycle lets the cycle's instances grow without bound.
     let mut nested: Vec<DefId> = Vec::new();
+    let mut is_nested = vec![false; n];
     for d in 0..n {
         if is_data[d]
             && edges[d]
@@ -85,25 +77,55 @@ pub fn compute(program: &mut Program) -> Vec<DefId> {
                 .any(|&(e, flagged)| flagged && group_of[e] == group_of[d])
         {
             nested.push(DefId::new(d));
+            is_nested[d] = true;
         }
     }
 
+    program.recursive = recursive;
+    program.nested = is_nested;
+    program.instances.clear();
+    program.owned_ty.clear();
+    program.computed = 0;
+    // Each data type's own type, interned so that its capability is in the table, by definition.
+    for (d, _) in is_data.iter().enumerate().filter(|&(_, &data)| data) {
+        program.types.intern(Ty::Data(DefId::new(d)));
+    }
+    extend(program);
+    program.owned = (0..n)
+        .map(|d| {
+            is_data[d]
+                && program
+                    .types
+                    .lookup(&Ty::Data(DefId::new(d)))
+                    .is_some_and(|t| program.owned_ty[t.index()])
+        })
+        .collect();
+    program.group = group_of.into_iter().map(DefId::new).collect();
+    nested
+}
+
+/// Decides the capability of every type interned since the last call, and builds the instances of
+/// the applied types among them, so that a type a later phase builds by substitution (a monomorphic
+/// instance of a generic type, for one) gets its capability from the same rules as every other type.
+/// The rules and the tables are those of [`compute`]: nothing is decided twice, and a type already
+/// decided keeps its answer. Linear in the number of types it adds.
+pub fn extend(program: &mut Program) {
+    let Program {
+        types,
+        defs,
+        owned_ty,
+        instances,
+        recursive,
+        nested,
+        computed,
+        ..
+    } = program;
+    let start = *computed;
+    let unknown = types.intern(Ty::Unknown);
+
     // The instances of every saturated applied type, closed under the substitution. A type
     // interned by the substitution is itself visited, so the loop walks the table as it grows.
-    nested.sort_unstable();
-    nested.dedup();
-    let mut is_nested = vec![false; n];
-    for d in &nested {
-        is_nested[d.index()] = true;
-    }
-
-    instances.clear();
-    let unknown = types.intern(Ty::Unknown);
-    // Each data type's own type, interned so that its capability is in the table, by definition.
-    let data_ids: Vec<Option<TypeId>> = (0..n)
-        .map(|d| is_data[d].then(|| types.intern(Ty::Data(DefId::new(d)))))
-        .collect();
-    let mut next = 0;
+    let mut next = start;
     while next < types.len() {
         let t = TypeId::new(next);
         next += 1;
@@ -115,7 +137,7 @@ pub fn compute(program: &mut Program) -> Vec<DefId> {
             continue;
         };
         // A type that instantiates without bound is rejected, and its instances are not built.
-        if is_nested[d.index()] {
+        if nested[d.index()] {
             continue;
         }
         let DefKind::Data { ctors } = &defs[d.index()].kind else {
@@ -143,28 +165,17 @@ pub fn compute(program: &mut Program) -> Vec<DefId> {
         instances.insert(t, per_ctor.into_boxed_slice());
     }
 
+    // The capabilities of the new types. A type decided before keeps its answer.
     let len = types.len();
     let mut memo: Vec<Option<bool>> = vec![None; len];
-    let mut table = vec![false; len];
-    for (t, slot) in table.iter_mut().enumerate() {
-        *slot = owned_of(
-            TypeId::new(t),
-            types,
-            defs,
-            instances,
-            &recursive,
-            &mut memo,
-        );
+    for (t, slot) in memo.iter_mut().enumerate().take(start) {
+        *slot = Some(owned_ty[t]);
     }
-    *owned_ty = table;
-    *owned = data_ids
-        .iter()
-        .map(|id| id.is_some_and(|t| owned_ty[t.index()]))
-        .collect();
-
-    *group = group_of.into_iter().map(DefId::new).collect();
-
-    nested
+    for t in start..len {
+        let owned = owned_of(TypeId::new(t), types, defs, instances, recursive, &mut memo);
+        owned_ty.push(owned);
+    }
+    *computed = len;
 }
 
 /// The capability of one type, memoized in `memo`. A recursive data type is owned; any other
@@ -324,7 +335,7 @@ fn mentions(types: &Types, root: TypeId, from: usize, edges: &mut [Vec<(usize, b
 
 /// The representative of each node's strongly connected component: a member of the component,
 /// the one Tarjan's search started it from. Iterative, so a long chain cannot overflow the stack.
-fn components(edges: &[Vec<usize>]) -> Vec<usize> {
+pub fn components(edges: &[Vec<usize>]) -> Vec<usize> {
     let n = edges.len();
     const NONE: usize = usize::MAX;
     let mut index = vec![NONE; n];

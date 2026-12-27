@@ -33,7 +33,7 @@ impl Lang {
 }
 
 /// The lang items of a program: the data type each role marks, by role.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct LangItems {
     defs: [Option<DefId>; Lang::ALL.len()],
 }

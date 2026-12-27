@@ -49,7 +49,7 @@ pub enum Ty {
 }
 
 /// The interning table. `get` is O(1); `intern` is one hash lookup.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Types {
     table: Vec<Ty>,
     map: HashMap<Ty, TypeId>,
@@ -73,6 +73,11 @@ impl Types {
 
     pub fn get(&self, id: TypeId) -> Ty {
         self.table[id.index()]
+    }
+
+    /// The id of a type that is already interned, without interning it.
+    pub fn lookup(&self, ty: &Ty) -> Option<TypeId> {
+        self.map.get(ty).copied()
     }
 
     /// The number of interned types.

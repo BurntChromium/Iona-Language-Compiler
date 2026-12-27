@@ -45,6 +45,22 @@ pub enum LowerError {
 /// Lowers a checked program to SIR. Every function with a body is lowered; the program must have
 /// been read and checked without errors.
 pub fn lower(program: &Program, map: &SourceMap) -> Result<Module, LowerError> {
+    lower_with_defs(program, map).map(|(module, _)| module)
+}
+
+/// The core definitions a lowered module came from: the definition of each data type and of each
+/// function, by id. Monomorphization reads the core's capabilities through the data types.
+#[derive(Clone, Debug, Default)]
+pub struct Origins {
+    pub data: Vec<DefId>,
+    pub func: Vec<DefId>,
+}
+
+/// Lowers a checked program to SIR, and returns with it the core definitions it came from.
+pub fn lower_with_defs(
+    program: &Program,
+    map: &SourceMap,
+) -> Result<(Module, Origins), LowerError> {
     let mut lw = Lowering::new(program, map);
     lw.declare_items()?;
     lw.declare_applied()?;
@@ -79,7 +95,25 @@ pub fn lower(program: &Program, map: &SourceMap) -> Result<Module, LowerError> {
         f.type_names = lw.param_names(&def.params);
         lw.m.fns[fid.0 as usize] = f;
     }
-    Ok(lw.m)
+    let mut data_def = vec![DefId::new(0); lw.m.datas.len()];
+    for (def, data) in lw.data_of.iter().enumerate() {
+        if let Some(data) = data {
+            data_def[data.ix()] = DefId::new(def);
+        }
+    }
+    let mut func_def = vec![DefId::new(0); lw.m.fns.len()];
+    for (def, fid) in lw.fn_of.iter().enumerate() {
+        if let Some(fid) = fid {
+            func_def[fid.ix()] = DefId::new(def);
+        }
+    }
+    Ok((
+        lw.m,
+        Origins {
+            data: data_def,
+            func: func_def,
+        },
+    ))
 }
 
 fn bug(check: &'static str, detail: impl Into<String>) -> LowerError {

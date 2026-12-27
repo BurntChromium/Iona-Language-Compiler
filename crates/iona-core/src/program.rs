@@ -158,7 +158,7 @@ pub struct NodeRoots {
 }
 
 /// One function's core, as parallel arrays indexed by node.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Body {
     pub kind: Vec<Kind>,
     pub payload: Vec<u32>,
@@ -297,7 +297,7 @@ pub struct Named {
     pub span: Span,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum DefKind {
     /// A data type and its constructors, in declaration order.
     Data { ctors: Vec<DefId> },
@@ -327,7 +327,7 @@ pub enum DefKind {
     },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Def {
     pub name: String,
     pub span: Span,
@@ -357,7 +357,7 @@ pub enum Form {
     Textual,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Program {
     pub types: Types,
     pub defs: Vec<Def>,
@@ -373,6 +373,13 @@ pub struct Program {
     /// as the capability of its own type with the parameters left open. Set by
     /// [`crate::capability::compute`].
     pub owned: Vec<bool>,
+    /// Each definition's recursive flag, and whether it is a data type that instantiates without
+    /// bound. Set by [`crate::capability::compute`], and read when it is extended.
+    pub recursive: Vec<bool>,
+    pub nested: Vec<bool>,
+    /// The number of interned types whose capability is decided. Set by
+    /// [`crate::capability::extend`].
+    pub computed: usize,
     /// Each interned type's capability, by [`TypeId`]: whether a value of it is owned, which is
     /// the same as not copyable. Set by [`crate::capability::compute`], which covers every type
     /// interned when it runs; a type interned later is a reference or a plain data type.

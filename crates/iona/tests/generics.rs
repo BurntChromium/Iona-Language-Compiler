@@ -1,9 +1,8 @@
-//! Generic declarations, applications and calls (roadmap item 14, stage 1): well-typed generic
-//! programs are accepted, ill-typed ones get their own diagnostic at the place the rule names, and
-//! running generic code is reported once as not supported yet. Stage 2 (monomorphization and
-//! running) is not built, so no generic program is run here.
+//! Generic declarations, applications and calls (roadmap item 14): well-typed generic programs are
+//! accepted, and ill-typed ones get their own diagnostic at the place the rule names. Running them
+//! is tested in `generic_run.rs`.
 
-use iona::pipeline::{generic_use, load_program};
+use iona::pipeline::load_program;
 use iona_base::{Severity, SourceMap};
 
 /// The errors a program gets, as `code line:column` of each primary label, and the bugs.
@@ -107,36 +106,6 @@ fn a_nested_application_of_a_generic_type_is_accepted() {
              fn main () -> Int = root (Node 4 Nil)\n"
         ),
     );
-}
-
-#[test]
-fn a_plain_program_is_not_generic() {
-    let mut map = SourceMap::new();
-    let dir = std::env::temp_dir().join(format!("iona-generics-{}-plain", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a writable temporary directory");
-    let path = dir.join("plain.iona");
-    std::fs::write(&path, "fn main () -> Int = 1\n").expect("the program is written");
-    let read = load_program(&mut map, &path).expect("the file reads");
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(generic_use(&read.program).is_none());
-}
-
-// ----- The run gate -----
-
-#[test]
-fn running_generic_code_is_reported_once_as_not_yet_supported() {
-    let dir = std::env::temp_dir().join(format!("iona-generics-{}-run", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a writable temporary directory");
-    let path = dir.join("run.iona");
-    std::fs::write(&path, format!("{BOX}fn main () -> Int = 1\n")).expect("written");
-    let mut map = SourceMap::new();
-    let read = load_program(&mut map, &path).expect("the file reads");
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(read.bugs.is_empty());
-    let (span, what) = generic_use(&read.program).expect("a generic declaration is reported");
-    assert_eq!(what, "a generic declaration");
-    let at = map.line_col(span.file, span.start);
-    assert_eq!((at.line, at.column), (1, 1));
 }
 
 // ----- Rejected programs, each with its own diagnostic and place -----
