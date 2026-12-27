@@ -1219,8 +1219,8 @@ comes before its first use. The verifier reports each check by a code: `type`, `
 
 **Proposed.** The Machine IR is monomorphic SSA in which source types are gone. Its
 responsibilities: fix data layout, expand copies and drops, turn tail calls into loops where
-possible, and give the optimizer and both back ends (bytecode and, later, Cranelift) one
-input.
+possible, and give the optimizer and both back ends (bytecode and, later, ~~Cranelift~~
+our own native lowering) one input.
 
 ### Model
 

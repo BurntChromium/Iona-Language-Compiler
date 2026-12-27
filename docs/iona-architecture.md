@@ -303,8 +303,8 @@ The compiler needs:
 | Haskell | Existing code and skills | Flat data needs hand-managed byte arrays; GHC builds were already a bottleneck; layout and parallelism are harder to control |
 
 Rust meets every criterion except build speed, which splitting into crates by layer
-manages, and it gives the native back end through Cranelift instead of a project of
-its own. If proof correspondence ever matters more than the native back end, the Own
+manages~~, and it gives the native back end through Cranelift instead of a project of
+its own~~. If proof correspondence ever matters more than the native back end, the Own
 pass alone could be written in Lean and called from the Rust driver, which keeps the
 most novel rules provably identical to their specification.
 
