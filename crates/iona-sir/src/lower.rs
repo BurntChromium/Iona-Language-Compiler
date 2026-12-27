@@ -164,6 +164,7 @@ fn lower_defs(
         f.witnesses = def.bounds.len() as u32;
         lw.m.fns[fid.0 as usize] = f;
     }
+    lw.assoc_tables(program)?;
     let mut data_def = vec![DataOrigin::Def(DefId::new(0)); lw.m.datas.len()];
     for (def, data) in lw.data_of.iter().enumerate() {
         if let Some(data) = data {
@@ -828,6 +829,31 @@ impl<'a> Lowering<'a> {
 
     /// The SIR type of a core type, interned. A reference nests its referent, so the walk down
     /// the references is an explicit stack: a type nested any depth lowers without recursion.
+    /// The associated types of every implementation, each read through the core's `assoc_value`, so
+    /// that monomorphization can replace a projection without the core.
+    fn assoc_tables(&mut self, program: &Program) -> Result<(), LowerError> {
+        let mut pairs: Vec<(DefId, DefId)> = program.impls.keys().copied().collect();
+        pairs.sort_unstable_by_key(|&(t, h)| (t.index(), h.index()));
+        for (trait_def, head) in pairs {
+            let slots = program.trait_assoc.get(&trait_def).map_or(0, Vec::len);
+            for slot in 0..slots {
+                let Ok(assoc) = program.assoc_value(trait_def, slot as u32, head) else {
+                    continue;
+                };
+                let value = self.ty(assoc.value)?;
+                self.m.assoc_values.insert(
+                    (trait_def.index() as u32, slot as u32, head.index() as u32),
+                    crate::model::AssocEntry {
+                        head_params: assoc.head_params,
+                        params: assoc.params,
+                        value,
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
     fn ty(&mut self, core: CoreTypeId) -> Result<TyId, LowerError> {
         // The references above the first type that is not one, outermost first.
         let mut pending = Vec::new();
@@ -855,20 +881,17 @@ impl<'a> Lowering<'a> {
                 CoreTy::Param { index, .. } => {
                     break self.m.intern(Ty::Param { index });
                 }
-                // A projection of a parameter is rigid in a generic body, and monomorphization does
-                // not replace it yet: a limit of the lowering, reported where the body is.
-                CoreTy::Proj { .. } => {
-                    let span = self
-                        .body
-                        .and_then(|b| b.origin.first().copied())
-                        .or(self.def_span);
-                    return Err(match span {
-                        Some(span) => LowerError::Unsupported {
-                            what: "an associated type",
-                            span,
-                            item: "15",
-                        },
-                        None => bug("a projection outside a definition", String::new()),
+                CoreTy::Proj {
+                    trait_def,
+                    slot,
+                    of,
+                    ..
+                } => {
+                    let of = self.ty(of)?;
+                    break self.m.intern(Ty::Proj {
+                        trait_def: trait_def.index() as u32,
+                        slot,
+                        of,
                     });
                 }
                 CoreTy::Apply(f, a) => {

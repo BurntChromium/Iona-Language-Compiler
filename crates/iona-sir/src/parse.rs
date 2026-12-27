@@ -1444,6 +1444,9 @@ impl<'a> Parser<'a> {
                 Ty::Param { .. } => {
                     return self.err("a match needs a data type or Int, not a type parameter");
                 }
+                Ty::Proj { .. } => {
+                    return self.err("a match needs a data type or Int, not an associated type");
+                }
             };
             st.frames.push(Frame::Match {
                 scrut,

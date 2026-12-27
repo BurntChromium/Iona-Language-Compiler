@@ -320,7 +320,9 @@ impl<'a> Lowering<'a> {
                 debug_assert_eq!(mode, MatchMode::Move, "an owned catch-all is by move");
                 Rvalue::Use(Operand::Move(scrut))
             }
-            Ty::Param { .. } => unreachable!("a parameter is not lowered until monomorphization"),
+            Ty::Param { .. } | Ty::Proj { .. } => {
+                unreachable!("a parameter is not lowered until monomorphization")
+            }
         };
         self.emit(
             Stmt::Assign {

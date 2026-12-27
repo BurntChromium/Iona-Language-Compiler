@@ -110,9 +110,29 @@ impl RefMode {
 pub enum Ty {
     Int,
     Data(DataId),
-    Param { index: u32 },
+    Param {
+        index: u32,
+    },
     Apply(TyId, TyId),
     Ref(RefMode, TyId),
+    /// The associated type `slot` of the trait `trait_def` (the core definition's index) at `of`, a
+    /// projection of a parameter in a generic body. Monomorphization replaces it by the type of the
+    /// implementation for `of`'s head, read from [`Module::assoc_values`].
+    Proj {
+        trait_def: u32,
+        slot: u32,
+        of: TyId,
+    },
+}
+
+/// The type an implementation gives an associated type of its trait, for one data head: the type
+/// in the implementation's parameters, and the parameter of each argument of its head. Built by
+/// lowering from the core's `assoc_value`, once for each implementation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssocEntry {
+    pub head_params: Vec<u32>,
+    pub params: usize,
+    pub value: TyId,
 }
 
 /// How a match takes its scrutinee: by move, which consumes it, or by reference, which binds
@@ -533,6 +553,9 @@ pub struct Module {
     pub traits: Vec<TraitDef>,
     /// The implementations of traits for data types, by index.
     pub impls: Vec<ImplDef>,
+    /// The associated types of the implementations, by the trait's core index, the slot, and the core
+    /// index of the head (the data type, or the `Int` head). See [`AssocEntry`].
+    pub assoc_values: HashMap<(u32, u32, u32), AssocEntry>,
 }
 
 impl Module {
@@ -604,7 +627,7 @@ impl Module {
         match self.ty(ty) {
             Ty::Data(d) => self.datas[d.ix()].owned,
             Ty::Apply(..) => self.applied.get(&ty).is_some_and(|a| a.owned),
-            Ty::Param { .. } => true,
+            Ty::Param { .. } | Ty::Proj { .. } => true,
             Ty::Int | Ty::Ref(..) => false,
         }
     }
@@ -675,6 +698,7 @@ impl Module {
             Ty::Int | Ty::Data(_) => false,
             Ty::Ref(_, inner) => self.mentions_param(inner),
             Ty::Apply(head, arg) => self.mentions_param(head) || self.mentions_param(arg),
+            Ty::Proj { of, .. } => self.mentions_param(of),
         }
     }
 
@@ -735,6 +759,22 @@ impl Module {
                     stack.push((t, true));
                     stack.push((inner, false));
                 }
+                Ty::Proj {
+                    trait_def,
+                    slot,
+                    of,
+                } if ready => {
+                    let out = self.intern(Ty::Proj {
+                        trait_def,
+                        slot,
+                        of: memo[&of],
+                    });
+                    memo.insert(t, out);
+                }
+                Ty::Proj { of, .. } => {
+                    stack.push((t, true));
+                    stack.push((of, false));
+                }
                 Ty::Int | Ty::Data(_) => {
                     memo.insert(t, t);
                 }
@@ -762,6 +802,18 @@ impl Module {
                     stack.push((a, b));
                 }
                 (Ty::Ref(m, x), Ty::Ref(n, y)) if m == n => stack.push((x, y)),
+                (
+                    Ty::Proj {
+                        trait_def: t1,
+                        slot: s1,
+                        of: x,
+                    },
+                    Ty::Proj {
+                        trait_def: t2,
+                        slot: s2,
+                        of: y,
+                    },
+                ) if t1 == t2 && s1 == s2 => stack.push((x, y)),
                 (x, y) if x == y => {}
                 _ => return false,
             }
@@ -838,6 +890,13 @@ impl Module {
             Ty::Int => "Int".to_owned(),
             Ty::Data(d) => self.name(self.datas[d.ix()].name).to_owned(),
             Ty::Param { index } => format!("${index}"),
+            Ty::Proj {
+                trait_def,
+                slot,
+                of,
+            } => {
+                format!("{}.{trait_def}#{slot}", self.show(of))
+            }
             Ty::Ref(mode, inner) => format!("ref[{}] {}", mode.word(), self.show(inner)),
             Ty::Apply(..) => {
                 let (head, args) = self.spine(ty);

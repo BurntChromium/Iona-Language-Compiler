@@ -161,6 +161,7 @@ impl ShapeTypes for Instances<'_> {
             Ty::Int => TyView::Int,
             Ty::Data(_) => TyView::Data,
             Ty::Param { index } => TyView::Param(index),
+            Ty::Proj { .. } => unreachable!("an intrinsic's instance has no associated type"),
             Ty::Apply(f, a) => TyView::Apply(f, a),
             Ty::Ref(mode, inner) => TyView::Ref(
                 match mode {
@@ -311,6 +312,7 @@ fn params_in_scope(m: &Module, ty: TyId, count: usize) -> bool {
                 stack.push(a);
             }
             Ty::Ref(_, inner) => stack.push(inner),
+            Ty::Proj { of, .. } => stack.push(of),
             Ty::Int | Ty::Data(_) => {}
         }
     }

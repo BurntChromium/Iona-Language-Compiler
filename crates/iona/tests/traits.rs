@@ -981,3 +981,98 @@ fn an_associated_type_that_names_itself_is_reported() {
         &["unknown-assoc-type", "unknown-assoc-type"],
     );
 }
+
+// ----- Generic code that uses an associated type runs -----
+
+const GET: &str = "trait Get {\n  type Item\n  fn get (self : view Self) -> Self.Item\n}\n";
+const GET_COUNTER: &str = "type Counter {\n  n : Int\n}\n\
+    impl Get for Counter {\n  type Item = Int\n  fn get (self : view Counter) -> Int = self.n\n}\n";
+const VIA: &str = "fn via[S] (s : view S) -> S.Item where S : Get = s.get\n";
+
+#[test]
+fn a_generic_call_through_an_associated_type_runs_at_the_concrete_type() {
+    assert_eq!(
+        run_value(
+            "assoc_generic_run",
+            &format!("{GET}{GET_COUNTER}{VIA}fn main () -> Int = via (Counter {{ n = 3 }}) + 1\n"),
+        ),
+        "4"
+    );
+}
+
+#[test]
+fn an_associated_type_at_a_heap_type_is_returned_and_freed_once() {
+    assert_eq!(
+        run_value(
+            "assoc_heap",
+            &format!(
+                "{GET}type Stack {{\n  | Push Int Stack\n  | Empty\n}}\n\
+                 type Holder {{\n  k : Int\n}}\n\
+                 impl Get for Holder {{\n  type Item = Stack\n  fn get (self : view Holder) -> Stack = Push self.k (Push 2 Empty)\n}}\n\
+                 {VIA}fn main () -> Int = match via (Holder {{ k = 1 }}) {{\n    | Push v rest -> v + 10\n    | Empty -> 0\n  }}\n"
+            ),
+        ),
+        "11"
+    );
+}
+
+#[test]
+fn a_generic_implementation_gives_its_instance_the_projected_type() {
+    assert_eq!(
+        run_value(
+            "assoc_generic_impl",
+            &format!(
+                "{GET}type Box[A] {{\n  | Full A\n  | Empty\n}}\n\
+                 impl[A] Get for Box[A] {{\n  type Item = Box[A]\n  fn get (self : view Box[A]) -> Box[A] = Empty\n}}\n\
+                 {VIA}fn main () -> Int = match via (Full 3) {{\n    | Full v -> v\n    | Empty -> 9\n  }}\n"
+            ),
+        ),
+        "9"
+    );
+}
+
+#[test]
+fn a_reference_argument_through_a_generic_projection_reads_the_referent() {
+    assert_eq!(
+        run_value(
+            "assoc_ref_run",
+            &format!(
+                "{GET}{GET_COUNTER}{VIA}fn outer (c : view Counter) -> Int = via c\nfn main () -> Int = outer (Counter {{ n = 6 }})\n"
+            ),
+        ),
+        "6"
+    );
+}
+
+#[test]
+fn an_edit_reference_through_a_generic_projection_runs() {
+    assert_eq!(
+        run_value(
+            "assoc_edit_run",
+            &format!(
+                "{GET}{GET_COUNTER}fn via_edit[S] (s : edit S) -> S.Item where S : Get = s.get\n\
+                 fn outer (c : edit Counter) -> Int = via_edit c\n\
+                 fn main () -> Int = outer (Counter {{ n = 8 }})\n"
+            ),
+        ),
+        "8"
+    );
+}
+
+#[test]
+fn a_heap_associated_type_through_a_reference_is_freed_once() {
+    assert_eq!(
+        run_value(
+            "assoc_heap_ref",
+            &format!(
+                "{GET}type Stack {{\n  | Push Int Stack\n  | Empty\n}}\n\
+                 type Holder {{\n  k : Int\n}}\n\
+                 impl Get for Holder {{\n  type Item = Stack\n  fn get (self : view Holder) -> Stack = Push self.k (Push 2 Empty)\n}}\n\
+                 fn via[S] (s : view S) -> S.Item where S : Get = s.get\n\
+                 fn twice (h : view Holder) -> Int = match via h {{\n    | Push v rest -> v\n    | Empty -> 0\n  }} + match via h {{\n    | Push v rest -> v\n    | Empty -> 0\n  }}\n\
+                 fn main () -> Int = twice (Holder {{ k = 5 }})\n"
+            ),
+        ),
+        "10"
+    );
+}

@@ -232,6 +232,14 @@ fn print_ty(m: &Module, ty: TyId, out: &mut String) {
         Ty::Int => out.push_str("Int"),
         Ty::Data(d) => out.push_str(m.name(m.datas[d.ix()].name)),
         Ty::Param { index } => out.push_str(&format!("${index}")),
+        Ty::Proj {
+            trait_def,
+            slot,
+            of,
+        } => {
+            out.push_str(&format!("proj[{trait_def}#{slot}] "));
+            print_ty(m, of, out);
+        }
         Ty::Apply(..) => {
             let (head, args) = m.spine(ty);
             print_ty(m, head, out);

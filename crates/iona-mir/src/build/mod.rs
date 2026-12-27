@@ -55,7 +55,7 @@ pub fn repr(m: &sir::Module, ty: sir::TyId) -> Ty {
                 Ty::Ptr
             }
         }
-        sir::Ty::Param { .. } | sir::Ty::Apply(..) => {
+        sir::Ty::Param { .. } | sir::Ty::Proj { .. } | sir::Ty::Apply(..) => {
             unreachable!("the back end sees no type parameter: build checks the module first")
         }
     }
@@ -187,7 +187,7 @@ fn desc_ty(m: &sir::Module, ty: sir::TyId) -> DescTy {
         sir::Ty::Int => DescTy::Int,
         sir::Ty::Ref(..) => DescTy::Ref,
         sir::Ty::Data(d) => DescTy::Data(d.0),
-        sir::Ty::Param { .. } | sir::Ty::Apply(..) => {
+        sir::Ty::Param { .. } | sir::Ty::Proj { .. } | sir::Ty::Apply(..) => {
             unreachable!("the back end sees no type parameter: build checks the module first")
         }
     }

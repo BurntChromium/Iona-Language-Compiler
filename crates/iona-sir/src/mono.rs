@@ -234,6 +234,11 @@ impl Mono<'_> {
                 .env
                 .get(index as usize)
                 .ok_or_else(|| bug("a type parameter has no argument"))?,
+            Ty::Proj {
+                trait_def,
+                slot,
+                of,
+            } => self.conc_proj(trait_def, slot, of)?,
             Ty::Ref(mode, inner) => {
                 // A chain of references is walked in turn, so a deep one does not deepen the stack.
                 let mut modes = vec![mode];
@@ -268,6 +273,44 @@ impl Mono<'_> {
         };
         self.memo.insert(t, out);
         Ok(out)
+    }
+
+    /// The output type of an associated type at a concrete type: the type the implementation for the
+    /// head of `of` gives it, under the head's arguments. The implementation's type is read from the
+    /// table lowering built with the core's `assoc_value`, and is converted in an environment of its
+    /// own, so the memo of the instance in hand is set aside meanwhile.
+    fn conc_proj(&mut self, trait_def: u32, slot: u32, of: TyId) -> Result<TyId, MonoError> {
+        let src = self.src;
+        let of = self.conc(of)?;
+        // An instance of a generic data type is a data type of its own, whose arguments the output
+        // records, so its head's implementation is read with them.
+        let (head_core, args) = match self.out.ty(of) {
+            Ty::Int => (self.core.int_head, Vec::new()),
+            Ty::Data(d) => (
+                self.core
+                    .applied_head(self.core_of_data[d.ix()])
+                    .map(|(def, _)| def),
+                self.out.datas[d.ix()].args.clone(),
+            ),
+            _ => (None, Vec::new()),
+        };
+        let head_core =
+            head_core.ok_or_else(|| bug("an associated type of a type with no data head"))?;
+        let entry = src
+            .assoc_values
+            .get(&(trait_def, slot, head_core.index() as u32))
+            .ok_or_else(|| bug("an associated type with no implementation"))?
+            .clone();
+        let mut env = vec![of; entry.params];
+        for (&index, &arg) in entry.head_params.iter().zip(&args) {
+            env[index as usize] = arg;
+        }
+        let saved_env = std::mem::replace(&mut self.env, env);
+        let saved_memo = std::mem::take(&mut self.memo);
+        let out = self.conc(entry.value);
+        self.memo = saved_memo;
+        self.env = saved_env;
+        out
     }
 
     /// Counts one instance, and stops when the limit is passed.
