@@ -11,9 +11,7 @@
 
 use iona_base::{Code, Diagnostic, Span};
 
-use iona_core::{
-    Body, DefId, DefKind, Kind, Lang, PIPED_SEQ, Primitive, Program, RefMode, UseMode,
-};
+use iona_core::{Body, DefId, DefKind, Kind, Lang, PIPED_SEQ, Primitive, Program, UseMode};
 
 use crate::vars::{Term, Var};
 

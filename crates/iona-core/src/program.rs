@@ -397,24 +397,33 @@ pub fn is_owned_in(types: &Types, owned: &[bool], ty: crate::TypeId) -> bool {
     }
 }
 
-/// The type a path occurrence produces, from its mode. `root` is the declared type of the root
-/// local, `place` the type of the place the occurrence names, and `has_fields` whether the path has
-/// fields. A value moved or copied out of an owned place has the place's type; a reference has the
-/// reference type of the place; a move of a reference itself, which names no field, has the
+/// Whether a value of a type can be copied: every type that is not owned. The one definition of
+/// copyability, for a caller that holds the table apart from the program, as [`is_owned_in`] is.
+pub fn copyable_in(types: &Types, owned: &[bool], ty: crate::TypeId) -> bool {
+    !is_owned_in(types, owned, ty)
+}
+
+/// The type a path occurrence produces, from its mode. This is the one rule, shared by inference,
+/// which types a written occurrence, and the ownership check, which decides the mode of a surface
+/// one. It is generic over the representation of types: `root` is the declared type of the root
+/// local, `root_is_ref` whether that is a reference, `place` the type of the place the occurrence
+/// names, and `has_fields` whether the path has fields. `reference` builds the reference of a mode
+/// to a type. A value moved or copied out of an owned place has the place's type; a reference has
+/// the reference type of the place; a move of a reference itself, which names no field, has the
 /// reference's own type.
-pub fn occurrence_result(
-    types: &mut Types,
+pub fn occurrence_result<T: Copy>(
+    root: T,
+    root_is_ref: bool,
     mode: UseMode,
-    root: TypeId,
-    place: TypeId,
+    place: T,
     has_fields: bool,
-) -> TypeId {
-    let root_is_ref = matches!(types.get(root), Ty::Ref(..));
+    reference: impl FnOnce(RefMode, T) -> T,
+) -> T {
     match (root_is_ref, mode) {
         (true, UseMode::Move) if !has_fields => root,
         (_, UseMode::Move | UseMode::Copy) => place,
-        (_, UseMode::View) => types.intern(Ty::Ref(RefMode::View, place)),
-        (_, UseMode::Edit) => types.intern(Ty::Ref(RefMode::Edit, place)),
+        (_, UseMode::View) => reference(RefMode::View, place),
+        (_, UseMode::Edit) => reference(RefMode::Edit, place),
     }
 }
 

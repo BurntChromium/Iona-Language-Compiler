@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 
 use iona_base::Span;
-use iona_core::{Kind, MoveWhy, RefMode, Ty, TypeId, UseMode, occurrence_result};
+use iona_core::{Kind, MoveWhy, RefMode, Ty, TypeId, UseMode, copyable_in, occurrence_result};
 
 use super::super::diag;
 use super::Cx;
@@ -146,16 +146,11 @@ fn settle_types(tree: &mut Tree, cx: &Cx<'_>, post: &[u32]) {
 
 /// The mode of a path used as a value: a copy of a copyable place, and a move otherwise.
 fn value_mode(tree: &Tree, cx: &Cx<'_>, node: u32) -> UseMode {
-    if copyable(cx, place_type(tree, cx, node)) {
+    if copyable_in(cx.types, cx.owned, place_type(tree, cx, node)) {
         UseMode::Copy
     } else {
         UseMode::Move
     }
-}
-
-/// Whether a type can be copied: every type that is not owned.
-fn copyable(cx: &Cx<'_>, ty: TypeId) -> bool {
-    !iona_core::is_owned_in(cx.types, cx.owned, ty)
 }
 
 /// The type of the place a path names: the type of its last field, or of its root local without the
@@ -219,7 +214,14 @@ fn set_path(
     {
         tree.moves.push((node, why));
     }
-    let result = occurrence_result(cx.types, mode, declared, place, has_fields);
+    let result = occurrence_result(
+        declared,
+        root_is_ref,
+        mode,
+        place,
+        has_fields,
+        |reference, inner| cx.types.intern(Ty::Ref(reference, inner)),
+    );
     tree.nodes[node as usize].mode = Some(mode);
     tree.nodes[node as usize].ty = result;
     if has_fields {
@@ -287,7 +289,7 @@ fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) 
                 let local = entry.payload as usize;
                 let base = owned_part(cx, entry.ty);
                 let by_copy = reference.is_some()
-                    && copyable(cx, base)
+                    && copyable_in(cx.types, cx.owned, base)
                     && !facts.moved[local]
                     && !facts.written[local]
                     && !facts.referenced[local];

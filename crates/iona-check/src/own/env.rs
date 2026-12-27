@@ -131,6 +131,6 @@ impl<'a> Env<'a> {
     /// Whether a value of `ty` can be copied. The capability is decided once by the core, so this
     /// is a lookup: an owned data type has no copy, and every other type is plain.
     pub fn copyable(&self, ty: TypeId) -> bool {
-        !self.program.is_owned(ty)
+        iona_core::copyable_in(&self.program.types, &self.program.owned, ty)
     }
 }

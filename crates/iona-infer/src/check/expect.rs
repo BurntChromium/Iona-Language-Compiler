@@ -1,6 +1,7 @@
 //! Comparing an actual type with an expected one, and the diagnostics that come from it.
 
 use super::*;
+use iona_core::occurrence_result;
 
 /// The unit type, as a variable.
 pub(super) fn unit_var(st: &mut State, program: &Program) -> Var {
@@ -19,9 +20,9 @@ pub(super) fn deref_one(st: &mut State, var: Var) -> Var {
     }
 }
 
-/// The type a path occurrence produces, from its mode, as variables. The same rule as
-/// `iona_core::occurrence_result`: `root` is the root local's declared type, `place` the place the
-/// occurrence names, and `has_fields` whether the path has fields.
+/// The type a path occurrence produces, from its mode, as variables: the shared rule of
+/// `iona_core::occurrence_result`, with the references made as variables. `root` is the root local's
+/// declared type, `place` the place the occurrence names, and `has_fields` whether the path has fields.
 pub(super) fn occurrence(
     st: &mut State,
     mode: UseMode,
@@ -30,12 +31,14 @@ pub(super) fn occurrence(
     has_fields: bool,
 ) -> Var {
     let root_is_ref = matches!(st.vars.term(root), Some(Term::Ref(..)));
-    match (root_is_ref, mode) {
-        (true, UseMode::Move) if !has_fields => root,
-        (_, UseMode::Move | UseMode::Copy) => place,
-        (_, UseMode::View) => st.vars.with_term(Term::Ref(RefMode::View, place)),
-        (_, UseMode::Edit) => st.vars.with_term(Term::Ref(RefMode::Edit, place)),
-    }
+    occurrence_result(
+        root,
+        root_is_ref,
+        mode,
+        place,
+        has_fields,
+        |reference, inner| st.vars.with_term(Term::Ref(reference, inner)),
+    )
 }
 
 /// The type behind any references. A reference chain is followed by a loop.
