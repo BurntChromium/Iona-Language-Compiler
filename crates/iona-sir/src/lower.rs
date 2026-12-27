@@ -467,7 +467,7 @@ impl<'a> Lowering<'a> {
                     tag: false,
                     ctors: Range { start: 0, len: 0 },
                     lang: program.lang.role_of(DefId::new(index)),
-                    elem: None,
+                    args: Vec::new(),
                     param_names,
                 });
                 self.data_of[index] = Some(id);

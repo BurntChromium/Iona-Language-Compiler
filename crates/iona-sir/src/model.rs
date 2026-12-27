@@ -142,9 +142,10 @@ pub struct Data {
     /// The lang role the type plays, if the prelude marks it. Set by the core's reader and given
     /// to the module; the rules that depend on a role read it here, never the name.
     pub lang: Option<Lang>,
-    /// The element type of a buffer instance, the one argument it is applied to. Set for an instance
-    /// of the buffer role only; a buffer owns one word per element, at its fill mark.
-    pub elem: Option<TyId>,
+    /// The arguments of an instance of a generic declaration, in order: the instance is the declared
+    /// type at these types. Empty for a type that is not an instance. A buffer owns one word per
+    /// element, at its fill mark, so its element is its one argument.
+    pub args: Vec<TyId>,
     /// The names of the type parameters the declaration has, in order: a type with parameters is
     /// used only applied to that many arguments. A parameter's type is `Ty::Param` of its position.
     pub param_names: Vec<Sym>,

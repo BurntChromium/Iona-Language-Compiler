@@ -227,7 +227,9 @@ pub fn drop_wrap(cx: &mut Ctx<'_>, data: sir::DataId, group_drop: FuncId, name: 
 /// slots at the fill mark, so an element is dropped once, and a slot above the mark is never read.
 pub fn buf_drop(cx: &mut Ctx<'_>, data: sir::DataId, name: &str) -> Function {
     let elem = cx.sir.datas[data.ix()]
-        .elem
+        .args
+        .first()
+        .copied()
         .expect("a buffer's instance has an element type");
     let word = crate::build::repr(cx.sir, elem);
     let elem_drop = match cx.sir.ty(elem) {

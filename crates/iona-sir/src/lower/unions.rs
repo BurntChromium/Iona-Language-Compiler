@@ -265,7 +265,7 @@ impl<'a> Lowering<'a> {
                     len: self.m.ctors.len() as u32 - start,
                 },
                 lang: None,
-                elem: None,
+                args: Vec::new(),
                 param_names: Vec::new(),
             });
             self.m.seal_data(id);

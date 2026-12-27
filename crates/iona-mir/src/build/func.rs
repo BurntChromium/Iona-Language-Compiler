@@ -95,7 +95,7 @@ struct Plan {
 fn buffer_elem(m: &sir::Module, ty: sir::TyId) -> Option<sir::TyId> {
     match m.ty(ty) {
         STy::Ref(_, inner) => buffer_elem(m, inner),
-        STy::Data(d) if m.is_buffer(d) => m.datas[d.ix()].elem,
+        STy::Data(d) if m.is_buffer(d) => m.datas[d.ix()].args.first().copied(),
         _ => None,
     }
 }

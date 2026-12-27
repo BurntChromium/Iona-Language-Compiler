@@ -175,6 +175,16 @@ impl ShapeTypes for Instances<'_> {
     fn is_role(&self, ty: TyId, role: Lang) -> bool {
         matches!(self.0.ty(ty), Ty::Data(d) if self.0.datas[d.ix()].lang == Some(role))
     }
+
+    /// An instance of a generic declaration is the declared type at its arguments, which it records.
+    fn applied(&self, ty: TyId) -> Option<(TyId, Vec<TyId>)> {
+        match self.0.ty(ty) {
+            Ty::Data(d) if !self.0.datas[d.ix()].args.is_empty() => {
+                Some((ty, self.0.datas[d.ix()].args.clone()))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Verifies every function of a module. Returns the first error.

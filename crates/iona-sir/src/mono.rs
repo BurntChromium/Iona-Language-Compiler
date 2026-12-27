@@ -334,11 +334,7 @@ impl Mono<'_> {
                 len: source.ctors.len,
             },
             lang: source.lang,
-            elem: if source.lang == Some(iona_core::Lang::Buf) {
-                args.first().copied()
-            } else {
-                None
-            },
+            args: args.clone(),
             param_names: Vec::new(),
         });
         self.core_of_data.push(core);

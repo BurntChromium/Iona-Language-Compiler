@@ -296,6 +296,21 @@ pub trait ShapeTypes {
     fn view(&self, ty: Self::Id) -> TyView<Self::Id>;
     /// Whether the type is the data type that marks `role`.
     fn is_role(&self, ty: Self::Id, role: Lang) -> bool;
+    /// The head and the arguments of an applied type, when it is one: `Result[A, B]` is
+    /// `(Result, [A, B])`. A layer that represents an application another way overrides this.
+    fn applied(&self, ty: Self::Id) -> Option<(Self::Id, Vec<Self::Id>)> {
+        let mut args = Vec::new();
+        let mut current = ty;
+        while let TyView::Apply(f, a) = self.view(current) {
+            args.push(a);
+            current = f;
+        }
+        if args.is_empty() {
+            return None;
+        }
+        args.reverse();
+        Some((current, args))
+    }
 }
 
 /// Matches types against shapes. The element type `T` of a declaration is rigid: it is the
@@ -356,7 +371,7 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
                 TyView::Ref(m, inner) => m == mode && self.buf_of_elem(inner),
                 _ => false,
             },
-            Shape::Option => match applied(types, ty) {
+            Shape::Option => match types.applied(ty) {
                 Some((head, args)) if args.len() == 1 => {
                     types.is_role(head, Lang::Option) && self.matches(args[0], Shape::Elem, false)
                 }
@@ -383,7 +398,7 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
     /// `Result[ok, err]`, with each argument of the given shape.
     fn result_of(&mut self, ty: S::Id, ok: Shape, err: Shape) -> bool {
         let types = self.types;
-        match applied(types, ty) {
+        match types.applied(ty) {
             Some((head, args)) if args.len() == 2 => {
                 types.is_role(head, Lang::Result)
                     && self.matches(args[0], ok, false)
@@ -396,29 +411,13 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
     /// Whether a type is `Buf[T]` for the element `T`.
     fn buf_of_elem(&mut self, ty: S::Id) -> bool {
         let types = self.types;
-        match applied(types, ty) {
+        match types.applied(ty) {
             Some((head, args)) if args.len() == 1 => {
                 types.is_role(head, Lang::Buf) && self.matches(args[0], Shape::Elem, false)
             }
             _ => false,
         }
     }
-}
-
-/// The head and the arguments of an applied type, when it is one: `Result[A, B]` is
-/// `(Result, [A, B])`. The spine is walked once.
-fn applied<S: ShapeTypes>(types: &S, ty: S::Id) -> Option<(S::Id, Vec<S::Id>)> {
-    let mut args = Vec::new();
-    let mut current = ty;
-    while let TyView::Apply(f, a) = types.view(current) {
-        args.push(a);
-        current = f;
-    }
-    if args.is_empty() {
-        return None;
-    }
-    args.reverse();
-    Some((current, args))
 }
 
 /// Checks an intrinsic declaration against the closed table: its name, its arity, and the shape of
