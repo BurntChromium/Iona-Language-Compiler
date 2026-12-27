@@ -385,6 +385,11 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
     }
 
+    /// A local as a message shows it: its name in backticks, or a temporary value.
+    fn shown_local(&self, id: u32) -> String {
+        diag::local_subject(&self.local_name(id), self.body.is_temporary(id as usize))
+    }
+
     fn local_name(&self, id: u32) -> String {
         if let Some(param) = self
             .params
@@ -399,12 +404,6 @@ impl<'a, 'e> Walker<'a, 'e> {
             .cloned()
             .unwrap_or_else(|| "value".to_string())
     }
-}
-
-/// The locals a `let` or an arm binds: the list in the body's extra table.
-/// A name as a message shows it.
-fn quoted(name: &str) -> String {
-    format!("`{name}`")
 }
 
 /// The roles of the nodes: which are patterns, which are arm markers, and where a match opens.

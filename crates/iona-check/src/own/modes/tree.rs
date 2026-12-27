@@ -85,6 +85,9 @@ pub(super) struct Tree {
     pub local_count: u32,
     pub param_count: u32,
     pub local_names: Vec<String>,
+    /// Whether each local is a temporary: a value the source does not name. Its name is only what
+    /// it copies, for messages that have to say something.
+    pub local_temporary: Vec<bool>,
     /// The declared type of each local, once it is bound. A binder of a match by reference has its
     /// reference type here.
     pub local_ty: Vec<Option<TypeId>>,
@@ -132,6 +135,7 @@ impl Tree {
         }
         let local_count = body.local_count as usize;
         let mut local_names = Vec::with_capacity(local_count);
+        let mut local_temporary = Vec::with_capacity(local_count);
         let mut local_ty = vec![None; local_count];
         let mut local_span: Vec<Option<Span>> = vec![None; local_count];
         for i in 0..local_count {
@@ -141,6 +145,7 @@ impl Tree {
                 body.local_names.get(i).cloned()
             };
             local_names.push(name.unwrap_or_else(|| "value".to_string()));
+            local_temporary.push(body.is_temporary(i));
             if let Some(param) = params.get(i).filter(|_| i < body.param_count as usize) {
                 local_ty[i] = param.ty;
                 local_span[i] = Some(param.span);
@@ -172,6 +177,7 @@ impl Tree {
             local_count: body.local_count,
             param_count: body.param_count,
             local_names,
+            local_temporary,
             local_ty,
             local_span,
             moves: Vec::new(),
@@ -185,16 +191,52 @@ impl Tree {
         &self.extra[offset + 1..offset + 1 + count]
     }
 
-    /// Appends a local bound to a binder of type `ty`, and returns its id.
-    pub fn new_local(&mut self, ty: TypeId, span: Span) -> u32 {
-        self.new_named_local("temporary".to_string(), ty, span)
+    /// Appends a temporary that holds the value of `value`, bound to a binder of type `ty`, and
+    /// returns its id. When the value is read from a local (see [`Tree::read_local`]), the
+    /// temporary takes that local's name and temporary flag, so that a message about it names what
+    /// the source names. Any other value is a temporary with no name of its own.
+    pub fn new_temporary(&mut self, value: u32, ty: TypeId, span: Span) -> u32 {
+        let (name, temporary) = match self.read_local(value) {
+            Some(local) => (
+                self.local_names[local as usize].clone(),
+                self.local_temporary[local as usize],
+            ),
+            None => ("temporary".to_string(), true),
+        };
+        self.new_named_local(name, temporary, ty, span)
+    }
+
+    /// The local a value is read from: the root of a place, or of the tail of a let, a sequence or
+    /// an arm, which is where a reference to the value points. `None` for any other node, such as
+    /// a match, a call or a literal.
+    pub fn read_local(&self, node: u32) -> Option<u32> {
+        let mut at = node;
+        loop {
+            let entry = &self.nodes[at as usize];
+            at = match entry.kind {
+                Kind::Let => entry.kids[3],
+                Kind::Seq => entry.kids[1],
+                Kind::Arm => entry.kids[2],
+                // A field path's base is its first child, down to the local it starts from.
+                Kind::Field => entry.kids[0],
+                Kind::Local => return Some(entry.payload),
+                _ => return None,
+            };
+        }
     }
 
     /// Appends a local with the given name, bound to a binder of type `ty`, and returns its id.
-    pub fn new_named_local(&mut self, name: String, ty: TypeId, span: Span) -> u32 {
+    pub fn new_named_local(
+        &mut self,
+        name: String,
+        temporary: bool,
+        ty: TypeId,
+        span: Span,
+    ) -> u32 {
         let id = self.local_count;
         self.local_count += 1;
         self.local_names.push(name);
+        self.local_temporary.push(temporary);
         self.local_ty.push(Some(ty));
         self.local_span.push(Some(span));
         id
@@ -270,6 +312,7 @@ impl Tree {
             local_count: self.local_count,
             param_count: self.param_count,
             local_names: self.local_names.clone(),
+            local_temporary: self.local_temporary.clone(),
             ..Body::default()
         };
         for &node in post {

@@ -321,7 +321,7 @@ fn let_holds(tree: &Tree, node: u32) -> bool {
 fn bind_root(tree: &mut Tree, cx: &mut Cx<'_>, root: u32, ctx: Ctx) -> u32 {
     let value_ty = tree.nodes[root as usize].summary.tail_ty;
     let span = tree.nodes[root as usize].origin;
-    let local = tree.new_local(value_ty, span);
+    let local = tree.new_temporary(root, value_ty, span);
     let use_ty = use_type(cx, value_ty, ctx);
     let occurrence = made(
         tree,
@@ -387,7 +387,7 @@ fn bind_child(
 ) -> (u32, u32) {
     let value_ty = tree.nodes[value as usize].summary.tail_ty;
     let span = tree.nodes[value as usize].origin;
-    let local = tree.new_local(value_ty, span);
+    let local = tree.new_temporary(value, value_ty, span);
     let use_ty = use_type(cx, value_ty, ctx);
     let occurrence = made(
         tree,

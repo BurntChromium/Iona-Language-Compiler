@@ -47,10 +47,8 @@ impl<'a, 'e> Walker<'a, 'e> {
                 .iter()
                 .find_map(|&o| self.store.dead(o).map(|c| (o, c)));
             if let Some((origin, cause)) = dead {
-                let shown = local.map_or_else(
-                    || "the argument".to_string(),
-                    |id| quoted(&self.local_name(id)),
-                );
+                let shown =
+                    local.map_or_else(|| "the argument".to_string(), |id| self.shown_local(id));
                 self.error(diag::use_after_kill(
                     &shown,
                     spans[j],

@@ -54,22 +54,29 @@ impl<'a, 'e> Walker<'a, 'e> {
 
     /// The path of a chain as the source writes it, such as `p.left.x`.
     pub(super) fn path_text(&self, chain: &Chain) -> String {
-        let mut text = self.local_name(chain.root);
+        let root = self.local_name(chain.root);
         let mut parent = self.local_ty[chain.root as usize];
         if let Some((_, inner)) = parent.and_then(|ty| self.env.deref(ty)) {
             parent = Some(inner);
         }
+        let mut fields = String::new();
         for &(field, ty, _) in &chain.fields {
             let name = parent
                 .and_then(|p| self.env.data_of(p))
                 .and_then(|data| self.env.ctors(data).first().copied())
                 .and_then(|ctor| self.env.ctor_fields(ctor).get(field as usize))
                 .map_or_else(|| field.to_string(), |named| named.name.clone());
-            text.push('.');
-            text.push_str(&name);
+            fields.push('.');
+            fields.push_str(&name);
             parent = Some(ty);
         }
-        text
+        if !self.body.is_temporary(chain.root as usize) {
+            return diag::local_subject(&format!("{root}{fields}"), false);
+        }
+        match fields.strip_prefix('.') {
+            None => diag::local_subject("", true),
+            Some(path) => format!("the field `{path}` of a temporary value"),
+        }
     }
 
     /// Where a path's value is, when it is read from a local: the root's own node and the place.
@@ -91,13 +98,13 @@ impl<'a, 'e> Walker<'a, 'e> {
             None | Some(Entry::Dead(None)) => self.vals.push(Val::Error),
             Some(Entry::Dead(Some(cause))) => {
                 let name = self.path_text(&chain);
-                let local = self.local_name(chain.root);
+                let local = self.shown_local(chain.root);
                 let diagnostic = if cause.kind == CauseKind::Moved {
                     let reason = self.move_reason_text(cause.time);
                     let param = self.param_of(chain.root);
                     diag::use_after_move(&name, &local, chain.span, cause, reason, param)
                 } else {
-                    diag::use_after_kill(&quoted(&name), chain.span, cause, cause.span, false)
+                    diag::use_after_kill(&name, chain.span, cause, cause.span, false)
                 };
                 self.error(diagnostic);
                 self.store.set_local(chain.root, Entry::Dead(None));
@@ -192,7 +199,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             .find_map(|&o| self.store.dead(o).map(|c| (o, c)))
         {
             self.error(diag::use_after_kill(
-                &quoted(&name),
+                &name,
                 chain.span,
                 cause,
                 borrow,
@@ -247,7 +254,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             }
             UseMode::View | UseMode::Edit => {
                 if mode == UseMode::Edit && borrow_mode == RefMode::View {
-                    let view = self.local_name(chain.root);
+                    let view = self.shown_local(chain.root);
                     self.error(diag::edit_through_view(&name, &view, chain.span, borrow));
                     self.store.set_local(chain.root, Entry::Dead(None));
                     self.vals.push(Val::Error);
@@ -322,7 +329,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             // error paths set it to stop cascades), so the program is already rejected here.
             None | Some(Entry::Dead(None)) => {}
             Some(Entry::Dead(Some(cause))) => {
-                let local = self.local_name(chain.root);
+                let local = self.shown_local(chain.root);
                 let reason = self.move_reason_text(cause.time);
                 let param = self.param_of(chain.root);
                 self.error(diag::use_after_move(
@@ -348,7 +355,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                     self.assigns_full.push(i as u32);
                 }
                 if mode == RefMode::View {
-                    let view = self.local_name(chain.root);
+                    let view = self.shown_local(chain.root);
                     self.error(diag::edit_through_view(&name, &view, chain.span, borrow));
                     self.store.set_local(chain.root, Entry::Dead(None));
                 } else if let Some((_, cause)) = origins
@@ -356,11 +363,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                     .find_map(|&o| self.store.dead(o).map(|c| (o, c)))
                 {
                     self.error(diag::use_after_kill(
-                        &quoted(&name),
-                        chain.span,
-                        cause,
-                        borrow,
-                        false,
+                        &name, chain.span, cause, borrow, false,
                     ));
                     self.store.set_local(chain.root, Entry::Dead(None));
                 } else {

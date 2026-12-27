@@ -222,16 +222,12 @@ fn set_path(
     let declared = tree.local_ty[local].unwrap_or(place);
     let root_is_ref = matches!(cx.types.get(declared), Ty::Ref(..));
     if mode == UseMode::Move && !has_fields && root_is_ref && !facts.pending[local] {
-        // A move of a reference that names no field would move out of the reference's target. A
-        // temporary is the value of an expression, which the message names as that value.
-        let name = match tree.local_names[local].as_str() {
-            "temporary" => "this value".to_string(),
-            other => other.to_string(),
-        };
+        // A move of a reference that names no field would move out of the reference's target.
+        let subject = diag::local_subject(&tree.local_names[local], tree.local_temporary[local]);
         let span = tree.nodes[node as usize].origin;
         let borrow = tree.local_span[local].unwrap_or(span);
         cx.diags
-            .push(diag::move_out_of_reference(&name, span, borrow));
+            .push(diag::move_out_of_reference(&subject, span, borrow));
     }
     if facts.pending[local] {
         match mode {
@@ -373,8 +369,9 @@ fn bind_copies(tree: &mut Tree, cx: &mut Cx<'_>, arm: u32, copied: &[(u32, u32)]
         let base = tree.local_ty[local as usize].expect("a copied binder has its type");
         let span = tree.nodes[at as usize].origin;
         let name = tree.local_names[local as usize].clone();
+        let temporary = tree.local_temporary[local as usize];
         let reference_ty = cx.types.intern(Ty::Ref(mode, base));
-        let fresh = tree.new_named_local(name, reference_ty, span);
+        let fresh = tree.new_named_local(name, temporary, reference_ty, span);
         tree.nodes[at as usize].payload = fresh;
         tree.nodes[at as usize].ty = reference_ty;
         renamed.insert(local, fresh);

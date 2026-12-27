@@ -1,9 +1,22 @@
 //! The ownership diagnostics. Each names the one mistake it reports: the primary label is the
 //! offending use, and secondary labels show where the reference was borrowed, moved or written.
+//!
+//! A value is passed in as the message shows it: [`local_subject`] for a local, or a quoted path.
+//! That keeps the wording of a temporary in one place.
 
 use iona_base::{Code, Diagnostic, Span};
 
 use super::store::{Cause, CauseKind};
+
+/// How a message shows a local: its name in backticks, or "a temporary value" for a temporary the
+/// ownership pass bound, which the source does not name.
+pub fn local_subject(name: &str, temporary: bool) -> String {
+    if temporary {
+        "a temporary value".to_owned()
+    } else {
+        format!("`{name}`")
+    }
+}
 
 /// A path used after the local it starts from was moved.
 pub fn use_after_move(
@@ -26,7 +39,7 @@ pub fn use_after_move(
     };
     Diagnostic::new(
         Code::UseAfterMove,
-        format!("`{used}` is used after `{moved_local}` was moved"),
+        format!("{used} is used after {moved_local} was moved"),
     )
     .with_primary(use_span, "used here, after the move")
     .with_secondary(moved.span, label)
@@ -78,9 +91,9 @@ pub fn use_after_kill(
 pub fn partial_move(path: &str, span: Span) -> Diagnostic {
     Diagnostic::new(
         Code::PartialMove,
-        format!("only a whole value can be moved, and `{path}` is part of a larger value"),
+        format!("only a whole value can be moved, and {path} is part of a larger value"),
     )
-    .with_primary(span, format!("moves `{path}`"))
+    .with_primary(span, format!("moves {path}"))
     .with_help("move the whole value; a part that is copyable is read without moving it")
 }
 
@@ -88,9 +101,7 @@ pub fn partial_move(path: &str, span: Span) -> Diagnostic {
 pub fn move_out_of_reference(path: &str, span: Span, borrow: Span) -> Diagnostic {
     Diagnostic::new(
         Code::MoveOutOfReference,
-        format!(
-            "`{path}` cannot be moved out of a reference, because the reference does not own it"
-        ),
+        format!("{path} cannot be moved out of a reference, because the reference does not own it"),
     )
     .with_primary(span, "moved out here")
     .with_secondary(borrow, "borrowed here")
@@ -101,7 +112,7 @@ pub fn move_out_of_reference(path: &str, span: Span, borrow: Span) -> Diagnostic
 pub fn edit_through_view(path: &str, view: &str, span: Span, borrow: Span) -> Diagnostic {
     Diagnostic::new(
         Code::EditThroughView,
-        format!("`{path}` cannot be changed through `{view}`, which is a view"),
+        format!("{path} cannot be changed through {view}, which is a view"),
     )
     .with_primary(span, "changed here")
     .with_secondary(borrow, "viewed here")
@@ -109,12 +120,12 @@ pub fn edit_through_view(path: &str, view: &str, span: Span, borrow: Span) -> Di
 }
 
 /// A reference to a value that ends before the reference does.
-pub fn reference_escapes(name: &str, span: Span, borrow: Span) -> Diagnostic {
+pub fn reference_escapes(subject: &str, span: Span, borrow: Span) -> Diagnostic {
     Diagnostic::new(
         Code::ReferenceEscapes,
-        format!("the result refers to `{name}`, which ends before the result is used"),
+        format!("the result refers to {subject}, which ends before the result is used"),
     )
-    .with_primary(span, format!("`{name}` ends here"))
+    .with_primary(span, format!("{subject} ends here"))
     .with_secondary(borrow, "borrowed here")
     .with_help("return a reference to a parameter, or a value rather than a reference")
 }
@@ -144,7 +155,7 @@ pub fn not_disjoint(callee: &str, first: Span, second: Span) -> Diagnostic {
 
 /// A value that cannot be copied is copied.
 pub fn not_copyable(name: &str, span: Span) -> Diagnostic {
-    Diagnostic::new(Code::NotCopyable, format!("`{name}` cannot be copied"))
+    Diagnostic::new(Code::NotCopyable, format!("{name} cannot be copied"))
         .with_primary(span, "copied here")
 }
 
@@ -155,6 +166,6 @@ pub fn not_copyable_param(name: &str, param: &str, span: Span) -> Diagnostic {
         Code::NotCopyable,
         format!("a value of type parameter `{param}` cannot be copied"),
     )
-    .with_primary(span, format!("`{name}` is copied here"))
+    .with_primary(span, format!("{name} is copied here"))
     .with_help("a type parameter has no copy: move the value, or take it as `view` to read it")
 }

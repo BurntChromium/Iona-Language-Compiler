@@ -74,7 +74,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 "a value".to_string()
             } else {
                 let root = self.store.root_of(origin.node);
-                self.local_name(root)
+                self.shown_local(root)
             };
             let span = self.body.origin[body_top];
             self.error(diag::reference_escapes(&name, span, borrow));
@@ -118,7 +118,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 }
                 None => {
                     let root = self.store.root_of(origin.node);
-                    let name = self.local_name(root);
+                    let name = self.shown_local(root);
                     self.error(diag::reference_escapes(&name, root_span, borrow));
                     return;
                 }

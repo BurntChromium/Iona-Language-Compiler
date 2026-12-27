@@ -181,6 +181,10 @@ pub struct Body {
     pub param_count: u32,
     /// The source name of each local, for messages. Parallel to the locals.
     pub local_names: Vec<String>,
+    /// Whether each local is a temporary that the ownership pass bound for an expression's value,
+    /// which the source does not name. Empty until that pass has run: a local past its end is not
+    /// a temporary. See [`Body::is_temporary`].
+    pub local_temporary: Vec<bool>,
     /// Own's residue: the locals each match releases, sorted by match.
     pub drops: Vec<MatchDrop>,
     /// Own's residue: the locals each scope drops, sorted by scope, then by local in decreasing
@@ -203,6 +207,12 @@ pub struct Body {
 }
 
 impl Body {
+    /// Whether a local is a temporary the ownership pass bound, so that a message shows it as a
+    /// temporary value rather than by its name.
+    pub fn is_temporary(&self, local: usize) -> bool {
+        self.local_temporary.get(local).copied().unwrap_or(false)
+    }
+
     /// Decides each match's route: a match is flat when it lowers as one switch, and a chain
     /// otherwise. Called once, after the body is checked.
     pub fn decide_routes(&mut self) {
