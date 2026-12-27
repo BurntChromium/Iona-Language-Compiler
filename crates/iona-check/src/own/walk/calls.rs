@@ -15,45 +15,79 @@ impl<'a, 'e> Walker<'a, 'e> {
     }
 
     /// Records what a call says about the size of its arguments, for Terminate. A call within the
-    /// component gets the matrix of its arguments against the caller's parameters. A trait method
-    /// call also gets an unknown edge to each of its implementations in the component, which is
-    /// what the call runs. A call that passes a reference for writing, to something whose writes
-    /// are not known, makes the body's matrices relate nothing.
+    /// component gets the matrix of its arguments against the caller's parameters, and a trait
+    /// method call also gets an unknown edge to each of its implementations in the component. The
+    /// call then writes the places its callee may write, which the calls after it see.
     pub(super) fn record_call(&mut self, i: usize) {
         let body = self.body;
         let callee = body.payload[i] as usize;
         let args = body.children(i);
+        if self.report {
+            self.record_matrices(callee, &args);
+        }
         let passes_edit = args
             .iter()
             .any(|&a| matches!(self.env.deref(body.ty[a]), Some((RefMode::Edit, _))));
-        if passes_edit {
-            let writes_known = matches!(
-                self.env.program.defs[callee].kind,
-                DefKind::Fn {
-                    body: Some(_),
-                    ..
-                }
-            ) && self.callee_contract(callee).writes.is_empty();
-            if !writes_known {
-                self.mutated = true;
-            }
-        }
-        if !self.report {
+        if !passes_edit {
             return;
         }
+        match &self.env.program.defs[callee].kind {
+            DefKind::Fn { body: Some(_), .. } => {
+                let contract = self.callee_contract(callee);
+                for (param, steps) in &contract.writes {
+                    // A write of an `Int` changes no part of a data value, so it breaks no relation.
+                    let int = steps
+                        .last()
+                        .is_some_and(|step| matches!(self.env.ty(step.ty), Ty::Int));
+                    if int {
+                        continue;
+                    }
+                    let origin = args
+                        .get(*param as usize)
+                        .and_then(|&a| self.size_node[a].clone())
+                        .map(|o| steps.iter().fold(o, |o, step| o.part(step.field)));
+                    self.write_at(origin);
+                }
+            }
+            // An intrinsic's writes are not described per place, so they may write anywhere.
+            _ => self.write_at(None),
+        }
+    }
+
+    /// Records a write to the place with the given origin. A place with no origin may be any place.
+    pub(super) fn write_at(&mut self, origin: Option<SizeOrigin>) {
+        match origin {
+            Some(origin) => self.writes.push((origin.param, origin.path)),
+            None => self.unknown_write = true,
+        }
+    }
+
+    /// Whether a value with this origin may have changed since its parameter was entered.
+    fn invalidated(&self, origin: &SizeOrigin) -> bool {
+        self.unknown_write
+            || self
+                .writes
+                .iter()
+                .any(|(param, path)| *param == origin.param && origin.overlaps(path))
+    }
+
+    /// Records the matrices of a call: the call's own, when the callee is in the component, and an
+    /// unknown edge to each implementation of a trait method in the component.
+    fn record_matrices(&mut self, callee: usize, args: &[usize]) {
         for &implementation in self.env.implementations(callee) {
             if self.scc[implementation] {
                 self.calls.push((implementation, Matrix::Unknown));
             }
         }
         if self.scc[callee] {
-            let matrix = self.call_matrix(callee, &args);
+            let matrix = self.call_matrix(callee, args);
             self.calls.push((callee, matrix));
         }
     }
 
     /// The matrix of a call to a function of the component: each argument against each parameter
-    /// of the caller, strict where the argument is a part of that parameter.
+    /// of the caller, strict where the argument is a part of that parameter. An argument whose
+    /// origin a write has changed relates to nothing.
     fn call_matrix(&self, callee: usize, args: &[usize]) -> Matrix {
         let DefKind::Fn { params, .. } = &self.env.program.defs[callee].kind else {
             return Matrix::Unknown;
@@ -64,8 +98,11 @@ impl<'a, 'e> Walker<'a, 'e> {
         let cols = self.body.param_count;
         let mut matrix = Matrix::unrelated(args.len() as u32, cols);
         for (row, &arg) in args.iter().enumerate() {
-            if let Some(origin) = self.size_node[arg].filter(|o| o.param < cols) {
-                let rel = if origin.strict { LT } else { LE };
+            let Some(origin) = self.size_node[arg].as_ref() else {
+                continue;
+            };
+            if origin.param < cols && !self.invalidated(origin) {
+                let rel = if origin.strict() { LT } else { LE };
                 matrix.relate(row as u32, origin.param, rel);
             }
         }

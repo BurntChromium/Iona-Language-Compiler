@@ -22,7 +22,11 @@ use crate::terminate::{self, Matrix};
 pub fn check(program: &mut Program) -> Vec<Diagnostic> {
     let mut diags = modes::decide_program(program);
     let (analyzed, residue) = analyze(program);
-    diags.extend(analyzed);
+    diags.extend(
+        analyzed
+            .into_iter()
+            .filter(|d| terminate::ENFORCED || !terminate::is_termination(d.code)),
+    );
     for (index, residue) in residue {
         if let DefKind::Fn {
             body: Some(body), ..
@@ -37,6 +41,16 @@ pub fn check(program: &mut Program) -> Vec<Diagnostic> {
         }
     }
     diags
+}
+
+/// The termination diagnostics of a program: the size-change check of each recursive component,
+/// whether or not [`terminate::ENFORCED`] lets them into [`check`].
+pub fn termination(program: &Program) -> Vec<Diagnostic> {
+    analyze(program)
+        .0
+        .into_iter()
+        .filter(|d| terminate::is_termination(d.code))
+        .collect()
 }
 
 /// The diagnostics of the program, and for each function with a body, its residue.
@@ -96,7 +110,8 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
     // The components are numbered callees first, so taking them in order checks each after the
     // components it calls.
     let numbers = iona_base::scc::components(&callees);
-    let mut components: Vec<Vec<usize>> = vec![Vec::new(); numbers.iter().max().map_or(0, |&m| m as usize + 1)];
+    let mut components: Vec<Vec<usize>> =
+        vec![Vec::new(); numbers.iter().max().map_or(0, |&m| m as usize + 1)];
     for (index, &number) in numbers.iter().enumerate() {
         components[number as usize].push(index);
     }
@@ -114,7 +129,8 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
         }
         while let Some(f) = queue.pop_front() {
             queued[f] = false;
-            let computed = check_function(&env, program, f, &contracts, &in_component, false).contract;
+            let computed =
+                check_function(&env, program, f, &contracts, &in_component, false).contract;
             let merged = contracts[f].union(&computed);
             if merged != contracts[f] {
                 contracts[f] = merged;
@@ -130,7 +146,13 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
         for &m in &members {
             let checked = check_function(&env, program, m, &contracts, &in_component, true);
             diags.extend(checked.diags);
-            calls.extend(checked.residue.calls.iter().map(|(callee, matrix)| (m, *callee, matrix.clone())));
+            calls.extend(
+                checked
+                    .residue
+                    .calls
+                    .iter()
+                    .map(|(callee, matrix)| (m, *callee, matrix.clone())),
+            );
             residue.push((m, checked.residue));
         }
         terminate::check_component(program, &members, calls, &mut diags);

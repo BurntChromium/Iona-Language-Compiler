@@ -21,4 +21,4 @@
 mod own;
 mod terminate;
 
-pub use own::check;
+pub use own::{check, termination};

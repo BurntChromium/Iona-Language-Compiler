@@ -7,7 +7,7 @@ impl<'a, 'e> Walker<'a, 'e> {
     /// pattern in the postorder array, which is the `let`'s value.
     pub(super) fn size_before_pattern(&self, top: usize) -> Option<SizeOrigin> {
         let start = top + 1 - self.body.size[top] as usize;
-        start.checked_sub(1).and_then(|n| self.size_node[n])
+        start.checked_sub(1).and_then(|n| self.size_node[n].clone())
     }
 
     /// Binds the pattern whose top node is `top` to `value`, whose origin is `source`. A local
@@ -70,7 +70,8 @@ impl<'a, 'e> Walker<'a, 'e> {
                         // variant. A field that is not a reference is read from the sum, so the
                         // references it holds do not reach it.
                         let is_ref = matches!(self.env.ty(ty), iona_core::Ty::Ref(..));
-                        let derived = if sums::holds_reference(&self.env.program.types, scrutinee) {
+                        let holds = sums::holds_reference(&self.env.program.types, scrutinee);
+                        let derived = if holds {
                             if is_ref {
                                 self.derive_val(&v, None)
                             } else {
@@ -79,7 +80,12 @@ impl<'a, 'e> Walker<'a, 'e> {
                         } else {
                             self.derive_val(&v, Some(step))
                         };
-                        work.push((child, derived, size.map(SizeOrigin::part)));
+                        // A reference a sum holds names a place outside the sum, so it is no part of it.
+                        let part = match size.as_ref() {
+                            Some(o) if !(holds && is_ref) => Some(o.part(field as u32)),
+                            _ => None,
+                        };
+                        work.push((child, derived, part));
                     }
                 }
                 _ => {}

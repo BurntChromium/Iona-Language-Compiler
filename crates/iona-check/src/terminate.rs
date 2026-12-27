@@ -17,6 +17,20 @@ use std::collections::{HashMap, HashSet};
 use iona_base::{Code, Diagnostic};
 use iona_core::Program;
 
+/// Whether the termination errors are part of [`crate::check`]. It is off: the check runs, and
+/// [`crate::termination`] reports its diagnostics, but a program is not rejected for them until
+/// the check stops rejecting programs that terminate. Counting down an `Int` is rejected, since
+/// the check has no `Int` measure yet, and so is recursion that alternates which argument shrinks.
+pub const ENFORCED: bool = false;
+
+/// Whether a diagnostic code is one of the termination check's.
+pub fn is_termination(code: Code) -> bool {
+    matches!(
+        code,
+        Code::UnprovenTermination | Code::TerminationTooComplex
+    )
+}
+
 /// The most matrices one component may close to. A component that needs more is reported as
 /// `termination-too-complex`, which names it, rather than checked for longer.
 pub const BUDGET: usize = 4096;
@@ -112,8 +126,9 @@ impl Matrix {
     fn strict_on_diagonal(&self) -> bool {
         match self {
             Matrix::Unknown => false,
-            Matrix::Cells { rows, cols, cells } => (0..(*rows).min(*cols))
-                .any(|i| cells[(i * cols + i) as usize] == LT),
+            Matrix::Cells { rows, cols, cells } => {
+                (0..(*rows).min(*cols)).any(|i| cells[(i * cols + i) as usize] == LT)
+            }
         }
     }
 }

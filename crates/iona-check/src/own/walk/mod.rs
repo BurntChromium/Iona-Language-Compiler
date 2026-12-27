@@ -41,22 +41,35 @@ pub struct Residue {
     pub calls: Vec<(usize, Matrix)>,
 }
 
-/// Where a value comes from, as far as termination is concerned: a parameter, and whether the
-/// value is a strict part of it (taken from a constructor's payload or a field) or the parameter
-/// itself. A value with no origin is unrelated to every parameter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where a value comes from, as far as termination is concerned: a parameter, and the path of
+/// fields from it to the value. The value is a strict part of the parameter when the path is not
+/// empty, and is the parameter itself when it is. A value with no origin is unrelated to every
+/// parameter. The path is also the place the value is, so a write to an overlapping place changes
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SizeOrigin {
     pub param: u32,
-    pub strict: bool,
+    pub path: Rc<[u32]>,
 }
 
 impl SizeOrigin {
-    /// The origin of a part of this value.
-    fn part(self) -> SizeOrigin {
+    fn strict(&self) -> bool {
+        !self.path.is_empty()
+    }
+
+    /// The origin of the part of this value in field `field`.
+    fn part(&self, field: u32) -> SizeOrigin {
+        let path: Vec<u32> = self.path.iter().copied().chain([field]).collect();
         SizeOrigin {
-            strict: true,
-            ..self
+            param: self.param,
+            path: Rc::from(path),
         }
+    }
+
+    /// Whether the two places overlap: one is a prefix of the other.
+    fn overlaps(&self, other: &[u32]) -> bool {
+        let n = self.path.len().min(other.len());
+        self.path[..n] == other[..n]
     }
 }
 
@@ -167,9 +180,12 @@ pub struct Walker<'a, 'e> {
     /// The origin of each local, and of each node's value, for the size relations of calls.
     size_local: Vec<Option<SizeOrigin>>,
     size_node: Vec<Option<SizeOrigin>>,
-    /// Whether the body writes to a place a call could see, so that a size relation through a
-    /// place may no longer hold. Such a body's call matrices relate nothing.
-    mutated: bool,
+    /// The places the body has written, from the point the walk has reached: a parameter and a
+    /// path into it. A value whose origin overlaps one of them is no longer what its origin says,
+    /// so a call that passes it relates nothing to that parameter. A write to a place with no
+    /// known origin sets `unknown_write`, which relates nothing at all.
+    writes: Vec<(u32, Rc<[u32]>)>,
+    unknown_write: bool,
     calls: Vec<(usize, Matrix)>,
     /// Whether each node's value is the body's result; see [`sums::result_nodes`].
     results: Vec<bool>,
@@ -205,13 +221,6 @@ pub fn check_body(
 ) -> (Contract, Vec<Diagnostic>, Residue) {
     let mut walker = Walker::new(env, params, disjoint, body, contracts, scc, report);
     walker.run();
-    if walker.mutated {
-        for (_, matrix) in &mut walker.calls {
-            if let Matrix::Cells { cells, .. } = matrix {
-                cells.iter_mut().for_each(|c| *c = 0);
-            }
-        }
-    }
     let mut drops = walker.drops;
     drops.sort_unstable_by_key(|d| (d.matched, d.local));
     let mut scope_drops = walker.scope_drops;
@@ -277,12 +286,13 @@ impl<'a, 'e> Walker<'a, 'e> {
                 .map(|p| {
                     (p < body.param_count).then_some(SizeOrigin {
                         param: p,
-                        strict: false,
+                        path: Rc::from([]),
                     })
                 })
                 .collect(),
             size_node: vec![None; body.len()],
-            mutated: false,
+            writes: Vec::new(),
+            unknown_write: false,
             calls: Vec::new(),
             scope_drops: Vec::new(),
             node_roots: Vec::new(),
@@ -343,7 +353,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 }
                 Role::ArmPattern => {
                     let scrut = self.frames.last().map_or(Val::Error, |f| f.scrut.clone());
-                    let source = self.frames.last().and_then(|f| f.scrut_size);
+                    let source = self.frames.last().and_then(|f| f.scrut_size.clone());
                     self.bind(i, scrut, source);
                 }
                 Role::Plain => self.node(i),
@@ -416,7 +426,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 self.size_node[i] = self
                     .size_local
                     .get(body.payload[i] as usize)
-                    .copied()
+                    .cloned()
                     .flatten();
                 if body.mode[i].is_some() {
                     self.occurrence(i);
@@ -425,7 +435,8 @@ impl<'a, 'e> Walker<'a, 'e> {
             Kind::Field => {
                 // A field has one child, the record just before it in the postorder array.
                 if body.size[i] == 2 {
-                    self.size_node[i] = self.size_node[i - 1].map(SizeOrigin::part);
+                    let field = body.payload[i];
+                    self.size_node[i] = self.size_node[i - 1].as_ref().map(|o| o.part(field));
                 }
                 if body.mode[i].is_some() {
                     self.occurrence(i);
@@ -471,7 +482,15 @@ impl<'a, 'e> Walker<'a, 'e> {
             Kind::LetIntro | Kind::ArmIntro | Kind::PVar | Kind::PLit | Kind::PCtor => {}
             Kind::Let => self.scope_end(i),
             Kind::Assign => {
-                self.mutated = true;
+                // A write of an `Int` changes no part of a data value, so it breaks no relation.
+                let value_top = i - 1;
+                let target_top = value_top - body.size[value_top] as usize;
+                let target = body.ty[target_top];
+                let place = self.env.deref(target).map_or(target, |(_, inner)| inner);
+                if !matches!(self.env.ty(place), Ty::Int) {
+                    let origin = self.size_node[target_top].clone();
+                    self.write_at(origin);
+                }
                 self.assign(i);
             }
             Kind::Seq => {

@@ -8,7 +8,9 @@ impl<'a, 'e> Walker<'a, 'e> {
     /// just before it.
     pub(super) fn open_match(&mut self, marker: usize) {
         let scrut = self.pop();
-        let scrut_size = marker.checked_sub(1).and_then(|n| self.size_node[n]);
+        let scrut_size = marker
+            .checked_sub(1)
+            .and_then(|n| self.size_node[n].clone());
         self.store.logging = true;
         let mark = self.store.mark();
         let events_start = self.store.events.len();
