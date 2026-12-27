@@ -965,67 +965,85 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
         }
     }
 
-    // Which slots hold a tainted pointer: a slot is held once a tainted pointer is stored into it.
-    // A store into a pointer of unknown slot holds every slot. A load gives a tainted pointer only
-    // from a held slot, so the closure grows with the held set until the set stops growing. Each
-    // round holds at least one more slot, so it ends after at most one round per slot.
-    let closure = |held: &[bool], all: bool, any: bool| -> Vec<bool> {
-        let loads_held = |base: u32| match origin[base as usize] {
-            ORIGIN_NONE => false,
-            ORIGIN_ANY => all || any,
-            slot => all || held[slot as usize],
-        };
-        let mut tainted = vec![false; nvals];
-        let mut work: Vec<u32> = Vec::new();
-        for &(v, _) in &sources {
-            if !tainted[v as usize] {
-                tainted[v as usize] = true;
-                work.push(v);
-            }
+    // One worklist over the values. A slot is held once a tainted pointer is stored into it, and a
+    // store into a pointer of unknown slot holds every slot. A load gives a tainted pointer only
+    // from a held slot: a load whose slot is not held yet waits in that slot's list, and is
+    // released when the slot becomes held. The list at index `nslots` holds the loads through a
+    // pointer of unknown slot, which are released once any slot is held. Each value is tainted
+    // once, each edge is followed once, and each waiting load is released once: linear.
+    let nslots = func.slots.len();
+    let any_list = nslots;
+    let mut stores_of: Vec<Vec<u32>> = vec![Vec::new(); nvals];
+    for inst in &func.insts {
+        if let Op::Store { base, value, .. } = inst.op {
+            stores_of[value.ix()].push(base.0);
         }
-        while let Some(v) = work.pop() {
-            for &(to, load) in &adjacent[start[v as usize] as usize..start[v as usize + 1] as usize]
-            {
-                if load && !loads_held(v) {
-                    continue;
-                }
-                if !tainted[to as usize] {
-                    tainted[to as usize] = true;
-                    work.push(to);
-                }
-            }
-        }
-        tainted
-    };
-
-    let mut held = vec![false; func.slots.len()];
+    }
+    let mut tainted = vec![false; nvals];
+    let mut held = vec![false; nslots];
     let (mut all_held, mut any_held) = (false, false);
-    let tainted = loop {
-        let tainted = closure(&held, all_held, any_held);
-        let mut grew = false;
-        for inst in &func.insts {
-            if let Op::Store { base, value, .. } = inst.op
-                && tainted[value.ix()]
-            {
-                match origin[base.ix()] {
-                    ORIGIN_NONE => {}
-                    ORIGIN_ANY => {
-                        grew |= !all_held;
-                        all_held = true;
-                        any_held = true;
-                    }
-                    slot => {
-                        grew |= !held[slot as usize];
-                        held[slot as usize] = true;
-                        any_held = true;
+    let mut waiting: Vec<Vec<u32>> = vec![Vec::new(); nslots + 1];
+    let mut work: Vec<u32> = Vec::new();
+    fn mark(tainted: &mut [bool], work: &mut Vec<u32>, value: u32) {
+        if !tainted[value as usize] {
+            tainted[value as usize] = true;
+            work.push(value);
+        }
+    }
+    for &(v, _) in &sources {
+        mark(&mut tainted, &mut work, v);
+    }
+    while let Some(v) = work.pop() {
+        for &base in &stores_of[v as usize] {
+            match origin[base as usize] {
+                ORIGIN_NONE => {}
+                ORIGIN_ANY if !all_held => {
+                    all_held = true;
+                    any_held = true;
+                    for list in &mut waiting {
+                        for to in std::mem::take(list) {
+                            mark(&mut tainted, &mut work, to);
+                        }
                     }
                 }
+                ORIGIN_ANY => {}
+                slot if !held[slot as usize] && !all_held => {
+                    held[slot as usize] = true;
+                    let mut released = std::mem::take(&mut waiting[slot as usize]);
+                    if !any_held {
+                        any_held = true;
+                        released.extend(std::mem::take(&mut waiting[any_list]));
+                    }
+                    for to in released {
+                        mark(&mut tainted, &mut work, to);
+                    }
+                }
+                _ => {}
             }
         }
-        if !grew {
-            break tainted;
+        let from = origin[v as usize];
+        for &(to, load) in &adjacent[start[v as usize] as usize..start[v as usize + 1] as usize] {
+            if !load {
+                mark(&mut tainted, &mut work, to);
+                continue;
+            }
+            let open = match from {
+                ORIGIN_NONE => continue,
+                ORIGIN_ANY => all_held || any_held,
+                slot => all_held || held[slot as usize],
+            };
+            if open {
+                mark(&mut tainted, &mut work, to);
+            } else {
+                let list = if from == ORIGIN_ANY {
+                    any_list
+                } else {
+                    from as usize
+                };
+                waiting[list].push(to);
+            }
         }
-    };
+    }
 
     for inst in &func.insts {
         if let Op::Store { base, value, .. } = inst.op

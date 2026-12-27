@@ -1,0 +1,11 @@
+module slot_store_then_load_return
+fn main() -> (ptr) {
+  $a: 8, 8;
+  ^entry():
+    %p = slot $a;
+    store 64 %p+0, %p;
+    %r: ptr = load 64 %p+0;
+    return %r
+}
+# reject: slot-escape
+# at: return %r

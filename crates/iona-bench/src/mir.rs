@@ -152,3 +152,26 @@ pub fn wide_move(n: usize) -> String {
     ));
     src
 }
+
+/// `n` slots, each addressed in the entry. Each slot is loaded as a pointer before any store, so
+/// every load waits for its slot to be held, and then a store holds each slot in turn: slot `i`
+/// stores the address of slot `i - 1`. The escape check's held-slot worklist does work for each
+/// slot and each load.
+pub fn many_slots(n: usize) -> String {
+    let mut src = String::from("module many_slots\nentry main main\nfn main() -> (i64) {\n");
+    for i in 0..n {
+        src.push_str(&format!("  $s{i}: 8, 8;\n"));
+    }
+    src.push_str("  ^entry():\n");
+    for i in 0..n {
+        src.push_str(&format!("    %p{i} = slot $s{i};\n"));
+    }
+    for i in 0..n {
+        src.push_str(&format!("    %w{i}: ptr = load 64 %p{i}+0;\n"));
+    }
+    for i in 1..n {
+        src.push_str(&format!("    store 64 %p{i}+0, %p{};\n", i - 1));
+    }
+    src.push_str("    %z = const i64 0;\n    return %z\n}\n");
+    src
+}

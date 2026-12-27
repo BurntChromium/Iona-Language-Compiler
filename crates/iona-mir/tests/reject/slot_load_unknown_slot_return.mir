@@ -1,0 +1,21 @@
+module slot_load_unknown_slot_return
+fn main() -> (ptr) {
+  $a: 8, 8;
+  $b: 8, 8;
+  ^entry():
+    %c = const i64 1;
+    branch %c, ^left(), ^right()
+  ^left():
+    %p = slot $a;
+    jump ^join(%p)
+  ^right():
+    %q = slot $b;
+    jump ^join(%q)
+  ^join(%x: ptr):
+    %y = slot $a;
+    store 64 %x+0, %y;
+    %r: ptr = load 64 %x+0;
+    return %r
+}
+# reject: slot-escape
+# at: return %r
