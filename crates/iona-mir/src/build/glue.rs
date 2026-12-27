@@ -221,6 +221,113 @@ pub fn drop_wrap(cx: &mut Ctx<'_>, data: sir::DataId, group_drop: FuncId, name: 
     e.finish(&mut |t| cx.fresh(t))
 }
 
+/// The drop of a buffer `p`: each full slot is dropped by its element's glue, when the element is a heap
+/// object, and then the object is freed, as every drop function frees its own object. The loop walks the
+/// slots at the fill mark, so an element is dropped once, and a slot above the mark is never read.
+pub fn buf_drop(cx: &mut Ctx<'_>, data: sir::DataId, name: &str) -> Function {
+    let elem = cx.sir.datas[data.ix()]
+        .elem
+        .expect("a buffer's instance has an element type");
+    let word = crate::build::repr(cx.sir, elem);
+    let elem_drop = match cx.sir.ty(elem) {
+        sir::Ty::Data(d) if is_heap(cx.sir, elem) => cx.glue[d.ix()].map(|g| g.drop),
+        _ => None,
+    };
+    let name = cx.sym(name);
+    let mut e = Emit::new(name, Vec::new());
+    let entry = e.block();
+    let p = e.param(entry, Ty::Ptr);
+    let n = intrinsic_call(cx, &mut e, entry, "buf_len", &[p], &[Ty::Ptr], &[Ty::I64])[0];
+    let zero = konst(&mut e, entry, Ty::I64, 0);
+    let head = e.block();
+    let i = e.param(head, Ty::I64);
+    e.jump(entry, head, &[zero]);
+    let body = e.block();
+    let done = e.block();
+    let more = e.op1(
+        head,
+        Ty::I64,
+        Op::Bin {
+            op: BinOp::Lt,
+            a: i,
+            b: n,
+        },
+    );
+    let (then, otherwise) = (e.target(body, &[]), e.target(done, &[]));
+    e.term(
+        head,
+        Term::Branch {
+            cond: more,
+            then,
+            otherwise,
+        },
+    );
+    let slot = intrinsic_call(
+        cx,
+        &mut e,
+        body,
+        "buf_slot",
+        &[p, i],
+        &[Ty::Ptr, Ty::I64],
+        &[word],
+    )[0];
+    if let Some(drop) = elem_drop {
+        // A drop is a direct call of the element's glue, which frees the element, as field drops do.
+        let args = e.list(&[slot]);
+        let effect = heap_effect(cx, &mut e);
+        e.op0(
+            body,
+            Op::Call {
+                callee: Callee::Direct(drop),
+                args,
+                effect,
+            },
+        );
+    }
+    let one = konst(&mut e, body, Ty::I64, 1);
+    let next = e.op1(
+        body,
+        Ty::I64,
+        Op::Bin {
+            op: BinOp::Add,
+            a: i,
+            b: one,
+        },
+    );
+    e.jump(body, head, &[next]);
+    e.op0(done, Op::Free(p));
+    e.ret(done, &[]);
+    e.finish(&mut |t| cx.fresh(t))
+}
+
+/// A call of a runtime intrinsic, declared on first use, from a block. Its results are its values.
+pub fn intrinsic_call(
+    cx: &mut Ctx<'_>,
+    e: &mut Emit,
+    block: BlockId,
+    name: &str,
+    args: &[ValueId],
+    params: &[Ty],
+    results: &[Ty],
+) -> Vec<ValueId> {
+    let id = cx.intrinsic(name, params, results);
+    let list = e.list(args);
+    let outs: Vec<ValueId> = results.iter().map(|&ty| e.value(ty)).collect();
+    e.inst(block, Op::Intrinsic { id, args: list }, &outs);
+    outs
+}
+
+/// The copy of a buffer, which is never reached: an owned value is moved, not copied.
+pub fn unreachable_copy(cx: &mut Ctx<'_>, name: &str) -> Function {
+    let name = cx.sym(name);
+    let mut e = Emit::new(name, Vec::new());
+    let entry = e.block();
+    e.param(entry, Ty::Ptr);
+    e.param(entry, Ty::Ptr);
+    e.term(entry, Term::Unreachable);
+    e.finish(&mut |t| cx.fresh(t))
+}
+
 /// `T.copy_into(p, hole)` for a member of a larger group: passes its position to the group's loop.
 pub fn copy_into_wrap(
     cx: &mut Ctx<'_>,

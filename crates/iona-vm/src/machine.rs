@@ -688,7 +688,7 @@ impl<'p> Machine<'p> {
                     .intrinsics
                     .get(insn.x as usize)
                     .map_or_else(String::new, |intrinsic| intrinsic.name.clone());
-                return Err(Fault::NoIntrinsic(name).into());
+                self.intrinsic(base, insn, &name)?;
             }
             Op::Ext => return Err(internal("an extension word reached the interpreter")),
         }
@@ -818,5 +818,164 @@ impl<'p> Machine<'p> {
         let (_, debug) = *spans.get(after.checked_sub(1)?)?;
         let entry = self.program.verified.unit.debug.get(debug as usize)?;
         (entry.function == function).then(|| entry.span.clone())
+    }
+}
+
+/// The layout a buffer's object is recorded under. A buffer's size is chosen at run time, so it has no
+/// layout of the unit's: the heap names it by an index no layout has.
+const BUFFER_LAYOUT: u32 = u32::MAX;
+
+/// The words before a buffer's elements: the fill mark, then the capacity.
+const BUFFER_HEADER: u64 = 2;
+
+impl<'p> Machine<'p> {
+    /// Runs a runtime intrinsic of the buffers, reading its arguments from `R[A]` on and writing its
+    /// results there. Each name fixes its arguments and results, which the compiler declares for it:
+    /// `buf_new(cap) -> buf`, `buf_len(buf) -> n`, `buf_capacity(buf) -> n`, `buf_slot(buf, i) -> word`,
+    /// `buf_push(buf, word) -> (ok, word)`, `buf_pop(buf) -> (ok, word)`, `buf_grow(buf, cap)`, and
+    /// `buf_delete(buf) -> ok`, which frees an empty buffer. A push or pop that fails gives the word back.
+    fn intrinsic(&mut self, base: usize, insn: Insn, name: &str) -> Result<(), Halt> {
+        let a = insn.a;
+        match name {
+            "buf_new" => {
+                let cap = (self.get(base, a) as i64).max(0) as u64;
+                let size = cap
+                    .checked_add(BUFFER_HEADER)
+                    .and_then(|words| words.checked_mul(8))
+                    .filter(|&bytes| bytes <= u64::from(u32::MAX))
+                    .ok_or_else(|| {
+                        stop(StopCode::HeapExhausted, "object bytes", u64::from(u32::MAX))
+                    })?;
+                let pointer = match self.heap.alloc(BUFFER_LAYOUT, size as u32) {
+                    Ok(pointer) => pointer,
+                    Err(Refused::Bytes { limit }) => {
+                        return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
+                    }
+                    Err(Refused::Size { limit }) => {
+                        return Err(stop(StopCode::HeapExhausted, "object bytes", limit));
+                    }
+                    Err(Refused::Objects { limit }) => {
+                        return Err(stop(StopCode::HeapExhausted, "objects", limit as u64));
+                    }
+                };
+                self.buf_set(pointer, 1, cap)?;
+                self.set(base, a, pointer);
+            }
+            "buf_len" => {
+                let pointer = self.get(base, a);
+                let n = self.buf_word(pointer, 0)?;
+                self.set(base, a, n);
+            }
+            "buf_capacity" => {
+                let pointer = self.get(base, a);
+                let n = self.buf_word(pointer, 1)?;
+                self.set(base, a, n);
+            }
+            "buf_slot" => {
+                let pointer = self.get(base, a);
+                let i = self.get(base, a + 1);
+                let word = self.buf_word(
+                    pointer,
+                    BUFFER_HEADER.checked_add(i).ok_or(Access::OffsetRange)?,
+                )?;
+                self.set(base, a, word);
+            }
+            "buf_push" => {
+                let pointer = self.get(base, a);
+                let word = self.get(base, a + 1);
+                let (fill, cap) = (self.buf_word(pointer, 0)?, self.buf_word(pointer, 1)?);
+                let ok = fill < cap;
+                if ok {
+                    self.buf_set(pointer, BUFFER_HEADER + fill, word)?;
+                    self.buf_set(pointer, 0, fill + 1)?;
+                }
+                self.set(base, a, u64::from(ok));
+                self.set(base, a + 1, word);
+            }
+            "buf_pop" => {
+                let pointer = self.get(base, a);
+                let fill = self.buf_word(pointer, 0)?;
+                if fill == 0 {
+                    self.set(base, a, 0);
+                    self.set(base, a + 1, 0);
+                } else {
+                    let word = self.buf_word(pointer, BUFFER_HEADER + fill - 1)?;
+                    self.buf_set(pointer, 0, fill - 1)?;
+                    self.set(base, a, 1);
+                    self.set(base, a + 1, word);
+                }
+            }
+            "buf_grow" => {
+                let pointer = self.get(base, a);
+                let want = self.get(base, a + 1);
+                let fill = self.buf_word(pointer, 0)?;
+                let cap = self.buf_word(pointer, 1)?;
+                // A capacity below the fill mark is raised to it, so no element moves.
+                let new = want.max(fill);
+                if new > cap {
+                    let size = new
+                        .checked_add(BUFFER_HEADER)
+                        .and_then(|words| words.checked_mul(8))
+                        .filter(|&bytes| bytes <= u64::from(u32::MAX))
+                        .ok_or_else(|| {
+                            stop(StopCode::HeapExhausted, "object bytes", u64::from(u32::MAX))
+                        })?;
+                    let slot = self.buf_object(pointer)?;
+                    match self.heap.resize(slot, size as u32) {
+                        Ok(()) => {}
+                        Err(Refused::Bytes { limit }) => {
+                            return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
+                        }
+                        Err(Refused::Size { limit }) => {
+                            return Err(stop(StopCode::HeapExhausted, "object bytes", limit));
+                        }
+                        Err(Refused::Objects { limit }) => {
+                            return Err(stop(StopCode::HeapExhausted, "objects", limit as u64));
+                        }
+                    }
+                    self.buf_set(pointer, 1, new)?;
+                }
+            }
+            "buf_delete" => {
+                let pointer = self.get(base, a);
+                let fill = self.buf_word(pointer, 0)?;
+                if fill == 0 {
+                    let slot = self.buf_object(pointer)?;
+                    self.heap.free(slot);
+                    self.set(base, a, 1);
+                } else {
+                    self.set(base, a, 0);
+                }
+            }
+            _ => return Err(Fault::NoIntrinsic(name.to_owned()).into()),
+        }
+        Ok(())
+    }
+
+    /// The heap slot of a buffer's object, which a buffer always is.
+    fn buf_object(&self, pointer: u64) -> Result<usize, Halt> {
+        match self.locate(pointer, 0, 8)? {
+            Place::Object { slot, .. } => Ok(slot),
+            Place::Slots { .. } => Err(internal("a buffer is not a heap object")),
+        }
+    }
+
+    /// The word at index `index` of a buffer's object: the header words, then the elements.
+    fn buf_word(&self, pointer: u64, index: u64) -> Result<u64, Halt> {
+        match self.locate(pointer, index, 8)? {
+            Place::Object { slot, at } => Ok(read_le(&self.heap.object(slot).bytes[at..at + 8])),
+            Place::Slots { .. } => Err(internal("a buffer is not a heap object")),
+        }
+    }
+
+    /// Stores a word at index `index` of a buffer's object.
+    fn buf_set(&mut self, pointer: u64, index: u64, value: u64) -> Result<(), Halt> {
+        match self.locate(pointer, index, 8)? {
+            Place::Object { slot, at } => {
+                self.heap.object_mut(slot).bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+                Ok(())
+            }
+            Place::Slots { .. } => Err(internal("a buffer is not a heap object")),
+        }
     }
 }

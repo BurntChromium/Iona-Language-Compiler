@@ -312,6 +312,7 @@ impl<'a> Parser<'a> {
             tag: false,
             ctors: Range::default(),
             lang: None,
+            elem: None,
             param_names: Vec::new(),
         });
         self.data_defined.push(false);

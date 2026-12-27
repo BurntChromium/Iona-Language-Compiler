@@ -189,11 +189,7 @@ pub fn verify(m: &Module) -> Result<(), VerifyError> {
     // A data type is a tag type exactly when its constructors are all nullary: the lowering or
     // the parser sealed the flag from them, and this checks it.
     for (d, data) in m.datas.iter().enumerate() {
-        let nullary = m
-            .ctors_of(DataId(d as u32))
-            .iter()
-            .all(|c| c.fields.len == 0);
-        if data.tag != nullary {
+        if data.tag != m.expected_tag(DataId(d as u32)) {
             return Err(VerifyError {
                 code: Code::Type,
                 function: m.name(data.name).to_owned(),

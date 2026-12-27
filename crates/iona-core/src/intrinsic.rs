@@ -238,6 +238,20 @@ pub const TABLE: &[Row] = &[
 ];
 
 impl Primitive {
+    /// Whether the primitive is a buffer operation: the runtime's, over the element words of a buffer.
+    pub fn is_buffer(self) -> bool {
+        matches!(
+            self,
+            Primitive::BufNew
+                | Primitive::BufCapacity
+                | Primitive::BufLen
+                | Primitive::BufPush
+                | Primitive::BufPop
+                | Primitive::BufGrow
+                | Primitive::BufDelete
+        )
+    }
+
     /// The row of this primitive. Every primitive has one; a unit test checks that.
     pub fn row(self) -> &'static Row {
         TABLE

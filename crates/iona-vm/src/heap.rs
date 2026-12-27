@@ -164,6 +164,23 @@ impl Heap {
         Ok(pointer::make(index, generation, 0))
     }
 
+    /// Resizes a live object's bytes to `size`, zeroing the new ones, and keeps the byte counters
+    /// true to it. A size above the byte limit, in all live bytes, is refused and nothing changes.
+    pub fn resize(&mut self, slot: usize, size: u32) -> Result<(), Refused> {
+        let old = self.slab[slot].bytes.len() as u64;
+        let new = u64::from(size);
+        if new > old && self.live_bytes + (new - old) > self.byte_limit {
+            return Err(Refused::Bytes {
+                limit: self.byte_limit,
+            });
+        }
+        self.slab[slot].bytes.resize(size as usize, 0);
+        self.live_bytes = self.live_bytes - old + new;
+        self.stats.allocated_bytes += new.saturating_sub(old);
+        self.stats.peak_bytes = self.stats.peak_bytes.max(self.live_bytes);
+        Ok(())
+    }
+
     /// Looks up the object a pointer's index and generation name.
     pub fn lookup(&self, index: u32, generation: u8) -> Lookup {
         if index < FIRST_HEAP_INDEX {

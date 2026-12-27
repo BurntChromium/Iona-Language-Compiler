@@ -16,6 +16,7 @@ use std::collections::HashMap;
 
 use crate::build::emit::Emit;
 use crate::build::{BuildError, Ctx, field_offset, is_heap, is_int_view, repr};
+use crate::layout::TAG_OFFSET;
 use crate::model::{
     BinOp, BlockId, Callee, Case, Effect, FuncId, Function, Op, SlotId, Term, Ty, UnOp, ValueId,
     Width,
@@ -87,6 +88,15 @@ struct Plan {
     /// view reads its referent when the intrinsic runs, so the place is read after the operands
     /// before it are evaluated, which is what a view means.
     views: Vec<Option<Place>>,
+}
+
+/// The element type of a buffer type, seen through references: the `T` of `Buf[T]`.
+fn buffer_elem(m: &sir::Module, ty: sir::TyId) -> Option<sir::TyId> {
+    match m.ty(ty) {
+        STy::Ref(_, inner) => buffer_elem(m, inner),
+        STy::Data(d) if m.is_buffer(d) => m.datas[d.ix()].elem,
+        _ => None,
+    }
 }
 
 /// The operation an intrinsic primitive lowers to, or `None` when the argument count is not the
@@ -463,6 +473,268 @@ impl<'c, 'a> Lower<'c, 'a> {
         self.cx.sir
     }
 
+    /// A call of a buffer operation, at the current block, which is left at the block where the call's
+    /// value is ready. The buffer runs as runtime calls on words, one word for each element. The
+    /// `Option` and `Result` it returns are built here, from the constructors of the instance the
+    /// intrinsic returns, after a branch on the runtime's flag.
+    fn buffer_call(
+        &mut self,
+        i: u32,
+        prim: Primitive,
+        vals: &[ValueId],
+    ) -> Result<ValueId, BuildError> {
+        let (ret, params) = {
+            let intrinsic = &self.sir().intrinsics[i as usize];
+            (intrinsic.ret, intrinsic.params.clone())
+        };
+        let buf_ty = match prim {
+            Primitive::BufNew => ret,
+            _ => params[0],
+        };
+        let elem = buffer_elem(self.sir(), buf_ty).ok_or_else(|| BuildError {
+            message: format!("`{}` names no buffer element", prim.name()),
+        })?;
+        let word = repr(self.sir(), elem);
+        let block = self.block;
+        let ptr = Ty::Ptr;
+        let int = Ty::I64;
+        // A buffer taken by reference is a pointer to the place that holds the buffer's object.
+        let mut vals = vals.to_vec();
+        if matches!(
+            prim,
+            Primitive::BufCapacity
+                | Primitive::BufLen
+                | Primitive::BufPush
+                | Primitive::BufPop
+                | Primitive::BufGrow
+        ) {
+            vals[0] = self.load(vals[0], 0, Ty::Ptr);
+        }
+        let vals = &vals[..];
+        match prim {
+            Primitive::BufNew => {
+                let out = crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    block,
+                    "buf_new",
+                    vals,
+                    &[int],
+                    &[ptr],
+                )[0];
+                Ok(out)
+            }
+            Primitive::BufCapacity | Primitive::BufLen => {
+                let name = if prim == Primitive::BufLen {
+                    "buf_len"
+                } else {
+                    "buf_capacity"
+                };
+                Ok(crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    block,
+                    name,
+                    vals,
+                    &[ptr],
+                    &[int],
+                )[0])
+            }
+            Primitive::BufGrow => {
+                crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    block,
+                    "buf_grow",
+                    vals,
+                    &[ptr, int],
+                    &[],
+                );
+                Ok(self.const_i64(0))
+            }
+            Primitive::BufPush => {
+                let outs = crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    block,
+                    "buf_push",
+                    vals,
+                    &[ptr, word],
+                    &[int, word],
+                );
+                // Ok(()) when the flag is set; otherwise Err with the element given back.
+                let (ok_ctor, err_ctor) = self.result_ctors(ret)?;
+                let unit = self.e.op1(
+                    block,
+                    Ty::I64,
+                    Op::Const {
+                        ty: Ty::I64,
+                        bits: 0,
+                    },
+                );
+                self.branch_join(
+                    outs[0],
+                    |s, b| s.alloc_ctor(b, ok_ctor, &[unit]),
+                    |s, b| s.alloc_ctor(b, err_ctor, &[outs[1]]),
+                )
+            }
+            Primitive::BufPop => {
+                let outs = crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    block,
+                    "buf_pop",
+                    vals,
+                    &[ptr],
+                    &[int, word],
+                );
+                let (some, none) = self.option_ctors(ret)?;
+                self.branch_join(
+                    outs[0],
+                    |s, b| s.alloc_ctor(b, some, &[outs[1]]),
+                    |s, b| s.alloc_ctor(b, none, &[]),
+                )
+            }
+            Primitive::BufDelete => {
+                let outs = crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    block,
+                    "buf_delete",
+                    vals,
+                    &[ptr],
+                    &[int],
+                );
+                let (ok_ctor, err_ctor) = self.result_ctors(ret)?;
+                let unit = self.e.op1(
+                    block,
+                    Ty::I64,
+                    Op::Const {
+                        ty: Ty::I64,
+                        bits: 0,
+                    },
+                );
+                self.branch_join(
+                    outs[0],
+                    |s, b| s.alloc_ctor(b, ok_ctor, &[unit]),
+                    |s, b| s.alloc_ctor(b, err_ctor, &[vals[0]]),
+                )
+            }
+            _ => Err(BuildError {
+                message: format!("`{}` is not a buffer operation", prim.name()),
+            }),
+        }
+    }
+
+    /// Branches on a flag and joins the two arms' heap values in a block of their own, which becomes
+    /// the current block. Each arm builds its value in the block it is given.
+    fn branch_join(
+        &mut self,
+        flag: ValueId,
+        yes: impl FnOnce(&mut Self, BlockId) -> Result<ValueId, BuildError>,
+        no: impl FnOnce(&mut Self, BlockId) -> Result<ValueId, BuildError>,
+    ) -> Result<ValueId, BuildError> {
+        let head = self.block;
+        let then = self.e.block();
+        let otherwise = self.e.block();
+        let join = self.e.block();
+        let result = self.e.param(join, Ty::Ptr);
+        let (t, o) = (self.e.target(then, &[]), self.e.target(otherwise, &[]));
+        self.e.term(
+            head,
+            Term::Branch {
+                cond: flag,
+                then: t,
+                otherwise: o,
+            },
+        );
+        // Each arm builds its value in its own block, which does not open another.
+        let yes_value = yes(self, then)?;
+        self.e.jump(then, join, &[yes_value]);
+        let no_value = no(self, otherwise)?;
+        self.e.jump(otherwise, join, &[no_value]);
+        self.block = join;
+        Ok(result)
+    }
+
+    /// Builds a heap constructor's object in a block: its layout, its tag, and its fields in order.
+    fn alloc_ctor(
+        &mut self,
+        block: BlockId,
+        ctor: sir::CtorId,
+        fields: &[ValueId],
+    ) -> Result<ValueId, BuildError> {
+        let layout = self.cx.ctor_layout[ctor.ix()].ok_or_else(|| BuildError {
+            message: "a buffer's result constructor has no layout".to_owned(),
+        })?;
+        let tag = self.sir().ctors[ctor.ix()].tag;
+        let n = self.e.op1(block, Ty::Ptr, Op::Alloc(layout));
+        let tag = self.e.op1(
+            block,
+            Ty::I64,
+            Op::Const {
+                ty: Ty::I64,
+                bits: u64::from(tag),
+            },
+        );
+        self.e.op0(
+            block,
+            Op::Store {
+                width: Width::W64,
+                base: n,
+                offset: TAG_OFFSET,
+                alias: None,
+                value: tag,
+            },
+        );
+        for (k, &v) in fields.iter().enumerate() {
+            self.e.op0(
+                block,
+                Op::Store {
+                    width: Width::W64,
+                    base: n,
+                    offset: field_offset(k),
+                    alias: None,
+                    value: v,
+                },
+            );
+        }
+        Ok(n)
+    }
+
+    /// The `Some` and `None` constructors of an `Option` instance.
+    fn option_ctors(&self, ty: sir::TyId) -> Result<(sir::CtorId, sir::CtorId), BuildError> {
+        self.two_ctors(ty, "Option")
+    }
+
+    /// The `Ok` and `Err` constructors of a `Result` instance: its constructors are in declaration order.
+    fn result_ctors(&self, ty: sir::TyId) -> Result<(sir::CtorId, sir::CtorId), BuildError> {
+        self.two_ctors(ty, "Result")
+    }
+
+    /// The two constructors of a data instance, in declaration order.
+    fn two_ctors(
+        &self,
+        ty: sir::TyId,
+        role: &str,
+    ) -> Result<(sir::CtorId, sir::CtorId), BuildError> {
+        let d = match self.sir().ty(ty) {
+            STy::Data(d) => d,
+            _ => {
+                return Err(BuildError {
+                    message: format!("a buffer's {role} result is not a data type"),
+                });
+            }
+        };
+        let range = self.sir().datas[d.ix()].ctors;
+        if range.len != 2 {
+            return Err(BuildError {
+                message: format!("a buffer's {role} result has {} constructors", range.len),
+            });
+        }
+        Ok((sir::CtorId(range.start), sir::CtorId(range.start + 1)))
+    }
+
     fn err<T>(&self, message: impl Into<String>) -> Result<T, BuildError> {
         Err(BuildError {
             message: format!("in `{}`: {}", self.sir().name(self.f.name), message.into()),
@@ -830,6 +1102,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                             if is_int_view(self.sir(), ty) && self.elided_view(op).is_none() {
                                 *val = self.load(*val, 0, Ty::I64);
                             }
+                        }
+                        if prim.is_buffer() {
+                            return self.buffer_call(i, prim, &vals);
                         }
                         let out = self.e.value(Ty::I64);
                         let Some(op) = intrinsic_op(prim, &vals) else {

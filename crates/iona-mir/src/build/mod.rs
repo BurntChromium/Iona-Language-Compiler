@@ -46,7 +46,10 @@ pub fn repr(m: &sir::Module, ty: sir::TyId) -> Ty {
         sir::Ty::Int => Ty::I64,
         sir::Ty::Ref(..) => Ty::Ptr,
         sir::Ty::Data(d) => {
-            if m.is_tag_type(d) {
+            // A buffer is a heap object, whatever its elements: it never reads as a tag.
+            if m.is_buffer(d) {
+                Ty::Ptr
+            } else if m.is_tag_type(d) {
                 Ty::I64
             } else {
                 Ty::Ptr
@@ -101,6 +104,8 @@ pub struct Ctx<'a> {
     pub ctor_layout: Vec<Option<LayoutId>>,
     /// The glue of each heap type, by data type id.
     pub glue: Vec<Option<GlueOf>>,
+    /// The runtime intrinsics the functions call, each once per name and signature.
+    pub intrinsics: Vec<crate::model::IntrinsicDecl>,
     /// The members of each recursive group, by the representative's id, in SIR order.
     pub members: Vec<Vec<sir::DataId>>,
     /// The position of each data type among the members of its group, by data type id.
@@ -142,6 +147,29 @@ impl<'a> Ctx<'a> {
         s
     }
 
+    /// The runtime intrinsic with this name and signature, declared on first use.
+    pub fn intrinsic(
+        &mut self,
+        name: &str,
+        params: &[Ty],
+        results: &[Ty],
+    ) -> crate::model::IntrinsicId {
+        let name = self.sym(name);
+        let found = self
+            .intrinsics
+            .iter()
+            .position(|d| d.name == name && d.params == params && d.results == results);
+        let index = found.unwrap_or_else(|| {
+            self.intrinsics.push(crate::model::IntrinsicDecl {
+                name,
+                params: params.to_vec(),
+                results: results.to_vec(),
+            });
+            self.intrinsics.len() - 1
+        });
+        crate::model::IntrinsicId(index as u32)
+    }
+
     pub fn sym(&mut self, text: &str) -> Sym {
         if let Some(&s) = self.symbol_ids.get(text) {
             return s;
@@ -179,6 +207,7 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         layouts: Vec::new(),
         ctor_layout: vec![None; src.ctors.len()],
         glue: vec![None; src.datas.len()],
+        intrinsics: Vec::new(),
         members: vec![Vec::new(); src.datas.len()],
         position: vec![0; src.datas.len()],
         shared: vec![None; src.datas.len()],
@@ -308,7 +337,11 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         let rep = src.datas[d].group.ix();
         let tname = glue::glue_name(&cx, data, "drop");
         let cname = glue::glue_name(&cx, data, "copy_into");
-        if cx.members[rep].len() > 1 {
+        if src.is_buffer(data) {
+            // A buffer is owned, so it is never copied: its copy is unreachable.
+            bodies[g.drop.0 as usize] = Some(glue::buf_drop(&mut cx, data, &tname));
+            bodies[g.copy_into.0 as usize] = Some(glue::unreachable_copy(&mut cx, &cname));
+        } else if cx.members[rep].len() > 1 {
             let shared = cx.shared[rep].expect("a group of several types has shared loops");
             bodies[g.drop.0 as usize] = Some(glue::drop_wrap(&mut cx, data, shared.drop, &tname));
             bodies[g.copy_into.0 as usize] = Some(glue::copy_into_wrap(
@@ -353,7 +386,7 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         spans: cx.spans,
         layouts: cx.layouts,
         types,
-        intrinsics: Vec::new(),
+        intrinsics: cx.intrinsics,
         functions,
         entries,
     })

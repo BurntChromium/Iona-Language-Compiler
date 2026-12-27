@@ -142,6 +142,9 @@ pub struct Data {
     /// The lang role the type plays, if the prelude marks it. Set by the core's reader and given
     /// to the module; the rules that depend on a role read it here, never the name.
     pub lang: Option<Lang>,
+    /// The element type of a buffer instance, the one argument it is applied to. Set for an instance
+    /// of the buffer role only; a buffer owns one word per element, at its fill mark.
+    pub elem: Option<TyId>,
     /// The names of the type parameters the declaration has, in order: a type with parameters is
     /// used only applied to that many arguments. A parameter's type is `Ty::Param` of its position.
     pub param_names: Vec<Sym>,
@@ -628,6 +631,31 @@ impl Module {
     }
 
     /// Whether a data type has no field in any constructor, so that its values are tags.
+    /// Whether a data type is the runtime's buffer, whose instances are built by the buffer operations.
+    pub fn is_buffer(&self, data: DataId) -> bool {
+        self.datas[data.ix()].lang == Some(Lang::Buf)
+    }
+
+    /// Whether an intrinsic is generic: one of its parameter or result types mentions a type parameter.
+    /// A generic intrinsic is instantiated where it is called, as a generic function is.
+    pub fn is_generic_intrinsic(&self, intrinsic: &Intrinsic) -> bool {
+        intrinsic
+            .params
+            .iter()
+            .chain(std::iter::once(&intrinsic.ret))
+            .any(|&t| self.mentions_param(t))
+    }
+
+    /// Whether a type mentions a type parameter anywhere in it.
+    pub fn mentions_param(&self, ty: TyId) -> bool {
+        match self.ty(ty) {
+            Ty::Param { .. } => true,
+            Ty::Int | Ty::Data(_) => false,
+            Ty::Ref(_, inner) => self.mentions_param(inner),
+            Ty::Apply(head, arg) => self.mentions_param(head) || self.mentions_param(arg),
+        }
+    }
+
     pub fn is_tag_type(&self, data: DataId) -> bool {
         self.datas[data.ix()].tag
     }
@@ -800,7 +828,14 @@ impl Module {
     /// Decides the data type's tag flag from its constructors. Called once each time a data type
     /// is defined, after its constructors are known.
     pub fn seal_data(&mut self, data: DataId) {
-        let tag = self.ctors_of(data).iter().all(|c| c.fields.len == 0);
+        let tag = self.expected_tag(data);
         self.datas[data.ix()].tag = tag;
+    }
+
+    /// Whether a data type is a tag: all its constructors are nullary. A buffer has no constructors,
+    /// but it is a heap object, never a tag.
+    pub fn expected_tag(&self, data: DataId) -> bool {
+        self.datas[data.ix()].lang != Some(Lang::Buf)
+            && self.ctors_of(data).iter().all(|c| c.fields.len == 0)
     }
 }

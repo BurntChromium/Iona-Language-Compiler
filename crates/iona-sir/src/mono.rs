@@ -81,6 +81,8 @@ pub fn monomorphize_with_limit(
         fn_global: Vec::new(),
         fn_def: Vec::new(),
         global_map: vec![None; module.globals.len()],
+        intrinsic_map: vec![None; module.intrinsics.len()],
+        intrinsic_instances: HashMap::new(),
         memo: HashMap::new(),
         env: Vec::new(),
         current: None,
@@ -116,6 +118,10 @@ struct Mono<'a> {
     fn_def: Vec<DefId>,
     /// The output global of each source global, when it is not a function.
     global_map: Vec<Option<GlobalId>>,
+    /// The output intrinsic of each source intrinsic that is not generic, by its source index.
+    intrinsic_map: Vec<Option<u32>>,
+    /// The output global of each instance of a generic intrinsic, by its source index and arguments.
+    intrinsic_instances: HashMap<(u32, Vec<TyId>), GlobalId>,
     /// The output type of each source type, for the instance in hand.
     memo: HashMap<TyId, TyId>,
     /// The type arguments of the instance in hand, as output types.
@@ -142,7 +148,11 @@ impl Mono<'_> {
             }
         }
         // The intrinsics, copied: their types are concrete.
-        for intrinsic in &src.intrinsics {
+        // A generic intrinsic has no output intrinsic of its own: each instance is made where it is called.
+        for (i, intrinsic) in src.intrinsics.iter().enumerate() {
+            if src.is_generic_intrinsic(intrinsic) {
+                continue;
+            }
             self.env.clear();
             self.memo.clear();
             let params = intrinsic
@@ -151,6 +161,7 @@ impl Mono<'_> {
                 .map(|&t| self.conc(t))
                 .collect::<Result<Vec<_>, _>>()?;
             let ret = self.conc(intrinsic.ret)?;
+            self.intrinsic_map[i] = Some(self.out.intrinsics.len() as u32);
             self.out.intrinsics.push(crate::model::Intrinsic {
                 prim: intrinsic.prim,
                 params,
@@ -170,11 +181,15 @@ impl Mono<'_> {
                 // A required method has no function of its own: its calls are made at the implementations.
                 GlobalDef::Method(_) => {}
                 GlobalDef::Intrinsic(i) => {
+                    // A generic intrinsic's instances are made where it is called.
+                    let Some(out_i) = self.intrinsic_map[i as usize] else {
+                        continue;
+                    };
                     let name = self.out.sym(src.name(global.name));
                     let id = GlobalId(self.out.globals.len() as u32);
                     self.out.globals.push(Global {
                         name,
-                        def: GlobalDef::Intrinsic(i),
+                        def: GlobalDef::Intrinsic(out_i),
                     });
                     self.global_map[g] = Some(id);
                 }
@@ -319,6 +334,11 @@ impl Mono<'_> {
                 len: source.ctors.len,
             },
             lang: source.lang,
+            elem: if source.lang == Some(iona_core::Lang::Buf) {
+                args.first().copied()
+            } else {
+                None
+            },
             param_names: Vec::new(),
         });
         self.core_of_data.push(core);
@@ -356,9 +376,7 @@ impl Mono<'_> {
             let ctor = self.out.datas[id.ix()].ctors.start as usize + k;
             self.out.ctors[ctor].fields = Range { start, len };
         }
-        let ctors = self.out.datas[id.ix()].ctors;
-        let tag = ctors.ix().all(|c| self.out.ctors[c].fields.len == 0);
-        self.out.datas[id.ix()].tag = tag;
+        self.out.seal_data(id);
         Ok(())
     }
 
@@ -556,11 +574,60 @@ impl Mono<'_> {
                 let id = self.fn_instance(f, vec![self_ty], evidence)?;
                 Ok(self.fn_global[id.ix()])
             }
-            GlobalDef::Intrinsic(_) => {
+            GlobalDef::Intrinsic(i) => {
+                if src.is_generic_intrinsic(&src.intrinsics[i as usize]) {
+                    let args = self.type_args(targs, caller)?;
+                    return self.intrinsic_instance(g, i, args);
+                }
                 self.global_map[g.ix()].ok_or_else(|| bug("an intrinsic has no global"))
             }
             GlobalDef::Undefined => Err(bug("a call names a global that is not defined")),
         }
+    }
+
+    /// The output global of an instance of a generic intrinsic, at the output types `args`. The
+    /// instance is made once per arguments: its parameter and result types are the intrinsic's, with
+    /// the type parameters replaced by the arguments.
+    fn intrinsic_instance(
+        &mut self,
+        g: GlobalId,
+        i: u32,
+        args: Vec<TyId>,
+    ) -> Result<GlobalId, MonoError> {
+        if let Some(&id) = self.intrinsic_instances.get(&(i, args.clone())) {
+            return Ok(id);
+        }
+        let src = self.src;
+        let source = &src.intrinsics[i as usize];
+        // The instance's types are converted under its own arguments, and the caller's are restored.
+        let saved_env = std::mem::replace(&mut self.env, args.clone());
+        let saved_memo = std::mem::take(&mut self.memo);
+        let converted = (|| -> Result<crate::model::Intrinsic, MonoError> {
+            let params = source
+                .params
+                .iter()
+                .map(|&t| self.conc(t))
+                .collect::<Result<Vec<_>, _>>()?;
+            let ret = self.conc(source.ret)?;
+            Ok(crate::model::Intrinsic {
+                prim: source.prim,
+                params,
+                ret,
+            })
+        })();
+        self.env = saved_env;
+        self.memo = saved_memo;
+        let intrinsic = converted?;
+        let out_i = self.out.intrinsics.len() as u32;
+        self.out.intrinsics.push(intrinsic);
+        let name = self.out.sym(src.name(src.globals[g.ix()].name));
+        let id = GlobalId(self.out.globals.len() as u32);
+        self.out.globals.push(Global {
+            name,
+            def: GlobalDef::Intrinsic(out_i),
+        });
+        self.intrinsic_instances.insert((i, args), id);
+        Ok(id)
     }
 
     /// The output types of a node's type arguments, under the instance in hand. The arguments are
