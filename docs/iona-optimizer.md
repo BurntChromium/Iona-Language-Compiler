@@ -31,6 +31,15 @@ baseline.
 
 ## Decisions for you
 
+Since this was written:
+
+- **Decided (5):** one `@hint[…]` list, not a name for each hint, and so no `@check[…]` form.
+- **Decided (6):** `Cold` is named `UncommonBranch`, on branches only for now.
+- **Decided (8):** option A.
+- **Recommended instead of (7):** no annotation. A recursive call written in last position that
+  cannot be a tail call gets a warning that says why. Tail calls within a recursive group are
+  already guaranteed.
+
 ### 1. What may an optimization change?
 
 Results and host effects are obviously fixed. The open part is stops (out of memory, stack or
