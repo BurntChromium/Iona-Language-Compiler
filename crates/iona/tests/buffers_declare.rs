@@ -28,7 +28,8 @@ fn codes(name: &str, text: &str) -> Vec<String> {
         .collect()
 }
 
-const IMPORT: &str = "import std.internals.buffers with Buf, buf_new, buf_push, buf_pop, buf_len\n";
+const IMPORT: &str =
+    "import std.internals.buffers with Buf, buf_new, buf_push, buf_pop, buf_len, buf_delete\n";
 
 #[test]
 fn a_program_that_imports_the_buffers_checks() {
@@ -50,4 +51,20 @@ fn the_element_type_is_inferred_from_the_first_use() {
 fn the_buffers_are_not_in_the_prelude() {
     let text = "fn main () -> Int = {\n  let b = buf_new 4\n  buf_len b\n}\n";
     assert!(codes("prelude", text).contains(&"unknown-name".to_owned()));
+}
+
+#[test]
+fn delete_consumes_the_buffer() {
+    let text = format!(
+        "{IMPORT}fn main () -> Int = {{\n  let b = buf_new 4\n  let r = buf_delete b\n  buf_len b\n}}\n"
+    );
+    assert_eq!(codes("delete", &text), vec!["use-after-move".to_owned()]);
+}
+
+#[test]
+fn push_and_pop_leave_the_buffer_usable() {
+    let text = format!(
+        "{IMPORT}fn main () -> Int = {{\n  let b = buf_new 4\n  let r = buf_push b 1\n  let s = buf_pop b\n  buf_len b\n}}\n"
+    );
+    assert_eq!(codes("usable", &text), Vec::<String>::new());
 }
