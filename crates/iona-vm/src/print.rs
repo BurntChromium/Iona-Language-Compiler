@@ -46,16 +46,7 @@ pub fn render(
                         out.push_str("<dangling>");
                         continue;
                     };
-                    let (ctor, field_words) = {
-                        let bytes = &heap.object(slot).bytes;
-                        let ctor = ctor_of_tag(desc, read_word(bytes, TAG_OFFSET)?)?;
-                        let mut field_words = Vec::with_capacity(ctor.fields.len());
-                        for k in 0..ctor.fields.len() {
-                            field_words.push(read_word(bytes, field_offset(k))?);
-                        }
-                        (ctor, field_words)
-                    };
-                    heap.free(slot);
+                    let (ctor, field_words) = take_object(desc, heap, slot)?;
                     if field_words.is_empty() {
                         out.push_str(&ctor.name);
                         continue;
@@ -74,6 +65,72 @@ pub fn render(
         }
     }
     Ok(())
+}
+
+/// A returned value read structurally, rather than printed: the name of its constructor in its
+/// type, and its fields, each of which is an `Int`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataValue {
+    pub ctor: String,
+    pub fields: Vec<i64>,
+}
+
+/// Reads a returned value of a data type from the first of the words a run returned, and frees the
+/// heap objects it reads, as [`render`] does. The constructor is found from the tag, and every
+/// field must be an `Int`: a result of any other shape is an error.
+pub fn read_data(
+    unit: &Unit,
+    heap: &mut Heap,
+    words: &[u64],
+    ty: DescTy,
+) -> Result<DataValue, String> {
+    let DescTy::Data(index) = ty else {
+        return Err("the result is not a data type".to_owned());
+    };
+    let desc = type_at(unit, index)?;
+    let word = words.first().copied().unwrap_or(0);
+    if !is_heap(desc) {
+        let ctor = ctor_of_tag(desc, word)?;
+        return Ok(DataValue {
+            ctor: ctor.name.clone(),
+            fields: Vec::new(),
+        });
+    }
+    let slot = heap
+        .resolve(word)
+        .ok_or_else(|| "the result is a dangling value".to_owned())?;
+    let (ctor, field_words) = take_object(desc, heap, slot)?;
+    let mut fields = Vec::with_capacity(field_words.len());
+    for (field, word) in ctor.fields.iter().zip(field_words) {
+        if field.ty != DescTy::Int {
+            return Err(format!("a field of `{}` is not an Int", ctor.name));
+        }
+        fields.push(word as i64);
+    }
+    Ok(DataValue {
+        ctor: ctor.name.clone(),
+        fields,
+    })
+}
+
+/// Reads a heap object of a data type, its constructor and its fields, and frees it. The
+/// constructor comes from the object's tag, which is checked against the type.
+fn take_object<'u>(
+    desc: &'u TypeDesc,
+    heap: &mut Heap,
+    slot: usize,
+) -> Result<(&'u CtorDesc, Vec<u64>), String> {
+    let (ctor, field_words) = {
+        let bytes = &heap.object(slot).bytes;
+        let ctor = ctor_of_tag(desc, read_word(bytes, TAG_OFFSET)?)?;
+        let mut field_words = Vec::with_capacity(ctor.fields.len());
+        for k in 0..ctor.fields.len() {
+            field_words.push(read_word(bytes, field_offset(k))?);
+        }
+        (ctor, field_words)
+    };
+    heap.free(slot);
+    Ok((ctor, field_words))
 }
 
 /// The type a `Data` index names.

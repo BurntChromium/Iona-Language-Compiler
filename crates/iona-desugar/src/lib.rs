@@ -130,6 +130,9 @@ pub(crate) struct Ds<'r> {
     pub datas: Vec<DataJob>,
     /// The outcome type of comparison tests, created on the first one.
     pub outcome: Option<Outcome>,
+    /// The comparison that ends the block of the test being desugared, if it ends in one. Its
+    /// block reads it as the block's last item.
+    pub test_tail: Option<usize>,
     pub consts: Option<Consts>,
     /// The module whose syntax the current function reads.
     pub module: ModId,
@@ -164,6 +167,7 @@ impl<'r> Ds<'r> {
             tests: Vec::new(),
             datas: Vec::new(),
             outcome: None,
+            test_tail: None,
             consts: None,
             module: ModId(0),
             body: Body::default(),

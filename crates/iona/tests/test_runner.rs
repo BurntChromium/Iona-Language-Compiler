@@ -118,3 +118,65 @@ fn a_test_name_has_its_escapes_read() {
     assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("test \"say \"hi\"\" ... ok"), "{out}");
 }
+
+#[test]
+fn a_comparison_after_lets_sees_their_values_and_leaves_no_leak() {
+    // The block's earlier items bind the operands: a comparison desugared alone used them before
+    // their binders. Each heap local is live at the comparison and freed when the block ends.
+    let path = source_file(
+        "after_lets",
+        "type P { n : Int }\n\
+         type Pair { | Two Int Int }\n\
+         fn mk (n : Int) -> P = P { n = n }\n\
+         fn rd (p : view P) -> Int = p.n\n\
+         fn first (q : Pair) -> Int = match q {\n\
+           | Two a _ -> a\n\
+         }\n\
+         tests {\n\
+           test \"several lets\" {\n\
+             let a = 1\n\
+             let b = a + 2\n\
+             let c = b * 2\n\
+             c == 6\n\
+           }\n\
+           test \"pattern let\" {\n\
+             let Two x y = Two 1 2\n\
+             x + y == 3\n\
+           }\n\
+           test \"outer lets\" {\n\
+             let k = 5\n\
+             let p = mk k\n\
+             rd p == k\n\
+           }\n\
+           test \"heap local live\" {\n\
+             let p = mk 7\n\
+             let r = rd p\n\
+             rd p == r\n\
+           }\n\
+           test \"nested block\" {\n\
+             let a = 1\n\
+             { let b = 2\n\
+               a + b == 3 }\n\
+           }\n\
+           test \"fails with lets\" {\n\
+             let p = mk 3\n\
+             let q = mk 9\n\
+             rd p + rd q < 10\n\
+           }\n\
+           test \"match on heap\" {\n\
+             let q = Two 4 5\n\
+             first q == 5\n\
+           }\n\
+         }\n",
+    );
+    let (code, out, err) = iona(&["test", path.to_str().unwrap()]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(!out.contains("BUG") && !out.contains("leaked"), "{out}");
+    assert!(out.contains("\"several lets\" ... ok"), "{out}");
+    assert!(out.contains("\"pattern let\" ... ok"), "{out}");
+    assert!(out.contains("\"outer lets\" ... ok"), "{out}");
+    assert!(out.contains("\"heap local live\" ... ok"), "{out}");
+    assert!(out.contains("\"nested block\" ... ok"), "{out}");
+    assert!(out.contains("left = 12, right = 10"), "{out}");
+    assert!(out.contains("left = 4, right = 5"), "{out}");
+}

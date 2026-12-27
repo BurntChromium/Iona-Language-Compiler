@@ -15,7 +15,9 @@ use iona_core::{Program, Read};
 use iona_mir::build::build;
 use iona_mir::{emit, verify};
 use iona_sir::Module;
-use iona_vm::{Limits, Outcome, Run, load, render, run_consuming, run_function_consuming};
+use iona_vm::{
+    DataValue, Limits, Outcome, Run, load, read_data, render, run_consuming, run_function_consuming,
+};
 
 /// What running a program gave.
 pub enum Ran {
@@ -268,25 +270,23 @@ pub fn run_tests(
                 case.name
             )));
         };
-        let (run, text) = run_function_consuming(&loaded, function, &[], limits, |heap, words| {
-            let mut out = String::new();
-            match result {
-                Some(ty) => render(&loaded.verified.unit, heap, words, ty, &mut out).map(|()| out),
-                None => Ok(out),
-            }
-        })
-        .map_err(|e| Failure::Bug(format!("run: {e:?}")))?;
+        let (run, value) =
+            run_function_consuming(&loaded, function, &[], limits, |heap, words| match result {
+                Some(ty) => read_data(&loaded.verified.unit, heap, words, ty),
+                None => Err("a test has no result type".to_owned()),
+            })
+            .map_err(|e| Failure::Bug(format!("run: {e:?}")))?;
         let verdict = match &run.outcome {
             Outcome::Returned(_) => {
-                let text = match text {
-                    Some(Ok(text)) => text,
+                let value = match value {
+                    Some(Ok(value)) => value,
                     Some(Err(message)) => return Err(Failure::Bug(message)),
-                    None => String::new(),
+                    None => return Err(Failure::Bug("a test returned no value".to_owned())),
                 };
                 if !run.leaks.is_empty() {
                     Verdict::Leaked(run.leaks.len())
                 } else {
-                    outcome_of(&text, case.compare)?
+                    outcome_of(&value, case.compare)?
                 }
             }
             Outcome::Stopped(stop) => Verdict::Stopped(surface_stop_name(stop.code)),
@@ -301,28 +301,21 @@ pub fn run_tests(
     Ok(runs)
 }
 
-/// The verdict of a test that returned, from its printed result: `True` or `False`, or for a
-/// comparison `Pass` or `(Fail left right)`, which the printer writes with the constructor's name
-/// and its fields in turn.
-fn outcome_of(text: &str, compare: bool) -> Result<Verdict, Failure> {
-    if !compare {
-        return match text {
-            "True" => Ok(Verdict::Passed),
-            "False" => Ok(Verdict::Failed(None)),
-            _ => Err(Failure::Bug(format!(
-                "a test returned `{text}`, not a Bool"
-            ))),
-        };
-    }
-    if text == "Pass" {
-        return Ok(Verdict::Passed);
-    }
-    let inner = text
-        .strip_prefix('(')
-        .and_then(|rest| rest.strip_suffix(')'))
-        .unwrap_or("");
-    match inner.split_whitespace().collect::<Vec<_>>()[..] {
-        ["Fail", left, right] => Ok(Verdict::Failed(Some((left.to_owned(), right.to_owned())))),
-        _ => Err(Failure::Bug(format!("a comparison test returned `{text}`"))),
+/// The verdict of a test that returned, from its value: for a plain test the constructor of its
+/// `Bool`, and for a comparison `Pass`, or `Fail` over the two operands. The constructor names are
+/// those the desugaring gives the outcome; the operands are the fields, read as integers.
+fn outcome_of(value: &DataValue, compare: bool) -> Result<Verdict, Failure> {
+    match (compare, value.ctor.as_str(), value.fields.as_slice()) {
+        (false, "True", []) => Ok(Verdict::Passed),
+        (false, "False", []) => Ok(Verdict::Failed(None)),
+        (true, "Pass", []) => Ok(Verdict::Passed),
+        (true, "Fail", [left, right]) => {
+            Ok(Verdict::Failed(Some((left.to_string(), right.to_string()))))
+        }
+        _ => Err(Failure::Bug(format!(
+            "a test returned `{}` with {} fields, which is not an outcome of its kind",
+            value.ctor,
+            value.fields.len()
+        ))),
     }
 }

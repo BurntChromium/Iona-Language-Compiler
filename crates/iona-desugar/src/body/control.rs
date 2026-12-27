@@ -35,7 +35,12 @@ pub(super) fn block(ds: &mut Ds<'_>, node: usize) {
                 pattern: 2,
             });
         } else if last {
-            seq.push(Task::Expr(item));
+            // A test's comparison ends its block, after the block's other items.
+            if ds.test_tail == Some(item) {
+                seq.push(Task::Compare { node: item });
+            } else {
+                seq.push(Task::Expr(item));
+            }
         } else {
             seq.push(Task::Expr(item));
             closes.push(Task::Node {

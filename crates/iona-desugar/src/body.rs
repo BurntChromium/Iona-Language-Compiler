@@ -64,6 +64,9 @@ pub(crate) enum Task {
         children: usize,
         pattern: usize,
     },
+    /// The comparison that ends a test's block, over its two operands, which are desugared here
+    /// after the block's other items.
+    Compare { node: usize },
     /// Emit a pipe stage whose name may be a method, over its last `children` subtrees.
     Pipe {
         symbol: SymbolId,
@@ -159,6 +162,7 @@ fn run(ds: &mut Ds<'_>) {
                 children,
                 pattern,
             } => scoped(ds, kind, span, children, pattern),
+            Task::Compare { node } => compare_tail(ds, node),
             Task::Pipe {
                 symbol,
                 candidate,
@@ -403,24 +407,32 @@ pub(crate) fn comparison_of(ds: &Ds<'_>, block: usize) -> Option<usize> {
         .then_some(last)
 }
 
-/// Desugars the body of a test, whose block is `block`. A block that ends in a comparison binds
-/// its operands once, and returns `Pass`, or `Fail` over both operands, so that the runner can
-/// show them. Any other block is an ordinary body returning `Bool`.
+/// Desugars the body of a test, whose block is `block`. A block that ends in the comparison
+/// `comparison` returns `Pass`, or `Fail` over both operands, so that the runner can show them. Any
+/// other block is an ordinary body returning `Bool`.
 pub(crate) fn test_function(
     ds: &mut Ds<'_>,
     decl: usize,
     block: usize,
     comparison: Option<usize>,
 ) -> Option<Body> {
-    let Some(binary) = comparison else {
-        return function(ds, decl, block);
-    };
+    ds.test_tail = comparison;
+    let body = function(ds, decl, block);
+    ds.test_tail = None;
+    body
+}
+
+/// The tail of a test's block: a comparison over its operands, each bound once. The operands are
+/// bound as `let`s in the block's scope, so they may use the block's earlier items; the comparison
+/// returns `Pass`, or `Fail` over both operands.
+fn compare_tail(ds: &mut Ds<'_>, binary: usize) {
     let span = ds.span(binary);
-    let &[left, right] = ds.kids(binary).as_slice() else {
-        return None;
+    let kids = ds.kids(binary);
+    let (&[left, right], op) = (kids.as_slice(), ds.token_kind(binary)) else {
+        ds.bug("a comparison without two operands", "the parser builds two");
+        ds.placeholder(span);
+        return;
     };
-    let op = ds.token_kind(binary);
-    ds.body = Body::default();
     let outcome = ds.outcome(span);
     let left_temp = ds.new_local("left");
     let right_temp = ds.new_local("right");
@@ -476,9 +488,6 @@ pub(crate) fn test_function(
     closes.reverse();
     seq.extend(closes);
     ds.push_seq(seq);
-    run(ds);
-    ds.body.local_count = ds.body.local_names.len() as u32;
-    Some(std::mem::take(&mut ds.body))
 }
 
 /// Emits a `Let` or an `Arm`, whose payload lists the binders of the pattern child.
