@@ -38,30 +38,48 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
             NodeKind::Unit => break ds.k().unit,
             NodeKind::Path => {
                 let names = named_children(ds, node);
-                if ds.has_child(node, NodeKind::TypeArgs) {
-                    let span = ds.span(node);
-                    ds.unsupported(span, "a generic type", "14");
-                    return None;
-                }
                 let &last = names.last()?;
                 let def = match ds.res_of(last) {
                     Res::Def(def) => def,
                     _ => return None,
                 };
+                let args = ds.child(node, NodeKind::TypeArgs);
                 if Some(def) == ds.res.int {
+                    if args.is_some() {
+                        let span = ds.span(last);
+                        ds.unsupported(span, "a type argument of `Int`", "14");
+                        return None;
+                    }
                     break ds.k().int;
                 }
                 match ds.rdef_kind(def) {
                     RKind::Type | RKind::DistinctType => match ds.core_of(def) {
-                        Some(data) => break ds.program.types.intern(Ty::Data(data)),
+                        Some(data) => break applied(ds, data, last, args)?,
                         None => {
-                            // A generic declaration: it has no core definition.
                             let span = ds.span(last);
                             ds.unsupported(span, "a generic type", "14");
                             return None;
                         }
                     },
+                    RKind::TypeParam => {
+                        if args.is_some() {
+                            let span = ds.span(last);
+                            ds.unsupported(span, "a type argument of a type parameter", "15");
+                            return None;
+                        }
+                        let Some(&index) = ds.tparams.get(&def) else {
+                            return None;
+                        };
+                        let text = ds.text(last);
+                        let name = ds.symbol(text);
+                        break ds.program.types.intern(Ty::Param { index, name });
+                    }
                     RKind::Alias => {
+                        if args.is_some() {
+                            let span = ds.span(last);
+                            ds.unsupported(span, "a generic type alias", "14");
+                            return None;
+                        }
                         steps += 1;
                         if steps > ds.res.defs.len() {
                             let span = ds.span(last);
@@ -77,11 +95,6 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                         let &(module, decl) = ds.aliases.get(&def)?;
                         ds.module = module;
                         node = alias_body(ds, decl)?;
-                    }
-                    RKind::TypeParam => {
-                        let span = ds.span(last);
-                        ds.unsupported(span, "a type parameter", "14");
-                        return None;
                     }
                     RKind::Trait => {
                         let span = ds.span(last);
@@ -131,6 +144,51 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
     let mut ty = base;
     while let Some(mode) = modes.pop() {
         ty = ds.program.types.intern(Ty::Ref(mode, ty));
+    }
+    Some(ty)
+}
+
+/// The application of a declared data type to the arguments written in `args`, as a spine. The
+/// number of arguments must be the type's arity. A reference is not a type argument yet.
+fn applied(
+    ds: &mut Ds<'_>,
+    data: iona_core::DefId,
+    name: usize,
+    args: Option<usize>,
+) -> Option<TypeId> {
+    let arity = ds.program.defs[data.index()].arity();
+    let written: Vec<usize> = args.map(|a| ds.kids(a)).unwrap_or_default();
+    if written.len() != arity {
+        let span = ds.span(name);
+        let text = ds.text(name);
+        let plural = if arity == 1 { "" } else { "s" };
+        ds.diags.push(
+            Diagnostic::new(
+                Code::WrongArgumentCount,
+                format!(
+                    "`{text}` takes {arity} type argument{plural}, but {} {} written",
+                    written.len(),
+                    if written.len() == 1 { "is" } else { "are" }
+                ),
+            )
+            .with_primary(span, format!("`{text}` is applied here")),
+        );
+        return None;
+    }
+    let mut ty = ds.program.types.intern(Ty::Data(data));
+    for arg in written {
+        if ds.kind(arg) == NodeKind::Row {
+            let span = ds.span(arg);
+            ds.unsupported(span, "a row as a type argument", "16");
+            return None;
+        }
+        let value = translate(ds, arg)?;
+        if matches!(ds.program.types.get(value), Ty::Ref(..)) {
+            let span = ds.span(arg);
+            ds.unsupported(span, "a reference as a type argument", "14");
+            return None;
+        }
+        ty = ds.program.types.intern(Ty::Apply(ty, value));
     }
     Some(ty)
 }

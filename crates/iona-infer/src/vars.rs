@@ -3,24 +3,56 @@
 //! and the types of references share one representation. Binding a variable wakes the deferred
 //! items waiting on it, which go to [`Vars::ready`]; a worklist of those items replaces any sweep
 //! over the program.
+//!
+//! Terms are built by unification, which does not check that a variable's term does not contain
+//! the variable itself. A cyclic term is an infinite type; every walk here terminates on one, and
+//! [`Vars::freeze`] reports it, so the cost of the check is paid only where a type is read.
 
-use iona_core::{DefId, RefMode, Ty, TypeId, Types};
+use std::collections::HashMap;
+
+use iona_base::limits::MAX_SYNTAX_NESTING;
+use iona_core::{DefId, Program, RefMode, SymbolId, Ty, TypeId, Types};
 
 /// A type variable. Its representative is found by [`Vars::find`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Var(u32);
 
-/// What a variable is bound to. The children of a reference are variables, so a term refers to
-/// other types only through the table.
+/// What a variable is bound to. The children of a reference or an application are variables, so
+/// a term refers to other types only through the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Term {
     Int,
     Data(DefId),
+    /// A type parameter of the declaration whose body is being checked. It is rigid: it unifies
+    /// with itself, and with nothing else.
+    Param { index: u32, name: SymbolId },
+    /// An application of a type constructor to one argument.
+    Apply(Var, Var),
     /// A reference to a place of the variable's type.
     Ref(RefMode, Var),
     /// The type of something that already has an error. It unifies with everything, so one
     /// mistake gives one diagnostic.
     Err,
+}
+
+/// A type read from the table: interned, unknown, or not finite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frozen {
+    /// The interned type, with its nesting.
+    Ty(TypeId),
+    /// A variable with no term, or with an error.
+    Unknown,
+    /// A term that contains itself.
+    Cycle,
+    /// A term nested deeper than the front end allows.
+    TooDeep,
+}
+
+/// The state of a term in a freeze walk: entered and not yet read, or read.
+#[derive(Clone, Copy)]
+pub enum Walk {
+    Open,
+    Done(Frozen, u32),
 }
 
 /// The union-find table. Every operation is near constant time: finds use path halving, and
@@ -37,8 +69,9 @@ pub struct Vars {
     waiting: Vec<Vec<u32>>,
     /// Items whose variable was bound since they last looked, to be retried.
     pub ready: Vec<u32>,
-    /// The pairs still to unify, kept here so that a unification allocates nothing.
-    stack: Vec<(Var, Var)>,
+    /// The pairs still to unify, kept here so that a unification allocates nothing. Each pair
+    /// says whether a reference may be looked through.
+    stack: Vec<(Var, Var, bool)>,
 }
 
 impl Vars {
@@ -100,7 +133,8 @@ impl Vars {
     }
 
     /// Whether binding `root` to the reference `term` would make a type contain itself. The
-    /// references form a chain, so the walk is a loop.
+    /// references form a chain, so the walk is a loop. A reference chain that loops through an
+    /// application is caught when the type is read.
     fn occurs(&mut self, root: u32, term: Term) -> bool {
         let Term::Ref(_, mut cur) = term else {
             return false;
@@ -121,13 +155,17 @@ impl Vars {
     ///
     /// A strict unification compares the types exactly. A loose one, used where a value meets a
     /// place and at boundaries that Own checks, looks through a reference on either side: the
-    /// reference's mode is the later pass's to decide, so it is not compared at all.
+    /// reference's mode is the later pass's to decide, so it is not compared at all. The arguments
+    /// of an application are always compared strictly.
+    ///
+    /// Two bound representatives with the same constructor are linked before their children are
+    /// compared, so a cyclic pair of terms is not compared forever.
     pub fn unify(&mut self, a: Var, b: Var, loose: bool) -> bool {
         let loose = loose && !self.exact;
         let mut ok = true;
         self.stack.clear();
-        self.stack.push((a, b));
-        while let Some((x, y)) = self.stack.pop() {
+        self.stack.push((a, b, loose));
+        while let Some((x, y, lz)) = self.stack.pop() {
             let rx = self.find(x);
             let ry = self.find(y);
             if rx == ry {
@@ -153,12 +191,19 @@ impl Vars {
                     (Term::Err, _) | (_, Term::Err) => {}
                     (Term::Int, Term::Int) => {}
                     (Term::Data(d), Term::Data(e)) => ok &= d == e,
+                    (Term::Param { index: i, .. }, Term::Param { index: j, .. }) => ok &= i == j,
+                    (Term::Apply(f, p), Term::Apply(g, q)) => {
+                        self.parent[rx as usize] = ry;
+                        self.stack.push((f, g, false));
+                        self.stack.push((p, q, false));
+                    }
                     (Term::Ref(m, p), Term::Ref(n, q)) => {
                         ok &= !self.exact || m == n;
-                        self.stack.push((p, q));
+                        self.parent[rx as usize] = ry;
+                        self.stack.push((p, q, lz));
                     }
-                    (Term::Ref(_, p), _) if loose => self.stack.push((p, y)),
-                    (_, Term::Ref(_, q)) if loose => self.stack.push((x, q)),
+                    (Term::Ref(_, p), _) if lz => self.stack.push((p, y, lz)),
+                    (_, Term::Ref(_, q)) if lz => self.stack.push((x, q, lz)),
                     _ => ok = false,
                 },
             }
@@ -166,62 +211,233 @@ impl Vars {
         ok
     }
 
-    /// Renders a type for a message. The chain of references is walked by a loop, and an unbound
-    /// variable shows as `_`.
-    pub fn show(&mut self, var: Var, names: &dyn Fn(DefId) -> String) -> String {
-        let mut out = String::new();
+    /// The head of an application spine and its arguments, from the left. `None` when the spine
+    /// does not end, which only a cyclic term does: a finite spine has fewer links than there are
+    /// variables.
+    pub fn spine(&mut self, var: Var) -> Option<(Var, Vec<Var>)> {
+        let limit = self.parent.len();
+        let mut args = Vec::new();
         let mut cur = var;
         loop {
             let root = self.find(cur);
             match self.term[root as usize] {
-                Some(Term::Ref(mode, next)) => {
-                    out.push_str("ref ");
-                    out.push_str(mode.word());
-                    out.push(' ');
-                    cur = next;
+                Some(Term::Apply(head, arg)) => {
+                    if args.len() > limit {
+                        return None;
+                    }
+                    args.push(arg);
+                    cur = head;
                 }
-                Some(Term::Int) => {
-                    out.push_str("Int");
-                    return out;
-                }
-                Some(Term::Data(def)) => {
-                    out.push_str(&names(def));
-                    return out;
-                }
-                Some(Term::Err) => {
-                    out.push('?');
-                    return out;
-                }
-                None => {
-                    out.push('_');
-                    return out;
+                _ => {
+                    args.reverse();
+                    return Some((Var(root), args));
                 }
             }
         }
     }
 
-    /// The interned type of a variable, when it is fully known and has no error. A reference
-    /// chain is interned from the inside out, by a loop.
-    pub fn freeze(&mut self, var: Var, types: &mut Types) -> Option<TypeId> {
-        let mut modes = Vec::new();
-        let mut cur = var;
-        let base = loop {
-            let root = self.find(cur);
-            match self.term[root as usize]? {
-                Term::Ref(mode, next) => {
-                    modes.push(mode);
-                    cur = next;
-                }
-                Term::Int => break Ty::Int,
-                Term::Data(def) => break Ty::Data(def),
-                Term::Err => return None,
-            }
-        };
-        let mut id = types.intern(base);
-        while let Some(mode) = modes.pop() {
-            id = types.intern(Ty::Ref(mode, id));
+    /// Renders a type for a message. Each walk is bounded by the nesting the front end allows, so a
+    /// cyclic term shows as an ellipsis rather than looping. An unbound variable shows as `_`.
+    pub fn show(&mut self, var: Var, program: &Program) -> String {
+        let mut out = String::new();
+        self.show_into(var, program, 0, &mut out);
+        out
+    }
+
+    fn show_into(&mut self, var: Var, program: &Program, depth: usize, out: &mut String) {
+        if depth > MAX_SYNTAX_NESTING {
+            out.push('…');
+            return;
         }
-        Some(id)
+        let mut cur = var;
+        let mut refs = Vec::new();
+        loop {
+            let root = self.find(cur);
+            match self.term[root as usize] {
+                Some(Term::Ref(mode, next)) => {
+                    refs.push(mode);
+                    cur = next;
+                    if refs.len() > self.parent.len() {
+                        out.push('…');
+                        return;
+                    }
+                }
+                _ => break,
+            }
+        }
+        for mode in refs {
+            out.push_str("ref ");
+            out.push_str(mode.word());
+            out.push(' ');
+        }
+        let Some((head, args)) = self.spine(cur) else {
+            out.push('…');
+            return;
+        };
+        match self.term[head.0 as usize] {
+            Some(Term::Int) => out.push_str("Int"),
+            Some(Term::Data(def)) => out.push_str(&program.defs[def.index()].name),
+            Some(Term::Param { name, .. }) => out.push_str(&program.symbols[name.index()]),
+            Some(Term::Err) => out.push('?'),
+            Some(Term::Apply(..) | Term::Ref(..)) => out.push('…'),
+            None => out.push('_'),
+        }
+        if !args.is_empty() {
+            out.push('[');
+            for (k, arg) in args.into_iter().enumerate() {
+                if k > 0 {
+                    out.push_str(", ");
+                }
+                self.show_into(arg, program, depth + 1, out);
+            }
+            out.push(']');
+        }
+    }
+
+    /// A copy of a type with the arguments substituted for its parameters: each parameter `i` becomes
+    /// `args[i]`. Bound constructors are copied, unbound variables and the concrete types are shared,
+    /// and a term that is already copied is reused, so the copy costs what the type's distinct terms
+    /// cost. The walk is an explicit stack, so the depth of a type does not reach the Rust stack.
+    pub fn instantiate(&mut self, var: Var, args: &[Var]) -> Var {
+        let root = self.find(var);
+        let mut copies: HashMap<u32, Var> = HashMap::new();
+        let mut stack = vec![(root, false)];
+        while let Some((r, expanded)) = stack.pop() {
+            if expanded {
+                // Both children were entered, so each has its copy, and a cycle reads the copy
+                // that is being built.
+                let copy = copies[&r];
+                let built = match self.term[r as usize] {
+                    Some(Term::Apply(f, a)) => {
+                        let f = copies[&self.find(f)];
+                        let a = copies[&self.find(a)];
+                        Term::Apply(f, a)
+                    }
+                    Some(Term::Ref(mode, inner)) => Term::Ref(mode, copies[&self.find(inner)]),
+                    _ => continue,
+                };
+                self.term[copy.0 as usize] = Some(built);
+                continue;
+            }
+            if copies.contains_key(&r) {
+                continue;
+            }
+            match self.term[r as usize] {
+                None | Some(Term::Int | Term::Data(_) | Term::Err) => {
+                    copies.insert(r, Var(r));
+                }
+                Some(Term::Param { index, .. }) => {
+                    let copy = args.get(index as usize).copied().unwrap_or(Var(r));
+                    copies.insert(r, copy);
+                }
+                Some(Term::Ref(_, inner)) => {
+                    let copy = self.new_var();
+                    copies.insert(r, copy);
+                    stack.push((r, true));
+                    let inner = self.find(inner);
+                    if !copies.contains_key(&inner) {
+                        stack.push((inner, false));
+                    }
+                }
+                Some(Term::Apply(f, a)) => {
+                    let copy = self.new_var();
+                    copies.insert(r, copy);
+                    stack.push((r, true));
+                    for child in [f, a] {
+                        let child = self.find(child);
+                        if !copies.contains_key(&child) {
+                            stack.push((child, false));
+                        }
+                    }
+                }
+            }
+        }
+        copies[&root]
+    }
+
+    /// The interned type of a variable, when it is known and finite, and its nesting. Each term
+    /// is read once per `memo`, so a walk over all of a body's variables costs what their distinct
+    /// terms cost. A reference chain and an application are read by an explicit stack.
+    pub fn freeze(&mut self, var: Var, types: &mut Types, memo: &mut FreezeMemo) -> Frozen {
+        let start = self.find(var);
+        let mut stack = vec![(start, false)];
+        while let Some((r, expanded)) = stack.pop() {
+            if expanded {
+                let (result, depth) = self.combine(r, types, memo);
+                memo.insert(r, Walk::Done(result, depth));
+                continue;
+            }
+            match memo.get(&r) {
+                Some(Walk::Done(..)) => continue,
+                Some(Walk::Open) => {
+                    memo.insert(r, Walk::Done(Frozen::Cycle, 0));
+                    continue;
+                }
+                None => {}
+            }
+            match self.term[r as usize] {
+                None | Some(Term::Err) => {
+                    memo.insert(r, Walk::Done(Frozen::Unknown, 0));
+                }
+                Some(Term::Int | Term::Data(_) | Term::Param { .. }) => {
+                    let (result, depth) = self.combine(r, types, memo);
+                    memo.insert(r, Walk::Done(result, depth));
+                }
+                Some(Term::Ref(_, inner)) => {
+                    memo.insert(r, Walk::Open);
+                    stack.push((r, true));
+                    let child = self.find(inner);
+                    stack.push((child, false));
+                }
+                Some(Term::Apply(f, a)) => {
+                    memo.insert(r, Walk::Open);
+                    stack.push((r, true));
+                    for child in [a, f] {
+                        let child = self.find(child);
+                        stack.push((child, false));
+                    }
+                }
+            }
+        }
+        match memo.get(&start) {
+            Some(Walk::Done(result, _)) => *result,
+            _ => Frozen::Unknown,
+        }
+    }
+
+    /// The result of a term whose children have been read: interned from them, with its nesting.
+    fn combine(&mut self, r: u32, types: &mut Types, memo: &FreezeMemo) -> (Frozen, u32) {
+        let parts: Vec<Var> = match self.term[r as usize] {
+            Some(Term::Ref(_, inner)) => vec![inner],
+            Some(Term::Apply(f, a)) => vec![f, a],
+            _ => Vec::new(),
+        };
+        let mut children = Vec::with_capacity(parts.len());
+        let mut deepest = 0u32;
+        for part in parts {
+            let root = self.find(part);
+            match memo.get(&root) {
+                Some(Walk::Done(Frozen::Ty(t), depth)) => {
+                    children.push(*t);
+                    deepest = deepest.max(*depth);
+                }
+                Some(Walk::Done(other, _)) => return (*other, 0),
+                _ => return (Frozen::Unknown, 0),
+            }
+        }
+        let ty = match (self.term[r as usize], children.as_slice()) {
+            (Some(Term::Int), _) => Ty::Int,
+            (Some(Term::Data(def)), _) => Ty::Data(def),
+            (Some(Term::Param { index, name }), _) => Ty::Param { index, name },
+            (Some(Term::Ref(mode, _)), [inner]) => Ty::Ref(mode, *inner),
+            (Some(Term::Apply(..)), [head, arg]) => Ty::Apply(*head, *arg),
+            _ => return (Frozen::Unknown, 0),
+        };
+        let depth = deepest + 1;
+        if depth as usize > MAX_SYNTAX_NESTING {
+            return (Frozen::TooDeep, depth);
+        }
+        (Frozen::Ty(types.intern(ty)), depth)
     }
 
     /// Drains the worklist of woken items: takes them out, so the caller can retry each.
@@ -229,3 +445,6 @@ impl Vars {
         std::mem::take(&mut self.ready)
     }
 }
+
+/// The memo of a freeze walk: each term's state, shared by the walks of one body.
+pub type FreezeMemo = HashMap<u32, Walk>;

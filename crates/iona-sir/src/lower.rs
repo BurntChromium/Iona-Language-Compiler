@@ -293,8 +293,12 @@ impl<'a> Lowering<'a> {
     fn declare_items(&mut self) -> Result<(), LowerError> {
         let program = self.program;
         // Data types first, so that field types can refer to any of them.
+        // A generic data type has no SIR form: the driver reports a program that uses one before it
+        // is lowered, and a generic type nothing uses is never needed.
         for (index, def) in program.defs.iter().enumerate() {
-            if let DefKind::Data { .. } = def.kind {
+            if let DefKind::Data { .. } = def.kind
+                && def.arity() == 0
+            {
                 let name = self.m.sym(&def.name);
                 let id = DataId(self.m.datas.len() as u32);
                 self.m.datas.push(Data {
@@ -313,7 +317,9 @@ impl<'a> Lowering<'a> {
         }
         // The groups, once every data type has its id: a group's representative is a data type.
         for (index, def) in program.defs.iter().enumerate() {
-            if let DefKind::Data { .. } = def.kind {
+            if let DefKind::Data { .. } = def.kind
+                && def.arity() == 0
+            {
                 let rep = program.group.get(index).map_or(index, |g| g.index());
                 let Some(group) = self.data_of.get(rep).copied().flatten() else {
                     return Err(bug("a recursive group has no data type", def.name.clone()));
@@ -326,6 +332,9 @@ impl<'a> Lowering<'a> {
             let DefKind::Data { ctors } = &def.kind else {
                 continue;
             };
+            if def.arity() > 0 {
+                continue;
+            }
             let data = self.data_of[index].expect("a data type has an id");
             let start = self.m.ctors.len() as u32;
             for (tag, &ctor_def) in ctors.iter().enumerate() {
@@ -435,6 +444,12 @@ impl<'a> Lowering<'a> {
                     return Err(bug(
                         "a type was not inferred before lowering",
                         String::new(),
+                    ));
+                }
+                CoreTy::Param { .. } | CoreTy::Apply(..) => {
+                    return Err(bug(
+                        "a generic type reached lowering",
+                        "the driver reports generic code before it is lowered".to_string(),
                     ));
                 }
                 CoreTy::Data(def) => {

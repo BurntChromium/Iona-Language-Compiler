@@ -175,10 +175,9 @@ fn a_pipe_to_a_name_that_is_nothing_is_reported_at_the_name() {
 }
 
 #[test]
-fn a_generic_function_declared_by_the_user_is_not_supported_yet() {
+fn a_generic_function_declared_by_the_user_desugars() {
     let text = "fn id [A] (x : A) -> A = x\n";
-    let found = diagnostics(text);
-    assert!(found[0].starts_with("not-supported-yet "), "{found:?}");
+    assert_eq!(diagnostics(text), Vec::<String>::new());
 }
 
 /// `big` takes `n` parameters and calls `small`, which takes `args` parameters, with `args`

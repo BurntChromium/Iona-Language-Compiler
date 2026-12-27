@@ -33,11 +33,39 @@ impl<'a> Env<'a> {
         }
     }
 
+    /// The data type of a type, or of the head of an application.
     pub fn data_of(&self, ty: TypeId) -> Option<DefId> {
+        let mut cur = ty;
+        loop {
+            match self.ty(cur) {
+                Ty::Data(def) => return Some(def),
+                Ty::Apply(head, _) => cur = head,
+                _ => return None,
+            }
+        }
+    }
+
+    /// The type of a field of a record-like type (one constructor), at the type: the field's type
+    /// with the type's arguments substituted.
+    pub fn record_field(&self, parent: TypeId, field: u32) -> Option<TypeId> {
+        let data = self.data_of(parent)?;
+        let ctor = self.ctors(data).first().copied()?;
+        self.program.field_type(parent, ctor, field as usize)
+    }
+
+    /// The name of a type parameter, when the type is one.
+    pub fn param_name(&self, ty: TypeId) -> Option<&'a str> {
         match self.ty(ty) {
-            Ty::Data(def) => Some(def),
+            Ty::Param { name, .. } => Some(self.program.symbols[name.index()].as_str()),
             _ => None,
         }
+    }
+
+    /// The types of the fields of a constructor, at a parent type, in declaration order.
+    fn field_types(&self, parent: TypeId, ctor: DefId) -> Vec<TypeId> {
+        (0..self.ctor_fields(ctor).len())
+            .filter_map(|field| self.program.field_type(parent, ctor, field))
+            .collect()
     }
 
     /// The constructors of a data type, in declaration order.
@@ -79,6 +107,7 @@ impl<'a> Env<'a> {
 
     fn compute_payloads(&self, tau: TypeId) -> Vec<TypeId> {
         // The sums reached from `tau` through single-constructor data (products), `tau` included.
+        // Each type is read at its own arguments, so a field of an applied type is its instance.
         let mut sums = Vec::new();
         let mut seen = HashSet::new();
         let mut work = vec![tau];
@@ -91,12 +120,8 @@ impl<'a> Env<'a> {
             };
             let ctors = self.ctors(data);
             match ctors {
-                [only] => {
-                    for field in self.ctor_fields(*only) {
-                        work.extend(field.ty);
-                    }
-                }
-                [_, _, ..] => sums.push(data),
+                [only] => work.extend(self.field_types(t, *only)),
+                [_, _, ..] => sums.push(t),
                 [] => {}
             }
         }
@@ -105,10 +130,10 @@ impl<'a> Env<'a> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
         let mut work = Vec::new();
-        for data in sums {
-            for &ctor in self.ctors(data) {
-                for field in self.ctor_fields(ctor) {
-                    work.extend(field.ty);
+        for sum in sums {
+            if let Some(data) = self.data_of(sum) {
+                for &ctor in self.ctors(data) {
+                    work.extend(self.field_types(sum, ctor));
                 }
             }
         }
@@ -119,18 +144,16 @@ impl<'a> Env<'a> {
             out.push(t);
             if let Some(data) = self.data_of(t) {
                 for &ctor in self.ctors(data) {
-                    for field in self.ctor_fields(ctor) {
-                        work.extend(field.ty);
-                    }
+                    work.extend(self.field_types(t, ctor));
                 }
             }
         }
         out
     }
 
-    /// Whether a value of `ty` can be copied. The capability is decided once by the core, so this
-    /// is a lookup: an owned data type has no copy, and every other type is plain.
+    /// Whether a value of `ty` can be copied. The capability of every type is decided once by the
+    /// core, so this is a lookup: an owned type has no copy, and every other type is plain.
     pub fn copyable(&self, ty: TypeId) -> bool {
-        iona_core::copyable_in(&self.program.types, &self.program.owned, ty)
+        iona_core::copyable_in(&self.program.owned_ty, ty)
     }
 }

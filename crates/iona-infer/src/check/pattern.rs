@@ -1,10 +1,12 @@
 //! Patterns: each pattern is checked from its root against the type its scrutinee has.
 
 use super::*;
+use crate::Instance;
 
 /// Checks a pattern from its root, against the type its scrutinee has. Each constructor in it is
 /// checked against its type, and its sub-patterns against the fields, read through any reference
-/// the scrutinee is.
+/// the scrutinee is. A constructor of a generic type is instantiated: its type arguments are fresh
+/// variables, which the scrutinee's type fixes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_pattern(
     st: &mut State,
@@ -14,6 +16,7 @@ pub(super) fn check_pattern(
     locals: &mut [Option<Var>],
     root: usize,
     expect: Var,
+    insts: &mut Vec<Instance>,
 ) {
     // Each entry is a pattern, the type it is checked against, and the span a mismatch of its
     // constructor is reported at: the scrutinee's for a root, which is the written expression that
@@ -69,7 +72,20 @@ pub(super) fn check_pattern(
                     Some(Term::Ref(mode, inner)) => (Some(mode), inner),
                     _ => (None, exp),
                 };
-                let pattern_ty = st.vars.with_term(Term::Data(data));
+                let arity = program.defs[data.index()].arity();
+                let args: Vec<Var> = (0..arity).map(|_| st.vars.new_var()).collect();
+                let mut pattern_ty = st.vars.with_term(Term::Data(data));
+                for &arg in &args {
+                    pattern_ty = st.vars.with_term(Term::Apply(pattern_ty, arg));
+                }
+                if arity > 0 {
+                    insts.push(Instance {
+                        node: node as u32,
+                        args: args.clone(),
+                        callee: ctor,
+                        span: at,
+                    });
+                }
                 // The scrutinee's mismatch is reported once: a later arm of the same scrutinee
                 // unifies as the first did, and is silent.
                 if !st.vars.unify(pattern_ty, base, false)
@@ -94,10 +110,13 @@ pub(super) fn check_pattern(
                 }
                 for (k, sub) in subs.into_iter().enumerate() {
                     let sub_ty = match ctor_sig.params.get(k) {
-                        Some(&field) => match field_ref {
-                            Some(mode) => st.vars.with_term(Term::Ref(mode, field)),
-                            None => field,
-                        },
+                        Some(&field) => {
+                            let field = st.vars.instantiate(field, &args);
+                            match field_ref {
+                                Some(mode) => st.vars.with_term(Term::Ref(mode, field)),
+                                None => field,
+                            }
+                        }
                         None => st.vars.with_term(Term::Err),
                     };
                     stack.push((sub, sub_ty, body.origin[sub]));

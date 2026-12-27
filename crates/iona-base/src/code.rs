@@ -325,6 +325,24 @@ codes! {
         "names the roadmap item that adds it, and the rest of the program is still checked.\n\n",
         "For example, a lambda `fn x -> x` is rejected until closures arrive, in roadmap item 10f.\n",
     );
+    PolymorphicRecursion => "polymorphic-recursion", Error, concat!(
+        "A generic function calls itself, or a function in its recursive group, at type arguments \
+         that are not its own parameters. Each function of a recursive group is checked at its own \
+         type parameters, so the types of the instances it needs are the ones it was given, and \
+         the compiler can enumerate them. A call that builds a larger type from a parameter, such \
+         as `f(Pair[A])` inside `f[A]`, would need an instance of `f` at a type that is larger \
+         than the one it has, without end.\n\n",
+        "For example, `fn f[A] (x : A) -> Int = f (Some x)` is rejected. Pass the function's own \
+         parameter, as `f x` does, or call a type that does not depend on the parameters.\n",
+    );
+    UnboundedType => "unbounded-type", Error, concat!(
+        "A data type with a type parameter contains itself at a larger argument, as in \
+         `type T[A] { | Leaf | Node T[T[A]] }`. Each use of `T` at a type would need `T` at a \
+         bigger type, and so on without end, so the compiler cannot enumerate the types that \
+         `T` stands for.\n\n",
+        "Make the recursive occurrence use the parameters as they are, as `Node T[A]` does, or \
+         hold the larger type in a type that is declared apart.\n",
+    );
     MissingField => "missing-field", Error, concat!(
         "A record literal or a record pattern does not name every field of its constructor. Each ",
         "field appears once, so the value or the pattern has all of them.\n\n",

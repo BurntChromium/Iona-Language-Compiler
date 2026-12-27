@@ -85,9 +85,15 @@ fn ret_of(c: &Checked, name: &str) -> String {
     show(c, c.program.types.get(*ty))
 }
 
+fn show_id(c: &Checked, ty: iona_core::TypeId) -> String {
+    show(c, c.program.types.get(ty))
+}
+
 fn show(c: &Checked, ty: Ty) -> String {
     match ty {
         Ty::Int => "Int".to_string(),
+        Ty::Param { name, .. } => c.program.symbols[name.index()].clone(),
+        Ty::Apply(head, arg) => format!("{}[{}]", show_id(c, head), show_id(c, arg)),
         Ty::Unknown => "unknown".to_string(),
         Ty::Data(def) => c.program.defs[def.index()].name.clone(),
         Ty::Ref(mode, inner) => {

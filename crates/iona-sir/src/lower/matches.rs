@@ -65,6 +65,12 @@ impl<'a> Lowering<'a> {
                 }
             }
             CoreTy::Int => (None, MatchMode::Move, None),
+            CoreTy::Param { .. } | CoreTy::Apply(..) => {
+                return Err(bug(
+                    "a generic type reached lowering",
+                    "the driver reports generic code before it is lowered".to_string(),
+                ));
+            }
             CoreTy::Unknown => {
                 return Err(bug(
                     "a type was not inferred before lowering",

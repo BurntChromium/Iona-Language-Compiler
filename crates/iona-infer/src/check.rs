@@ -15,7 +15,7 @@ use iona_core::{Body, DefId, DefKind, Kind, Lang, PIPED_SEQ, Primitive, Program,
 
 use crate::vars::{Term, Var};
 
-use crate::{BodyVars, Member, State, decl};
+use crate::{BodyVars, GroupUse, Instance, Member, State, decl};
 
 mod choice;
 mod expect;
@@ -29,6 +29,12 @@ pub(crate) use finish::finish;
 use member::*;
 use pattern::*;
 
+/// A use of a definition, instantiated: the variables of its parameters and result at this use.
+pub(crate) struct Inst {
+    pub params: Vec<Var>,
+    pub ret: Var,
+}
+
 /// Checks the body of a function, which is `def`, and records its variables under `slot`.
 pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefId, slot: u32) {
     let Some(sig) = st.sigs[def.index()].clone() else {
@@ -36,6 +42,8 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
     };
     let n = body.len();
     let mut tv: Vec<Var> = (0..n).map(|_| st.vars.new_var()).collect();
+    let mut calls: Vec<Option<Inst>> = (0..n).map(|_| None).collect();
+    let mut insts: Vec<Instance> = Vec::new();
     let mut locals: Vec<Option<Var>> = vec![None; body.local_count as usize];
     for (local, param) in sig
         .params
@@ -82,26 +90,12 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
                 exp[kids[1]] = exp[i];
             }
             Kind::Call | Kind::Construct => {
-                let callee = DefId::new(body.payload[i] as usize);
-                let params = st.sigs[callee.index()].as_ref().map(|s| s.params.clone());
-                let kids = body.children(i);
-                if let Some(params) = params {
-                    for (&kid, &param) in kids.iter().zip(&params) {
-                        exp[kid] = Some(param);
-                    }
-                }
+                instantiate_call(st, program, body, slot, i, &mut calls, &mut exp, &mut insts);
             }
             Kind::CtorChoice => {
                 resolve_choice(st, program, body, i, exp[i]);
                 if body.kind[i] == Kind::Construct {
-                    let ctor = DefId::new(body.payload[i] as usize);
-                    let params = st.sigs[ctor.index()].as_ref().map(|s| s.params.clone());
-                    let kids = body.children(i);
-                    if let Some(params) = params {
-                        for (&kid, &param) in kids.iter().zip(&params) {
-                            exp[kid] = Some(param);
-                        }
-                    }
+                    instantiate_call(st, program, body, slot, i, &mut calls, &mut exp, &mut insts);
                 }
             }
             _ => {}
@@ -113,10 +107,10 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
         if is_pat[i] {
             if pat_root[i] {
                 let expect = exp[i].unwrap_or_else(|| st.vars.new_var());
-                check_pattern(st, program, body, &tv, &mut locals, i, expect);
+                check_pattern(st, program, body, &tv, &mut locals, i, expect, &mut insts);
             }
         } else {
-            forward(st, program, body, slot, &mut tv, &mut locals, exp[i], i);
+            forward(st, program, body, slot, &mut tv, &mut locals, exp[i], i, &calls);
         }
         drain(st, program);
     }
@@ -136,7 +130,71 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
         );
         drain(st, program);
     }
-    st.bodies[slot as usize] = Some(BodyVars { nodes: tv });
+    st.bodies[slot as usize] = Some(BodyVars { nodes: tv, insts });
+}
+
+/// Instantiates a use of a function or a constructor: fresh variables for its type parameters, and
+/// the parameters and result instantiated with them. The parameters' types are the expectations of
+/// the arguments. A use of a generic member of the caller's own recursive group is recorded, since
+/// the group uses its members at its own parameters only.
+#[allow(clippy::too_many_arguments)]
+fn instantiate_call(
+    st: &mut State,
+    program: &Program,
+    body: &Body,
+    slot: u32,
+    i: usize,
+    calls: &mut [Option<Inst>],
+    exp: &mut [Option<Var>],
+    insts: &mut Vec<Instance>,
+) {
+    let callee = DefId::new(body.payload[i] as usize);
+    let Some(sig) = st.sigs[callee.index()].clone() else {
+        return;
+    };
+    let arity = program.defs[callee.index()].arity();
+    let span = body.origin[i];
+    let args: Vec<Var> = (0..arity).map(|_| st.vars.new_var()).collect();
+    let callee_slot = st.slot_of[callee.index()];
+    let in_group = callee_slot != u32::MAX
+        && st.component[callee_slot as usize] == st.component[slot as usize];
+    if arity > 0 && in_group && st.vars.term(sig.ret).is_none() {
+        let name = program.defs[callee.index()].name.clone();
+        st.diags.push(
+            Diagnostic::new(
+                Code::TypeAnnotationNeeded,
+                format!("the result type of `{name}` is not known where its recursive group uses it"),
+            )
+            .with_primary(span, "this use needs the result type")
+            .with_help(format!("write the result type of `{name}`, such as `-> Int`")),
+        );
+    }
+    let params: Vec<Var> = sig
+        .params
+        .iter()
+        .map(|&param| st.vars.instantiate(param, &args))
+        .collect();
+    let ret = st.vars.instantiate(sig.ret, &args);
+    if arity > 0 {
+        insts.push(Instance {
+            node: i as u32,
+            args: args.clone(),
+            callee,
+            span,
+        });
+        if in_group {
+            st.group_uses.push(GroupUse {
+                args: args.clone(),
+                callee,
+                span,
+                caller_arity: body.param_count,
+            });
+        }
+    }
+    for (&kid, &param) in body.children(i).iter().zip(&params) {
+        exp[kid] = Some(param);
+    }
+    calls[i] = Some(Inst { params, ret });
 }
 
 /// Marks a pattern's subtree, which the forward pass skips, and its root, which checks it.
@@ -167,6 +225,7 @@ fn forward(
     locals: &mut [Option<Var>],
     expect: Option<Var>,
     i: usize,
+    calls: &[Option<Inst>],
 ) {
     let kids = body.children(i);
     let span = body.origin[i];
@@ -233,6 +292,9 @@ fn forward(
             let Some(callee_sig) = st.sigs[callee.index()].clone() else {
                 return;
             };
+            let Some(inst) = calls[i].as_ref() else {
+                return;
+            };
             let help = operator_help(program, callee);
             let secondary_label = if body.kind[i] == Kind::Call {
                 "the parameter is declared here"
@@ -241,7 +303,7 @@ fn forward(
             };
             for (k, &kid) in kids.iter().enumerate() {
                 if let (Some(&param), Some(&at)) =
-                    (callee_sig.params.get(k), callee_sig.param_spans.get(k))
+                    (inst.params.get(k), callee_sig.param_spans.get(k))
                 {
                     expect_type(
                         st,
@@ -255,7 +317,7 @@ fn forward(
                     );
                 }
             }
-            st.vars.unify(tv[i], callee_sig.ret, false);
+            st.vars.unify(tv[i], inst.ret, false);
         }
         Kind::CtorChoice => {
             // Not resolved, and already reported.

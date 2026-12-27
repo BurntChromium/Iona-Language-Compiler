@@ -10,7 +10,7 @@ use iona_base::{Code, FileId, Severity, SourceMap, Span, sort_diagnostics};
 use iona_bc::codec::{decode, encode};
 use iona_bc::unit::StopCode;
 use iona_bc::verify::verify as verify_unit;
-use iona_core::{Program, Read};
+use iona_core::{DefKind, NO_INST, Program, Read, Ty, TypeId};
 use iona_mir::build::build;
 use iona_mir::{emit, verify};
 use iona_sir::Module;
@@ -104,6 +104,54 @@ pub fn read_and_check(map: &mut SourceMap, file: FileId) -> Read {
     }
     sort_diagnostics(&mut read.diagnostics, map);
     read
+}
+
+/// The first use of generic code in a checked program, with what it is, when there is one. The back
+/// end does not lower generic code yet: checking accepts it, and running reports it here, as a
+/// construct that arrives with monomorphization. The generic types of the standard library are
+/// reported only where a program's code uses them, so a program that does not use them runs as it
+/// did before.
+pub fn generic_use(program: &Program) -> Option<(Span, &'static str)> {
+    if let Some(span) = program.first_generic {
+        return Some((span, "a generic declaration"));
+    }
+    let generic = generic_types(&program.types);
+    for def in &program.defs {
+        let DefKind::Fn { params, ret, body, .. } = &def.kind else {
+            continue;
+        };
+        let signature = params.iter().map(|p| p.ty).chain(std::iter::once(*ret));
+        if signature.flatten().any(|ty| generic[ty.index()]) {
+            return Some((def.span, "a generic type"));
+        }
+        let Some(body) = body.as_deref() else {
+            continue;
+        };
+        for i in 0..body.len() {
+            if body.inst[i] != NO_INST {
+                return Some((body.origin[i], "a use of a generic function or constructor"));
+            }
+            if generic[body.ty[i].index()] {
+                return Some((body.origin[i], "a generic type"));
+            }
+        }
+    }
+    None
+}
+
+/// Whether each interned type mentions a type parameter or an application, by its id. A type is
+/// interned after its parts, so one pass in id order decides every type.
+fn generic_types(types: &iona_core::Types) -> Vec<bool> {
+    let mut out = Vec::with_capacity(types.len());
+    for index in 0..types.len() {
+        let generic = match types.get(TypeId::new(index)) {
+            Ty::Param { .. } | Ty::Apply(..) => true,
+            Ty::Ref(_, inner) => out[inner.index()],
+            Ty::Int | Ty::Data(_) | Ty::Unknown => false,
+        };
+        out.push(generic);
+    }
+    out
 }
 
 /// Runs `main` of a checked program on the VM under `limits`.

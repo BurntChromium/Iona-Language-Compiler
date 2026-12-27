@@ -1,6 +1,8 @@
 //! The end of the program: the types that are still unknown are reported.
 
 use super::*;
+use crate::vars::Frozen;
+use iona_core::Ty;
 
 /// The end of the program: each type that is still unknown is reported, asking for an annotation.
 /// Results are always reported. Bindings and field reads are reported only when nothing else is,
@@ -22,6 +24,11 @@ pub(crate) fn finish(st: &mut State, program: &Program, bodies: &[(DefId, Box<Bo
             );
         }
     }
+    if !st.diags.is_empty() {
+        return;
+    }
+    instantiations(st, program, bodies);
+    polymorphic_recursion(st, program);
     if !st.diags.is_empty() {
         return;
     }
@@ -57,4 +64,88 @@ pub(crate) fn finish(st: &mut State, program: &Program, bodies: &[(DefId, Box<Bo
             }
         }
     }
+}
+
+/// Each use of a generic definition whose type arguments are still unknown is reported: the
+/// argument is not fixed by anything in the program, so it needs an annotation.
+fn instantiations(st: &mut State, program: &Program, bodies: &[(DefId, Box<Body>)]) {
+    let mut memo = crate::Memo::new();
+    let mut scratch = iona_core::Types::new();
+    for (k, (_, _)) in bodies.iter().enumerate() {
+        let Some(vars) = st.bodies[k].as_ref() else {
+            continue;
+        };
+        let instances: Vec<(Vec<crate::Var>, DefId, Span)> = vars
+            .insts
+            .iter()
+            .map(|instance| (instance.args.clone(), instance.callee, instance.span))
+            .collect();
+        for (args, callee, span) in instances {
+            let unknown = args
+                .iter()
+                .any(|&arg| st.vars.freeze(arg, &mut scratch, &mut memo) == Frozen::Unknown);
+            if unknown {
+                let name = program.defs[callee.index()].name.clone();
+                st.diags.push(
+                    Diagnostic::new(
+                        Code::TypeAnnotationNeeded,
+                        format!("the type arguments of `{name}` cannot be inferred"),
+                    )
+                    .with_primary(span, format!("`{name}` is used here, and nothing fixes its type"))
+                    .with_help("write a type annotation on the binding or the value it comes from, such as `let x : Option[Int] = None`"),
+                );
+            }
+        }
+    }
+}
+
+/// A use of a member of the caller's recursive group at type arguments: each argument must be one
+/// of the caller's own parameters, or a type with no parameter in it. Any other argument would
+/// build a larger instance of the group at every use, without end.
+fn polymorphic_recursion(st: &mut State, program: &Program) {
+    let uses = std::mem::take(&mut st.group_uses);
+    let mut memo = crate::Memo::new();
+    let mut scratch = iona_core::Types::new();
+    for group_use in uses {
+        for &arg in &group_use.args {
+            let frozen = st.vars.freeze(arg, &mut scratch, &mut memo);
+            let Frozen::Ty(ty) = frozen else {
+                continue;
+            };
+            let ok = match scratch.get(ty) {
+                Ty::Param { index, .. } => index < group_use.caller_arity,
+                _ => !mentions_param(&scratch, ty),
+            };
+            if !ok {
+                let name = program.defs[group_use.callee.index()].name.clone();
+                let shown = scratch.show(ty, &program.defs, &program.symbols);
+                st.diags.push(
+                    Diagnostic::new(
+                        Code::PolymorphicRecursion,
+                        format!("`{name}` is used at `{shown}`, which is not one of its own parameters"),
+                    )
+                    .with_primary(group_use.span, format!("this use of `{name}` builds `{shown}`"))
+                    .with_help("a recursive group uses its functions at their own type parameters, passed on unchanged"),
+                );
+                break;
+            }
+        }
+    }
+}
+
+/// Whether a type has a parameter anywhere in it. Its walk is an explicit stack.
+fn mentions_param(types: &iona_core::Types, ty: iona_core::TypeId) -> bool {
+    let mut stack = vec![ty];
+    while let Some(t) = stack.pop() {
+        match types.get(t) {
+            Ty::Param { .. } => return true,
+            Ty::Apply(f, a) => {
+                stack.push(f);
+                stack.push(a);
+            }
+            Ty::Ref(_, inner) => stack.push(inner),
+            Ty::Int | Ty::Data(_) | Ty::Unknown => {}
+        }
+    }
+    false
 }

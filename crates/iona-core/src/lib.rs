@@ -23,7 +23,7 @@ mod types;
 pub use ids::{DefId, LocalId, NodeId, SymbolId, TypeId};
 pub use intrinsic::{Primitive, Row, Scalar, TABLE as INTRINSICS, check_declaration};
 pub use lang::{Lang, LangItems};
-pub use program::{
+pub use program::{NO_INST,
     Body, Def, DefKind, Disjoint, FUNCTION_SCOPE, Form, Kind, MatchDrop, MoveWhy, NO_CANDIDATE,
     Named, NodeRoots, PIPED_SEQ, Program, RefRoots, ScopeDrop, UseMode, copyable_in, is_owned_in,
     occurrence_result,

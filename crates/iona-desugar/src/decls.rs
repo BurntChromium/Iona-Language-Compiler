@@ -63,10 +63,49 @@ fn name_def(ds: &Ds<'_>, decl: usize) -> Option<RDefId> {
     }
 }
 
-/// Whether the user (not the standard library) is declaring this. Generic declarations of the
-/// standard library are skipped silently; the user's are reported.
-fn reports_generics(ds: &Ds<'_>) -> bool {
-    !ds.info().std
+/// Registers the type parameters of a declaration: each one's position in its list, which is the
+/// index of [`Ty::Param`] for it. Returns their names, or `None` when one of them is of a kind
+/// other than `Type`, which is not supported yet. A declaration with no list has none.
+fn register_generics(ds: &mut Ds<'_>, decl: usize) -> Option<Vec<iona_core::SymbolId>> {
+    let Some(list) = ds.child(decl, NodeKind::Generics) else {
+        return Some(Vec::new());
+    };
+    let mut names = Vec::new();
+    for param in ds.kids(list) {
+        if ds.kind(param) != NodeKind::GParam {
+            continue;
+        }
+        // A parameter's children are its name, then its kind when one is written: `Type` is the
+        // only kind a parameter may have, and a kind that is written is spelled out.
+        let kids = ds.kids(param);
+        let kind_ok = kids
+            .iter()
+            .skip(1)
+            .all(|&k| ds.kind(k) == NodeKind::Name && ds.text(k) == "Type");
+        let Some(name) = ds.child(param, NodeKind::Name) else {
+            continue;
+        };
+        if !kind_ok {
+            let span = ds.span(param);
+            ds.unsupported(span, "a type parameter of a kind other than `Type`", "15");
+            return None;
+        }
+        if let Res::Def(def) = ds.res_of(name) {
+            ds.tparams.insert(def, names.len() as u32);
+        }
+        let text = ds.text(name);
+        names.push(ds.symbol(text));
+    }
+    Some(names)
+}
+
+/// Whether the user (not the standard library) is declaring this. A generic declaration of the
+/// standard library is generic code the program may use; the user's is recorded as the program's
+/// first generic declaration, which the back end does not lower yet.
+fn note_generic(ds: &mut Ds<'_>, decl: usize) {
+    if !ds.info().std && ds.program.first_generic.is_none() {
+        ds.program.first_generic = Some(ds.span(decl));
+    }
 }
 
 fn declare_alias(ds: &mut Ds<'_>, decl: usize) {
@@ -85,13 +124,14 @@ fn declare_type(ds: &mut Ds<'_>, decl: usize) {
     };
     let text = ds.text(name);
     let span = ds.span(name);
-    if ds.has_child(decl, NodeKind::Generics) {
-        if reports_generics(ds) {
-            ds.unsupported(span, "a generic data type", "14");
-        }
+    let Some(params) = register_generics(ds, decl) else {
         return;
+    };
+    if !params.is_empty() {
+        note_generic(ds, decl);
     }
     let data = ds.new_def(text, span, DefKind::Data { ctors: Vec::new() });
+    ds.program.defs[data.index()].params = params.clone();
     ds.core[rdef.0 as usize] = Some(data);
     let mut ctors = Vec::new();
     let kids = ds.kids(decl);
@@ -119,6 +159,9 @@ fn declare_type(ds: &mut Ds<'_>, decl: usize) {
                 node,
             });
         }
+    }
+    for ctor in &ctors {
+        ds.program.defs[ctor.def.index()].params = params.clone();
     }
     let ids = ctors.iter().map(|c| c.def).collect();
     ds.program.defs[data.index()].kind = DefKind::Data { ctors: ids };
@@ -185,13 +228,17 @@ fn declare_fn(ds: &mut Ds<'_>, decl: usize) {
     };
     let text = ds.text(name);
     let span = ds.span(name);
-    if ds.has_child(decl, NodeKind::Generics) {
-        if reports_generics(ds) {
-            ds.unsupported(span, "a generic function", "14");
-        }
+    let Some(params) = register_generics(ds, decl) else {
+        return;
+    };
+    let has_body = ds.has_child(decl, NodeKind::Body);
+    if !params.is_empty() && !has_body {
+        ds.unsupported(span, "a generic intrinsic", "14");
         return;
     }
-    let has_body = ds.has_child(decl, NodeKind::Body);
+    if !params.is_empty() {
+        note_generic(ds, decl);
+    }
     let kind = if has_body {
         DefKind::Fn {
             params: Vec::new().into(),
@@ -214,6 +261,7 @@ fn declare_fn(ds: &mut Ds<'_>, decl: usize) {
         }
     };
     let def = ds.new_def(text, span, kind);
+    ds.program.defs[def.index()].params = params;
     ds.core[rdef.0 as usize] = Some(def);
     ds.fns.push(FnJob {
         module: ds.module,

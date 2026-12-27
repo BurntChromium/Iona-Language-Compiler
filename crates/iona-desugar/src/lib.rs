@@ -100,6 +100,9 @@ pub(crate) struct Ds<'r> {
     pub core: Vec<Option<DefId>>,
     /// The module and declaration node of each type alias.
     pub aliases: HashMap<RDefId, (ModId, usize)>,
+    /// The position of each type parameter in its declaration's list, by resolver definition. A
+    /// parameter's resolver definition belongs to one declaration, so the map is global.
+    pub tparams: HashMap<RDefId, u32>,
     /// The names of the functions declared in a type, a trait or an impl: a bare pipe stage with
     /// one of these names may be a method.
     pub method_names: HashSet<iona_resolve::Sym>,
@@ -134,6 +137,7 @@ impl<'r> Ds<'r> {
             bugs: Vec::new(),
             core: vec![None; res.defs.len()],
             aliases: HashMap::new(),
+            tparams: HashMap::new(),
             method_names: HashSet::new(),
             symbols: HashMap::new(),
             prims: HashMap::new(),
@@ -223,7 +227,17 @@ impl<'r> Ds<'r> {
     /// Computes the capabilities and the entry point, and returns the result.
     fn finish(mut self) -> Desugared {
         if self.consts.is_some() {
-            iona_core::capability::compute(&mut self.program);
+            for def in iona_core::capability::compute(&mut self.program) {
+                let declared = &self.program.defs[def.index()];
+                let (name, span) = (declared.name.clone(), declared.span);
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::UnboundedType,
+                        format!("`{name}` contains itself at a larger argument"),
+                    )
+                    .with_primary(span, "this type is declared here"),
+                );
+            }
             self.set_main();
         }
         Desugared {
@@ -324,6 +338,7 @@ impl<'r> Ds<'r> {
             name: name.to_string(),
             span,
             kind,
+            params: Vec::new(),
         });
         id
     }

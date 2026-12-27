@@ -14,69 +14,307 @@
 //! The walk is linear: an iterative Tarjan pass finds the components, then a worklist over the
 //! reverse field edges marks every type that contains an owned one.
 
-use crate::ids::DefId;
-use crate::program::{DefKind, Program};
-use crate::types::Ty;
+use std::collections::HashMap;
 
-/// Decides the capability and the recursive group of every definition in `program`, and stores
-/// them there.
-pub fn compute(program: &mut Program) {
-    let n = program.defs.len();
-    // The data-to-data field edges, as adjacency lists over definition indices.
-    let mut edges: Vec<Vec<usize>> = vec![Vec::new(); n];
+use crate::ids::{DefId, TypeId};
+use crate::program::{DefKind, Program};
+use crate::types::{Ty, Types};
+
+/// Decides the capability of every interned type and the recursive group of every definition in
+/// `program`, and stores them there. Returns the data types that instantiate without bound: one
+/// that applies itself to a type that is not one of its own parameters, as in
+/// `type T[A] { N T[T[A]] }`. Each of them is reported once by the caller and is owned, since its
+/// instances cannot be enumerated.
+///
+/// The capability of an applied type is the meet over its constructors' fields, with the arguments
+/// substituted, and the substituted field types are interned here, once per applied type, in
+/// [`Program::instances`]. A recursive data type is owned whatever its arguments.
+pub fn compute(program: &mut Program) -> Vec<DefId> {
+    let Program {
+        types,
+        defs,
+        owned,
+        owned_ty,
+        instances,
+        group,
+        ..
+    } = program;
+    let n = defs.len();
+
+    // The data-to-data edges: each data type to every data type its fields mention, at any depth.
+    // An edge is flagged when its occurrence applies the type to an argument that is not one of
+    // the declaration's own parameters, so that the instances of the target grow with the source.
+    let mut edges: Vec<Vec<(usize, bool)>> = vec![Vec::new(); n];
     let mut is_data = vec![false; n];
-    for (d, def) in program.defs.iter().enumerate() {
+    for (d, def) in defs.iter().enumerate() {
         let DefKind::Data { ctors } = &def.kind else {
             continue;
         };
         is_data[d] = true;
         for ctor in ctors {
-            let DefKind::Ctor { fields, .. } = &program.defs[ctor.index()].kind else {
+            let DefKind::Ctor { fields, .. } = &defs[ctor.index()].kind else {
                 continue;
             };
             for field in fields.iter() {
-                let Some(ty) = field.ty else { continue };
-                if let Ty::Data(e) = program.types.get(ty) {
-                    edges[d].push(e.index());
+                if let Some(ty) = field.ty {
+                    mentions(types, ty, d, &mut edges);
                 }
             }
         }
     }
 
-    let group = components(&edges);
+    let plain: Vec<Vec<usize>> = edges
+        .iter()
+        .map(|outs| outs.iter().map(|&(e, _)| e).collect())
+        .collect();
+    let group_of = components(&plain);
     let mut size = vec![0usize; n];
-    for &g in &group {
+    for &g in &group_of {
         size[g] += 1;
     }
     let recursive: Vec<bool> = (0..n)
-        .map(|d| size[group[d]] > 1 || edges[d].contains(&d))
+        .map(|d| size[group_of[d]] > 1 || edges[d].iter().any(|&(e, _)| e == d))
         .collect();
 
-    // Reverse edges, so that an owned type marks the types that contain it.
-    let mut rev: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (d, outs) in edges.iter().enumerate() {
-        for &e in outs {
-            rev[e].push(d);
-        }
-    }
-    let mut owned = vec![false; n];
-    let mut work = Vec::new();
+    // A flagged edge inside a cycle lets the cycle's instances grow without bound.
+    let mut nested: Vec<DefId> = Vec::new();
     for d in 0..n {
-        if is_data[d] && recursive[d] {
-            owned[d] = true;
-            work.push(d);
+        if is_data[d] && edges[d].iter().any(|&(e, flagged)| flagged && group_of[e] == group_of[d])
+        {
+            nested.push(DefId::new(d));
         }
     }
-    while let Some(e) = work.pop() {
-        for &d in &rev[e] {
-            if !owned[d] {
-                owned[d] = true;
-                work.push(d);
+
+    // The instances of every saturated applied type, closed under the substitution. A type
+    // interned by the substitution is itself visited, so the loop walks the table as it grows.
+    nested.sort_unstable();
+    nested.dedup();
+    let mut is_nested = vec![false; n];
+    for d in &nested {
+        is_nested[d.index()] = true;
+    }
+
+    instances.clear();
+    let unknown = types.intern(Ty::Unknown);
+    // Each data type's own type, interned so that its capability is in the table, by definition.
+    let data_ids: Vec<Option<TypeId>> = (0..n)
+        .map(|d| is_data[d].then(|| types.intern(Ty::Data(DefId::new(d)))))
+        .collect();
+    let mut next = 0;
+    while next < types.len() {
+        let t = TypeId::new(next);
+        next += 1;
+        let Ty::Apply(..) = types.get(t) else {
+            continue;
+        };
+        let (head, args) = spine(types, t);
+        let Ty::Data(d) = types.get(head) else {
+            continue;
+        };
+        // A type that instantiates without bound is rejected, and its instances are not built.
+        if is_nested[d.index()] {
+            continue;
+        }
+        let DefKind::Data { ctors } = &defs[d.index()].kind else {
+            continue;
+        };
+        if args.len() != defs[d.index()].arity() {
+            continue;
+        }
+        let mut per_ctor: Vec<Box<[TypeId]>> = Vec::with_capacity(ctors.len());
+        for ctor in ctors {
+            let DefKind::Ctor { fields, .. } = &defs[ctor.index()].kind else {
+                per_ctor.push(Box::new([]));
+                continue;
+            };
+            let templates: Vec<Option<TypeId>> = fields.iter().map(|f| f.ty).collect();
+            let mut out = Vec::with_capacity(templates.len());
+            for template in templates {
+                out.push(match template {
+                    Some(ty) => subst(types, ty, &args, unknown),
+                    None => unknown,
+                });
+            }
+            per_ctor.push(out.into_boxed_slice());
+        }
+        instances.insert(t, per_ctor.into_boxed_slice());
+    }
+
+    let len = types.len();
+    let mut memo: Vec<Option<bool>> = vec![None; len];
+    let mut table = vec![false; len];
+    for (t, slot) in table.iter_mut().enumerate() {
+        *slot = owned_of(
+            TypeId::new(t),
+            types,
+            defs,
+            instances,
+            &recursive,
+            &mut memo,
+        );
+    }
+    *owned_ty = table;
+    *owned = data_ids
+        .iter()
+        .map(|id| id.is_some_and(|t| owned_ty[t.index()]))
+        .collect();
+
+    *group = group_of.into_iter().map(DefId::new).collect();
+
+    nested
+}
+
+/// The capability of one type, memoized in `memo`. A recursive data type is owned; any other
+/// data type is owned when one of its fields, with the arguments substituted, is. The recursion
+/// follows the declaration graph, which is acyclic below a recursive type, so it terminates.
+fn owned_of(
+    t: TypeId,
+    types: &Types,
+    defs: &[crate::program::Def],
+    instances: &HashMap<TypeId, Box<[Box<[TypeId]>]>>,
+    recursive: &[bool],
+    memo: &mut [Option<bool>],
+) -> bool {
+    if let Some(known) = memo[t.index()] {
+        return known;
+    }
+    let owned = match types.get(t) {
+        Ty::Int | Ty::Ref(..) | Ty::Unknown => false,
+        Ty::Param { .. } => true,
+        Ty::Data(d) => {
+            let def = &defs[d.index()];
+            match &def.kind {
+                // A parameterized type that is named bare is not a type, and is kept owned.
+                _ if def.arity() > 0 || recursive[d.index()] => true,
+                DefKind::Data { ctors } => ctors.iter().any(|&ctor| {
+                    ctor_fields_of(defs, ctor).iter().any(|field| match field.ty {
+                        Some(ty) => owned_of(ty, types, defs, instances, recursive, memo),
+                        None => false,
+                    })
+                }),
+                _ => false,
+            }
+        }
+        Ty::Apply(..) => {
+            let (head, _) = spine(types, t);
+            match types.get(head) {
+                Ty::Data(d) if recursive[d.index()] => true,
+                Ty::Data(_) => match instances.get(&t) {
+                    Some(per_ctor) => per_ctor.iter().any(|fields| {
+                        fields
+                            .iter()
+                            .any(|&ty| owned_of(ty, types, defs, instances, recursive, memo))
+                    }),
+                    None => true,
+                },
+                _ => false,
+            }
+        }
+    };
+    memo[t.index()] = Some(owned);
+    owned
+}
+
+/// The fields of a constructor, or none when the definition is not one.
+fn ctor_fields_of(defs: &[crate::program::Def], ctor: DefId) -> &[crate::program::Named] {
+    match &defs[ctor.index()].kind {
+        DefKind::Ctor { fields, .. } => fields,
+        _ => &[],
+    }
+}
+
+/// The head and the arguments of an application spine, the arguments from the left. A type that
+/// is not an application is its own head, with none.
+fn spine(types: &Types, t: TypeId) -> (TypeId, Vec<TypeId>) {
+    let mut args = Vec::new();
+    let mut head = t;
+    while let Ty::Apply(f, arg) = types.get(head) {
+        args.push(arg);
+        head = f;
+    }
+    args.reverse();
+    (head, args)
+}
+
+/// Substitutes the arguments for the parameters of a field type. Each new application is interned,
+/// so the result is an interned type like any other. The walk is an explicit stack, so a type of
+/// any depth substitutes without recursion; each type is substituted once.
+fn subst(types: &mut Types, ty: TypeId, args: &[TypeId], unknown: TypeId) -> TypeId {
+    let mut memo: HashMap<TypeId, TypeId> = HashMap::new();
+    // Each entry is a type and whether its parts are done.
+    let mut stack = vec![(ty, false)];
+    while let Some((t, ready)) = stack.pop() {
+        if memo.contains_key(&t) {
+            continue;
+        }
+        match types.get(t) {
+            Ty::Param { index, .. } => {
+                let out = args.get(index as usize).copied().unwrap_or(unknown);
+                memo.insert(t, out);
+            }
+            Ty::Apply(f, a) if ready => {
+                let out = types.intern(Ty::Apply(memo[&f], memo[&a]));
+                memo.insert(t, out);
+            }
+            Ty::Ref(mode, inner) if ready => {
+                let out = types.intern(Ty::Ref(mode, memo[&inner]));
+                memo.insert(t, out);
+            }
+            Ty::Apply(f, a) => {
+                stack.push((t, true));
+                stack.push((a, false));
+                stack.push((f, false));
+            }
+            Ty::Ref(_, inner) => {
+                stack.push((t, true));
+                stack.push((inner, false));
+            }
+            _ => {
+                memo.insert(t, t);
             }
         }
     }
-    program.owned = owned;
-    program.group = group.into_iter().map(DefId::new).collect();
+    memo[&ty]
+}
+
+/// Whether a type contains a parameter, at any depth.
+fn has_param(types: &Types, ty: TypeId) -> bool {
+    let mut stack = vec![ty];
+    while let Some(t) = stack.pop() {
+        match types.get(t) {
+            Ty::Param { .. } => return true,
+            Ty::Apply(f, a) => {
+                stack.push(f);
+                stack.push(a);
+            }
+            Ty::Ref(_, inner) => stack.push(inner),
+            Ty::Int | Ty::Data(_) | Ty::Unknown => {}
+        }
+    }
+    false
+}
+
+/// Records each data type a field type mentions, as an edge from `from`. An application is an
+/// edge to its head, flagged when an argument has a parameter that is not the argument itself.
+fn mentions(types: &Types, root: TypeId, from: usize, edges: &mut [Vec<(usize, bool)>]) {
+    let mut stack = vec![root];
+    while let Some(t) = stack.pop() {
+        match types.get(t) {
+            Ty::Data(e) => edges[from].push((e.index(), false)),
+            Ty::Ref(_, inner) => stack.push(inner),
+            Ty::Apply(..) => {
+                let (head, args) = spine(types, t);
+                if let Ty::Data(e) = types.get(head) {
+                    let flagged = args.iter().any(|&a| {
+                        !matches!(types.get(a), Ty::Param { .. }) && has_param(types, a)
+                    });
+                    edges[from].push((e.index(), flagged));
+                }
+                stack.extend(args);
+            }
+            Ty::Int | Ty::Param { .. } | Ty::Unknown => {}
+        }
+    }
 }
 
 /// The representative of each node's strongly connected component: a member of the component,

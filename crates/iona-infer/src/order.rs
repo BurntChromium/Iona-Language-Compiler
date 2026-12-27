@@ -4,9 +4,10 @@
 use iona_base::scc::components;
 use iona_core::{Body, DefId, Kind};
 
-/// The indices of the bodies, each component after the components it calls. Components are
-/// taken in the order [`components`] numbers them, and each is in index order.
-pub(crate) fn bottom_up(bodies: &[(DefId, Box<Body>)], slot_of: &[u32]) -> Vec<usize> {
+/// The indices of the bodies, each component after the components it calls, and the component of
+/// each body. Components are taken in the order [`components`] numbers them, and each is in index
+/// order.
+pub(crate) fn bottom_up(bodies: &[(DefId, Box<Body>)], slot_of: &[u32]) -> (Vec<usize>, Vec<u32>) {
     let count = bodies.len();
     // The calls of each body, to bodies, as edges.
     let mut edges: Vec<Vec<usize>> = Vec::with_capacity(count);
@@ -27,5 +28,6 @@ pub(crate) fn bottom_up(bodies: &[(DefId, Box<Body>)], slot_of: &[u32]) -> Vec<u
     let component = components(&edges);
     let mut order: Vec<usize> = (0..count).collect();
     order.sort_by_key(|&v| (component[v], v));
-    order
+    let component = component.into_iter().map(|c| c as u32).collect();
+    (order, component)
 }

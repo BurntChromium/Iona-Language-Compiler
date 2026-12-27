@@ -34,15 +34,22 @@ impl<'a, 'e> Walker<'a, 'e> {
         let mut out = Vec::with_capacity(chain.fields.len());
         for &(field, _, _) in &chain.fields {
             let ty = parent
-                .and_then(|p| self.env.data_of(p))
-                .and_then(|data| self.env.ctors(data).first().copied())
-                .and_then(|ctor| self.env.ctor_fields(ctor).get(field as usize))
-                .and_then(|named| named.ty)
+                .and_then(|p| self.env.record_field(p, field))
                 .expect("a checked field has a declared type");
             out.push(Step { ctor: 0, field, ty });
             parent = Some(ty);
         }
         out
+    }
+
+    /// The name of the type parameter a local's type is, when it is one (or a reference to one).
+    pub(super) fn param_of(&self, root: u32) -> Option<&'a str> {
+        let ty = self.local_ty[root as usize]?;
+        let ty = match self.env.deref(ty) {
+            Some((_, inner)) => inner,
+            None => ty,
+        };
+        self.env.param_name(ty)
     }
 
     /// The path of a chain as the source writes it, such as `p.left.x`.
@@ -87,7 +94,8 @@ impl<'a, 'e> Walker<'a, 'e> {
                 let local = self.local_name(chain.root);
                 let diagnostic = if cause.kind == CauseKind::Moved {
                     let reason = self.move_reason_text(cause.time);
-                    diag::use_after_move(&name, &local, chain.span, cause, reason)
+                    let param = self.param_of(chain.root);
+                    diag::use_after_move(&name, &local, chain.span, cause, reason, param)
                 } else {
                     diag::use_after_kill(&quoted(&name), chain.span, cause, cause.span, false)
                 };
@@ -141,7 +149,11 @@ impl<'a, 'e> Walker<'a, 'e> {
             }
             UseMode::Copy => {
                 if !self.env.copyable(result) {
-                    self.error(diag::not_copyable(&name, chain.span));
+                    let error = match self.env.param_name(result) {
+                        Some(param) => diag::not_copyable_param(&name, param, chain.span),
+                        None => diag::not_copyable(&name, chain.span),
+                    };
+                    self.error(error);
                 }
                 self.vals.push(Val::Value);
             }
@@ -217,7 +229,11 @@ impl<'a, 'e> Walker<'a, 'e> {
             UseMode::Copy => {
                 // Copying a reference reads its place.
                 if !self.env.copyable(result) {
-                    self.error(diag::not_copyable(&name, chain.span));
+                    let error = match self.env.param_name(result) {
+                        Some(param) => diag::not_copyable_param(&name, param, chain.span),
+                        None => diag::not_copyable(&name, chain.span),
+                    };
+                    self.error(error);
                 }
                 let steps = self.chain_steps(chain);
                 let reads: Vec<(u32, Vec<Step>)> = origins
@@ -308,8 +324,9 @@ impl<'a, 'e> Walker<'a, 'e> {
             Some(Entry::Dead(Some(cause))) => {
                 let local = self.local_name(chain.root);
                 let reason = self.move_reason_text(cause.time);
+                let param = self.param_of(chain.root);
                 self.error(diag::use_after_move(
-                    &name, &local, chain.span, cause, reason,
+                    &name, &local, chain.span, cause, reason, param,
                 ));
                 self.store.set_local(chain.root, Entry::Dead(None));
             }

@@ -14,7 +14,7 @@ use iona_base::Span;
 use crate::ids::{DefId, SymbolId, TypeId};
 use crate::intrinsic::Primitive;
 use crate::lang::LangItems;
-use crate::types::{RefMode, Ty, Types};
+use crate::types::{RefMode, Types};
 
 /// What a node is. The kinds are the core's table, restricted to the forms the reader makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +115,9 @@ pub struct MatchDrop {
     pub local: u32,
 }
 
+/// The instantiation of a node with no type arguments: see [`Body::inst`].
+pub const NO_INST: u32 = u32::MAX;
+
 /// The candidate of a [`Kind::PipeName`] that names no function: the name is only a method.
 pub const NO_CANDIDATE: u32 = u32::MAX;
 
@@ -164,6 +167,10 @@ pub struct Body {
     pub origin: Vec<Span>,
     /// The node's type. For a node of a path chain other than its top, the type of the place.
     pub ty: Vec<TypeId>,
+    /// The instantiation of a node that names a generic definition or constructor, or matches one:
+    /// the offset in [`Body::extra`] of the type arguments, a count then the arguments in order, or
+    /// [`NO_INST`]. Written by inference, once the arguments are known.
+    pub inst: Vec<u32>,
     /// The use mode of a path occurrence, on its top node only.
     pub mode: Vec<Option<UseMode>>,
     /// Variable-length payloads: a count, then the entries.
@@ -256,6 +263,7 @@ impl Body {
         self.size.push((index + 1 - start) as u32);
         self.origin.push(origin);
         self.ty.push(ty);
+        self.inst.push(NO_INST);
         self.mode.push(mode);
         self.flat.push(false);
         index
@@ -324,6 +332,17 @@ pub struct Def {
     pub name: String,
     pub span: Span,
     pub kind: DefKind,
+    /// The names of the type parameters the definition declares, in order; a parameter's index is
+    /// its position here. A constructor's are its data type's, since its fields and its result are
+    /// written over the data type's parameters.
+    pub params: Vec<SymbolId>,
+}
+
+impl Def {
+    /// The number of type parameters the definition declares.
+    pub fn arity(&self) -> usize {
+        self.params.len()
+    }
 }
 
 /// A read program: the definitions of all files, and the type table they share.
@@ -349,13 +368,27 @@ pub struct Program {
     /// The entry module's `main` declaration, whatever it is, when desugaring found one. Inference
     /// checks its signature; [`Program::main`] is set only when it is a function with no parameters.
     pub entry_main: Option<DefId>,
-    /// Each definition's capability, by index: whether it is an owned data type. Set once by
-    /// [`crate::capability::compute`] after reading; false for every other definition.
+    /// Each definition's capability, by index: whether it is an owned data type, as declared. A
+    /// parameterized data type is owned in its declared form, which no value has, so it is set
+    /// as the capability of its own type with the parameters left open. Set by
+    /// [`crate::capability::compute`].
     pub owned: Vec<bool>,
+    /// Each interned type's capability, by [`TypeId`]: whether a value of it is owned, which is
+    /// the same as not copyable. Set by [`crate::capability::compute`], which covers every type
+    /// interned when it runs; a type interned later is a reference or a plain data type.
+    pub owned_ty: Vec<bool>,
+    /// The field types of each applied data type, by its [`TypeId`], with the arguments
+    /// substituted: one entry per constructor, in declaration order, and each entry's fields in
+    /// order. Set with [`Program::owned_ty`], so that every later reader of a field type of an
+    /// applied type finds it here, and no pass substitutes into a type.
+    pub instances: HashMap<TypeId, Box<[Box<[TypeId]>]>>,
     /// Each definition's recursive group, by index: the representative of its strongly connected
     /// component in the field graph. A definition that is in no cycle is its own group. Set by
     /// [`crate::capability::compute`] with `owned`.
     pub group: Vec<DefId>,
+    /// The first generic declaration the user wrote, when there is one. The back end does not lower
+    /// generic code yet, so a program with one is reported there, at this span.
+    pub first_generic: Option<Span>,
     /// The prelude's lang items. Set by the reader; every role is present in a program that is
     /// read without errors.
     pub lang: LangItems,
@@ -382,25 +415,41 @@ impl Program {
         &self.defs[id.index()]
     }
 
-    /// Whether a type is owned: a data type that is owned. Every other type is plain.
+    /// Whether a type is owned: its values cannot be copied. The capability of a type is decided
+    /// once, by [`crate::capability::compute`].
     pub fn is_owned(&self, ty: crate::TypeId) -> bool {
-        is_owned_in(&self.types, &self.owned, ty)
+        is_owned_in(&self.owned_ty, ty)
+    }
+
+    /// The type of a field of a constructor, at a parent type: the type of the value the field is
+    /// read from. For an applied type, the field's type with its arguments substituted. `None` when
+    /// the field has an error, which is already reported.
+    pub fn field_type(&self, parent: crate::TypeId, ctor: DefId, field: usize) -> Option<TypeId> {
+        if let Some(fields) = self.instances.get(&parent) {
+            let index = match &self.defs[ctor.index()].kind {
+                DefKind::Ctor { index, .. } => *index as usize,
+                _ => return None,
+            };
+            return fields.get(index)?.get(field).copied();
+        }
+        match &self.defs[ctor.index()].kind {
+            DefKind::Ctor { fields, .. } => fields.get(field)?.ty,
+            _ => None,
+        }
     }
 }
 
-/// Whether a type is owned, given the type table and the owned flag of each definition. The
-/// same rule as [`Program::is_owned`], for a caller that holds the table apart from the program.
-pub fn is_owned_in(types: &Types, owned: &[bool], ty: crate::TypeId) -> bool {
-    match types.get(ty) {
-        Ty::Data(def) => owned.get(def.index()).copied().unwrap_or(false),
-        Ty::Int | Ty::Ref(..) | Ty::Unknown => false,
-    }
+/// Whether a type is owned, given the capability of every interned type. A type past the table
+/// was interned after the capabilities were computed: a reference or a plain type, which is not
+/// owned.
+pub fn is_owned_in(owned_ty: &[bool], ty: crate::TypeId) -> bool {
+    owned_ty.get(ty.index()).copied().unwrap_or(false)
 }
 
 /// Whether a value of a type can be copied: every type that is not owned. The one definition of
-/// copyability, for a caller that holds the table apart from the program, as [`is_owned_in`] is.
-pub fn copyable_in(types: &Types, owned: &[bool], ty: crate::TypeId) -> bool {
-    !is_owned_in(types, owned, ty)
+/// copyability, for a caller that holds the capability table apart from the program.
+pub fn copyable_in(owned_ty: &[bool], ty: crate::TypeId) -> bool {
+    !is_owned_in(owned_ty, ty)
 }
 
 /// The type a path occurrence produces, from its mode. This is the one rule, shared by inference,

@@ -3,18 +3,20 @@
 use super::*;
 
 /// The type a node's context expects, as far as it is known.
-#[derive(Clone, Copy)]
 pub(super) enum Expected {
     /// Nothing is known yet: the type is a variable that is still unbound.
     Unknown,
     /// The context has an error, which is already reported.
     Error,
+    /// A data type, applied or not: the constructors of the candidates are compared by it.
     Data(DefId),
-    Int,
+    /// A type that no constructor belongs to, by its name: `Int`, or a type parameter.
+    Other(String),
 }
 
-/// The type a context expects, through any references, as far as it is known.
-pub(super) fn expected_of(st: &mut State, expected: Option<Var>) -> Expected {
+/// The type a context expects, through any references, as far as it is known. An application is
+/// expected as its data type.
+pub(super) fn expected_of(st: &mut State, program: &Program, expected: Option<Var>) -> Expected {
     let Some(mut cur) = expected else {
         return Expected::Unknown;
     };
@@ -23,7 +25,19 @@ pub(super) fn expected_of(st: &mut State, expected: Option<Var>) -> Expected {
             None => return Expected::Unknown,
             Some(Term::Ref(_, inner)) => cur = inner,
             Some(Term::Data(def)) => return Expected::Data(def),
-            Some(Term::Int) => return Expected::Int,
+            Some(Term::Apply(..)) => {
+                let Some((head, _)) = st.vars.spine(cur) else {
+                    return Expected::Error;
+                };
+                return match st.vars.term(head) {
+                    Some(Term::Data(def)) => Expected::Data(def),
+                    _ => Expected::Error,
+                };
+            }
+            Some(Term::Int) => return Expected::Other("Int".to_string()),
+            Some(Term::Param { name, .. }) => {
+                return Expected::Other(crate::symbol_name(program, name).to_string());
+            }
             Some(Term::Err) => return Expected::Error,
         }
     }
@@ -57,7 +71,7 @@ pub(super) fn resolve_choice(
         .collect();
     let span = body.origin[i];
     let name = program.defs[candidates[0].index()].name.clone();
-    let expected = expected_of(st, expected);
+    let expected = expected_of(st, program, expected);
     let chosen = match expected {
         Expected::Error => return,
         Expected::Data(data) => match pick(program, &candidates, data) {
@@ -78,7 +92,7 @@ pub(super) fn resolve_choice(
                 return;
             }
         },
-        Expected::Int => {
+        Expected::Other(shown) => {
             st.diags.push(
                 ambiguous(
                     program,
@@ -88,7 +102,7 @@ pub(super) fn resolve_choice(
                     Code::AmbiguousConstructor,
                 )
                 .with_primary(span, format!("`{name}` is read as a constructor here"))
-                .with_help("none of the candidates belongs to `Int`"),
+                .with_help(format!("none of the candidates belongs to `{shown}`")),
             );
             return;
         }
@@ -171,7 +185,7 @@ pub(super) fn choose_pattern(
         .collect();
     let span = body.origin[node];
     let name = program.defs[candidates[0].index()].name.clone();
-    let chosen = match expected_of(st, Some(exp)) {
+    let chosen = match expected_of(st, program, Some(exp)) {
         Expected::Data(data) => match pick(program, &candidates, data) {
             Some(ctor) => Some(ctor),
             None => {
@@ -191,7 +205,7 @@ pub(super) fn choose_pattern(
             }
         },
         Expected::Error => None,
-        Expected::Int => {
+        Expected::Other(shown) => {
             st.diags.push(
                 ambiguous(
                     program,
@@ -201,7 +215,7 @@ pub(super) fn choose_pattern(
                     Code::AmbiguousConstructor,
                 )
                 .with_primary(span, format!("`{name}` is matched here"))
-                .with_help("none of the candidates belongs to `Int`"),
+                .with_help(format!("none of the candidates belongs to `{shown}`")),
             );
             None
         }

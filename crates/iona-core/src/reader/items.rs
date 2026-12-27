@@ -248,7 +248,12 @@ fn declare_name<'a>(
 
 fn new_def(ctx: &mut Ctx<'_, '_>, name: String, span: Span, kind: DefKind) -> DefId {
     let id = DefId::new(ctx.program.defs.len());
-    ctx.program.defs.push(Def { name, span, kind });
+    ctx.program.defs.push(Def {
+        name,
+        span,
+        kind,
+        params: Vec::new(),
+    });
     id
 }
 

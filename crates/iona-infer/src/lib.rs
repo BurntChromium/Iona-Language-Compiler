@@ -31,10 +31,10 @@ mod order;
 mod vars;
 
 use iona_base::{Diagnostic, FileId, SourceMap, Span};
-use iona_core::{Body, DefId, DefKind, Form, Program, Ty};
+use iona_core::{Body, DefId, DefKind, Form, Program, SymbolId, Ty, TypeId};
 
 pub use vars::Var;
-use vars::Vars;
+use vars::{FreezeMemo, Vars};
 
 /// The variables of a definition's signature: its parameters, and its result. A constructor's
 /// parameters are its fields, and its result is its data type.
@@ -62,9 +62,30 @@ pub(crate) struct Member {
     pub done: bool,
 }
 
-/// The variables of one body: the type of each node.
+/// The variables of one body: the type of each node, and the instantiations of its uses of generic
+/// definitions and constructors.
 pub(crate) struct BodyVars {
     pub nodes: Vec<Var>,
+    pub insts: Vec<Instance>,
+}
+
+/// A use of a generic definition or constructor, or a pattern that matches one: the node, the
+/// variables of its type arguments, and where it is written.
+pub(crate) struct Instance {
+    pub node: u32,
+    pub args: Vec<Var>,
+    pub callee: DefId,
+    pub span: Span,
+}
+
+/// A use of a definition of the same recursive group, at type arguments that its caller must
+/// pass on as its own parameters. Checked once the body is read.
+pub(crate) struct GroupUse {
+    pub args: Vec<Var>,
+    pub callee: DefId,
+    pub span: Span,
+    /// The number of parameters of the caller, whose own parameters the arguments may be.
+    pub caller_arity: u32,
 }
 
 /// What inference shares across the bodies of a program.
@@ -82,6 +103,12 @@ pub(crate) struct State {
     /// its scrutinee against each arm's pattern, and a desugared `if` gives both of its arms the
     /// condition's span, so the one mistake is reported once, at that span.
     pub reported_scrutinees: std::collections::HashSet<iona_base::Span>,
+    /// The body each definition is, by definition index; `u32::MAX` for a definition with none.
+    pub slot_of: Vec<u32>,
+    /// The recursive group of each body, by body index.
+    pub component: Vec<u32>,
+    /// The uses of a group member at type arguments, which are checked at the end.
+    pub group_uses: Vec<GroupUse>,
 }
 
 /// Infers the types of a desugared program, in place. Returns the diagnostics, sorted by nothing:
@@ -107,7 +134,10 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
     st.bodies = (0..bodies.len()).map(|_| None).collect();
 
     let slot_of = slots(program, &bodies);
-    for k in order::bottom_up(&bodies, &slot_of) {
+    let (order, component) = order::bottom_up(&bodies, &slot_of);
+    st.slot_of = slot_of;
+    st.component = component;
+    for k in order {
         let def = bodies[k].0;
         check::body(&mut st, program, &mut bodies[k].1, def, k as u32);
     }
@@ -119,6 +149,8 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
             *slot = Some(body);
         }
     }
+    // The capabilities of the types the checker interned, the applied ones included.
+    iona_core::capability::compute(program);
     for index in 0..program.defs.len() {
         if let DefKind::Fn {
             body: Some(body), ..
@@ -167,11 +199,18 @@ fn slots(program: &Program, bodies: &[(DefId, Box<Body>)]) -> Vec<u32> {
 
 /// Renders a type variable for a message, naming data types by their definitions.
 pub(crate) fn show(vars: &mut Vars, program: &Program, var: Var) -> String {
-    let names = |def: DefId| program.defs[def.index()].name.clone();
-    vars.show(var, &names)
+    vars.show(var, program)
 }
 
 /// Whether a written type is known: the `Unknown` placeholder means it is not.
-pub(crate) fn is_known(program: &Program, ty: iona_core::TypeId) -> bool {
+pub(crate) fn is_known(program: &Program, ty: TypeId) -> bool {
     program.types.get(ty) != Ty::Unknown
+}
+
+/// The memo of the type reads of one program's bodies, so that each variable is read once.
+pub(crate) type Memo = FreezeMemo;
+
+/// The name of a symbol, for a message.
+pub(crate) fn symbol_name(program: &Program, symbol: SymbolId) -> &str {
+    &program.symbols[symbol.index()]
 }

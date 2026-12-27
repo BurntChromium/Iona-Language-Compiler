@@ -12,10 +12,17 @@ pub fn use_after_move(
     use_span: Span,
     moved: Cause,
     reason: Option<String>,
+    param: Option<&str>,
 ) -> Diagnostic {
     let label = match reason {
         Some(reason) => format!("moved here: {reason}"),
         None => "moved here".to_string(),
+    };
+    let help = match param {
+        Some(param) => format!(
+            "a value of type parameter `{param}` cannot be copied, so it can be used once; take the parameter as `view {param}` to read it without moving it"
+        ),
+        None => "a value that is not copyable can be used once; take the parameter as `view T` to read it without moving it".to_string(),
     };
     Diagnostic::new(
         Code::UseAfterMove,
@@ -23,7 +30,7 @@ pub fn use_after_move(
     )
     .with_primary(use_span, "used here, after the move")
     .with_secondary(moved.span, label)
-    .with_help("a value that is not copyable can be used once; take the parameter as `view T` to read it without moving it")
+    .with_help(help)
 }
 
 /// A reference used after a change to the place it points into.
@@ -139,4 +146,15 @@ pub fn not_disjoint(callee: &str, first: Span, second: Span) -> Diagnostic {
 pub fn not_copyable(name: &str, span: Span) -> Diagnostic {
     Diagnostic::new(Code::NotCopyable, format!("`{name}` cannot be copied"))
         .with_primary(span, "copied here")
+}
+
+/// A value of a type parameter is copied. A parameter has no copy whatever type it is instantiated
+/// at, so the value is only moved or dropped.
+pub fn not_copyable_param(name: &str, param: &str, span: Span) -> Diagnostic {
+    Diagnostic::new(
+        Code::NotCopyable,
+        format!("a value of type parameter `{param}` cannot be copied"),
+    )
+    .with_primary(span, format!("`{name}` is copied here"))
+    .with_help("a type parameter has no copy: move the value, or take it as `view` to read it")
 }

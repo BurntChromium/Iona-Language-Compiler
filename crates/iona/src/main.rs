@@ -170,6 +170,17 @@ fn run_file(path: &str, stats: bool) -> ExitCode {
         return ExitCode::from(exit_status(&diagnostics, false));
     }
 
+    if let Some((span, what)) = pipeline::generic_use(&read.program) {
+        let diagnostic = Diagnostic::new(
+            Code::NotSupportedYet,
+            format!("{what} is not run yet (roadmap item 14)"),
+        )
+        .with_primary(span, "not run yet")
+        .with_help("generic code is checked now; running it arrives with monomorphization");
+        report(&map, std::slice::from_ref(&diagnostic), &[]);
+        return ExitCode::from(exit_status(std::slice::from_ref(&diagnostic), false));
+    }
+
     match pipeline::run_main(&read.program, &map, &Limits::default()) {
         Ok(Ran::Value { text, run }) => {
             println!("{text}");

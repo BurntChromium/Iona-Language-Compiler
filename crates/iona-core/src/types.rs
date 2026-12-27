@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use crate::ids::{DefId, TypeId};
+use crate::ids::{DefId, SymbolId, TypeId};
 use crate::program::Def;
 
 /// Whether a reference may only be read or may also be written.
@@ -31,6 +31,13 @@ pub enum Ty {
     Int,
     /// A declared data type, by its definition.
     Data(DefId),
+    /// A type parameter of the declaration whose parameters are in scope, by its position in that
+    /// declaration's list. Within a generic body it is rigid: it is equal only to itself.
+    Param { index: u32, name: SymbolId },
+    /// The application of a type constructor to one argument. `List[Int]` is `Apply(List, Int)`,
+    /// and `Result[Int, String]` is `Apply(Apply(Result, Int), String)`: a spine, so a partial
+    /// application is a type of its own.
+    Apply(TypeId, TypeId),
     /// `ref[mode] T`: a reference to a place of type `T`.
     Ref(RefMode, TypeId),
     /// The type of a node that no pass has decided yet. Desugaring leaves each node it cannot
@@ -65,10 +72,26 @@ impl Types {
         self.table[id.index()]
     }
 
+    /// The number of interned types.
+    pub fn len(&self) -> usize {
+        self.table.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.table.is_empty()
+    }
+
     /// Renders a type for a message, naming data types from `defs`.
     ///
-    /// Renders iteratively, so a deeply nested reference type cannot overflow the stack.
-    pub fn show(&self, id: TypeId, defs: &[Def]) -> String {
+    /// The reference chain and the spine of an application are walked by loops; only the arguments
+    /// of an application recurse, and their depth is the nesting of the written type.
+    pub fn show(&self, id: TypeId, defs: &[Def], symbols: &[String]) -> String {
+        let mut out = String::new();
+        self.show_into(id, defs, symbols, &mut out);
+        out
+    }
+
+    fn show_into(&self, id: TypeId, defs: &[Def], symbols: &[String], out: &mut String) {
         let mut refs = Vec::new();
         let mut current = id;
         loop {
@@ -77,22 +100,37 @@ impl Types {
                     refs.push(mode);
                     current = inner;
                 }
-                leaf => {
-                    let mut out = String::new();
-                    for mode in &refs {
-                        out.push_str("ref ");
-                        out.push_str(mode.word());
-                        out.push(' ');
-                    }
-                    match leaf {
-                        Ty::Int => out.push_str("Int"),
-                        Ty::Unknown => out.push('?'),
-                        Ty::Data(def) => out.push_str(&defs[def.index()].name),
-                        Ty::Ref(..) => unreachable!("references are unwound above"),
-                    }
-                    return out;
-                }
+                _ => break,
             }
+        }
+        for mode in &refs {
+            out.push_str("ref ");
+            out.push_str(mode.word());
+            out.push(' ');
+        }
+        // The spine of an application: its head, then its arguments from the left.
+        let mut args = Vec::new();
+        let mut head = current;
+        while let Ty::Apply(f, arg) = self.get(head) {
+            args.push(arg);
+            head = f;
+        }
+        match self.get(head) {
+            Ty::Int => out.push_str("Int"),
+            Ty::Unknown => out.push('?'),
+            Ty::Data(def) => out.push_str(&defs[def.index()].name),
+            Ty::Param { name, .. } => out.push_str(&symbols[name.index()]),
+            Ty::Apply(..) | Ty::Ref(..) => unreachable!("the spine and the references are unwound"),
+        }
+        if !args.is_empty() {
+            out.push('[');
+            for (k, &arg) in args.iter().rev().enumerate() {
+                if k > 0 {
+                    out.push_str(", ");
+                }
+                self.show_into(arg, defs, symbols, out);
+            }
+            out.push(']');
         }
     }
 }

@@ -39,11 +39,17 @@ impl<'a, 'e> Walker<'a, 'e> {
                 Kind::PCtor => {
                     let ctor = DefId::new(self.body.payload[n] as usize);
                     let index = self.env.ctor_index(ctor);
-                    let fields = self.env.ctor_fields(ctor);
+                    // The pattern's type is the scrutinee's, read through a reference the pattern
+                    // matches by; the fields are those of the constructor at that type.
+                    let scrutinee = match self.env.deref(self.body.ty[n]) {
+                        Some((_, inner)) => inner,
+                        None => self.body.ty[n],
+                    };
                     for (field, child) in self.body.children(n).into_iter().enumerate() {
-                        let ty = fields
-                            .get(field)
-                            .and_then(|named| named.ty)
+                        let ty = self
+                            .env
+                            .program
+                            .field_type(scrutinee, ctor, field)
                             .expect("a checked constructor field has a declared type");
                         let step = Step {
                             ctor: index,

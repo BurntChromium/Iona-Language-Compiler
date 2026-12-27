@@ -4,10 +4,11 @@
 //! definition is a set of variables. A result that is not written is a fresh variable, which the
 //! body binds; the write-back then records what it bound.
 
-use iona_base::Span;
-use iona_core::{Named, Program, RefMode, Ty, TypeId};
+use std::collections::HashMap;
+use iona_base::{Code, Diagnostic, Span};
+use iona_core::{DefId, Named, Program, Ty, TypeId};
 
-use crate::vars::{Term, Var, Vars};
+use crate::vars::{Frozen, Term, Var, Vars};
 use crate::{BodyVars, Sig, State};
 
 /// The signature of each definition, by index.
@@ -41,7 +42,7 @@ pub(crate) fn signatures(program: &Program, vars: &mut Vars) -> Vec<Option<Sig>>
             }
             iona_core::DefKind::Ctor { data, fields, .. } => {
                 let (params, param_spans) = named(program, vars, fields);
-                let ret = vars.with_term(Term::Data(*data));
+                let ret = data_applied(program, vars, *data);
                 Some(Sig {
                     params,
                     param_spans,
@@ -67,38 +68,70 @@ fn named(program: &Program, vars: &mut Vars, slots: &[Named]) -> (Vec<Var>, Vec<
     (out, spans)
 }
 
-/// The variable of a written type. A missing type is an error, which unifies with everything. A
-/// reference chain is built from the inside out, by a loop.
-pub(crate) fn var_of(program: &Program, vars: &mut Vars, ty: Option<TypeId>) -> Var {
-    let Some(mut cur) = ty else {
-        return vars.with_term(Term::Err);
-    };
-    let mut modes: Vec<RefMode> = Vec::new();
-    let base = loop {
-        match program.types.get(cur) {
-            Ty::Ref(mode, inner) => {
-                modes.push(mode);
-                cur = inner;
-            }
-            Ty::Int => break Term::Int,
-            Ty::Data(def) => break Term::Data(def),
-            Ty::Unknown => break Term::Err,
-        }
-    };
-    let mut var = vars.with_term(base);
-    while let Some(mode) = modes.pop() {
-        var = vars.with_term(Term::Ref(mode, var));
+/// The variable of a data type applied to its own parameters, the type its constructors build: the
+/// spine of the type over `Param` terms, one for each parameter of the data type.
+pub(crate) fn data_applied(program: &Program, vars: &mut Vars, data: DefId) -> Var {
+    let def = &program.defs[data.index()];
+    let mut var = vars.with_term(Term::Data(data));
+    for (index, &name) in def.params.iter().enumerate() {
+        let param = vars.with_term(Term::Param {
+            index: index as u32,
+            name,
+        });
+        var = vars.with_term(Term::Apply(var, param));
     }
     var
 }
 
-/// Writes the inferred types into the bodies: the type of each node, each field read's index, and
-/// each missing result type. A node whose type is still unknown is recorded as [`Ty::Unknown`],
-/// which only a program with errors keeps.
+/// The variable of a written type. A missing type is an error, which unifies with everything. A
+/// reference chain is built from the inside out, by a loop; an application and a reference's
+/// referent are built from their parts, whose nesting the front end has bounded.
+pub(crate) fn var_of(program: &Program, vars: &mut Vars, ty: Option<TypeId>) -> Var {
+    let Some(ty) = ty else {
+        return vars.with_term(Term::Err);
+    };
+    // Each part is converted before the type that holds it, so a type of any depth converts
+    // without recursion, and a part shared by several types converts once.
+    let mut memo: HashMap<TypeId, Var> = HashMap::new();
+    let mut stack = vec![(ty, false)];
+    while let Some((t, ready)) = stack.pop() {
+        if memo.contains_key(&t) {
+            continue;
+        }
+        let var = match program.types.get(t) {
+            Ty::Ref(mode, inner) if ready => vars.with_term(Term::Ref(mode, memo[&inner])),
+            Ty::Ref(_, inner) => {
+                stack.push((t, true));
+                stack.push((inner, false));
+                continue;
+            }
+            Ty::Apply(head, arg) if ready => {
+                vars.with_term(Term::Apply(memo[&head], memo[&arg]))
+            }
+            Ty::Apply(head, arg) => {
+                stack.push((t, true));
+                stack.push((arg, false));
+                stack.push((head, false));
+                continue;
+            }
+            Ty::Int => vars.with_term(Term::Int),
+            Ty::Data(def) => vars.with_term(Term::Data(def)),
+            Ty::Param { index, name } => vars.with_term(Term::Param { index, name }),
+            Ty::Unknown => vars.with_term(Term::Err),
+        };
+        memo.insert(t, var);
+    }
+    memo[&ty]
+}
+
+/// Writes the inferred types into the bodies: the type of each node, each field read's index, the
+/// instantiation of each use of a generic definition, and each missing result type. A node whose
+/// type is still unknown is recorded as [`Ty::Unknown`], which only a program with errors keeps. A
+/// type that is cyclic or nested too deeply is reported once per body, where it first occurs.
 pub(crate) fn write_results(
     st: &mut State,
     program: &mut Program,
-    bodies: &mut [(iona_core::DefId, Box<iona_core::Body>)],
+    bodies: &mut [(DefId, Box<iona_core::Body>)],
 ) {
     for member in &st.members {
         if let Some(field) = member.field {
@@ -108,21 +141,63 @@ pub(crate) fn write_results(
         }
     }
     let unknown = program.types.intern(Ty::Unknown);
+    let mut memo = crate::Memo::new();
     for (k, (def, body)) in bodies.iter_mut().enumerate() {
         let Some(vars) = st.bodies[k].take() else {
             continue;
         };
-        let BodyVars { nodes } = vars;
+        let BodyVars { nodes, insts } = vars;
+        let mut reported = false;
         for (i, &var) in nodes.iter().enumerate() {
-            body.ty[i] = st.vars.freeze(var, &mut program.types).unwrap_or(unknown);
+            body.ty[i] = match st.vars.freeze(var, &mut program.types, &mut memo) {
+                Frozen::Ty(ty) => ty,
+                Frozen::Unknown => unknown,
+                failed @ (Frozen::Cycle | Frozen::TooDeep) => {
+                    if !reported {
+                        reported = true;
+                        st.diags.push(unreadable(failed, body.origin[i]));
+                    }
+                    unknown
+                }
+            };
+        }
+        for instance in insts {
+            let mut args = Vec::with_capacity(instance.args.len());
+            for arg in instance.args {
+                let ty = match st.vars.freeze(arg, &mut program.types, &mut memo) {
+                    Frozen::Ty(ty) => ty,
+                    _ => unknown,
+                };
+                args.push(ty.raw());
+            }
+            let offset = body.extra.len() as u32;
+            body.extra.push(args.len() as u32);
+            body.extra.extend(args);
+            body.inst[instance.node as usize] = offset;
         }
         body.decide_routes();
         let ret_var = st.sigs[def.index()].as_ref().map(|sig| sig.ret);
         if let Some(ret_var) = ret_var
             && let iona_core::DefKind::Fn { ret, .. } = &mut program.defs[def.index()].kind
             && ret.is_none()
+            && let Frozen::Ty(ty) = st.vars.freeze(ret_var, &mut program.types, &mut memo)
         {
-            *ret = st.vars.freeze(ret_var, &mut program.types);
+            *ret = Some(ty);
         }
+    }
+}
+
+/// The diagnostic for a type that cannot be read: a term that contains itself is an infinite type,
+/// and one nested deeper than the front end allows is reported as such.
+pub(crate) fn unreadable(failed: Frozen, span: Span) -> Diagnostic {
+    match failed {
+        Frozen::TooDeep => Diagnostic::new(
+            Code::NestingTooDeep,
+            "this type is nested too deeply to check",
+        )
+        .with_primary(span, "this type is nested too deeply"),
+        _ => Diagnostic::new(Code::TypeMismatch, "this would be an infinite type")
+            .with_primary(span, "this type would contain itself")
+            .with_help("a value cannot be built from a part that contains the whole value"),
     }
 }

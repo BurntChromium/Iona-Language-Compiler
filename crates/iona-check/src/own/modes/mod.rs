@@ -40,7 +40,7 @@ pub(super) fn decide_program(program: &mut Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     {
         let defs: &[iona_core::Def] = &program.defs;
-        let owned: &[bool] = &program.owned;
+        let owned: &[bool] = &program.owned_ty;
         for (index, def) in defs.iter().enumerate() {
             let DefKind::Fn {
                 params,

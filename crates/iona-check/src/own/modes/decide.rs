@@ -146,7 +146,7 @@ fn settle_types(tree: &mut Tree, cx: &Cx<'_>, post: &[u32]) {
 
 /// The mode of a path used as a value: a copy of a copyable place, and a move otherwise.
 fn value_mode(tree: &Tree, cx: &Cx<'_>, node: u32) -> UseMode {
-    if copyable_in(cx.types, cx.owned, place_type(tree, cx, node)) {
+    if copyable_in(cx.owned, place_type(tree, cx, node)) {
         UseMode::Copy
     } else {
         UseMode::Move
@@ -289,7 +289,7 @@ fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) 
                 let local = entry.payload as usize;
                 let base = owned_part(cx, entry.ty);
                 let by_copy = reference.is_some()
-                    && copyable_in(cx.types, cx.owned, base)
+                    && copyable_in(cx.owned, base)
                     && !facts.moved[local]
                     && !facts.written[local]
                     && !facts.referenced[local];
