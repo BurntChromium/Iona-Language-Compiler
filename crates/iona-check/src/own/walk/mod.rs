@@ -12,12 +12,12 @@ use std::rc::Rc;
 use iona_base::{Diagnostic, Span};
 use iona_core::{
     Body, DefId, DefKind, Disjoint, FUNCTION_SCOPE, Kind, MatchDrop, MoveWhy, Named, NodeRoots,
-    RefMode, RefRoots, ScopeDrop, Ty, TypeId, UseMode,
+    Primitive, RefMode, RefRoots, ScopeDrop, Ty, TypeId, UseMode,
 };
 
 use super::diag;
 use super::env::Env;
-use super::store::{ANY, Cause, CauseKind, Entry, Event, Origin, Step, Store};
+use super::store::{ANY, Cause, CauseKind, ELEMENT, Entry, Event, Origin, Step, Store};
 
 mod calls;
 mod matches;

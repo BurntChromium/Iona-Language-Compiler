@@ -51,6 +51,10 @@ pub struct Cause {
     pub kind: CauseKind,
 }
 
+/// The constructor of a step into a buffer's element. The index is a value, so the element stands for
+/// every slot of the buffer, and a step into it is a summary.
+pub const ELEMENT: u32 = u32::MAX;
+
 /// One step into a place: a constructor and a field of it, and the field's type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Step {

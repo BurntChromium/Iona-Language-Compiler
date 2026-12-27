@@ -137,7 +137,9 @@ fn intrinsic_op(prim: Primitive, args: &[ValueId]) -> Option<Op> {
         | Primitive::BufPush
         | Primitive::BufPop
         | Primitive::BufGrow
-        | Primitive::BufDelete => None,
+        | Primitive::BufDelete
+        | Primitive::BufAt
+        | Primitive::BufAtEdit => None,
     }
 }
 
@@ -506,6 +508,8 @@ impl<'c, 'a> Lower<'c, 'a> {
                 | Primitive::BufPush
                 | Primitive::BufPop
                 | Primitive::BufGrow
+                | Primitive::BufAt
+                | Primitive::BufAtEdit
         ) {
             vals[0] = self.load(vals[0], 0, Ty::Ptr);
         }
@@ -579,6 +583,23 @@ impl<'c, 'a> Lower<'c, 'a> {
                     &mut self.e,
                     block,
                     Runtime::BufPop,
+                    vals,
+                    word,
+                );
+                let (some, none) = self.option_ctors(ret)?;
+                self.branch_join(
+                    outs[0],
+                    |s, b| s.alloc_ctor(b, some, &[outs[1]]),
+                    |s, b| s.alloc_ctor(b, none, &[]),
+                )
+            }
+            Primitive::BufAt | Primitive::BufAtEdit => {
+                // Some(reference) when the index is below the fill mark, otherwise None.
+                let outs = crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    block,
+                    Runtime::BufAt,
                     vals,
                     word,
                 );

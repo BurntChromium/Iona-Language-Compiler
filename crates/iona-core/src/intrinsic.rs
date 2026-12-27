@@ -42,6 +42,8 @@ pub enum Primitive {
     BufPop,
     BufGrow,
     BufDelete,
+    BufAt,
+    BufAtEdit,
 }
 
 /// The shape of a type an intrinsic takes or returns. A scalar is what the runtime computes on
@@ -61,6 +63,8 @@ pub enum Shape {
     BufRef(RefMode),
     /// `Option[T]`.
     Option,
+    /// `Option[ref[m] T]` for the mode of the reference: a reference to an element.
+    OptionRef(RefMode),
     /// `Result[Unit, T]`: the element given back when an operation fails.
     ResultElem,
     /// `Result[Unit, Buf[T]]`: the buffer given back when a delete fails.
@@ -88,6 +92,8 @@ use crate::types::{RefMode, Ty};
 const INT2: &[Shape] = &[Shape::Scalar(Int), Shape::Scalar(Int)];
 const INT1: &[Shape] = &[Shape::Scalar(Int)];
 const BUF_VIEW: &[Shape] = &[Shape::BufRef(RefMode::View)];
+const BUF_VIEW_INDEX: &[Shape] = &[Shape::BufRef(RefMode::View), Shape::Scalar(Int)];
+const BUF_EDIT_INDEX: &[Shape] = &[Shape::BufRef(RefMode::Edit), Shape::Scalar(Int)];
 
 /// The closed set. A name is in the set exactly when it has a row here.
 pub const TABLE: &[Row] = &[
@@ -132,6 +138,18 @@ pub const TABLE: &[Row] = &[
         name: "buf_delete",
         params: &[Shape::Buf],
         ret: Shape::ResultBuf,
+    },
+    Row {
+        prim: Primitive::BufAt,
+        name: "buf_at",
+        params: BUF_VIEW_INDEX,
+        ret: Shape::OptionRef(RefMode::View),
+    },
+    Row {
+        prim: Primitive::BufAtEdit,
+        name: "buf_at_edit",
+        params: BUF_EDIT_INDEX,
+        ret: Shape::OptionRef(RefMode::Edit),
     },
     Row {
         prim: Primitive::Add,
@@ -249,6 +267,8 @@ impl Primitive {
                 | Primitive::BufPop
                 | Primitive::BufGrow
                 | Primitive::BufDelete
+                | Primitive::BufAt
+                | Primitive::BufAtEdit
         )
     }
 
@@ -374,6 +394,18 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
             Shape::Option => match types.applied(ty) {
                 Some((head, args)) if args.len() == 1 => {
                     types.is_role(head, Lang::Option) && self.matches(args[0], Shape::Elem, false)
+                }
+                _ => false,
+            },
+            Shape::OptionRef(mode) => match types.applied(ty) {
+                Some((head, args)) if args.len() == 1 => {
+                    types.is_role(head, Lang::Option)
+                        && match types.view(args[0]) {
+                            TyView::Ref(m, inner) => {
+                                m == mode && self.matches(inner, Shape::Elem, false)
+                            }
+                            _ => false,
+                        }
                 }
                 _ => false,
             },
@@ -514,6 +546,8 @@ fn shape_name(shape: Shape) -> &'static str {
         Shape::BufRef(RefMode::View) => "view Buf[T]",
         Shape::BufRef(RefMode::Edit) => "edit Buf[T]",
         Shape::Option => "Option[T]",
+        Shape::OptionRef(RefMode::View) => "Option[view T]",
+        Shape::OptionRef(RefMode::Edit) => "Option[edit T]",
         Shape::ResultElem => "Result[Unit, T]",
         Shape::ResultBuf => "Result[Unit, Buf[T]]",
     }

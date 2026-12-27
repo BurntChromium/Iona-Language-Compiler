@@ -18,8 +18,15 @@ impl<'a, 'e> Walker<'a, 'e> {
                 disjoint.clone(),
                 self.contracts[def_index].clone(),
             ),
-            DefKind::Intrinsic { params, ret, .. } => {
-                let contract = intrinsic_contract(self.env, params);
+            DefKind::Intrinsic {
+                prim, params, ret, ..
+            } => {
+                // The element is the one the buffer argument has here, not the declaration's type
+                // parameter, so the references a read gives name the element of this call.
+                let elem = arg_tops
+                    .first()
+                    .and_then(|&t| buffer_elem(self.env, body.ty[t]));
+                let contract = intrinsic_contract(self.env, *prim, params, elem);
                 let none: Rc<[iona_core::Disjoint]> = Rc::from(Vec::new());
                 (def.name.clone(), *ret, none, contract)
             }
@@ -137,7 +144,21 @@ impl<'a, 'e> Walker<'a, 'e> {
 
 /// The contract of an intrinsic: it writes through each edit parameter at its root, and its
 /// result, when it is a reference, refers to every reference parameter.
-pub(super) fn intrinsic_contract(env: &Env<'_>, params: &[Named]) -> Contract {
+/// The element type of a buffer, or of a reference to one, when the type is one.
+fn buffer_elem(env: &Env<'_>, ty: TypeId) -> Option<TypeId> {
+    let inner = env.deref(ty).map_or(ty, |(_, inner)| inner);
+    match env.ty(inner) {
+        Ty::Apply(_, elem) => Some(elem),
+        _ => None,
+    }
+}
+
+pub(super) fn intrinsic_contract(
+    env: &Env<'_>,
+    prim: Option<Primitive>,
+    params: &[Named],
+    elem: Option<TypeId>,
+) -> Contract {
     let mut contract = Contract::default();
     for (i, param) in params.iter().enumerate() {
         let Some(ty) = param.ty else { continue };
@@ -145,7 +166,23 @@ pub(super) fn intrinsic_contract(env: &Env<'_>, params: &[Named]) -> Contract {
             if mode == RefMode::Edit {
                 contract.writes.push((i as u32, Vec::new()));
             }
-            contract.returns.push((i as u32, Vec::new(), false));
+            // A reference to a buffer's element refers into the buffer, one step below it.
+            let element = match prim {
+                Some(Primitive::BufAt | Primitive::BufAtEdit) if i == 0 => elem,
+                _ => None,
+            };
+            match element {
+                Some(ty) => contract.returns.push((
+                    i as u32,
+                    vec![Step {
+                        ctor: ELEMENT,
+                        field: 0,
+                        ty,
+                    }],
+                    true,
+                )),
+                None => contract.returns.push((i as u32, Vec::new(), false)),
+            }
         }
     }
     contract

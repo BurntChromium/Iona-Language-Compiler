@@ -18,6 +18,12 @@ pub fn buf_len[T] (b : view Buf[T]) -> Int
 // Adds an element at the fill mark. A full buffer gives the element back.
 pub fn buf_push[T] (b : edit Buf[T]) (x : T) -> Result[Unit, T]
 
+// A reference to the element at an index below the fill mark, if there is one. The reference is
+// valid until the buffer is popped, grown, deleted or written as a whole, or until a parameter that
+// may alias it is.
+pub fn buf_at[T] (b : view Buf[T]) (i : Int) -> Option[view T]
+pub fn buf_at_edit[T] (b : edit Buf[T]) (i : Int) -> Option[edit T]
+
 // Removes the element at the fill mark, if there is one.
 pub fn buf_pop[T] (b : edit Buf[T]) -> Option[T]
 

@@ -30,6 +30,7 @@ pub enum Runtime {
     BufPop = 6,
     BufGrow = 7,
     BufDelete = 8,
+    BufAt = 9,
 }
 
 use Word::{Elem, Int, Ptr};
@@ -99,6 +100,14 @@ pub const TABLE: &[(Runtime, &str, Signature)] = &[
         Signature {
             params: &[Ptr],
             results: &[Int],
+        },
+    ),
+    (
+        Runtime::BufAt,
+        "buf_at",
+        Signature {
+            params: &[Ptr, Int],
+            results: &[Int, Ptr],
         },
     ),
 ];

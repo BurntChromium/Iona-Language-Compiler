@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use iona_core::{DefId, DefKind, Named, Program, RefMode, Ty, TypeId};
+use iona_core::{DefId, DefKind, Lang, Named, Program, RefMode, Ty, TypeId};
 
 pub struct Env<'a> {
     pub program: &'a Program,
@@ -109,6 +109,8 @@ impl<'a> Env<'a> {
         // The sums reached from `tau` through single-constructor data (products), `tau` included.
         // Each type is read at its own arguments, so a field of an applied type is its instance.
         let mut sums = Vec::new();
+        // The element of a buffer that tau reaches: a write of a buffer can change its elements.
+        let mut elements = Vec::new();
         let mut seen = HashSet::new();
         let mut work = vec![tau];
         while let Some(t) = work.pop() {
@@ -118,6 +120,11 @@ impl<'a> Env<'a> {
             let Some(data) = self.data_of(t) else {
                 continue;
             };
+            if Some(data) == self.program.lang.get(Lang::Buf)
+                && let Ty::Apply(_, elem) = self.ty(t)
+            {
+                elements.push(elem);
+            }
             let ctors = self.ctors(data);
             match ctors {
                 [only] => work.extend(self.field_types(t, *only)),
@@ -129,7 +136,7 @@ impl<'a> Env<'a> {
         // are included, so a reference to a whole payload dies too.
         let mut out = Vec::new();
         let mut seen = HashSet::new();
-        let mut work = Vec::new();
+        let mut work = elements;
         for sum in sums {
             if let Some(data) = self.data_of(sum) {
                 for &ctor in self.ctors(data) {

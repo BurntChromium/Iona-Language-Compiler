@@ -947,6 +947,22 @@ impl<'p> Machine<'p> {
                     self.set(base, a, 0);
                 }
             }
+            Runtime::BufAt => {
+                // A reference to the element at an index below the fill mark: the element's word
+                // inside the buffer's object, so a load or store through it is checked like any
+                // field's. An index outside the full slots is no element.
+                let pointer = self.get(base, a);
+                let index = self.get(base, a + 1);
+                let fill = self.buf_word(pointer, 0)?;
+                let element = (index < fill)
+                    .then(|| {
+                        let at = (BUFFER_HEADER + index) * 8 + u64::from(pointer::offset(pointer));
+                        pointer::with_offset(pointer, at)
+                    })
+                    .flatten();
+                self.set(base, a, u64::from(element.is_some()));
+                self.set(base, a + 1, element.unwrap_or(0));
+            }
         }
         Ok(())
     }
