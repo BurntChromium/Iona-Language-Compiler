@@ -31,7 +31,8 @@ use tailcall::{ArmScope, Callee, Shared};
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
     ImplDef, Intrinsic, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range,
-    RefMode, Region, RegionId, Roots, Rvalue, Span, Stmt, Sym, Ty, TyId, Widening, Witness,
+    RefMode, Region, RegionId, Roots, Rvalue, Span, Stmt, Sym, TraitDef, Ty, TyId, Widening,
+    Witness,
 };
 
 /// Why a body could not be lowered.
@@ -330,6 +331,8 @@ struct Lowering<'a> {
     witnesses: Vec<Witness>,
     /// The index in the module's implementations of each implementation definition.
     impl_of: Vec<Option<u32>>,
+    /// The index in the module's traits of each trait definition.
+    trait_of: Vec<Option<u32>>,
     /// The function of each trait method that has a default body, by the method's definition.
     default_of: Vec<Option<GlobalId>>,
 
@@ -378,6 +381,7 @@ impl<'a> Lowering<'a> {
             global_of: vec![None; program.defs.len()],
             fn_of: vec![None; program.defs.len()],
             impl_of: vec![None; program.defs.len()],
+            trait_of: vec![None; program.defs.len()],
             default_of: vec![None; program.defs.len()],
             ty_memo: HashMap::new(),
             file_syms: HashMap::new(),
@@ -579,6 +583,27 @@ impl<'a> Lowering<'a> {
                 _ => {}
             }
         }
+        // The traits, once their methods have globals.
+        for (index, def) in program.defs.iter().enumerate() {
+            let DefKind::Trait { methods } = &def.kind else {
+                continue;
+            };
+            if !self.lowered(def) {
+                continue;
+            }
+            let mut globals = Vec::with_capacity(methods.len());
+            for method in methods {
+                let global = self.global_of[method.index()]
+                    .ok_or_else(|| bug("a trait", "a method has no global"))?;
+                globals.push(global);
+            }
+            self.trait_of[index] = Some(self.m.traits.len() as u32);
+            let name = self.m.sym(&def.name);
+            self.m.traits.push(TraitDef {
+                name,
+                methods: globals,
+            });
+        }
         // The implementations, once the methods they define have globals.
         for (index, def) in program.defs.iter().enumerate() {
             let DefKind::Impl {
@@ -620,10 +645,11 @@ impl<'a> Lowering<'a> {
             }
             let data = self.data_of[head.index()]
                 .ok_or_else(|| bug("an implementation", "its type is not a data type"))?;
-            let trait_name = self.m.sym(&program.defs[trait_def.index()].name);
+            let trait_index = self.trait_of[trait_def.index()]
+                .ok_or_else(|| bug("an implementation", "its trait is not lowered"))?;
             self.impl_of[index] = Some(self.m.impls.len() as u32);
             self.m.impls.push(ImplDef {
-                trait_name,
+                trait_index,
                 head: data,
                 methods: globals,
                 defaulted,

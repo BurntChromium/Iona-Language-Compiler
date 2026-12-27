@@ -339,3 +339,48 @@ fn mutated_generic_programs_never_break_the_lowering() {
         "no mutant was accepted, so the mutations test nothing"
     );
 }
+
+#[test]
+fn traits_with_defaults_and_implementations_round_trip() {
+    lowered(
+        "trait_defaults",
+        "trait Show {\n  fn show (self : view Self) -> Int = 7\n  \
+         fn twice (self : view Self) -> Int = self.show + self.show\n}\n\
+         type Point {\n  x : Int\n}\n\
+         impl Show for Point {\n  fn show (self : view Point) -> Int = self.x\n}\n\
+         type Plain {\n  y : Int\n}\n\
+         impl Show for Plain {}\n\
+         fn main () -> Int = (Point { x = 1 }).twice + (Plain { y = 1 }).twice\n",
+    );
+}
+
+#[test]
+fn supertraits_and_generic_implementations_round_trip() {
+    lowered(
+        "supertrait_generic",
+        "trait Named {\n  fn name (self : view Self) -> Int\n}\n\
+         trait Tagged where Self : Named {\n  fn tag (self : view Self) -> Int = self.name + 1\n}\n\
+         type Point {\n  x : Int\n}\n\
+         impl Named for Point {\n  fn name (self : view Point) -> Int = self.x\n}\n\
+         impl Tagged for Point {}\n\
+         type Box[A] {\n  | Full A\n  | Empty\n}\n\
+         impl[A] Named for Box[A] where A : Named {\n  fn name (self : view Box[A]) -> Int = match self {\n    \
+         | Full x -> x.name\n    | Empty -> 0\n  }\n}\n\
+         impl[A] Tagged for Box[A] where A : Tagged {}\n\
+         fn main () -> Int = (Point { x = 4 }).tag + (Full (Point { x = 2 })).tag\n",
+    );
+}
+
+#[test]
+fn traits_sharing_a_method_name_round_trip() {
+    lowered(
+        "shared_method_name",
+        "trait A {\n  fn show (self : view Self) -> Int\n}\n\
+         trait B {\n  fn show (self : view Self) -> Int = 3\n}\n\
+         type Point {\n  x : Int\n}\n\
+         type Plain {\n  y : Int\n}\n\
+         impl A for Point {\n  fn show (self : view Point) -> Int = self.x\n}\n\
+         impl B for Plain {}\n\
+         fn main () -> Int = (Point { x = 2 }).show + (Plain { y = 1 }).show\n",
+    );
+}

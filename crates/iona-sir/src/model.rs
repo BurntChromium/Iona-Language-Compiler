@@ -214,7 +214,8 @@ pub enum Witness {
 /// slot of the trait's methods.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImplDef {
-    pub trait_name: Sym,
+    /// The index of the trait in [`Module::traits`].
+    pub trait_index: u32,
     pub head: DataId,
     pub methods: Vec<GlobalId>,
     /// Whether the method at each slot is the trait's default, which is a function of the trait's
@@ -500,6 +501,14 @@ impl Function {
     }
 }
 
+/// A trait: its name, and its methods in slot order, each a global of its own with a
+/// [`GlobalDef::Method`] definition. An implementation refers to its trait by index in [`Module::traits`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraitDef {
+    pub name: Sym,
+    pub methods: Vec<GlobalId>,
+}
+
 /// A SIR module.
 #[derive(Clone, Debug, Default)]
 pub struct Module {
@@ -516,6 +525,8 @@ pub struct Module {
     /// The applied types, by id: each is declared before use with its capability, and sealed with
     /// its field types. An applied type that is interned but not declared is an error.
     pub applied: HashMap<TyId, Applied>,
+    /// The traits, by index.
+    pub traits: Vec<TraitDef>,
     /// The implementations of traits for data types, by index.
     pub impls: Vec<ImplDef>,
 }

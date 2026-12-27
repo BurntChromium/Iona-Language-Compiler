@@ -18,8 +18,8 @@ use iona_core::{Lang, Primitive};
 
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
-    Intrinsic, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode,
-    Region, RegionId, Roots, Rvalue, Stmt, Ty, TyId, Witness,
+    ImplDef, Intrinsic, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range,
+    RefMode, Region, RegionId, Roots, Rvalue, Stmt, TraitDef, Ty, TyId, Witness,
 };
 
 /// A syntax or name error, at a byte offset of the source.
@@ -65,7 +65,16 @@ const KEYWORDS: &[&str] = &[
     "Int",
     "applied",
     "plain",
+    "trait",
+    "impl",
 ];
+
+/// Whether a global or a trait cannot be named, because the text reads its word in an item or
+/// header position: a keyword, or one of the words that follow a function's type parameters or an
+/// implementation's methods.
+pub(crate) fn reserved(word: &str) -> bool {
+    KEYWORDS.contains(&word) || matches!(word, "default" | "supers" | "witnesses")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -203,6 +212,7 @@ struct Parser<'a> {
     ctor_ids: HashMap<&'a str, CtorId>,
     global_ids: HashMap<&'a str, GlobalId>,
     global_first_use: Vec<usize>,
+    trait_ids: HashMap<&'a str, u32>,
     /// The type parameters in scope: those of the declaration being read. A name among them is a
     /// parameter, by its position.
     params: Vec<&'a str>,
@@ -644,6 +654,119 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// A trait: its name, then its methods in slot order, each a global of its own. A trait with no
+    /// methods has none after its `=`.
+    fn trait_decl(&mut self) -> Res<()> {
+        self.expect_word("trait")?;
+        let at = self.offset();
+        let name = self.name()?;
+        if self.trait_ids.contains_key(name) {
+            return Err(ParseError {
+                offset: at,
+                message: format!("trait `{name}` is declared twice"),
+            });
+        }
+        self.expect_sym("=")?;
+        let mut methods = Vec::new();
+        if !self.at_item_end() {
+            loop {
+                let at = self.offset();
+                let method = self.name()?;
+                let gid = self.global_ref(method);
+                if self.m.globals[gid.ix()].def != GlobalDef::Undefined {
+                    return Err(ParseError {
+                        offset: at,
+                        message: format!("`{method}` is declared twice"),
+                    });
+                }
+                self.m.globals[gid.ix()].def = GlobalDef::Method(methods.len() as u32);
+                methods.push(gid);
+                if self.is_sym(",") {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        self.trait_ids.insert(name, self.m.traits.len() as u32);
+        let name = self.m.sym(name);
+        self.m.traits.push(TraitDef { name, methods });
+        Ok(())
+    }
+
+    /// An implementation: its trait, which must be declared before it, and its head type, then the
+    /// global of each method in slot order, `default` before a method that is the trait's default,
+    /// then the witnesses of its supertraits in brackets after `supers`, when there are any.
+    fn impl_decl(&mut self) -> Res<()> {
+        self.expect_word("impl")?;
+        let at = self.offset();
+        let trait_name = self.name()?;
+        let Some(&trait_index) = self.trait_ids.get(trait_name) else {
+            return Err(ParseError {
+                offset: at,
+                message: format!(
+                    "`{trait_name}` is not a trait declared before this implementation"
+                ),
+            });
+        };
+        self.expect_word("for")?;
+        let head_name = self.name()?;
+        let head = self.data_ref(head_name);
+        self.expect_sym("=")?;
+        let mut methods = Vec::new();
+        let mut defaulted = Vec::new();
+        if !self.at_item_end() && !self.is_word("supers") {
+            loop {
+                let is_default = self.is_word("default");
+                if is_default {
+                    self.pos += 1;
+                }
+                let method = self.name()?;
+                methods.push(self.global_ref(method));
+                defaulted.push(is_default);
+                if self.is_sym(",") {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        let expected = self.m.traits[trait_index as usize].methods.len();
+        if methods.len() != expected {
+            return Err(ParseError {
+                offset: at,
+                message: format!(
+                    "an implementation of `{trait_name}` gives {} methods, and the trait has {expected}",
+                    methods.len()
+                ),
+            });
+        }
+        let mut supers = Vec::new();
+        if self.is_word("supers") {
+            self.pos += 1;
+            self.expect_sym("[")?;
+            if !self.is_sym("]") {
+                loop {
+                    supers.push(self.witness()?);
+                    if self.is_sym(",") {
+                        self.pos += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            self.expect_sym("]")?;
+        }
+        self.m.impls.push(ImplDef {
+            trait_index,
+            head,
+            methods,
+            defaulted,
+            supers,
+        });
+        Ok(())
+    }
+
     /// A function: its header, then its body, which is parsed by [`Self::run_body`].
     fn fn_decl(&mut self) -> Res<()> {
         self.expect_word("fn")?;
@@ -659,6 +782,12 @@ impl<'a> Parser<'a> {
         let fid = FnId(self.m.fns.len() as u32);
         self.m.globals[gid.ix()].def = GlobalDef::Fn(fid);
         self.params = self.type_params()?;
+        let witnesses = if self.is_word("witnesses") {
+            self.pos += 1;
+            self.number()? as u32
+        } else {
+            0
+        };
         let unit = self.m.intern(Ty::Int);
         let result_name = self.m.sym("_0");
         let mut st = FnState {
@@ -667,6 +796,7 @@ impl<'a> Parser<'a> {
             frames: Vec::new(),
         };
         st.func.type_names = self.params.iter().map(|p| self.m.sym(p)).collect();
+        st.func.witnesses = witnesses;
         st.names.insert("_0", LocalId(0));
         self.expect_sym("(")?;
         let mut params = Vec::new();
@@ -1505,7 +1635,7 @@ impl<'a> Parser<'a> {
             Kind::End => true,
             Kind::Word => matches!(
                 self.text(self.toks[self.pos]),
-                "data" | "applied" | "intrinsic" | "fn"
+                "data" | "applied" | "intrinsic" | "fn" | "trait" | "impl"
             ),
             _ => false,
         }
@@ -1520,6 +1650,8 @@ impl<'a> Parser<'a> {
                     "applied" => self.applied_decl()?,
                     "intrinsic" => self.intrinsic_decl()?,
                     "fn" => self.fn_decl()?,
+                    "trait" => self.trait_decl()?,
+                    "impl" => self.impl_decl()?,
                     _ => return self.err(format!("expected an item, found {}", self.describe())),
                 },
                 _ => return self.err(format!("expected an item, found {}", self.describe())),
@@ -1545,6 +1677,7 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
         ctor_ids: HashMap::new(),
         global_ids: HashMap::new(),
         global_first_use: Vec::new(),
+        trait_ids: HashMap::new(),
         params: Vec::new(),
         arity_uses: Vec::new(),
     };

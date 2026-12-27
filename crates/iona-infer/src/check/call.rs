@@ -775,7 +775,7 @@ fn associated_function(program: &Program, data: DefId, name: &str) -> bool {
 
 /// The method of a trait that a type has, by its name: the trait method of an implementation of the
 /// type. Two traits that the type implements with a method of the name are ambiguous.
-fn trait_method_of_type(
+pub(super) fn trait_method_of_type(
     program: &Program,
     data: DefId,
     name: SymbolId,

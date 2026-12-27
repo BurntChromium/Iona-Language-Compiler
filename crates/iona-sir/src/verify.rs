@@ -943,7 +943,21 @@ impl<'a> Checker<'a> {
             }
             Rvalue::Call(global, targs, args, witnesses) => {
                 let targs = self.f.type_args[targs.ix()].to_vec();
-                let global = self.call_target(global, witnesses)?;
+                let Some(global) = self.call_target(global, witnesses)? else {
+                    // A call through a bound names the trait's method, which this module does not declare: the
+                    // implementation is the caller's evidence until monomorphization, so its signature and the
+                    // types of its arguments are checked there. The moves of the arguments still happen here.
+                    for op in self.f.operands_of(args).to_vec() {
+                        if let Operand::Move(place) = op {
+                            if place.deref {
+                                return Err(self.e(Code::Mode, "a move out of a reference"));
+                            }
+                            self.require_full(place)?;
+                            self.consume(place);
+                        }
+                    }
+                    return Ok(());
+                };
                 let (params, ret): (Vec<TyId>, TyId) = match self.m.globals[global.ix()].def {
                     GlobalDef::Fn(fid) => {
                         let callee = &self.m.fns[fid.ix()];
@@ -1028,9 +1042,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The global a call names, once its witnesses are checked: a trait method is the method of the
-    /// implementation its first witness names, at the method's slot.
-    fn call_target(&self, global: GlobalId, witnesses: Range) -> Result<GlobalId, VerifyError> {
+    /// Checks the witnesses of a call, and returns the global it names when the module names one. A
+    /// trait method names none until monomorphization, which takes its implementation from the first
+    /// witness: the verifier checks that witness and its slot, and defers the method's signature there.
+    fn call_target(
+        &self,
+        global: GlobalId,
+        witnesses: Range,
+    ) -> Result<Option<GlobalId>, VerifyError> {
         let pool = &self.f.witness_pool[witnesses.ix()];
         for witness in pool {
             let known = match witness {
@@ -1041,40 +1060,32 @@ impl<'a> Checker<'a> {
                 return Err(self.e(Code::Type, "a witness names no bound or implementation"));
             }
         }
-        let GlobalDef::Method(slot) = self.m.globals[global.ix()].def else {
-            if let GlobalDef::Fn(fid) = self.m.globals[global.ix()].def
-                && self.m.fns[fid.ix()].witnesses as usize != pool.len()
-            {
-                return Err(self.e(Code::Type, "a call gives the wrong number of witnesses"));
-            }
-            return Ok(global);
-        };
-        if pool.is_empty() {
-            return Err(self.e(
-                Code::Type,
-                "a trait method is called with no implementation",
-            ));
-        }
-        let Witness::Impl {
-            index: implementation,
-            ..
-        } = pool[0]
-        else {
-            return Err(self.e(
-                Code::Type,
-                "a trait method is called with no implementation",
-            ));
-        };
-        self.m
-            .impls
-            .get(implementation as usize)
-            .and_then(|i| i.methods.get(slot as usize).copied())
-            .ok_or_else(|| {
-                self.e(
+        match self.m.globals[global.ix()].def {
+            GlobalDef::Method(slot) => match pool.first() {
+                None => Err(self.e(
                     Code::Type,
-                    "a trait method has no implementation at its slot",
-                )
-            })
+                    "a trait method is called with no implementation",
+                )),
+                Some(Witness::Impl { index, .. }) => {
+                    if self.m.impls[*index as usize].methods.len() <= slot as usize {
+                        return Err(self.e(
+                            Code::Type,
+                            "a trait method has no implementation at its slot",
+                        ));
+                    }
+                    Ok(None)
+                }
+                Some(Witness::Param(_)) => Ok(None),
+            },
+            GlobalDef::Fn(fid) => {
+                if self.m.fns[fid.ix()].witnesses as usize != pool.len() {
+                    return Err(self.e(Code::Type, "a call gives the wrong number of witnesses"));
+                }
+                Ok(Some(global))
+            }
+            GlobalDef::Intrinsic(_) => Ok(Some(global)),
+            GlobalDef::Undefined => unreachable!("the parser defines every global"),
+        }
     }
 
     /// The local of a callee's `k`th parameter. Only a function has parameter locals.
@@ -1193,7 +1204,11 @@ impl<'a> Checker<'a> {
             ));
         };
         let whole_result = dst.local == LocalId(0) && dst.path.len == 0 && !dst.deref;
-        let is_fn = matches!(self.m.globals[global.ix()].def, GlobalDef::Fn(_));
+        // A trait method is a function once monomorphization has taken its implementation.
+        let is_fn = matches!(
+            self.m.globals[global.ix()].def,
+            GlobalDef::Fn(_) | GlobalDef::Method(_)
+        );
         if whole_result && is_fn {
             Ok(())
         } else {

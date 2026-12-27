@@ -539,3 +539,17 @@ fn a_default_method_of_a_generic_implementation_uses_the_supertrait_evidence() {
         fn main () -> Int = (Point { x = 4 }).tag + (Full (Point { x = 2 })).tag\n";
     assert_eq!(run_value("default_generic", text), "8");
 }
+
+#[test]
+fn a_method_read_that_two_traits_declare_is_ambiguous() {
+    rejected(
+        "ambiguous_read",
+        "trait A {\n  fn show (self : view Self) -> Int\n}\n\
+         trait B {\n  fn show (self : view Self) -> Int = 3\n}\n\
+         type Point {\n  x : Int\n}\n\
+         impl A for Point {\n  fn show (self : view Point) -> Int = self.x\n}\n\
+         impl B for Point {}\n\
+         fn main () -> Int = (Point { x = 2 }).show\n",
+        &["ambiguous-method 14:39"],
+    );
+}

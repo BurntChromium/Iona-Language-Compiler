@@ -188,6 +188,14 @@ fn read_field(st: &mut State, program: &Program, index: usize, data: DefId, args
             let name_id = iona_core::SymbolId::new(symbol);
             let method = call::method_named(program, data, name_id);
             let diagnostic = match (method, call::trait_declaring(program, name_id)) {
+                // Two traits the type implements declare the name: a read of it cannot say which.
+                _ if call::trait_method_of_type(program, data, name_id).is_err() => {
+                    Diagnostic::new(
+                        Code::AmbiguousMethod,
+                        format!("`{type_name}` implements two traits that declare `{name}`"),
+                    )
+                    .with_primary(span, "this method is read here")
+                }
                 // A method of a trait the type does not implement: the trait is what is missing.
                 (None, Some(trait_def)) => {
                     let trait_name = program.defs[trait_def.index()].name.clone();

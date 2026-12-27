@@ -7,8 +7,8 @@
 use std::collections::HashSet;
 
 use crate::model::{
-    Arm, ArmKey, Ctor, CtorId, DataId, Function, LocalKind, MatchMode, Module, Operand, Place,
-    Range, RefMode, Region, RegionId, Roots, Rvalue, Stmt, Ty, TyId, Witness,
+    Arm, ArmKey, Ctor, CtorId, DataId, Function, GlobalDef, LocalKind, MatchMode, Module, Operand,
+    Place, Range, RefMode, Region, RegionId, Roots, Rvalue, Stmt, Ty, TyId, Witness,
 };
 
 /// Writes a list of type parameter names in brackets, when there are any.
@@ -32,6 +32,7 @@ pub fn print(m: &Module) -> String {
     // The textual form gives each local its own name, so the printed copy is renamed first.
     let mut m = m.clone();
     unique_local_names(&mut m);
+    unique_item_names(&mut m);
     let m = &m;
     let mut out = String::new();
     for (d, data) in m.datas.iter().enumerate() {
@@ -80,10 +81,104 @@ pub fn print(m: &Module) -> String {
         print_ty(m, intrinsic.ret, &mut out);
         out.push('\n');
     }
+    for tr in &m.traits {
+        out.push_str("trait ");
+        out.push_str(m.name(tr.name));
+        out.push_str(" =");
+        for (i, &g) in tr.methods.iter().enumerate() {
+            out.push_str(if i == 0 { " " } else { ", " });
+            out.push_str(m.name(m.globals[g.ix()].name));
+        }
+        out.push('\n');
+    }
+    for imp in &m.impls {
+        out.push_str("impl ");
+        out.push_str(m.name(m.traits[imp.trait_index as usize].name));
+        out.push_str(" for ");
+        out.push_str(m.name(m.datas[imp.head.ix()].name));
+        out.push_str(" =");
+        for (slot, &g) in imp.methods.iter().enumerate() {
+            out.push_str(if slot == 0 { " " } else { ", " });
+            if imp.defaulted[slot] {
+                out.push_str("default ");
+            }
+            out.push_str(m.name(m.globals[g.ix()].name));
+        }
+        if !imp.supers.is_empty() {
+            out.push_str(" supers [");
+            print_witness_list(m, &imp.supers, &mut out);
+            out.push(']');
+        }
+        out.push('\n');
+    }
     for func in &m.fns {
         print_fn(m, func, &mut out);
     }
     out
+}
+
+/// Gives each global and trait a name of its own in the printed copy. A name that repeats an earlier
+/// one, or is one the text reads as a word of its own, is renamed `name_k` for the least `k` that is
+/// free. An intrinsic keeps its name, which the text reads as a primitive, and a function takes the
+/// name of its global. Linear in the number of names.
+fn unique_item_names(m: &mut Module) {
+    let mut taken: HashSet<String> = HashSet::new();
+    for global in &m.globals {
+        taken.insert(m.name(global.name).to_owned());
+    }
+    for tr in &m.traits {
+        taken.insert(m.name(tr.name).to_owned());
+    }
+    let mut seen: HashSet<String> = HashSet::new();
+    for global in &m.globals {
+        if matches!(global.def, GlobalDef::Intrinsic(_)) {
+            seen.insert(m.name(global.name).to_owned());
+        }
+    }
+    let mut globals: Vec<(usize, String)> = Vec::new();
+    for (g, global) in m.globals.iter().enumerate() {
+        if matches!(global.def, GlobalDef::Intrinsic(_)) {
+            continue;
+        }
+        let name = m.name(global.name).to_owned();
+        if !crate::parse::reserved(&name) && seen.insert(name.clone()) {
+            continue;
+        }
+        globals.push((g, fresh_name(&name, &mut taken)));
+    }
+    let mut traits: Vec<(usize, String)> = Vec::new();
+    let mut seen_traits: HashSet<String> = HashSet::new();
+    for (t, tr) in m.traits.iter().enumerate() {
+        let name = m.name(tr.name).to_owned();
+        if !crate::parse::reserved(&name) && seen_traits.insert(name.clone()) {
+            continue;
+        }
+        traits.push((t, fresh_name(&name, &mut taken)));
+    }
+    for (g, name) in globals {
+        let sym = m.sym(&name);
+        let def = m.globals[g].def;
+        m.globals[g].name = sym;
+        if let GlobalDef::Fn(f) = def {
+            m.fns[f.0 as usize].name = sym;
+        }
+    }
+    for (t, name) in traits {
+        let sym = m.sym(&name);
+        m.traits[t].name = sym;
+    }
+}
+
+/// The first `name_k` that is not taken, for the least `k`, which is then taken.
+fn fresh_name(name: &str, taken: &mut HashSet<String>) -> String {
+    let mut k = 1usize;
+    loop {
+        let candidate = format!("{name}_{k}");
+        if taken.insert(candidate.clone()) {
+            return candidate;
+        }
+        k += 1;
+    }
 }
 
 /// The applied types, by id, so that the printed declarations are in a fixed order.
@@ -171,6 +266,9 @@ fn print_fn(m: &Module, func: &Function, out: &mut String) {
     out.push_str("fn ");
     out.push_str(m.name(func.name));
     print_names(m, &func.type_names, out);
+    if func.witnesses > 0 {
+        out.push_str(&format!(" witnesses {}", func.witnesses));
+    }
     out.push('(');
     for (i, &p) in func.params.iter().enumerate() {
         if i > 0 {
