@@ -99,7 +99,8 @@ match buf_at w.buf 0 {{\n    | Some v -> {{\n        wipe w\n        v.x\n      
 /// Checks and runs a program, and returns its value. A program that does not check or run is a
 /// failure.
 fn value(name: &str, text: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("iona-ref-sound-run-{}-{name}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("iona-ref-sound-run-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path: PathBuf = dir.join("input.iona");
     std::fs::write(&path, text).unwrap();
