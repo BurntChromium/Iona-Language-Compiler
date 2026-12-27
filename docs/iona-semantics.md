@@ -519,6 +519,13 @@ judgment. Not proven: calls with more than two reference arguments.
   - `Self` is found by its text, and is parameter 0 by convention;
   - the benchmark copies the driver's pipeline order.
 
+- **Open from audit 7:**
+  - a trait method's effect row is not the union of its implementations' rows (harmless until
+    effect labels can be written);
+  - "this type holds a reference" is decided in both Own and SIR, and Own recomputes it at each use;
+  - "a local's declared type without its reference" is worked out in several places;
+  - a call through a trait takes every implementation's contract, not the receiver's own.
+
 - [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
   bounds and `where` clauses, associated types,
   [higher-kinded types and GATs](iona-implementation.md#higher-kinded-types-and-gats), trait

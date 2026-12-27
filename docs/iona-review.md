@@ -115,3 +115,11 @@ reference. Since the proofs do not model the match-at-once step, this is where I
 - `push` kills element references even when the vector does not grow.
 - A fifth soundness bug, older than Vec: generic accessors typed references with their declared
   `T`, so kills missed them. 70 of 360 matrix cells failed before the fix.
+
+## Audit 7 (references)
+
+Two more holes, both fixed: a call through a trait had no contract, so it appeared to read, write
+and return nothing. It now takes the union of all implementations' contracts, which is sound but
+means one implementation that pops a buffer makes every call through the trait count as a write.
+The docs don't say what a trait method declares about references; you may want signatures to
+state it, as they do effects, and implementations checked against that.
