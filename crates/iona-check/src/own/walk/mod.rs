@@ -139,6 +139,8 @@ pub struct Walker<'a, 'e> {
     report: bool,
     /// Whether each node's value is the body's result; see [`sums::result_nodes`].
     results: Vec<bool>,
+    /// Whether each node is a match's scrutinee; see [`sums::scrutinees`].
+    scrutinees: Vec<bool>,
     frames: Vec<MatchFrame>,
     /// Whether the path being checked has left by an early exit since its arm began. Such a path
     /// ends there: its arm contributes nothing to the state after its match.
@@ -230,6 +232,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             node_roots: Vec::new(),
             assigns_full: Vec::new(),
             results: sums::result_nodes(body),
+            scrutinees: sums::scrutinees(body),
             frames: Vec::new(),
             exited: false,
             vals: Vec::new(),
@@ -357,14 +360,40 @@ impl<'a, 'e> Walker<'a, 'e> {
                 }
             }
             Kind::Call => {
-                self.sum_guard(i);
                 self.call(i);
+                if !self.sum_guard(i) {
+                    self.vals.pop();
+                    self.vals.push(Val::Error);
+                }
             }
             Kind::Construct => {
-                self.sum_guard(i);
                 let n = self.body.children(i).len();
-                self.pop_n(n);
-                self.vals.push(Val::Value);
+                let args = self.pop_n(n);
+                if !sums::holds_reference(&self.env.program.types, self.body.ty[i]) {
+                    self.vals.push(Val::Value);
+                } else if self.sum_guard(i) {
+                    // The sum holds the references its arguments give, so it refers to what they do.
+                    let mut origins = Vec::new();
+                    for arg in &args {
+                        match arg {
+                            Val::Ref { origins: from, .. } => origins.extend(from.iter().copied()),
+                            Val::Error => {
+                                self.vals.push(Val::Error);
+                                return;
+                            }
+                            Val::Value => {}
+                        }
+                    }
+                    let mode = sums::sum_mode(&self.env.program.types, self.body.ty[i]);
+                    self.vals.push(Val::Ref {
+                        mode,
+                        origins: Rc::from(self.store.cap(origins)),
+                        span: self.body.origin[i],
+                        local: None,
+                    });
+                } else {
+                    self.vals.push(Val::Error);
+                }
             }
             Kind::LetIntro | Kind::ArmIntro | Kind::PVar | Kind::PLit | Kind::PCtor => {}
             Kind::Let => self.scope_end(i),
@@ -390,19 +419,30 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
     }
 
-    /// A sum holding a reference is not checked yet: a constructor may hold one only as the body's
-    /// result, and a call may give one only to be matched at once. Other uses are reported.
-    fn sum_guard(&mut self, i: usize) {
-        let ty = self.body.ty[i];
-        if !sums::holds_reference(&self.env.program.types, ty) {
-            return;
+    /// Checks a node whose value is a sum holding references, which may be used only where the
+    /// references are bound at once: a constructor as the body's result, a call as a match's
+    /// scrutinee. Returns whether the node may stand. An accepted sum is reported as not lowered
+    /// yet, until the back end builds it.
+    fn sum_guard(&mut self, i: usize) -> bool {
+        if !sums::holds_reference(&self.env.program.types, self.body.ty[i]) {
+            return true;
         }
         let span = self.body.origin[i];
-        if self.body.kind[i] == Kind::Construct && !self.results[i] {
-            self.error(diag::stored_reference_sum(span));
-        } else {
-            self.error(diag::sum_with_reference_unsupported(span));
+        let accepted = match self.body.kind[i] {
+            Kind::Construct => self.results[i],
+            _ => self.scrutinees[i],
+        };
+        if !accepted {
+            let diagnostic = if self.body.kind[i] == Kind::Construct {
+                diag::stored_reference_sum(span)
+            } else {
+                diag::sum_bound(span)
+            };
+            self.error(diagnostic);
+            return false;
         }
+        self.error(diag::sum_with_reference_unsupported(span));
+        true
     }
 
     fn pop(&mut self) -> Val {

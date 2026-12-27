@@ -95,8 +95,20 @@ impl<'a, 'e> Walker<'a, 'e> {
             }
         }
         let ret_now = self.store.tick();
-        match ret.map(|t| self.env.ty(t)) {
-            Some(Ty::Ref(mode, _)) => {
+        // A call that returns a reference, or a sum that holds references, gives the references its
+        // parameters' arguments refer to, which the contract records.
+        let mode = match ret {
+            Some(t) => match self.env.ty(t) {
+                Ty::Ref(mode, _) => Some(mode),
+                _ if sums::holds_reference(&self.env.program.types, t) => {
+                    Some(sums::sum_mode(&self.env.program.types, t))
+                }
+                _ => None,
+            },
+            None => None,
+        };
+        match mode {
+            Some(mode) => {
                 let mut origins = Vec::new();
                 for (p, steps, summary) in contract.returns.iter() {
                     if let Some(Val::Ref { origins: from, .. }) = args.get(*p as usize) {

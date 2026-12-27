@@ -56,13 +56,63 @@ fn a_view_argument_outside_a_return_is_read_not_stored() {
     );
 }
 
+const PICK: &str = "fn pick (p : view P) -> Option[view P] = Some(p)\n";
+
+fn sorted(mut codes: Vec<String>) -> Vec<String> {
+    codes.sort();
+    codes
+}
+
 #[test]
 fn a_call_result_holding_a_reference_is_not_bound() {
     let text = format!(
-        "{POINT}fn pick (p : view P) -> Option[view P] = Some(p)\nfn main () -> Int = {{\n  let q = P {{ x = 1, y = 2 }}\n  let o = pick(q)\n  0\n}}\n"
+        "{POINT}{PICK}fn main () -> Int = {{\n  let q = P {{ x = 1, y = 2 }}\n  let o = pick(q)\n  0\n}}\n"
     );
-    let got = codes("bound", &text);
-    assert!(got.contains(&"not-supported-yet".to_owned()), "{got:?}");
+    assert_eq!(
+        sorted(codes("bound", &text)),
+        sorted(vec![
+            "not-supported-yet".to_owned(),
+            "stored-reference".to_owned()
+        ])
+    );
+}
+
+#[test]
+fn a_call_result_holding_a_reference_is_not_discarded() {
+    // A statement must be unit, so the sum is refused by inference before Own sees it.
+    let text = format!(
+        "{POINT}{PICK}fn main () -> Int = {{\n  let q = P {{ x = 1, y = 2 }}\n  pick(q)\n  0\n}}\n"
+    );
+    assert_eq!(codes("discarded", &text), vec!["type-mismatch".to_owned()]);
+}
+
+#[test]
+fn a_call_result_holding_a_reference_is_not_returned_unmatched() {
+    let text = format!(
+        "{POINT}{PICK}fn again (p : view P) -> Option[view P] = pick(p)\nfn main () -> Int = 0\n"
+    );
+    assert_eq!(
+        sorted(codes("returned", &text)),
+        sorted(vec![
+            "not-supported-yet".to_owned(),
+            "stored-reference".to_owned()
+        ])
+    );
+}
+
+#[test]
+fn a_call_result_matched_at_once_is_accepted_until_it_is_lowered() {
+    // The arms bind the reference, which is checked; lowering a sum that holds one is not built yet.
+    let text = format!(
+        "{POINT}{PICK}fn main () -> Int = {{\n  let q = P {{ x = 1, y = 2 }}\n  match pick(q) {{\n    | Some v -> v.x\n    | None -> 0\n  }}\n}}\n"
+    );
+    assert_eq!(
+        sorted(codes("matched", &text)),
+        sorted(vec![
+            "not-supported-yet".to_owned(),
+            "not-supported-yet".to_owned()
+        ])
+    );
 }
 
 #[test]

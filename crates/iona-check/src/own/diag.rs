@@ -191,3 +191,14 @@ pub fn sum_with_reference_unsupported(span: Span) -> Diagnostic {
     .with_primary(span, "not supported yet")
     .with_help("it arrives with the element reads of buffers, roadmap item 15a")
 }
+
+/// A sum holding a reference that a call gives, where it is not matched at once: it would be bound,
+/// passed on, or dropped.
+pub fn sum_bound(span: Span) -> Diagnostic {
+    Diagnostic::new(
+        Code::StoredReference,
+        "a sum that holds a reference must be matched where the call gives it",
+    )
+    .with_primary(span, "this sum is bound, passed on or dropped")
+    .with_help("match on the call's result at once, and use the references in the arms")
+}
