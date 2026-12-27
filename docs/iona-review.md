@@ -48,3 +48,11 @@ Choices made where the docs were silent. Say if any is wrong.
   widens only when a constructor is written there.
 - A union written inside a union with parentheses is refused, not flattened, and generic members
   are not supported yet.
+
+## Test runner
+
+- `iona test` runs the tests of the named file only, not of the modules it imports.
+- A failed, stopped or leaking test gives exit code 1, as does a compile error. A stop does not
+  prevent the other tests from running.
+- Comparisons take `Int` only for now, so there is no value that cannot be shown.
+- The standard library has no tests yet: it has no list or `len` to write them on.

@@ -490,7 +490,7 @@ judgment. Not proven: calls with more than two reference arguments.
   - *Later, in the optimizer:* where a copy of a large value is only read, pass a reference
     or share a boxed value instead. It changes no program's meaning, and is worth doing once
     the runtime benchmarks show copies that cost something.
-- [ ] **14a. Build: a test runner** for the grammar's `test` declarations and `tests` blocks
+- [x] **14a. Build: a test runner** for the grammar's `test` declarations and `tests` blocks
   (`iona test`). It comes early: it helps debug programs written in the language, and the
   standard library will need it.
 - **Audit 4 findings are fixed.** Seen while fixing them: the index-id macro and two small
