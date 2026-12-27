@@ -1041,15 +1041,17 @@ fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) -> Vec<Task> 
         Stage::Choice { arity, .. } => arity,
         Stage::Pipe { .. } => None,
     };
-    let arg_nodes: Vec<usize> = value.into_iter().chain(args.iter().copied()).collect();
-    let drop_value = value.is_some() && passes_no_argument(ds, rule_arity, &arg_nodes);
+    // A callee with no parameters takes no argument. A piped value that is its only input is
+    // evaluated before the call, as a `seq` does, and is passed on only if it is `()`: infer
+    // checks the type of that first expression.
+    let sequenced = rule_arity == Some(0) && args.is_empty();
     let mut seq = Vec::new();
-    if let Some(value) = value.filter(|_| !drop_value) {
+    if let Some(value) = value {
         seq.push(Task::Expr(value));
     }
     seq.extend(args.iter().map(|&a| Task::Expr(a)));
     // The value is on the stack unless the stage took none: a later stage always has one.
-    let children = args.len() + usize::from(value.is_none() || !drop_value);
+    let children = if sequenced { 0 } else { args.len() + 1 };
     match stage_target {
         Stage::Known { kind, callee, .. } => {
             if kind == Kind::Call {
@@ -1078,6 +1080,14 @@ fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) -> Vec<Task> 
             span,
             children,
         }),
+    }
+    if sequenced {
+        seq.push(Task::Node {
+            kind: Kind::Seq,
+            payload: 0,
+            span,
+            children: 2,
+        });
     }
     seq
 }

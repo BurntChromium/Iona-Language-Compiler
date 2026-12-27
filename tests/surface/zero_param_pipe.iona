@@ -1,0 +1,6 @@
+// expect: 7
+fn seven () -> Int = 7
+
+fn unit () = ()
+
+fn main () -> Int = unit () |> seven
