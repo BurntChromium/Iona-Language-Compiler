@@ -13,6 +13,7 @@
 use iona_bc::eval;
 use iona_bc::insn::Insn;
 use iona_bc::op::Op;
+use iona_bc::runtime::Runtime;
 use iona_bc::unit::{Function, StopCode};
 
 use crate::heap::{Heap, Lookup, Refused};
@@ -682,13 +683,14 @@ impl<'p> Machine<'p> {
             Op::Ret => return self.ret(base, insn.a, insn.b),
             Op::Unreachable => return Err(Fault::Unreachable.into()),
             Op::Intr => {
-                let name = program
-                    .verified
-                    .unit
-                    .intrinsics
-                    .get(insn.x as usize)
-                    .map_or_else(String::new, |intrinsic| intrinsic.name.clone());
-                self.intrinsic(base, insn, &name)?;
+                let intrinsic = program.verified.unit.intrinsics.get(insn.x as usize);
+                match intrinsic.and_then(|intrinsic| intrinsic.runtime) {
+                    Some(runtime) => self.intrinsic(base, insn, runtime)?,
+                    None => {
+                        let name = intrinsic.map_or_else(String::new, |i| i.name.clone());
+                        return Err(Fault::NoIntrinsic(name).into());
+                    }
+                }
             }
             Op::Ext => return Err(internal("an extension word reached the interpreter")),
         }
@@ -830,14 +832,12 @@ const BUFFER_HEADER: u64 = 2;
 
 impl<'p> Machine<'p> {
     /// Runs a runtime intrinsic of the buffers, reading its arguments from `R[A]` on and writing its
-    /// results there. Each name fixes its arguments and results, which the compiler declares for it:
-    /// `buf_new(cap) -> buf`, `buf_len(buf) -> n`, `buf_capacity(buf) -> n`, `buf_slot(buf, i) -> word`,
-    /// `buf_push(buf, word) -> (ok, word)`, `buf_pop(buf) -> (ok, word)`, `buf_grow(buf, cap)`, and
-    /// `buf_delete(buf) -> ok`, which frees an empty buffer. A push or pop that fails gives the word back.
-    fn intrinsic(&mut self, base: usize, insn: Insn, name: &str) -> Result<(), Halt> {
+    /// results there, in the words its signature in the runtime table gives. `buf_delete` frees an
+    /// empty buffer, and a push or pop that fails gives the word back.
+    fn intrinsic(&mut self, base: usize, insn: Insn, runtime: Runtime) -> Result<(), Halt> {
         let a = insn.a;
-        match name {
-            "buf_new" => {
+        match runtime {
+            Runtime::BufNew => {
                 let cap = (self.get(base, a) as i64).max(0) as u64;
                 let size = cap
                     .checked_add(BUFFER_HEADER)
@@ -861,17 +861,17 @@ impl<'p> Machine<'p> {
                 self.buf_set(pointer, 1, cap)?;
                 self.set(base, a, pointer);
             }
-            "buf_len" => {
+            Runtime::BufLen => {
                 let pointer = self.get(base, a);
                 let n = self.buf_word(pointer, 0)?;
                 self.set(base, a, n);
             }
-            "buf_capacity" => {
+            Runtime::BufCapacity => {
                 let pointer = self.get(base, a);
                 let n = self.buf_word(pointer, 1)?;
                 self.set(base, a, n);
             }
-            "buf_slot" => {
+            Runtime::BufSlot => {
                 let pointer = self.get(base, a);
                 let i = self.get(base, a + 1);
                 let word = self.buf_word(
@@ -880,7 +880,7 @@ impl<'p> Machine<'p> {
                 )?;
                 self.set(base, a, word);
             }
-            "buf_push" => {
+            Runtime::BufPush => {
                 let pointer = self.get(base, a);
                 let word = self.get(base, a + 1);
                 let (fill, cap) = (self.buf_word(pointer, 0)?, self.buf_word(pointer, 1)?);
@@ -892,7 +892,7 @@ impl<'p> Machine<'p> {
                 self.set(base, a, u64::from(ok));
                 self.set(base, a + 1, word);
             }
-            "buf_pop" => {
+            Runtime::BufPop => {
                 let pointer = self.get(base, a);
                 let fill = self.buf_word(pointer, 0)?;
                 if fill == 0 {
@@ -905,7 +905,7 @@ impl<'p> Machine<'p> {
                     self.set(base, a + 1, word);
                 }
             }
-            "buf_grow" => {
+            Runtime::BufGrow => {
                 let pointer = self.get(base, a);
                 let want = self.get(base, a + 1);
                 let fill = self.buf_word(pointer, 0)?;
@@ -936,7 +936,7 @@ impl<'p> Machine<'p> {
                     self.buf_set(pointer, 1, new)?;
                 }
             }
-            "buf_delete" => {
+            Runtime::BufDelete => {
                 let pointer = self.get(base, a);
                 let fill = self.buf_word(pointer, 0)?;
                 if fill == 0 {
@@ -947,7 +947,6 @@ impl<'p> Machine<'p> {
                     self.set(base, a, 0);
                 }
             }
-            _ => return Err(Fault::NoIntrinsic(name.to_owned()).into()),
         }
         Ok(())
     }

@@ -21,6 +21,7 @@ use crate::model::{
     BinOp, BlockId, Callee, Case, Effect, FuncId, Function, Op, SlotId, Term, Ty, UnOp, ValueId,
     Width,
 };
+use iona_bc::runtime::Runtime;
 use iona_sir as sir;
 use sir::{
     Arm, ArmKey, LocalId, LocalKind, MatchMode, Operand, Place, Primitive, Range, Rvalue, Stmt,
@@ -496,8 +497,6 @@ impl<'c, 'a> Lower<'c, 'a> {
         })?;
         let word = repr(self.sir(), elem);
         let block = self.block;
-        let ptr = Ty::Ptr;
-        let int = Ty::I64;
         // A buffer taken by reference is a pointer to the place that holds the buffer's object.
         let mut vals = vals.to_vec();
         if matches!(
@@ -517,27 +516,25 @@ impl<'c, 'a> Lower<'c, 'a> {
                     self.cx,
                     &mut self.e,
                     block,
-                    "buf_new",
+                    Runtime::BufNew,
                     vals,
-                    &[int],
-                    &[ptr],
+                    word,
                 )[0];
                 Ok(out)
             }
             Primitive::BufCapacity | Primitive::BufLen => {
-                let name = if prim == Primitive::BufLen {
-                    "buf_len"
+                let runtime = if prim == Primitive::BufLen {
+                    Runtime::BufLen
                 } else {
-                    "buf_capacity"
+                    Runtime::BufCapacity
                 };
                 Ok(crate::build::glue::intrinsic_call(
                     self.cx,
                     &mut self.e,
                     block,
-                    name,
+                    runtime,
                     vals,
-                    &[ptr],
-                    &[int],
+                    word,
                 )[0])
             }
             Primitive::BufGrow => {
@@ -545,10 +542,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                     self.cx,
                     &mut self.e,
                     block,
-                    "buf_grow",
+                    Runtime::BufGrow,
                     vals,
-                    &[ptr, int],
-                    &[],
+                    word,
                 );
                 Ok(self.const_i64(0))
             }
@@ -557,10 +553,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                     self.cx,
                     &mut self.e,
                     block,
-                    "buf_push",
+                    Runtime::BufPush,
                     vals,
-                    &[ptr, word],
-                    &[int, word],
+                    word,
                 );
                 // Ok(()) when the flag is set; otherwise Err with the element given back.
                 let (ok_ctor, err_ctor) = self.result_ctors(ret)?;
@@ -583,10 +578,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                     self.cx,
                     &mut self.e,
                     block,
-                    "buf_pop",
+                    Runtime::BufPop,
                     vals,
-                    &[ptr],
-                    &[int, word],
+                    word,
                 );
                 let (some, none) = self.option_ctors(ret)?;
                 self.branch_join(
@@ -600,10 +594,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                     self.cx,
                     &mut self.e,
                     block,
-                    "buf_delete",
+                    Runtime::BufDelete,
                     vals,
-                    &[ptr],
-                    &[int],
+                    word,
                 );
                 let (ok_ctor, err_ctor) = self.result_ctors(ret)?;
                 let unit = self.e.op1(

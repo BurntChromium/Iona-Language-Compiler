@@ -80,10 +80,10 @@ use Scalar::{Bool, Int};
 
 use iona_base::{Code, Diagnostic, Span};
 
-use crate::ids::{DefId, TypeId};
+use crate::ids::TypeId;
 use crate::lang::Lang;
 use crate::program::{Named, Program};
-use crate::types::{RefMode, Ty, Types};
+use crate::types::{RefMode, Ty};
 
 const INT2: &[Shape] = &[Shape::Scalar(Int), Shape::Scalar(Int)];
 const INT1: &[Shape] = &[Shape::Scalar(Int)];
@@ -274,6 +274,153 @@ impl Primitive {
     }
 }
 
+/// The structure of a type, as a shape check reads it. Each layer has its own type ids, so the
+/// check is written once over this view and each layer supplies one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TyView<I> {
+    Int,
+    Data,
+    /// A type parameter, by its position in the declaration.
+    Param(u32),
+    /// The application of a type constructor to one argument.
+    Apply(I, I),
+    Ref(RefMode, I),
+    /// Any other type: no shape matches it.
+    Other,
+}
+
+/// The types of one layer, seen through [`TyView`], so the core's declarations and SIR's
+/// instances are checked by one rule.
+pub trait ShapeTypes {
+    type Id: Copy + Eq;
+    fn view(&self, ty: Self::Id) -> TyView<Self::Id>;
+    /// Whether the type is the data type that marks `role`.
+    fn is_role(&self, ty: Self::Id, role: Lang) -> bool;
+}
+
+/// Matches types against shapes. The element type `T` of a declaration is rigid: it is the
+/// declaration's own parameter, `Param(0)`. An instance of a generic intrinsic has a concrete
+/// element type instead, which is bound by its first occurrence and must agree everywhere after.
+pub struct Matcher<'a, S: ShapeTypes> {
+    types: &'a S,
+    rigid: bool,
+    elem: Option<S::Id>,
+}
+
+impl<'a, S: ShapeTypes> Matcher<'a, S> {
+    /// The matcher of a declaration, whose element type is its parameter.
+    pub fn declaration(types: &'a S) -> Self {
+        Matcher {
+            types,
+            rigid: true,
+            elem: None,
+        }
+    }
+
+    /// The matcher of an instance, whose element type is whatever it was instantiated at.
+    pub fn instance(types: &'a S) -> Self {
+        Matcher {
+            types,
+            rigid: false,
+            elem: None,
+        }
+    }
+
+    /// Whether the parameter and result types have the shapes of a row. A parameter of an `Int`
+    /// shape also takes a view of an `Int`.
+    pub fn signature(&mut self, row: &Row, params: &[S::Id], ret: S::Id) -> bool {
+        params.len() == row.params.len()
+            && params
+                .iter()
+                .zip(row.params)
+                .all(|(&ty, &want)| self.matches(ty, want, true))
+            && self.matches(ret, row.ret, false)
+    }
+
+    /// Whether a type has a shape. `param` is set for a parameter, which may be a view of an `Int`.
+    pub fn matches(&mut self, ty: S::Id, shape: Shape, param: bool) -> bool {
+        let types = self.types;
+        match shape {
+            Shape::Scalar(Int) => match types.view(ty) {
+                TyView::Int => true,
+                TyView::Ref(RefMode::View, inner) => {
+                    param && matches!(types.view(inner), TyView::Int)
+                }
+                _ => false,
+            },
+            Shape::Scalar(Bool) => types.is_role(ty, Lang::Bool),
+            Shape::Unit => types.is_role(ty, Lang::Unit),
+            Shape::Elem => self.elem(ty),
+            Shape::Buf => self.buf_of_elem(ty),
+            Shape::BufRef(mode) => match types.view(ty) {
+                TyView::Ref(m, inner) => m == mode && self.buf_of_elem(inner),
+                _ => false,
+            },
+            Shape::Option => match applied(types, ty) {
+                Some((head, args)) if args.len() == 1 => {
+                    types.is_role(head, Lang::Option) && self.matches(args[0], Shape::Elem, false)
+                }
+                _ => false,
+            },
+            Shape::ResultElem => self.result_of(ty, Shape::Unit, Shape::Elem),
+            Shape::ResultBuf => self.result_of(ty, Shape::Unit, Shape::Buf),
+        }
+    }
+
+    fn elem(&mut self, ty: S::Id) -> bool {
+        if self.rigid {
+            return matches!(self.types.view(ty), TyView::Param(0));
+        }
+        match self.elem {
+            Some(bound) => bound == ty,
+            None => {
+                self.elem = Some(ty);
+                true
+            }
+        }
+    }
+
+    /// `Result[ok, err]`, with each argument of the given shape.
+    fn result_of(&mut self, ty: S::Id, ok: Shape, err: Shape) -> bool {
+        let types = self.types;
+        match applied(types, ty) {
+            Some((head, args)) if args.len() == 2 => {
+                types.is_role(head, Lang::Result)
+                    && self.matches(args[0], ok, false)
+                    && self.matches(args[1], err, false)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a type is `Buf[T]` for the element `T`.
+    fn buf_of_elem(&mut self, ty: S::Id) -> bool {
+        let types = self.types;
+        match applied(types, ty) {
+            Some((head, args)) if args.len() == 1 => {
+                types.is_role(head, Lang::Buf) && self.matches(args[0], Shape::Elem, false)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The head and the arguments of an applied type, when it is one: `Result[A, B]` is
+/// `(Result, [A, B])`. The spine is walked once.
+fn applied<S: ShapeTypes>(types: &S, ty: S::Id) -> Option<(S::Id, Vec<S::Id>)> {
+    let mut args = Vec::new();
+    let mut current = ty;
+    while let TyView::Apply(f, a) = types.view(current) {
+        args.push(a);
+        current = f;
+    }
+    if args.is_empty() {
+        return None;
+    }
+    args.reverse();
+    Some((current, args))
+}
+
 /// Checks an intrinsic declaration against the closed table: its name, its arity, and the shape of
 /// each parameter and of the result. The reader and the desugarer both check their declarations
 /// here, so one rule decides which intrinsics exist and what each takes. A declaration that passes
@@ -322,11 +469,7 @@ pub fn check_declaration(
     let Some(param_tys) = params.iter().map(|p| p.ty).collect::<Option<Vec<TypeId>>>() else {
         return Ok(None);
     };
-    let params_ok = param_tys
-        .iter()
-        .zip(row.params)
-        .all(|(&ty, &want)| has_shape(program, ty, want, true));
-    if !(params_ok && has_shape(program, ret, row.ret, false)) {
+    if !Matcher::declaration(&Declared(program)).signature(row, &param_tys, ret) {
         return Err(Box::new(
             Diagnostic::new(
                 Code::TypeMismatch,
@@ -339,81 +482,26 @@ pub fn check_declaration(
     Ok(Some(row.prim))
 }
 
-/// Whether a type has a shape. A parameter (`param`) of an `Int` shape also takes a view of an `Int`:
-/// a view of a plain `Int` is that `Int`'s value, so the comparisons of the operator traits, which
-/// take their operands by view, are the intrinsics.
-fn has_shape(program: &Program, ty: TypeId, shape: Shape, param: bool) -> bool {
-    let types = &program.types;
-    let lang = |role: Lang| program.lang.get(role);
-    match shape {
-        Shape::Scalar(Int) => match types.get(ty) {
-            Ty::Int => true,
-            Ty::Ref(RefMode::View, inner) => param && matches!(types.get(inner), Ty::Int),
-            _ => false,
-        },
-        Shape::Scalar(Bool) => is_data(types, ty, lang(Lang::Bool)),
-        Shape::Unit => is_data(types, ty, lang(Lang::Unit)),
-        Shape::Elem => matches!(types.get(ty), Ty::Param { index: 0, .. }),
-        Shape::Buf => is_buf_of_elem(program, ty),
-        Shape::BufRef(mode) => match types.get(ty) {
-            Ty::Ref(m, inner) => m == mode && is_buf_of_elem(program, inner),
-            _ => false,
-        },
-        Shape::Option => match applied(types, ty) {
-            Some((head, args)) if args.len() == 1 => {
-                is_data(types, head, lang(Lang::Option))
-                    && has_shape(program, args[0], Shape::Elem, false)
-            }
-            _ => false,
-        },
-        Shape::ResultElem => result_of(program, ty, Shape::Unit, Shape::Elem),
-        Shape::ResultBuf => result_of(program, ty, Shape::Unit, Shape::Buf),
-    }
-}
+/// The core's types, as a shape check reads them: the type ids of one program.
+struct Declared<'a>(&'a Program);
 
-/// `Result[ok, err]`, with each argument of the given shape.
-fn result_of(program: &Program, ty: TypeId, ok: Shape, err: Shape) -> bool {
-    let types = &program.types;
-    match applied(types, ty) {
-        Some((head, args)) if args.len() == 2 => {
-            is_data(types, head, program.lang.get(Lang::Result))
-                && has_shape(program, args[0], ok, false)
-                && has_shape(program, args[1], err, false)
+impl ShapeTypes for Declared<'_> {
+    type Id = TypeId;
+
+    fn view(&self, ty: TypeId) -> TyView<TypeId> {
+        match self.0.types.get(ty) {
+            Ty::Int => TyView::Int,
+            Ty::Data(_) => TyView::Data,
+            Ty::Param { index, .. } => TyView::Param(index),
+            Ty::Apply(f, a) => TyView::Apply(f, a),
+            Ty::Ref(mode, inner) => TyView::Ref(mode, inner),
+            _ => TyView::Other,
         }
-        _ => false,
     }
-}
 
-/// Whether a type is `Buf[T]` for the element `T`.
-fn is_buf_of_elem(program: &Program, ty: TypeId) -> bool {
-    match applied(&program.types, ty) {
-        Some((head, args)) if args.len() == 1 => {
-            is_data(&program.types, head, program.lang.get(Lang::Buf))
-                && has_shape(program, args[0], Shape::Elem, false)
-        }
-        _ => false,
+    fn is_role(&self, ty: TypeId, role: Lang) -> bool {
+        matches!(self.0.types.get(ty), Ty::Data(d) if Some(d) == self.0.lang.get(role))
     }
-}
-
-/// Whether a type is the data type `def` (not applied).
-fn is_data(types: &Types, ty: TypeId, def: Option<DefId>) -> bool {
-    matches!(types.get(ty), Ty::Data(d) if Some(d) == def)
-}
-
-/// The head and the arguments of an applied type, when it is one: `Result[A, B]` is
-/// `(Result, [A, B])`. The spine is walked once.
-fn applied(types: &Types, ty: TypeId) -> Option<(TypeId, Vec<TypeId>)> {
-    let mut args = Vec::new();
-    let mut current = ty;
-    while let Ty::Apply(f, a) = types.get(current) {
-        args.push(a);
-        current = f;
-    }
-    if args.is_empty() {
-        return None;
-    }
-    args.reverse();
-    Some((current, args))
 }
 
 /// The surface name of a shape, as a signature in a diagnostic writes it.

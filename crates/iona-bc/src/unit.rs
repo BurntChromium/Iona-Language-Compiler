@@ -4,6 +4,8 @@
 //! it can be built, printed and compared without the binary codec. The codec in [`crate::codec`]
 //! turns it into bytes, and [`crate::verify::verify`] checks it before anything runs.
 
+use crate::runtime::Runtime;
+
 /// A stop: a limit of the machine or its configuration was reached, so the invocation ends.
 ///
 /// The set is closed. A program cannot catch a stop, and every stop is reported with the limit
@@ -94,11 +96,27 @@ pub struct FunctionImport {
     pub hash: u64,
 }
 
-/// An intrinsic the unit calls with `INTR`, by name and signature hash.
+/// An intrinsic the unit calls with `INTR`: its name, its signature hash, and the runtime
+/// operation it is, if the runtime implements one of that name. The VM runs the operation by its
+/// id, and the id's signature is the runtime table's.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Intrinsic {
     pub name: String,
     pub hash: u64,
+    pub runtime: Option<Runtime>,
+}
+
+impl Intrinsic {
+    /// An intrinsic with this name and signature hash. Its runtime operation is the one the name
+    /// denotes, so the name is the only place the link is made.
+    pub fn new(name: String, hash: u64) -> Intrinsic {
+        let runtime = Runtime::from_name(&name);
+        Intrinsic {
+            name,
+            hash,
+            runtime,
+        }
+    }
 }
 
 /// An entry point: a function the host may invoke, with the effect atoms its row requires.

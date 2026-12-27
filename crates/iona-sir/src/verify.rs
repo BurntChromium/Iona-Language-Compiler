@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use iona_core::{Lang, Scalar, Shape};
+use iona_core::{Lang, Matcher, ShapeTypes, TyView};
 
 use crate::model::{
     Arm, ArmKey, CtorId, DataId, Function, GlobalDef, GlobalId, LocalId, LocalKind, MatchMode,
@@ -150,35 +150,42 @@ enum Frame {
     Block(BlockFrame),
 }
 
+/// The types of a module, as an intrinsic's signature check reads them.
+struct Instances<'a>(&'a Module);
+
+impl ShapeTypes for Instances<'_> {
+    type Id = TyId;
+
+    fn view(&self, ty: TyId) -> TyView<TyId> {
+        match self.0.ty(ty) {
+            Ty::Int => TyView::Int,
+            Ty::Data(_) => TyView::Data,
+            Ty::Param { index } => TyView::Param(index),
+            Ty::Apply(f, a) => TyView::Apply(f, a),
+            Ty::Ref(mode, inner) => TyView::Ref(
+                match mode {
+                    RefMode::View => iona_core::RefMode::View,
+                    RefMode::Edit => iona_core::RefMode::Edit,
+                },
+                inner,
+            ),
+        }
+    }
+
+    fn is_role(&self, ty: TyId, role: Lang) -> bool {
+        matches!(self.0.ty(ty), Ty::Data(d) if self.0.datas[d.ix()].lang == Some(role))
+    }
+}
+
 /// Verifies every function of a module. Returns the first error.
 pub fn verify(m: &Module) -> Result<(), VerifyError> {
-    // Every intrinsic is one of the runtime's, with the signature the table gives it.
+    // Every intrinsic is one of the runtime's, with the signature the table gives it. The element
+    // type of an instance is whatever it was made at, so the check binds it and does not require
+    // the declaration's parameter.
+    let types = Instances(m);
     for decl in &m.intrinsics {
         let row = decl.prim.row();
-        let scalar = |ty: TyId| match m.ty(ty) {
-            Ty::Int => Some(Scalar::Int),
-            Ty::Data(d) if m.datas[d.ix()].lang == Some(Lang::Bool) => Some(Scalar::Bool),
-            _ => None,
-        };
-        // A parameter may be a view of an `Int`, which is that `Int` (see the back end's `is_int_view`).
-        let param = |ty: TyId| match m.ty(ty) {
-            Ty::Ref(RefMode::View, target) if m.ty(target) == Ty::Int => Some(Scalar::Int),
-            _ => scalar(ty),
-        };
-        // The scalar shapes are checked against the types here. A buffer shape is checked by the core
-        // when the declaration is read; its instances are not yet verified against their element type.
-        let scalar_of_shape = |shape: Shape| match shape {
-            Shape::Scalar(s) => Some(s),
-            _ => None,
-        };
-        let params_ok = decl.params.len() == row.params.len()
-            && decl
-                .params
-                .iter()
-                .zip(row.params)
-                .all(|(&ty, &want)| scalar_of_shape(want).is_none_or(|s| param(ty) == Some(s)));
-        let ret_ok = scalar_of_shape(row.ret).is_none_or(|s| scalar(decl.ret) == Some(s));
-        if !params_ok || !ret_ok {
+        if !Matcher::instance(&types).signature(row, &decl.params, decl.ret) {
             return Err(VerifyError {
                 code: Code::Type,
                 function: row.name.to_owned(),

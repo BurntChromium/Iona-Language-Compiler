@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+use crate::runtime::Runtime;
 use crate::unit::{
     CtorDesc, DebugEntry, DescTy, Entry, FieldDesc, Function, FunctionImport, Intrinsic, JumpTable,
     Layout, Slot, Span, TypeDesc, Unit,
@@ -37,7 +38,8 @@ const CODE: u8 = 6;
 const TABLES: u8 = 7;
 /// Tag 8. `count: u32`, then per import `module: u32, name: u32, hash: u64`.
 const FUNCTION_IMPORTS: u8 = 8;
-/// Tag 9. `count: u32`, then per intrinsic `name: u32, hash: u64`.
+/// Tag 9. `count: u32`, then per intrinsic `name: u32, hash: u64, runtime: u8`, where the runtime is
+/// its code in [`crate::runtime::Runtime`], or 0 for none.
 const INTRINSICS: u8 = 9;
 /// Tag 10. `count: u32`, then `count` times `name: u32`.
 const ATOMS: u8 = 10;
@@ -239,6 +241,7 @@ pub fn encode(unit: &Unit) -> Vec<u8> {
             for intrinsic in &unit.intrinsics {
                 w.string(&intrinsic.name);
                 w.u64(intrinsic.hash);
+                w.u8(intrinsic.runtime.map_or(0, Runtime::code));
             }
         }),
     ));
@@ -608,9 +611,17 @@ pub fn decode(bytes: &[u8]) -> Result<Unit, DecodeError> {
         for _ in 0..r.count()? {
             let intrinsic_name = string_at(&strings, r.u32()?, &r)?;
             let hash = r.u64()?;
+            let code = r.u8()?;
+            let runtime = match code {
+                0 => None,
+                code => {
+                    Some(Runtime::from_code(code).map_or_else(|| r.fail("a runtime code"), Ok)?)
+                }
+            };
             unit.intrinsics.push(Intrinsic {
                 name: intrinsic_name,
                 hash,
+                runtime,
             });
         }
         r.end()?;

@@ -89,10 +89,10 @@ pub fn emit(verified: Verified) -> Result<Unit, EmitError> {
             ty_list(&decl.params),
             ty_list(&decl.results)
         );
-        out.intrinsics.push(Intrinsic {
-            name: module.name(decl.name).to_owned(),
-            hash: fnv1a(signature.as_bytes()),
-        });
+        out.intrinsics.push(Intrinsic::new(
+            module.name(decl.name).to_owned(),
+            fnv1a(signature.as_bytes()),
+        ));
     }
 
     for (f, func) in module.functions.iter().enumerate() {

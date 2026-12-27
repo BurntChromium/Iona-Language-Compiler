@@ -26,6 +26,7 @@ use crate::model::{
     BinOp, BlockId, Callee, Case, Effect, FuncId, Function, Op, SlotId, Target, Term, Ty, ValueId,
     Width,
 };
+use iona_bc::runtime::{Runtime, Word};
 use iona_sir as sir;
 
 /// The heap effect of a call: a drop frees and a copy allocates, so every call writes the heap.
@@ -237,7 +238,7 @@ pub fn buf_drop(cx: &mut Ctx<'_>, data: sir::DataId, name: &str) -> Function {
     let mut e = Emit::new(name, Vec::new());
     let entry = e.block();
     let p = e.param(entry, Ty::Ptr);
-    let n = intrinsic_call(cx, &mut e, entry, "buf_len", &[p], &[Ty::Ptr], &[Ty::I64])[0];
+    let n = intrinsic_call(cx, &mut e, entry, Runtime::BufLen, &[p], word)[0];
     let zero = konst(&mut e, entry, Ty::I64, 0);
     let head = e.block();
     let i = e.param(head, Ty::I64);
@@ -262,15 +263,7 @@ pub fn buf_drop(cx: &mut Ctx<'_>, data: sir::DataId, name: &str) -> Function {
             otherwise,
         },
     );
-    let slot = intrinsic_call(
-        cx,
-        &mut e,
-        body,
-        "buf_slot",
-        &[p, i],
-        &[Ty::Ptr, Ty::I64],
-        &[word],
-    )[0];
+    let slot = intrinsic_call(cx, &mut e, body, Runtime::BufSlot, &[p, i], word)[0];
     if let Some(drop) = elem_drop {
         // A drop is a direct call of the element's glue, which frees the element, as field drops do.
         let args = e.list(&[slot]);
@@ -300,17 +293,26 @@ pub fn buf_drop(cx: &mut Ctx<'_>, data: sir::DataId, name: &str) -> Function {
     e.finish(&mut |t| cx.fresh(t))
 }
 
-/// A call of a runtime intrinsic, declared on first use, from a block. Its results are its values.
+/// A call of a runtime intrinsic, from a block. Its signature is the runtime table's, with each
+/// element word of the signature the representation `elem` of the buffer's element type. The
+/// intrinsic is declared on first use, and the call's results are its values.
 pub fn intrinsic_call(
     cx: &mut Ctx<'_>,
     e: &mut Emit,
     block: BlockId,
-    name: &str,
+    runtime: Runtime,
     args: &[ValueId],
-    params: &[Ty],
-    results: &[Ty],
+    elem: Ty,
 ) -> Vec<ValueId> {
-    let id = cx.intrinsic(name, params, results);
+    let word = |w: Word| match w {
+        Word::Int => Ty::I64,
+        Word::Ptr => Ty::Ptr,
+        Word::Elem => elem,
+    };
+    let signature = runtime.signature();
+    let params: Vec<Ty> = signature.params.iter().map(|&w| word(w)).collect();
+    let results: Vec<Ty> = signature.results.iter().map(|&w| word(w)).collect();
+    let id = cx.intrinsic(runtime.name(), &params, &results);
     let list = e.list(args);
     let outs: Vec<ValueId> = results.iter().map(|&ty| e.value(ty)).collect();
     e.inst(block, Op::Intrinsic { id, args: list }, &outs);

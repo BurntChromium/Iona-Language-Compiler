@@ -283,7 +283,7 @@ impl Reader {
                 let hash = parse_hash(tok).ok_or_else(|| format!("`{tok}` is not a hash"))?;
                 c.end()?;
                 define(&mut self.intrinsics, &name, self.unit.intrinsics.len())?;
-                self.unit.intrinsics.push(Intrinsic { name, hash });
+                self.unit.intrinsics.push(Intrinsic::new(name, hash));
             }
             "type" => {
                 let name = c.word("a type name")?.to_owned();

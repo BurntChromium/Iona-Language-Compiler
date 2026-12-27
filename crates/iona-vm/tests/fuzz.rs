@@ -72,10 +72,7 @@ fn random_unit(rng: &mut Rng) -> Unit {
             },
         ],
         constants: vec![7, u64::MAX],
-        intrinsics: vec![Intrinsic {
-            name: "print".into(),
-            hash: 1,
-        }],
+        intrinsics: vec![Intrinsic::new("print".into(), 1)],
         ..Unit::default()
     };
     for fi in 0..functions {
