@@ -449,6 +449,9 @@ pub struct Program {
     /// The methods of each data type: a function in its body whose first parameter is `self`, by
     /// its data type and name. Desugar fills it; Infer resolves each method call through it.
     pub methods: HashMap<(DefId, SymbolId), DefId>,
+    /// The data type whose body declares each function of a type body, methods and functions that
+    /// take no `self` alike. A function not listed here is a free function.
+    pub declared_in: HashMap<DefId, DefId>,
     /// The symbol of each name in [`Program::symbols`], so a name is interned once.
     symbol_ids: HashMap<String, SymbolId>,
 }

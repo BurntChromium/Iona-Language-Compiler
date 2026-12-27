@@ -69,7 +69,6 @@ enum Receiver {
 }
 
 /// Builds the pending call of a method or pipe-stage node, from its children.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn pending(
     program: &Program,
     body: &Body,
@@ -178,13 +177,13 @@ pub(crate) fn wake(st: &mut State, program: &Program, index: usize) {
 
 /// Each call whose receiver's type never became known is reported, asking for an annotation.
 pub(crate) fn finish_unresolved(st: &mut State) {
-    let mut found = Vec::new();
-    for call in &st.calls {
-        if matches!(call.state, CallState::Waiting) {
-            found.push((call.receiver_span, call.name));
-        }
-    }
-    for (span, _) in found {
+    let waiting: Vec<Span> = st
+        .calls
+        .iter()
+        .filter(|call| matches!(call.state, CallState::Waiting))
+        .map(|call| call.receiver_span)
+        .collect();
+    for span in waiting {
         st.diags.push(
             Diagnostic::new(
                 Code::TypeAnnotationNeeded,
@@ -202,17 +201,15 @@ fn try_resolve(st: &mut State, program: &Program, index: usize) {
         return;
     }
     let receiver = st.calls[index].receiver;
-    let (data, recv_args) = match receiver_head(st, program, receiver, index) {
+    let (data, recv_args, receiver_shown) = match receiver_head(st, program, receiver, index) {
         Receiver::Wait => return,
         Receiver::Failed => return fail(st, index),
-        Receiver::Data(data, args) => (data, args),
-        Receiver::Other(shown) => {
-            return missing(st, program, index, None, &shown);
-        }
+        Receiver::Data(data, args) => (Some(data), args, String::new()),
+        Receiver::Other(shown) => (None, Vec::new(), shown),
     };
-    let method = program.methods.get(&(data, st.calls[index].name)).copied();
-    let (callee, inst, is_method) = match (method, st.calls[index].candidate) {
-        (Some(method), _) => {
+    let method = data.and_then(|data| program.methods.get(&(data, st.calls[index].name)).copied());
+    let (callee, inst, is_method) = match (method, st.calls[index].candidate, data) {
+        (Some(method), _, Some(data)) => {
             let inherited = program.defs[data.index()].params.len();
             let own = program.defs[method.index()]
                 .arity()
@@ -225,14 +222,17 @@ fn try_resolve(st: &mut State, program: &Program, index: usize) {
             inst.extend((0..own).map(|_| st.vars.new_var()));
             (method, inst, true)
         }
-        (None, Some(function)) => {
+        (_, Some(function), _) => {
             let arity = program.defs[function.index()].arity();
             let inst = (0..arity).map(|_| st.vars.new_var()).collect();
             (function, inst, false)
         }
-        (None, None) => {
-            let shown = program.defs[data.index()].name.clone();
-            return missing(st, program, index, Some(data), &shown);
+        (_, None, _) => {
+            let shown = match data {
+                Some(data) => program.defs[data.index()].name.clone(),
+                None => receiver_shown.clone(),
+            };
+            return missing(st, program, index, data, &shown);
         }
     };
     let Some(sig) = st.sigs[callee.index()].clone() else {
@@ -425,6 +425,14 @@ fn missing(st: &mut State, program: &Program, index: usize, data: Option<DefId>,
                 .with_help(format!(
                     "read the field without arguments: `value.{name_text}`"
                 ))
+            } else if associated_function(program, data, &name_text) {
+                Diagnostic::new(
+                    Code::UnknownName,
+                    format!("`{name_text}` is a function of `{owner}` that takes no receiver"),
+                )
+                .with_help(format!(
+                    "call it through the type: `{owner}.{name_text} ...`"
+                ))
             } else if let Some(function) = free_function(program, &name_text) {
                 Diagnostic::new(
                     Code::UnknownName,
@@ -469,10 +477,8 @@ fn has_field(program: &Program, data: DefId, name: &str) -> bool {
     })
 }
 
-/// A function of this name that is not a method, for a message: a free function is called on its
-/// own, with the value as its argument.
+/// A free function of this name, for a message: one that a type body does not declare.
 fn free_function(program: &Program, name: &str) -> Option<String> {
-    let methods: std::collections::HashSet<DefId> = program.methods.values().copied().collect();
     program
         .defs
         .iter()
@@ -480,7 +486,16 @@ fn free_function(program: &Program, name: &str) -> Option<String> {
         .find(|(index, def)| {
             def.name == name
                 && matches!(def.kind, DefKind::Fn { .. })
-                && !methods.contains(&DefId::new(*index))
+                && !program.declared_in.contains_key(&DefId::new(*index))
         })
         .map(|(_, def)| def.name.clone())
+}
+
+/// The data type that declares a function of this name without a `self` parameter, if it is one.
+fn associated_function(program: &Program, data: DefId, name: &str) -> bool {
+    program.declared_in.iter().any(|(function, owner)| {
+        *owner == data
+            && program.defs[function.index()].name == name
+            && !program.methods.values().any(|m| m == function)
+    })
 }

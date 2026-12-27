@@ -189,18 +189,23 @@ fn declare_type(ds: &mut Ds<'_>, decl: usize) {
             continue;
         };
         declare_fn(ds, function, &params);
-        if !has_self_parameter(ds, function) {
-            continue;
-        }
         let Some(rdef) = name_def(ds, function) else {
             continue;
         };
+        let Some(declared) = ds.core_of(rdef) else {
+            continue;
+        };
+        ds.program.declared_in.insert(declared, data);
+        if !has_self_parameter(ds, function) {
+            continue;
+        }
         let sym = ds.res.def(rdef).name;
         ds.method_names.insert(sym);
-        if let Some(method) = ds.core_of(rdef) {
-            let symbol = ds.symbol(ds.text(ds.child(function, NodeKind::Name).unwrap_or(function)));
-            ds.program.methods.insert((data, symbol), method);
-        }
+        let Some(name) = ds.child(function, NodeKind::Name) else {
+            continue;
+        };
+        let symbol = ds.symbol(ds.text(name));
+        ds.program.methods.insert((data, symbol), declared);
     }
 }
 
