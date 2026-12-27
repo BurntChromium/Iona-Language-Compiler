@@ -60,6 +60,9 @@ pub(crate) struct Member {
     /// The index of the field, once the base type is known and has the field.
     pub field: Option<u32>,
     pub done: bool,
+    /// The call the read is, when its name is a method of some type: it is a call of that method
+    /// when the base type has no field of the name.
+    pub call: Option<u32>,
 }
 
 /// The variables of one body: the type of each node, and the instantiations of its uses of generic
@@ -111,6 +114,8 @@ pub(crate) struct State {
     pub group_uses: Vec<GroupUse>,
     /// The method calls and pipe stages that may be method calls, by the order they are met.
     pub calls: Vec<check::call::PendingCall>,
+    /// The names of all methods, which a field read of one of them may be a call of.
+    pub method_names: std::collections::HashSet<SymbolId>,
 }
 
 /// Infers the types of a desugared program, in place. Returns the diagnostics, sorted by nothing:
@@ -137,6 +142,7 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
 
     let slot_of = slots(program, &bodies);
     let methods = methods_by_name(program);
+    st.method_names = methods.keys().copied().collect();
     let (order, component) = order::bottom_up(&bodies, &slot_of, &methods);
     st.slot_of = slot_of;
     st.component = component;

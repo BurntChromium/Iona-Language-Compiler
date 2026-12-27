@@ -58,7 +58,7 @@ impl Gen {
                 format!("(mk ({})).{field}", self.int(depth - 1, ints, lists))
             }
             // A method of the record, called with its receiver written first, and a pipe into a method.
-            7 => format!("(mk ({})).sum ()", self.int(depth - 1, ints, lists)),
+            7 => format!("(mk ({})).sum", self.int(depth - 1, ints, lists)),
             8 => {
                 let a = self.int(depth - 1, ints, lists);
                 let b = self.int(depth - 1, ints, lists);

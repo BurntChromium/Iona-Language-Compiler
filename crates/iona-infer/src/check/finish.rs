@@ -33,7 +33,7 @@ pub(crate) fn finish(st: &mut State, program: &Program, bodies: &[(DefId, Box<Bo
     if !st.diags.is_empty() {
         return;
     }
-    call::finish_unresolved(st);
+    call::finish_unresolved(st, program);
     for member in &st.members {
         if !member.done {
             st.diags.push(

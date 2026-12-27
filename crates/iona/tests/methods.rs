@@ -100,17 +100,17 @@ fn a_method_is_called_with_its_receiver_as_self() {
     value(
         "receiver",
         &format!(
-            "{COUNTER}fn main () -> Int = {{\n  let c = Counter {{ n = 4 }}\n  c.add 3 + c.get ()\n}}\n"
+            "{COUNTER}fn main () -> Int = {{\n  let c = Counter {{ n = 4 }}\n  c.add 3 + c.get\n}}\n"
         ),
         "11",
     );
 }
 
 #[test]
-fn a_method_with_no_arguments_is_called_with_unit() {
+fn a_method_with_no_arguments_is_read_with_unit_removed() {
     value(
         "unit_call",
-        &format!("{COUNTER}fn main () -> Int = (Counter.make 6).get ()\n"),
+        &format!("{COUNTER}fn main () -> Int = (Counter.make 6).get\n"),
         "6",
     );
 }
@@ -130,7 +130,7 @@ fn edit_self_writes_through_to_a_local_a_field_and_a_nested_field() {
         "edit_through",
         "type Counter {\n  n : Int\n  pub fn bump (self : edit Self) -> () = self.n := self.n + 1\n}\n\
          type Pair {\n  left : Counter\n  right : Counter\n}\n\
-         fn main () -> Int = {\n  let c = Counter { n = 1 }\n  c.bump ()\n  let p = Pair { left = Counter { n = 10 }, right = Counter { n = 20 } }\n  p.left.bump ()\n  p.right.bump ()\n  p.right.bump ()\n  c.n + p.left.n + p.right.n\n}\n",
+         fn main () -> Int = {\n  let c = Counter { n = 1 }\n  c.bump\n  let p = Pair { left = Counter { n = 10 }, right = Counter { n = 20 } }\n  p.left.bump\n  p.right.bump\n  p.right.bump\n  c.n + p.left.n + p.right.n\n}\n",
         "35",
     );
 }
@@ -187,8 +187,8 @@ fn a_method_of_a_recursive_generic_type_refers_to_itself_as_self() {
     value(
         "generic_recursive",
         "type L[A] {\n  | Nil\n  | Cons A L[A]\n\
-         \x20 pub fn size (self : view Self) -> Int = match self {\n    | Nil -> 0\n    | Cons h t -> 1 + t.size ()\n  }\n}\n\
-         fn main () -> Int = (Cons 1 (Cons 2 Nil)).size () + (Cons (Cons 2 Nil) Nil).size ()\n",
+         \x20 pub fn size (self : view Self) -> Int = match self {\n    | Nil -> 0\n    | Cons h t -> 1 + t.size\n  }\n}\n\
+         fn main () -> Int = (Cons 1 (Cons 2 Nil)).size + (Cons (Cons 2 Nil) Nil).size\n",
         "3",
     );
 }
@@ -237,7 +237,7 @@ fn pipes_pass_the_value_to_a_method_and_chain() {
         "pipe_chain",
         &format!(
             "{COUNTER}fn get (x : Int) -> Int = x\n\
-             fn main () -> Int = {{\n  let c = Counter {{ n = 4 }}\n  let a = c |> get ()\n  let b = c |> add 3\n  let d = Counter.make 10 |> get ()\n  a + b + d + (2 |> get)\n}}\n"
+             fn main () -> Int = {{\n  let c = Counter {{ n = 4 }}\n  let a = c |> get\n  let b = c |> add 3\n  let d = Counter.make 10 |> get\n  a + b + d + (2 |> get)\n}}\n"
         ),
         "23",
     );
@@ -258,7 +258,7 @@ fn a_unit_piped_into_a_function_with_no_parameters_runs_when_a_method_has_its_na
         "pipe_unit_collision",
         "type Other {\n  k : Int\n  pub fn seven (self : view Self) -> Int = self.k\n}\n\
          fn seven () -> Int = 7\n\
-         fn main () -> Int = (Other { k = 1 }).seven () + (() |> seven)\n",
+         fn main () -> Int = (Other { k = 1 }).seven + (() |> seven)\n",
         "8",
     );
 }
@@ -270,7 +270,7 @@ fn a_value_piped_into_a_function_with_no_parameters_is_rejected_when_a_method_ha
         "type Other {\n  k : Int\n  pub fn seven (self : view Self) -> Int = self.k\n}\n\
          fn seven () -> Int = 7\n\
          fn main () -> Int = 1 |> seven\n",
-        &["wrong-argument-count 6:26"],
+        &["wrong-argument-count 6:21"],
     );
 }
 
@@ -317,11 +317,136 @@ fn a_field_called_as_a_method_is_reported() {
 }
 
 #[test]
-fn a_method_read_as_a_field_is_reported_at_the_name() {
+fn a_method_read_without_parentheses_is_a_call_wherever_a_value_is() {
+    value(
+        "read_operand",
+        &format!(
+            "{COUNTER}fn twice (x : Int) -> Int = x * 2\n\
+             fn main () -> Int = (Counter.make 4).get + 1 + twice (Counter.make 3).get\n"
+        ),
+        "11",
+    );
+    value(
+        "read_qualified",
+        &format!("{COUNTER}fn main () -> Int = Counter.get (Counter.make 3)\n"),
+        "3",
+    );
+    value(
+        "read_nested_field",
+        &format!(
+            "{COUNTER}type Pair {{\n  c : Counter\n}}\n\
+             fn main () -> Int = {{\n  let p = Pair {{ c = Counter {{ n = 3 }} }}\n  p.c.get\n}}\n"
+        ),
+        "3",
+    );
+    value(
+        "read_edit_then_read",
+        &format!(
+            "{COUNTER}fn main () -> Int = {{\n  let c = Counter {{ n = 1 }}\n  c.bump\n  c.bump\n  c.get\n}}\n"
+        ),
+        "3",
+    );
+}
+
+#[test]
+fn a_method_read_on_a_generic_receiver_and_through_a_pipe_is_a_call() {
+    value(
+        "read_generic",
+        "type L[A] {\n  | Nil\n  | Cons A L[A]\n\
+         \x20 pub fn len (self : view Self) -> Int = match self {\n    | Nil -> 0\n    | Cons h t -> 1 + t.len\n  }\n\
+         \x20 pub fn push (self : Self) (x : A) -> L[A] = Cons x self\n}\n\
+         fn main () -> Int = (Nil |> push 1).len + (Cons 2 (Cons 3 Nil)).len\n",
+        "3",
+    );
+    value(
+        "read_pipe",
+        &format!("{COUNTER}fn main () -> Int = Counter.make 5 |> get\n"),
+        "5",
+    );
+}
+
+#[test]
+fn a_read_of_a_method_inside_a_recursive_method_is_a_call() {
+    value(
+        "read_recursive_private",
+        "type L[A] {\n  | Nil\n  | Cons A L[A]\n\
+         \x20 fn len (self : view Self) = match self {\n    | Nil -> 0\n    | Cons h t -> 1 + t.len\n  }\n}\n\
+         fn main () -> Int = (Cons 1 (Cons 2 Nil)).len\n",
+        "2",
+    );
+}
+
+#[test]
+fn a_method_with_no_parameters_is_read_without_parentheses() {
+    value(
+        "no_parameters_read",
+        &format!("{COUNTER}fn main () -> Int = (Counter.make 6).get\n"),
+        "6",
+    );
+}
+
+#[test]
+fn a_method_read_that_needs_arguments_is_reported_with_its_arity() {
     rejected(
-        "method_read",
-        &format!("{COUNTER}fn main () -> Int = {{\n  let c = Counter {{ n = 1 }}\n  c.get\n}}\n"),
+        "needs_arguments",
+        &format!("{COUNTER}fn main () -> Int = {{\n  let c = Counter {{ n = 1 }}\n  c.add\n}}\n"),
         &["unknown-name 10:5"],
+    );
+}
+
+#[test]
+fn a_method_with_no_parameters_called_with_parentheses_is_an_arity_error() {
+    rejected(
+        "with_parentheses",
+        &format!(
+            "{COUNTER}fn main () -> Int = {{\n  let c = Counter {{ n = 1 }}\n  c.get ()\n}}\n"
+        ),
+        &["wrong-argument-count 10:5"],
+    );
+}
+
+#[test]
+fn a_method_whose_result_is_recursive_without_annotation_runs() {
+    value(
+        "recursive_group_resolves",
+        "type Tree {\n  | Leaf\n  | Node (Box[Int]) Tree\n\
+         \x20 pub fn size (self : view Self) -> Int = match self {\n    | Leaf -> 0\n    | Node b t -> b.size + t.size\n  }\n}\n\
+         type Leaf2 {\n  k : Int\n  pub fn size (self : view Self) -> Int = self.k\n}\n\
+         type Box[A] {\n  v : Leaf2\n  w : A\n  fn size (self : view Self) = self.v.size\n}\n\
+         fn main () -> Int = (Tree.Node (Box { v = Leaf2 { k = 3 }, w = 1 }) Tree.Leaf).size\n",
+        "3",
+    );
+}
+
+#[test]
+fn a_recursive_result_that_nothing_determines_is_reported_at_its_name() {
+    rejected(
+        "undetermined_result",
+        "fn g (x : Int) = g x\nfn main () -> Int = 0\n",
+        &["type-annotation-needed 1:4"],
+    );
+}
+
+#[test]
+fn a_unit_value_that_is_not_a_literal_is_sequenced_before_a_function_with_no_parameters() {
+    value(
+        "pipe_unit_expression",
+        "type Other {\n  k : Int\n  pub fn seven (self : view Self) -> Int = self.k\n}\n\
+         fn seven () -> Int = 7\n\
+         fn g () -> () = ()\n\
+         fn main () -> Int = (g ()) |> seven\n",
+        "7",
+    );
+}
+
+#[test]
+fn a_pipe_into_a_method_takes_the_method_over_the_function_for_any_value() {
+    value(
+        "pipe_method_over_function",
+        "type Other {\n  k : Int\n  pub fn seven (self : view Self) -> Int = self.k\n}\n\
+         fn seven () -> Int = 7\n\
+         fn main () -> Int = (Other { k = 2 }) |> seven\n",
+        "2",
     );
 }
 
@@ -372,7 +497,7 @@ fn a_method_called_on_an_int_is_reported() {
 fn a_method_result_is_checked_against_its_declared_type() {
     rejected(
         "result",
-        &format!("{COUNTER}fn main () -> Bool = (Counter {{ n = 1 }}).get ()\n"),
+        &format!("{COUNTER}fn main () -> Bool = (Counter {{ n = 1 }}).get\n"),
         &["type-mismatch 8:42"],
     );
 }

@@ -154,15 +154,21 @@ pub(crate) fn write_results(
         };
         let BodyVars { nodes, mut insts } = vars;
         // Each resolved call is a call of its callee, with the use's instantiation, as a direct
-        // call is. The `()` a method takes as no argument is removed with the leaves below.
+        // call is. A pipe into a function with no parameters is a call, or a sequence of its value
+        // and the call; the `()` or the trailing call that a method takes the place of is removed.
         let mut removed = Vec::new();
         for &index in &calls_of[k] {
             let call = &st.calls[index];
             let CallState::Resolved(resolved) = &call.state else {
                 continue;
             };
-            body.kind[call.node as usize] = iona_core::Kind::Call;
-            body.payload[call.node as usize] = resolved.callee.raw();
+            if resolved.sequenced {
+                body.kind[call.node as usize] = iona_core::Kind::Seq;
+                body.payload[call.node as usize] = iona_core::PIPED_SEQ;
+            } else {
+                body.kind[call.node as usize] = iona_core::Kind::Call;
+                body.payload[call.node as usize] = resolved.callee.raw();
+            }
             if !resolved.inst.is_empty() {
                 insts.push(crate::Instance {
                     node: call.node,
@@ -171,15 +177,15 @@ pub(crate) fn write_results(
                     span: call.name_span,
                 });
             }
-            if resolved.drop_unit
-                && let Some(unit) = call.unit_leaf
-            {
-                removed.push(unit as usize);
-            }
             if resolved.drop_receiver
                 && let Some(unit) = call.unit_receiver
             {
                 removed.push(unit as usize);
+            }
+            if resolved.remove_trailing
+                && let Some((trailing, _)) = call.trailing
+            {
+                removed.push(trailing as usize);
             }
         }
         let mut reported = false;

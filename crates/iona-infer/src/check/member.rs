@@ -90,6 +90,23 @@ fn read_field(st: &mut State, program: &Program, index: usize, data: DefId, args
     };
     let span = st.members[index].span;
     let type_name = program.defs[data.index()].name.clone();
+    let symbol = st.members[index].symbol as usize;
+    let name = program.symbols[symbol].clone();
+    // A method with no parameter besides self is read as a call of it, as `value.name`. It is
+    // decided before the fields, which a type with more than one constructor does not have.
+    if let Some(&method) = program
+        .methods
+        .get(&(data, iona_core::SymbolId::new(symbol)))
+        && let Some(call) = st.members[index].call
+        && !st.sigs[method.index()]
+            .as_ref()
+            .is_some_and(|sig| sig.params.len() > 1)
+        && !has_field(program, ctors, &name)
+    {
+        finish_member(st, index, None);
+        call::member_call(st, program, call as usize, data, args);
+        return;
+    }
     let [only] = ctors.as_slice() else {
         st.diags.push(
             Diagnostic::new(
@@ -104,14 +121,16 @@ fn read_field(st: &mut State, program: &Program, index: usize, data: DefId, args
         fail_member(st, index);
         return;
     };
-    let symbol = st.members[index].symbol as usize;
-    let name = program.symbols[symbol].clone();
+    let call = st.members[index].call;
     let DefKind::Ctor { field_index, .. } = &program.defs[only.index()].kind else {
         fail_member(st, index);
         return;
     };
     match field_index.get(&name) {
         Some(&field) => {
+            if let Some(call) = call {
+                call::dormant(st, call as usize);
+            }
             let field_var = st.sigs[only.index()]
                 .as_ref()
                 .map(|sig| sig.params[field as usize]);
@@ -124,17 +143,17 @@ fn read_field(st: &mut State, program: &Program, index: usize, data: DefId, args
             finish_member(st, index, Some(field));
         }
         None => {
+            let method = program
+                .methods
+                .get(&(data, iona_core::SymbolId::new(symbol)));
             let mut diagnostic = Diagnostic::new(
                 Code::UnknownName,
                 format!("`{type_name}` has no field named `{name}`"),
             )
             .with_primary(span, "this field is read here");
-            if program
-                .methods
-                .contains_key(&(data, iona_core::SymbolId::new(symbol)))
-            {
+            if method.is_some() {
                 diagnostic = diagnostic.with_help(format!(
-                    "`{name}` is a method: call it with `()`, as `value.{name} ()`"
+                    "`{name}` is a method that takes arguments: call it with them, as `value.{name} a`"
                 ));
             }
             st.diags.push(diagnostic);
@@ -151,8 +170,22 @@ pub(super) fn finish_member(st: &mut State, index: usize, field: Option<u32>) {
 
 /// A field read that is an error: its result has the error type, so that it reports nothing more.
 pub(super) fn fail_member(st: &mut State, index: usize) {
+    if let Some(call) = st.members[index].call {
+        call::dormant(st, call as usize);
+    }
     let error = st.vars.with_term(Term::Err);
     let result = st.members[index].result;
     st.vars.unify(result, error, false);
     finish_member(st, index, None);
+}
+
+/// Whether a type with the constructors has a field of the name, in its one constructor.
+fn has_field(program: &Program, ctors: &[DefId], name: &str) -> bool {
+    let [only] = ctors else {
+        return false;
+    };
+    match &program.defs[only.index()].kind {
+        DefKind::Ctor { field_index, .. } => field_index.keys().any(|field| field.as_str() == name),
+        _ => false,
+    }
 }

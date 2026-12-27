@@ -37,7 +37,7 @@ fn program(n: usize) -> HashMap<String, String> {
              \x20 pub fn get (self : view Self) -> Int = self.n\n\
              \x20 pub fn add{k} (self : view Self) (d : Int) -> Int = self.n + d\n\
              \x20 pub fn bump (self : edit Self) -> () = self.n := self.n + 1\n\
-             \x20 pub fn both{k} (self : view Self) (d : Int) -> Int = self.get () + self.add{k} d\n\
+             \x20 pub fn both{k} (self : view Self) (d : Int) -> Int = self.get + self.add{k} d\n\
              }}\n\
              type Cell{k}[A] {{\n\
              \x20 v : A\n\
@@ -50,9 +50,9 @@ fn program(n: usize) -> HashMap<String, String> {
         let prev = k;
         source.push_str(&format!(
             "  let c{k} = Counter{k} {{ n = {k} }}\n\
-             \x20 c{k}.bump ()\n\
+             \x20 c{k}.bump\n\
              \x20 let cell{k} = Cell{k} {{ v = {k} }}\n\
-             \x20 let s{next} = s{prev} + c{k}.both{k} 1 + c{k}.get () + c{k}.add{k} 2 + cell{k}.keep {k}\n",
+             \x20 let s{next} = s{prev} + c{k}.both{k} 1 + c{k}.get + c{k}.add{k} 2 + cell{k}.keep {k}\n",
             next = k + 1
         ));
     }

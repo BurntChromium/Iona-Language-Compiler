@@ -11,7 +11,9 @@
 
 use iona_base::{Code, Diagnostic, Span};
 
-use iona_core::{Body, DefId, DefKind, Kind, Lang, PIPED_SEQ, Primitive, Program, UseMode};
+use iona_core::{
+    Body, DefId, DefKind, Kind, Lang, PIPED_SEQ, Primitive, Program, SymbolId, UseMode,
+};
 
 use crate::vars::{Term, Var};
 
@@ -386,6 +388,10 @@ fn forward(
                 tv[i]
             };
             let index = st.members.len();
+            let call = st
+                .method_names
+                .contains(&SymbolId::new(body.payload[i] as usize))
+                .then(|| call::member(st, body, slot, i, tv[kids[0]], result, body.param_count));
             st.members.push(Member {
                 body: slot,
                 node: i as u32,
@@ -395,6 +401,7 @@ fn forward(
                 span,
                 field: None,
                 done: false,
+                call,
             });
             try_member(st, program, index);
             if let Some(mode) = mode {

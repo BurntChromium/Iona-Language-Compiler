@@ -139,7 +139,7 @@ impl Rng {
 /// the generic list, `get` and `plus` are methods of `Acc`, and a term may call them as methods or
 /// pipe into them.
 const PRELUDE: &str = "type L[A] {\n  | Nil\n  | Cons A L[A]\n\
-    \x20 pub fn size (self : view Self) -> Int = match self {\n    | Nil -> 0\n    | Cons h t -> 1 + t.size ()\n  }\n}\n\
+    \x20 pub fn size (self : view Self) -> Int = match self {\n    | Nil -> 0\n    | Cons h t -> 1 + t.size\n  }\n}\n\
     type Acc {\n  n : Int\n\
     \x20 pub fn get (self : view Self) -> Int = self.n\n\
     \x20 pub fn plus (self : view Self) (k : Int) -> Int = self.n + k\n}\n\
@@ -153,11 +153,34 @@ const PRELUDE: &str = "type L[A] {\n  | Nil\n  | Cons A L[A]\n\
 
 /// A random `Int` term of its value, of at most `depth` nested generic calls.
 fn int_term(rng: &mut Rng, depth: u32) -> (String, i64) {
-    let choice = if depth == 0 { 0 } else { rng.below(10) };
+    let choice = if depth == 0 { 0 } else { rng.below(13) };
     match choice {
         7 => {
             let (a, av) = int_term(rng, depth - 1);
-            (format!("(Acc {{ n = ({a}) }}).get ()"), av)
+            (format!("(Acc {{ n = ({a}) }}).get"), av)
+        }
+        10 => {
+            // A qualified read: the method called through its type, with the receiver written first.
+            let (a, av) = int_term(rng, depth - 1);
+            (format!("Acc.get (Acc {{ n = ({a}) }})"), av)
+        }
+        11 => {
+            // A read of a method of a binder, as an operand.
+            let (a, av) = int_term(rng, depth - 1);
+            let (b, bv) = int_term(rng, depth - 1);
+            (
+                format!("{{\n let acc = Acc {{ n = ({a}) }}\n acc.get + ({b})\n}}"),
+                av + bv,
+            )
+        }
+        12 => {
+            // A read of a method, as the argument of another method call.
+            let (a, av) = int_term(rng, depth - 1);
+            let (b, bv) = int_term(rng, depth - 1);
+            (
+                format!("(Acc {{ n = ({a}) }}).plus ((Acc {{ n = ({b}) }}).get)"),
+                av + bv,
+            )
         }
         8 => {
             let (a, av) = int_term(rng, depth - 1);
@@ -166,7 +189,7 @@ fn int_term(rng: &mut Rng, depth: u32) -> (String, i64) {
         }
         9 => {
             let (text, items) = list(rng, depth - 1, true);
-            (format!("({text}).size ()"), items.len() as i64)
+            (format!("({text}).size"), items.len() as i64)
         }
         1 => {
             let (text, items) = list(rng, depth - 1, true);

@@ -162,6 +162,25 @@ pub(super) fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) ->
     seq.extend(args.iter().map(|&a| Task::Expr(a)));
     // The value is on the stack unless the stage took none: a later stage always has one.
     let children = if sequenced { 0 } else { args.len() + 1 };
+    // A stage that may be a method, and whose candidate takes no parameter, passes its value on as
+    // the call of the candidate does, unless the value is a method's receiver. Which one it is
+    // is decided by Infer, which has the value's type: the candidate's call follows the value, and
+    // is removed when a method takes the value.
+    let trailing = match stage_target {
+        Stage::Pipe { candidate } if candidate != NO_CANDIDATE && args.is_empty() => {
+            ds.arity_of(DefId::new(candidate as usize)) == 0
+        }
+        _ => false,
+    };
+    if trailing && let Stage::Pipe { candidate } = stage_target {
+        seq.push(Task::Node {
+            kind: Kind::Call,
+            payload: candidate,
+            span: name_span,
+            children: 0,
+        });
+    }
+    let children = children + usize::from(trailing);
     // A stage that may be a method is reported at its name, where the method is looked up.
     match stage_target {
         Stage::Known { kind, callee, .. } => {
@@ -190,6 +209,7 @@ pub(super) fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) ->
             candidate,
             span: name_span,
             children,
+            trailing,
         }),
     }
     if sequenced {
