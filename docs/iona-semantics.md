@@ -538,6 +538,11 @@ judgment. Not proven: calls with more than two reference arguments.
   finished first.
   - *Index syntax:* `v[i]` desugars to `v.get i`, so it gives an `Option`. A `[` after a local
     is an index; after a field, the receiver's type decides between an index and type arguments.
+  - *First slice done:* owned `Buf[T]` in `std.internals.buffers`: create, push, pop, length,
+    capacity, grow, delete and drop. Left: element reads (needs references in returned sums),
+    slices, `Frozen`, `Vec`, strings, index syntax. Open: the bytecode names buffer intrinsics
+    without their signatures, so the VM keeps its own arity table; the SIR verifier does not
+    check buffer signatures.
 - [ ] **16. Build: effects and resources.** Effect rows, `!!` inferred per strongly connected
   component, and containment of each inferred row in the declared one. `resource` declarations,
   index domains through `Index` with their literals parsed at compile time, `commute`, and grants
