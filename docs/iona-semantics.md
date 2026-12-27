@@ -520,11 +520,16 @@ judgment. Not proven: calls with more than two reference arguments.
   - the benchmark copies the driver's pipeline order.
 
 - **Open from audit 7:**
-  - a trait method's effect row is not the union of its implementations' rows (harmless until
-    effect labels can be written);
+  - ~~a trait method's effect row is not the union of its implementations' rows~~ (a trait
+    method's declared row is now its contract);
   - "this type holds a reference" is decided in both Own and SIR, and Own recomputes it at each use;
   - "a local's declared type without its reference" is worked out in several places;
-  - a call through a trait takes every implementation's contract, not the receiver's own.
+  - a call through a trait takes every implementation's contract, not the receiver's own. Planned,
+    with no new annotations: a known receiver type uses its implementation's inferred contract; a
+    call through a bound takes the worst case the signature allows (a `view` parameter is not
+    written, an `edit` one may be rewritten, a returned reference may point into any parameter
+    that can hold it). If that proves too strict, a generic function's summary can record "what
+    `T`'s method does" for its callers to fill in.
 
 - [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
   bounds and `where` clauses, associated types,
@@ -560,6 +565,9 @@ judgment. Not proven: calls with more than two reference arguments.
   - *First slice done:* effect rows, `!!` inferred per component, containment. Left: resource
     declarations (so labels can't be written in source yet), an implementation's row checked
     against its trait method's, rows of function values and generic calls, the rest of 16.
+  - *Second slice done:* `resource` declarations, operations called as `resource.op args`, and a
+    trait method's row as its contract. Running a resource call reports not-supported-yet. Left:
+    index domains, `commute`, grants and the manifest, rows of function values.
 - [ ] **17. Build: termination.** The [size-change check](iona-implementation.md#termination) per
   strongly connected component, with size contracts, and productivity of processes. Until it
   runs, totality is assumed rather than checked.

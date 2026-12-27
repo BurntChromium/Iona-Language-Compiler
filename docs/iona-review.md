@@ -123,3 +123,10 @@ and return nothing. It now takes the union of all implementations' contracts, wh
 means one implementation that pops a buffer makes every call through the trait count as a write.
 The docs don't say what a trait method declares about references; you may want signatures to
 state it, as they do effects, and implementations checked against that.
+
+## Effects (second slice)
+
+- A resource operation is called as `resource.op args`; the docs give no call syntax.
+- A call of an indexed operation performs the unindexed label, so `file.read["x"]` doesn't cover it.
+- An implementation may declare a wider row than its trait if what it performs fits both.
+- A trait method with no annotation promises an empty row; `!!` on one is not supported.
