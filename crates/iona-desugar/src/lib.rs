@@ -17,7 +17,6 @@
 
 mod body;
 mod decls;
-mod print;
 mod types;
 
 use std::collections::{HashMap, HashSet};
@@ -29,33 +28,11 @@ use iona_core::{
 use iona_resolve::{DefId as RDefId, DefKind as RKind, ModId, ModInfo, Res, Resolution};
 use iona_syntax::{NodeKind, Tree};
 
-pub use print::render_body;
-
 /// The result of desugaring: the program, and every diagnostic and bug found.
 pub struct Desugared {
     pub program: Program,
     pub diagnostics: Vec<Diagnostic>,
     pub bugs: Vec<Bug>,
-}
-
-impl Desugared {
-    /// The first function of the program with this name.
-    pub fn function(&self, name: &str) -> Option<DefId> {
-        self.program
-            .defs
-            .iter()
-            .position(|def| def.name == name && matches!(def.kind, DefKind::Fn { .. }))
-            .map(DefId::new)
-    }
-
-    /// The body of the first function with this name, if it has one.
-    pub fn body(&self, name: &str) -> Option<&Body> {
-        let def = self.function(name)?;
-        match &self.program.defs[def.index()].kind {
-            DefKind::Fn { body, .. } => body.as_deref(),
-            _ => None,
-        }
-    }
 }
 
 /// Desugars a resolved program. `map` holds the source the resolution was made from, so that
