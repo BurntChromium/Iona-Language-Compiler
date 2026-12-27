@@ -491,11 +491,9 @@ judgment. Not proven: calls with more than two reference arguments.
 - [ ] **14a. Build: a test runner** for the grammar's `test` declarations and `tests` blocks
   (`iona test`). It comes early: it helps debug programs written in the language, and the
   standard library will need it.
-- **Open from audit 4:** lang role names listed in both `iona-core` and `iona-resolve`; desugar
-  checks record fields and constructor arity with its own copies and messages; "is this a
-  place" and "does this need release" are asked at many sites; `DescTy`, `Span` and the
-  `extra` list layout are each defined twice; fields looked up by text, not id; dead code in
-  `Resolution`.
+- **Audit 4 findings are fixed.** Seen while fixing them: the index-id macro and two small
+  printing helpers are written twice, and resolve and core each check the shape of a lang item,
+  by different rules.
 
 - [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
   bounds and `where` clauses, associated types,
