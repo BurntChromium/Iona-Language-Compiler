@@ -226,8 +226,8 @@ impl<'a, 'e> Walker<'a, 'e> {
         let mode = match ret {
             Some(t) => match self.env.ty(t) {
                 Ty::Ref(mode, _) => Some(mode),
-                _ if sums::holds_reference(&self.env.program.types, t) => {
-                    Some(sums::sum_mode(&self.env.program.types, t))
+                _ if self.env.holds_reference(t) => {
+                    Some(self.env.sum_mode(t))
                 }
                 _ => None,
             },

@@ -163,18 +163,10 @@ fn main () -> Int = {
     assert_eq!(value("copied_binder", text), "4");
 }
 
+/// Returned references rooted at several parameters: the result refers to `a` and to `b`, so a write
+/// to `b` kills it.
 #[test]
-fn probe_stored_in_record() {
-    let text = format!(
-        "{IMPORT}type P {{ x : Int, y : Int }}\ntype W {{ o : Option[view P] }}\n\
-fn main () -> Int = {{\n  let b = buf_new 2\n  let r = buf_push b (P {{ x = 3, y = 4 }})\n  \
-let w = W {{ o = buf_at b 0 }}\n  let s = buf_pop b\n  match w.o {{\n    | Some v -> v.x\n    | None -> 0\n  }}\n}}\n"
-    );
-    eprintln!("STORED CODES: {:?}", codes("probe_stored", &text));
-}
-
-#[test]
-fn probe_multi_root_return() {
+fn a_result_rooted_at_two_parameters_dies_with_either() {
     let text = "type P { x : Int, y : Int }
 fn pick (a : edit P) (b : edit P) (c : Bool) -> edit Int = if c { a.x } else { b.x }
 fn bad (a : edit P) (b : edit P) -> Int = {
@@ -188,27 +180,34 @@ fn main () -> Int = {
   bad p q
 }
 ";
-    eprintln!("MULTI CODES: {:?}", codes("probe_multi", text));
+    let codes = codes("multi_root_return", text);
+    assert!(codes.iter().any(|c| c == "use-after-kill"), "got {codes:?}");
 }
 
+/// A reference carried through a tail recursion: the call's callee writes the buffer the reference
+/// points into, so the recursive call's argument is dead.
 #[test]
-fn probe_loop_carried() {
+fn a_reference_carried_through_a_recursive_call_dies_with_a_write_of_its_buffer() {
     let text = format!(
         "{IMPORT}type P {{ x : Int, y : Int }}\n\
 fn shrink (b : edit Buf[P]) -> Int = {{\n  let r = buf_pop b\n  0\n}}\n\
 fn go (b : edit Buf[P]) (p : view P) (n : Int) -> Int = if n == 0 {{\n  p.x\n}} else {{\n  let r = shrink b\n  go b p (n - 1)\n}}\n\
 fn main () -> Int = {{\n  let b = buf_new 2\n  let r = buf_push b (P {{ x = 3, y = 4 }})\n  0\n}}\n"
     );
-    eprintln!("LOOP CODES: {:?}", codes("probe_loop", &text));
+    let codes = codes("loop_carried", &text);
+    assert!(codes.iter().any(|c| c == "use-after-kill"), "got {codes:?}");
 }
 
+/// Mutual recursion: the contract of `pong`, which writes the buffer, reaches `ping` only at the fixed
+/// point, and the use of `p` after the call is rejected.
 #[test]
-fn probe_mutual_contract() {
+fn a_write_in_a_mutual_recursion_reaches_the_caller_at_the_fixed_point() {
     let text = format!(
         "{IMPORT}type P {{ x : Int, y : Int }}\n\
 fn ping (b : edit Buf[P]) (p : view P) (n : Int) -> Int = if n == 0 {{\n  p.x\n}} else {{\n  let r = pong b p (n - 1)\n  p.x\n}}\n\
 fn pong (b : edit Buf[P]) (p : view P) (n : Int) -> Int = {{\n  let r = buf_pop b\n  ping b p n\n}}\n\
 fn main () -> Int = 0\n"
     );
-    eprintln!("MUTUAL CODES: {:?}", codes("probe_mutual", &text));
+    let codes = codes("mutual_contract", &text);
+    assert!(codes.iter().any(|c| c == "use-after-kill"), "got {codes:?}");
 }

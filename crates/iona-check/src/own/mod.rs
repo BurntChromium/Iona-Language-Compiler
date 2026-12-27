@@ -10,7 +10,7 @@ mod walk;
 use std::collections::VecDeque;
 
 use iona_base::Diagnostic;
-use iona_core::{DefKind, Kind, Program, Ty};
+use iona_core::{DefKind, Kind, Program};
 
 use env::Env;
 use walk::{Contract, Residue, check_body};
@@ -61,7 +61,7 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
         if let DefKind::Ctor { fields, .. } = &def.kind {
             for field in fields.iter() {
                 let Some(ty) = field.ty else { continue };
-                if matches!(program.types.get(ty), Ty::Ref(..)) {
+                if env.holds_reference(ty) {
                     diags.push(diag::stored_reference(&field.name, field.span));
                 }
             }

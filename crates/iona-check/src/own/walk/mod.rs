@@ -453,7 +453,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             Kind::Construct => {
                 let n = self.body.children(i).len();
                 let args = self.pop_n(n);
-                if !sums::holds_reference(&self.env.program.types, self.body.ty[i]) {
+                if !self.env.holds_reference(self.body.ty[i]) {
                     self.vals.push(Val::Value);
                 } else if self.sum_guard(i) {
                     // The sum holds the references its arguments give, so it refers to what they do.
@@ -468,7 +468,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                             Val::Value => {}
                         }
                     }
-                    let mode = sums::sum_mode(&self.env.program.types, self.body.ty[i]);
+                    let mode = self.env.sum_mode(self.body.ty[i]);
                     self.vals.push(Val::Ref {
                         mode,
                         origins: Rc::from(self.store.cap(origins)),
@@ -519,7 +519,7 @@ impl<'a, 'e> Walker<'a, 'e> {
     /// scrutinee. Returns whether the node may stand. An accepted sum is reported as not lowered
     /// yet, until the back end builds it.
     fn sum_guard(&mut self, i: usize) -> bool {
-        if !sums::holds_reference(&self.env.program.types, self.body.ty[i]) {
+        if !self.env.holds_reference(self.body.ty[i]) {
             return true;
         }
         let span = self.body.origin[i];

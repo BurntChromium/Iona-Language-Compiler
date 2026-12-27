@@ -70,7 +70,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                         // variant. A field that is not a reference is read from the sum, so the
                         // references it holds do not reach it.
                         let is_ref = matches!(self.env.ty(ty), iona_core::Ty::Ref(..));
-                        let holds = sums::holds_reference(&self.env.program.types, scrutinee);
+                        let holds = self.env.holds_reference(scrutinee);
                         let derived = if holds {
                             if is_ref {
                                 self.derive_val(&v, None)

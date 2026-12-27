@@ -9,9 +9,18 @@ use std::rc::Rc;
 use super::store::{ELEMENT, Step};
 use iona_core::{DefId, DefKind, Lang, Named, Program, RefMode, Ty, TypeId};
 
+/// Which references a type holds, as far as the reference rules need: whether any part of a value
+/// of the type is a reference, and whether any such reference may be written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RefFacts {
+    pub holds: bool,
+    pub edit: bool,
+}
+
 pub struct Env<'a> {
     pub program: &'a Program,
     payloads: RefCell<HashMap<TypeId, Rc<[TypeId]>>>,
+    ref_facts: RefCell<HashMap<TypeId, RefFacts>>,
     /// The implementations of each trait method, by the method's definition. A call to a trait
     /// method runs one of them, which one is decided only when the call is instantiated, so its
     /// effects are those of all of them.
@@ -43,6 +52,7 @@ impl<'a> Env<'a> {
         Env {
             program,
             payloads: RefCell::new(HashMap::new()),
+            ref_facts: RefCell::new(HashMap::new()),
             implementations,
         }
     }
@@ -90,6 +100,69 @@ impl<'a> Env<'a> {
             Ty::Param { name, .. } => Some(self.program.symbols[name.index()].as_str()),
             _ => None,
         }
+    }
+
+    /// Whether a value of `ty` holds a reference inside it: a sum or record with a reference in a
+    /// field, or an applied type with one as an argument. A reference itself is not one (a call that
+    /// returns a reference is handled by the reference rules), so it is `false` here.
+    pub fn holds_reference(&self, ty: TypeId) -> bool {
+        !matches!(self.ty(ty), Ty::Ref(..)) && self.ref_facts(ty).holds
+    }
+
+    /// The mode of the references a value of `ty` holds: edit when any of them is an edit reference.
+    pub fn sum_mode(&self, ty: TypeId) -> RefMode {
+        if self.ref_facts(ty).edit {
+            RefMode::Edit
+        } else {
+            RefMode::View
+        }
+    }
+
+    /// The reference facts of a type, memoized per interned type. A type under evaluation has none:
+    /// that is the least fixed point over a recursive type, so the walk ends at each type once.
+    pub fn ref_facts(&self, ty: TypeId) -> RefFacts {
+        if let Some(&facts) = self.ref_facts.borrow().get(&ty) {
+            return facts;
+        }
+        self.ref_facts.borrow_mut().insert(ty, RefFacts::default());
+        let mut facts = RefFacts::default();
+        let mut join = |other: RefFacts| {
+            facts.holds |= other.holds;
+            facts.edit |= other.edit;
+        };
+        match self.ty(ty) {
+            Ty::Ref(mode, inner) => {
+                join(RefFacts {
+                    holds: true,
+                    edit: mode == RefMode::Edit || self.ref_facts(inner).edit,
+                });
+            }
+            Ty::Apply(head, arg) => {
+                join(self.ref_facts(head));
+                join(self.ref_facts(arg));
+                join(self.field_facts(ty));
+            }
+            Ty::Data(_) => join(self.field_facts(ty)),
+            _ => {}
+        }
+        self.ref_facts.borrow_mut().insert(ty, facts);
+        facts
+    }
+
+    /// The reference facts of the fields of a data type at `ty`, over every constructor.
+    fn field_facts(&self, ty: TypeId) -> RefFacts {
+        let mut out = RefFacts::default();
+        let Some(data) = self.data_of(ty) else {
+            return out;
+        };
+        for &ctor in self.ctors(data) {
+            for field in self.field_types(ty, ctor) {
+                let facts = self.ref_facts(field);
+                out.holds |= facts.holds;
+                out.edit |= facts.edit;
+            }
+        }
+        out
     }
 
     /// The element type of a buffer, when `ty` (or the referent of a reference to it) is one. The one
