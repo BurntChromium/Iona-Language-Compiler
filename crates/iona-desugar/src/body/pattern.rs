@@ -172,7 +172,12 @@ pub(super) fn pat_record(ds: &mut Ds<'_>, node: usize) {
         };
         let text = ds.text(name);
         let at = ds.span(name);
-        match index.get(text).map(|&i| i as usize) {
+        match ds
+            .program
+            .find_symbol(text)
+            .and_then(|s| index.get(&s))
+            .map(|&i| i as usize)
+        {
             None => ds.diags.push(
                 Diagnostic::new(
                     Code::UnknownName,

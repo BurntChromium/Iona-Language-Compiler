@@ -95,7 +95,7 @@ pub(super) fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) ->
         };
         match resolved {
             Some(def)
-                if bare && ds.rdef_kind(def) == RKind::Function && ds.is_method_name(text) =>
+                if bare && ds.rdef_kind(def) == RKind::Function && ds.is_method_name(symbol) =>
             {
                 let candidate = match ds.core_of(def) {
                     Some(core) => core.raw(),
@@ -122,7 +122,7 @@ pub(super) fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) ->
                 if bare {
                     if matches!(ds.res_of(last), Res::Local(_)) {
                         ds.unsupported(name_span, "piping into a function value", "10f");
-                    } else if !ds.is_method_name(text) {
+                    } else if !ds.is_method_name(symbol) {
                         ds.diags.push(
                             Diagnostic::new(
                                 Code::UnknownName,

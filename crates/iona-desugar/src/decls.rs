@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use iona_base::{Code, Diagnostic, Span};
-use iona_core::{DefKind, Disjoint, Named};
+use iona_core::{DefKind, Disjoint, Named, SymbolId};
 use iona_resolve::{DefId as RDefId, ModId, Res};
 use iona_syntax::NodeKind;
 
@@ -199,12 +199,11 @@ fn declare_type(ds: &mut Ds<'_>, decl: usize) {
         if !has_self_parameter(ds, function) {
             continue;
         }
-        let sym = ds.res.def(rdef).name;
-        ds.method_names.insert(sym);
         let Some(name) = ds.child(function, NodeKind::Name) else {
             continue;
         };
         let symbol = ds.symbol(ds.text(name));
+        ds.method_names.insert(symbol);
         ds.program.methods.insert((data, symbol), declared);
     }
 }
@@ -338,9 +337,9 @@ pub(crate) fn signatures(ds: &mut Ds<'_>) {
 }
 
 /// The fields of a constructor, from the node it is written in, and the index of the named ones.
-fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<String, u32>) {
+fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<SymbolId, u32>) {
     let mut fields: Vec<Named> = Vec::new();
-    let mut field_index: HashMap<String, u32> = HashMap::new();
+    let mut field_index: HashMap<SymbolId, u32> = HashMap::new();
     let node = ctor.node;
     match ds.kind(node) {
         NodeKind::Newtype => {
@@ -352,7 +351,8 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<String, 
                 ty,
                 span,
             });
-            field_index.insert("value".to_string(), 0);
+            let value = ds.program.symbol("value");
+            field_index.insert(value, 0);
         }
         NodeKind::Ctor => {
             for k in ds.kids(node) {
@@ -377,15 +377,12 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<String, 
                     continue;
                 };
                 let text = ds.text(name).to_string();
+                let symbol = ds.program.symbol(&text);
                 let span = ds.span(f);
                 let ty_node = type_child(ds, f);
                 let ty = ty_node.and_then(|t| translate(ds, t));
-                if field_index.contains_key(&text) {
-                    let first = fields
-                        .iter()
-                        .find(|field| field.name == text)
-                        .map(|field| field.span)
-                        .unwrap_or(span);
+                if let Some(&earlier) = field_index.get(&symbol) {
+                    let first = fields[earlier as usize].span;
                     ds.diags.push(
                         Diagnostic::new(
                             Code::DuplicateName,
@@ -395,7 +392,7 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<String, 
                         .with_secondary(first, "first declared here"),
                     );
                 } else {
-                    field_index.insert(text.clone(), fields.len() as u32);
+                    field_index.insert(symbol, fields.len() as u32);
                 }
                 fields.push(Named {
                     name: text,

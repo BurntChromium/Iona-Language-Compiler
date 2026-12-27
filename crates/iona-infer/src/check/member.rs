@@ -91,6 +91,7 @@ fn read_field(st: &mut State, program: &Program, index: usize, data: DefId, args
     let span = st.members[index].span;
     let type_name = program.defs[data.index()].name.clone();
     let symbol = st.members[index].symbol as usize;
+    let field = iona_core::SymbolId::new(symbol);
     let name = program.symbols[symbol].clone();
     // A method with no parameter besides self is read as a call of it, as `value.name`. It is
     // decided before the fields, which a type with more than one constructor does not have.
@@ -101,7 +102,7 @@ fn read_field(st: &mut State, program: &Program, index: usize, data: DefId, args
         && !st.sigs[method.index()]
             .as_ref()
             .is_some_and(|sig| sig.params.len() > 1)
-        && !has_field(program, ctors, &name)
+        && !has_field(program, ctors, field)
     {
         finish_member(st, index, None);
         call::member_call(st, program, call as usize, data, args);
@@ -126,7 +127,7 @@ fn read_field(st: &mut State, program: &Program, index: usize, data: DefId, args
         fail_member(st, index);
         return;
     };
-    match field_index.get(&name) {
+    match field_index.get(&field) {
         Some(&field) => {
             if let Some(call) = call {
                 call::dormant(st, call as usize);
@@ -180,12 +181,12 @@ pub(super) fn fail_member(st: &mut State, index: usize) {
 }
 
 /// Whether a type with the constructors has a field of the name, in its one constructor.
-fn has_field(program: &Program, ctors: &[DefId], name: &str) -> bool {
+fn has_field(program: &Program, ctors: &[DefId], field: SymbolId) -> bool {
     let [only] = ctors else {
         return false;
     };
     match &program.defs[only.index()].kind {
-        DefKind::Ctor { field_index, .. } => field_index.keys().any(|field| field.as_str() == name),
+        DefKind::Ctor { field_index, .. } => field_index.contains_key(&field),
         _ => false,
     }
 }

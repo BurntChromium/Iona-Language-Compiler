@@ -360,7 +360,8 @@ pub enum DefKind {
         data: DefId,
         index: u32,
         fields: Rc<[Named]>,
-        field_index: HashMap<String, u32>,
+        /// The declared slot of each named field, by its selector symbol.
+        field_index: HashMap<SymbolId, u32>,
     },
     /// A function with no body, implemented by the runtime. `prim` is the primitive the
     /// declaration names; it is absent only when the reader rejected the declaration.
@@ -454,7 +455,7 @@ pub struct Program {
     /// read without errors.
     pub lang: LangItems,
     /// The names of the selectors ([`Kind::Member`], [`Kind::Method`], [`Kind::PipeName`]), by
-    /// [`SymbolId`]. Empty for a program the reader made.
+    /// [`SymbolId`]. The reader interns the field names of its constructors here, as desugar does.
     pub symbols: Vec<String>,
     /// The methods of each data type: a function in its body whose first parameter is `self`, by
     /// its data type and name. Desugar fills it; Infer resolves each method call through it.
@@ -476,6 +477,11 @@ impl Program {
         self.symbols.push(text.to_string());
         self.symbol_ids.insert(text.to_string(), id);
         id
+    }
+
+    /// The symbol of a selector name that is already interned, if it is.
+    pub fn find_symbol(&self, text: &str) -> Option<SymbolId> {
+        self.symbol_ids.get(text).copied()
     }
 
     pub fn def(&self, id: DefId) -> &Def {

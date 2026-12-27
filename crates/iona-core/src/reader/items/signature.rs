@@ -1,6 +1,7 @@
 //! Signatures and data fields, and the declaration checks on written types: intrinsics against the runtime table, and `disjoint` clauses.
 
 use super::*;
+use crate::SymbolId;
 use crate::intrinsic::check_declaration;
 
 /// Pass 2: resolves the types of one declaration's fields, parameters and result.
@@ -21,11 +22,12 @@ pub(super) fn signature<'a>(
             for (i, &ctor) in ctors.iter().enumerate() {
                 let parts = ctx.tree.children(kids[2 + i]);
                 let mut fields: Vec<Named> = Vec::new();
-                let mut field_index: HashMap<String, u32> = HashMap::new();
+                let mut field_index: HashMap<SymbolId, u32> = HashMap::new();
                 for &field in &parts[1..] {
                     let (name, ty_node) = named_pair(ctx, field)?;
                     let ty = resolve_type(ctx, names, ty_node)?;
-                    if let Some(&first) = field_index.get(name) {
+                    let symbol = ctx.program.symbol(name);
+                    if let Some(&first) = field_index.get(&symbol) {
                         let first_span = fields[first as usize].span;
                         ctx.diags.push(
                             Diagnostic::new(
@@ -36,7 +38,7 @@ pub(super) fn signature<'a>(
                             .with_secondary(first_span, "first declared here"),
                         );
                     } else {
-                        field_index.insert(name.to_string(), fields.len() as u32);
+                        field_index.insert(symbol, fields.len() as u32);
                     }
                     fields.push(Named {
                         name: name.to_string(),

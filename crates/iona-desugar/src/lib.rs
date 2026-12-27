@@ -105,9 +105,7 @@ pub(crate) struct Ds<'r> {
     pub tparams: HashMap<RDefId, u32>,
     /// The names of the functions declared in a type, a trait or an impl: a bare pipe stage with
     /// one of these names may be a method.
-    pub method_names: HashSet<iona_resolve::Sym>,
-    /// The selectors interned so far, by name.
-    pub symbols: HashMap<&'r str, SymbolId>,
+    pub method_names: HashSet<SymbolId>,
     /// The intrinsic definitions the operators call, created when first used.
     pub prims: HashMap<Primitive, DefId>,
     /// The core local of each resolver local, per module: indices are resolver local ids.
@@ -139,7 +137,6 @@ impl<'r> Ds<'r> {
             aliases: HashMap::new(),
             tparams: HashMap::new(),
             method_names: HashSet::new(),
-            symbols: HashMap::new(),
             prims: HashMap::new(),
             locals,
             fns: Vec::new(),
@@ -344,22 +341,13 @@ impl<'r> Ds<'r> {
     }
 
     /// The symbol for a selector name, interned on first use.
-    pub fn symbol(&mut self, text: &'r str) -> SymbolId {
-        if let Some(&id) = self.symbols.get(text) {
-            return id;
-        }
-        let id = SymbolId::new(self.program.symbols.len());
-        self.program.symbols.push(text.to_string());
-        self.symbols.insert(text, id);
-        id
+    pub fn symbol(&mut self, text: &str) -> SymbolId {
+        self.program.symbol(text)
     }
 
-    /// Whether the resolver's name is a method somewhere in the program.
-    pub fn is_method_name(&self, text: &str) -> bool {
-        self.res
-            .names
-            .find(text)
-            .is_some_and(|sym| self.method_names.contains(&sym))
+    /// Whether a selector's name is the name of a method declared in a type, a trait or an impl.
+    pub fn is_method_name(&self, symbol: SymbolId) -> bool {
+        self.method_names.contains(&symbol)
     }
 
     /// Appends a length-prefixed list to the body's extra entries, and returns its offset.

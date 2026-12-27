@@ -65,7 +65,12 @@ pub(super) fn record(ds: &mut Ds<'_>, node: usize) {
         };
         values.push(value);
         let text = ds.text(name);
-        match index.get(text).map(|&i| i as usize) {
+        match ds
+            .program
+            .find_symbol(text)
+            .and_then(|s| index.get(&s))
+            .map(|&i| i as usize)
+        {
             None => {
                 let at = ds.span(name);
                 ds.diags.push(

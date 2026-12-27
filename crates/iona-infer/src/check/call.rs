@@ -564,7 +564,7 @@ fn missing(st: &mut State, program: &Program, index: usize, data: Option<DefId>,
         ),
         Some(data) => {
             let owner = program.defs[data.index()].name.clone();
-            if has_field(program, data, &name_text) {
+            if has_field(program, data, call.name) {
                 Diagnostic::new(
                     Code::UnknownName,
                     format!("`{name_text}` is a field of `{owner}`, not a method"),
@@ -612,14 +612,14 @@ fn missing(st: &mut State, program: &Program, index: usize, data: Option<DefId>,
 }
 
 /// Whether a data type has a field of this name, in its constructors.
-fn has_field(program: &Program, data: DefId, name: &str) -> bool {
+fn has_field(program: &Program, data: DefId, name: SymbolId) -> bool {
     let DefKind::Data { ctors } = &program.defs[data.index()].kind else {
         return false;
     };
     ctors.iter().any(|ctor| {
         matches!(
             &program.defs[ctor.index()].kind,
-            DefKind::Ctor { field_index, .. } if field_index.contains_key(name)
+            DefKind::Ctor { field_index, .. } if field_index.contains_key(&name)
         )
     })
 }
