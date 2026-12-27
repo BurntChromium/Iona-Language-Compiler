@@ -6,10 +6,11 @@
 //! run gets its own desugared copy, since inference and ownership write into the program they are
 //! given.
 //!
-//! Each unit of the program is a trait with one method, a data type that implements it, a generic
-//! function bounded by the trait that calls the method twice, and a call of that function and of the
-//! method in `main`. Each unit's names are its own, so the program grows with its units, and every
-//! call of a bounded function is an evidence term of the core.
+//! Each unit of the program is a trait with a required method and a default method that calls it, a
+//! data type that implements the trait, a generic data type whose generic implementation is bounded by
+//! the trait, a generic function bounded by the trait that calls both methods, and calls of each in
+//! `main`. Each unit's names are its own, so the program grows with its units, and every call of a
+//! bounded function or of a default method is an evidence term of the core.
 //!
 //! Run with `cargo test -p iona-bench --release`. A debug build prints a note and passes.
 
@@ -36,15 +37,20 @@ fn program(n: usize) -> HashMap<String, String> {
     for k in 0..n {
         main.push_str(&format!(
             "type D{k} {{\n  x : Int\n}}\n\
-             trait T{k} {{\n  fn m{k} (self : view Self) -> Int\n}}\n\
+             trait T{k} {{\n  fn m{k} (self : view Self) -> Int\n  \
+             fn d{k} (self : view Self) -> Int = self.m{k} + 1\n}}\n\
              impl T{k} for D{k} {{\n  fn m{k} (self : view D{k}) -> Int = self.x\n}}\n\
-             fn use{k}[A] (v : view A) -> Int where A : T{k} = v.m{k} + v.m{k}\n\n"
+             type W{k}[A] {{\n  | Wrap{k} A\n}}\n\
+             impl[A] T{k} for W{k}[A] where A : T{k} {{\n  fn m{k} (self : view W{k}[A]) -> Int = match self {{\n    \
+             | Wrap{k} x -> x.m{k}\n  }}\n}}\n\
+             fn use{k}[A] (v : view A) -> Int where A : T{k} = v.m{k} + v.m{k} + v.d{k}\n\n"
         ));
     }
     main.push_str("fn main () -> Int = {\n  let s0 = 0\n");
     for k in 0..n {
         main.push_str(&format!(
-            "  let s{next} = s{k} + use{k} (D{k} {{ x = {k} }}) + (D{k} {{ x = 1 }}).m{k}\n",
+            "  let s{next} = s{k} + use{k} (D{k} {{ x = {k} }}) + (D{k} {{ x = 1 }}).m{k} \
+             + (D{k} {{ x = 2 }}).d{k} + (Wrap{k} (D{k} {{ x = 3 }})).m{k}\n",
             next = k + 1
         ));
     }

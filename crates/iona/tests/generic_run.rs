@@ -1,5 +1,6 @@
 //! Running generic programs (roadmap item 14): each generic function is copied per instance by
 //! monomorphization, and the copies run to the value the program states, with no object left alive.
+//! The trait cases cover a default method, a generic implementation and a bounded function.
 //! The cases cover plain and owned instances of one function, binders copied at a plain instance,
 //! long tail recursion, nested applications, the prelude's `Option` and `Result`, and a seeded random
 //! generator whose expected values are computed alongside the programs.
@@ -149,11 +150,18 @@ const PRELUDE: &str = "type L[A] {\n  | Nil\n  | Cons A L[A]\n\
     fn first[A, B] (p : Pair[A, B]) -> A = match p {\n  | Pair a b -> a\n}\n\
     fn wrap[A] (x : A) -> Box[A] = Full x\n\
     fn unwrap[A] (b : Box[A]) (d : A) -> A = match b {\n  | Full x -> x\n  | Empty -> d\n}\n\
-    fn pick[A] (xs : L[A]) (d : A) -> A = match xs {\n  | Nil -> d\n  | Cons h t -> h\n}\n";
+    fn pick[A] (xs : L[A]) (d : A) -> A = match xs {\n  | Nil -> d\n  | Cons h t -> h\n}\n\
+    trait Score {\n  fn score (self : view Self) -> Int\n  fn bonus (self : view Self) -> Int = self.score + 1\n}\n\
+    type Lit {\n  n : Int\n}\n\
+    impl Score for Lit {\n  fn score (self : view Lit) -> Int = self.n\n}\n\
+    type Pack[A] {\n  | Pk A\n  | Nothing\n}\n\
+    impl[A] Score for Pack[A] where A : Score {\n  fn score (self : view Pack[A]) -> Int = match self {\n    \
+    | Pk x -> x.score\n    | Nothing -> 0\n  }\n}\n\
+    fn scored[A] (v : view A) -> Int where A : Score = v.score + v.bonus\n";
 
 /// A random `Int` term of its value, of at most `depth` nested generic calls.
 fn int_term(rng: &mut Rng, depth: u32) -> (String, i64) {
-    let choice = if depth == 0 { 0 } else { rng.below(13) };
+    let choice = if depth == 0 { 0 } else { rng.below(15) };
     match choice {
         7 => {
             let (a, av) = int_term(rng, depth - 1);
@@ -222,6 +230,14 @@ fn int_term(rng: &mut Rng, depth: u32) -> (String, i64) {
             let (a, av) = int_term(rng, depth - 1);
             let (b, bv) = int_term(rng, depth - 1);
             (format!("({a}) + ({b})"), av + bv)
+        }
+        13 => {
+            let (a, av) = int_term(rng, depth - 1);
+            (format!("scored (Lit {{ n = ({a}) }})"), 2 * av + 1)
+        }
+        14 => {
+            let (a, av) = int_term(rng, depth - 1);
+            (format!("(Pk (Lit {{ n = ({a}) }})).bonus"), av + 1)
         }
         _ => {
             let n = rng.below(10) as i64;
