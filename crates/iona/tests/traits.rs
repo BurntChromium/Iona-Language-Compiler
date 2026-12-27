@@ -938,3 +938,45 @@ fn an_implementation_method_with_the_wrong_projected_type_is_refused() {
         &["signature-mismatch 10:6"],
     );
 }
+
+#[test]
+fn an_associated_type_given_a_reference_is_refused_once() {
+    rejected(
+        "assoc_ref_once",
+        &format!(
+            "{ITER}type Counter {{\n  n : Int\n}}\nimpl Iter for Counter {{\n  type Item = view Counter\n  fn first (self : view Counter) -> Int = self.n\n}}\nfn main () -> Int = 0\n"
+        ),
+        &["assoc-type-reference 9:15"],
+    );
+}
+
+#[test]
+fn a_projection_of_a_reference_argument_reads_its_referent() {
+    accepted(
+        "assoc_ref_arg",
+        &format!(
+            "{ITER}{COUNTER}fn get[S] (x : S) -> S.Item where S : Iter = x.first\n\
+             fn outer (c : view Counter) -> Int = get c\nfn main () -> Int = 0\n"
+        ),
+    );
+}
+
+#[test]
+fn a_bound_on_a_projection_is_not_supported_yet() {
+    rejected(
+        "assoc_bound",
+        &format!("{ITER}fn f[S] (x : view S) -> Int where S.Item : Eq = 1\nfn main () -> Int = 0\n"),
+        &["not-supported-yet 5:35"],
+    );
+}
+
+#[test]
+fn an_associated_type_that_names_itself_is_reported() {
+    rejected(
+        "assoc_cycle",
+        &format!(
+            "{ITER}type Box[A] {{\n  | Full A\n  | Empty\n}}\nimpl[A] Iter for Box[A] {{\n  type Item = Self.Item\n  fn first (self : view Box[A]) -> Self.Item = self.first\n}}\nfn main () -> Int = 0\n"
+        ),
+        &["unknown-assoc-type", "unknown-assoc-type"],
+    );
+}

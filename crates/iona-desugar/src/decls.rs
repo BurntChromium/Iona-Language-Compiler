@@ -407,6 +407,37 @@ pub(crate) fn signatures(ds: &mut Ds<'_>) {
     ds.fns = fns;
 }
 
+/// The type of a field: the written type, with its projections of known heads read through the
+/// implementations. A field whose type is still a projection is not supported yet, since a value of
+/// it would need the type's representation at each instance.
+fn field_type(ds: &mut Ds<'_>, node: usize) -> Option<iona_core::TypeId> {
+    let ty = translate(ds, node)?;
+    let ty = match ds.program.normalize(ty) {
+        Ok(ty) => ty,
+        Err(_) => return None,
+    };
+    if mentions_projection(ds, ty) {
+        let span = ds.span(node);
+        ds.unsupported(span, "a field of an associated type", "15");
+        return None;
+    }
+    Some(ty)
+}
+
+/// Whether a type contains a projection, at any depth.
+fn mentions_projection(ds: &Ds<'_>, ty: iona_core::TypeId) -> bool {
+    let mut stack = vec![ty];
+    while let Some(t) = stack.pop() {
+        match ds.program.types.get(t) {
+            iona_core::Ty::Proj { .. } => return true,
+            iona_core::Ty::Apply(f, a) => stack.extend([f, a]),
+            iona_core::Ty::Ref(_, inner) => stack.push(inner),
+            _ => {}
+        }
+    }
+    false
+}
+
 /// The fields of a constructor, from the node it is written in, and the index of the named ones.
 fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<SymbolId, u32>) {
     let mut fields: Vec<Named> = Vec::new();
@@ -416,7 +447,7 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<SymbolId
         NodeKind::Newtype => {
             let ty = type_child(ds, node);
             let span = ds.span(node);
-            let ty = ty.and_then(|t| translate(ds, t));
+            let ty = ty.and_then(|t| field_type(ds, t));
             fields.push(Named {
                 name: "value".to_string(),
                 ty,
@@ -431,7 +462,7 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<SymbolId
                     continue;
                 }
                 let span = ds.span(k);
-                let ty = translate(ds, k);
+                let ty = field_type(ds, k);
                 fields.push(Named {
                     name: String::new(),
                     ty,
@@ -451,7 +482,7 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<SymbolId
                 let symbol = ds.program.symbol(&text);
                 let span = ds.span(f);
                 let ty_node = type_child(ds, f);
-                let ty = ty_node.and_then(|t| translate(ds, t));
+                let ty = ty_node.and_then(|t| field_type(ds, t));
                 if let Some(&earlier) = field_index.get(&symbol) {
                     let first = fields[earlier as usize].span;
                     ds.diags.push(

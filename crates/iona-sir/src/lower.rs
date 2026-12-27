@@ -292,6 +292,8 @@ enum Frame {
 struct Lowering<'a> {
     program: &'a Program,
     map: &'a SourceMap,
+    /// The span of the definition whose signature is lowered, for an error about its types.
+    def_span: Option<CoreSpan>,
     m: Module,
     data_of: Vec<Option<DataId>>,
     /// The widening functions of error unions already built, by the pair of union indices.
@@ -380,6 +382,7 @@ impl<'a> Lowering<'a> {
         let tmp = m.sym("_t");
         let result = m.sym("_0");
         Lowering {
+            def_span: None,
             program,
             map,
             include_tests: false,
@@ -548,6 +551,7 @@ impl<'a> Lowering<'a> {
         }
         self.declare_unions(program)?;
         for (index, def) in program.defs.iter().enumerate() {
+            self.def_span = Some(def.span);
             if !self.lowered(def) {
                 continue;
             }
@@ -854,13 +858,17 @@ impl<'a> Lowering<'a> {
                 // A projection of a parameter is rigid in a generic body, and monomorphization does
                 // not replace it yet: a limit of the lowering, reported where the body is.
                 CoreTy::Proj { .. } => {
-                    return Err(match self.body.and_then(|b| b.origin.first().copied()) {
+                    let span = self
+                        .body
+                        .and_then(|b| b.origin.first().copied())
+                        .or(self.def_span);
+                    return Err(match span {
                         Some(span) => LowerError::Unsupported {
                             what: "an associated type",
                             span,
                             item: "15",
                         },
-                        None => bug("a projection outside a body", String::new()),
+                        None => bug("a projection outside a definition", String::new()),
                     });
                 }
                 CoreTy::Apply(f, a) => {

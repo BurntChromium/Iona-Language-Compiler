@@ -738,7 +738,11 @@ fn normal_at(ds: &mut Ds<'_>, ty: TypeId, self_ty: TypeId) -> Option<TypeId> {
 /// The type with its projections of known heads read through the implementations. `None` when a
 /// projection has no type, which is reported where it is declared, so no mismatch is.
 fn normalized(ds: &mut Ds<'_>, ty: TypeId) -> Option<TypeId> {
-    ds.program.normalize(ty).ok()
+    let ty = ds.program.normalize(ty).ok()?;
+    if matches!(ds.program.types.get(ty), Ty::Unknown) {
+        return None;
+    }
+    Some(ty)
 }
 
 /// The parameters and result of a function or an intrinsic, which both have a signature.
@@ -928,6 +932,13 @@ pub(crate) fn add_bounds(ds: &mut Ds<'_>, constraint: usize, def: DefId) {
     let Some((&subject, bounds)) = kids.split_first() else {
         return;
     };
+    // A projection is not a parameter, so a bound on one is not supported yet: it would be an
+    // ordinary goal on the projected type.
+    if names_in(ds, subject) > 1 {
+        let span = ds.span(subject);
+        ds.unsupported(span, "a bound on an associated type", "15");
+        return;
+    }
     let subject_def = match ds.res_of(subject_name(ds, subject)) {
         Res::Def(def) => Some(def),
         _ => None,
@@ -966,6 +977,19 @@ pub(crate) fn add_bounds(ds: &mut Ds<'_>, constraint: usize, def: DefId) {
             }
         }
     }
+}
+
+/// The number of names in a node's subtree.
+fn names_in(ds: &Ds<'_>, node: usize) -> usize {
+    let mut count = 0;
+    let mut stack = vec![node];
+    while let Some(next) = stack.pop() {
+        if ds.kind(next) == NodeKind::Name {
+            count += 1;
+        }
+        stack.extend(ds.kids(next));
+    }
+    count
 }
 
 /// The name a type node is written with, which is its last name.
