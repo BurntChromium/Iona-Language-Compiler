@@ -482,7 +482,7 @@ judgment. Not proven: calls with more than two reference arguments.
   - *Methods and pipes done:* `x.f` calls a method that takes only `self`. `edit self` on a
     temporary is allowed and the write is dropped with it.
   - *`Never`* ([rules](iona-implementation.md#rules-beyond-the-grammar)): the unconstrained
-    type parameter. Not yet built.
+    type parameter. Built ([review notes](iona-review.md)).
   - *One type checker:* done. Left from it: the check of an `intrinsic` declaration against the
     table runs for textual programs only; it should cover the standard library too.
   - *Later, in the optimizer:* where a copy of a large value is only read, pass a reference

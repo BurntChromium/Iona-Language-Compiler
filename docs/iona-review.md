@@ -1,0 +1,29 @@
+# For the owner to review
+
+Choices made where the docs were silent. Say if any is wrong.
+
+## Temporaries and references
+
+- A `let` of a view parameter's place copies it, and the new local has the owned type, so
+  returning it as a view is `reference-escapes`.
+- A match binder is a reference only when the match is on a place. Matching any other expression
+  moves it.
+- `reference-escapes` names the local whose value a temporary holds, and otherwise says
+  "a temporary value".
+
+## `Never`
+
+- "Could still be determined later" means: a call or a field read is still waiting for a type.
+  Then nothing is defaulted.
+- Only type arguments of constructors, generic calls and constructor patterns are defaulted. An
+  unconstrained plain binding still asks for an annotation.
+- `Never` is plain (it can be copied and dropped), like any type with no fields.
+- **Question:** `match x { }` on a `Never` does not parse, because the grammar wants one arm.
+  `match x { _ -> … }` works. Should an empty match be allowed? I recommend yes.
+- **To do with traits (15):** a parameter with bounds must not default.
+
+## Smaller
+
+- Dumped MIR writes a name that is not a bare identifier in double quotes.
+- Desugar words record-field mistakes the same way for literals and patterns: "field `x` is named
+  twice", "the field `x` is not named".
