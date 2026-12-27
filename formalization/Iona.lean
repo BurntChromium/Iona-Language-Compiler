@@ -68,3 +68,5 @@ import Iona.Closure.OneShot
 import Iona.Closure.OneShotExamples
 import Iona.Closure.HiddenRoots
 import Iona.Closure.ViewCall
+
+import Iona.Exit.EarlyExit
