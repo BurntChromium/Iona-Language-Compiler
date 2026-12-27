@@ -17,7 +17,7 @@ use iona_base::{Severity, SourceMap};
 use iona_vm::Limits;
 
 const IMPORT: &str = "import std.internals.buffers with Buf, buf_new, buf_push, buf_at, \
-buf_at_edit, buf_pop, buf_grow, buf_len\n\
+buf_at_edit, buf_pop, buf_grow, buf_len, buf_slice, slice_len, slice_at, Slice\n\
 import std.vec with Vec\nimport std.option with Option, Some, None\n";
 
 /// The user generic record used as the container of the `W` kind, with its own accessors.
@@ -63,6 +63,15 @@ impl Kind {
             Kind::Buf => format!("buf_at {src} 0"),
             Kind::Wrap => format!("{src}.at 0"),
             Kind::Vec => format!("{src}.get 0"),
+        }
+    }
+
+    /// A slice of the whole buffer of the container `src`.
+    fn slice_of(self, src: &str) -> String {
+        match self {
+            Kind::Buf => format!("buf_slice {src}"),
+            Kind::Wrap => format!("buf_slice {src}.b"),
+            Kind::Vec => format!("buf_slice {src}.buf"),
         }
     }
 
@@ -207,6 +216,10 @@ fn arms(nesting: Nesting, source: &str, write: &str, reference: &str) -> String 
 }
 
 /// The program of a cell: the context that reaches the reference and performs the write.
+///
+/// A reference is either an element, a payload or a nested element, taken from the container (the
+/// `reference` names one of these), or the same taken through a slice of the container: the name is
+/// `slice:` and one of them. The reference `slice` is the slice itself, read after the write.
 fn program(
     kind: Kind,
     nesting: Nesting,
@@ -216,6 +229,12 @@ fn program(
 ) -> String {
     let push = nesting.full();
     let ty = kind.ty();
+    if let Some(base) = reference.strip_prefix("slice:") {
+        return slice_element_program(kind, nesting, context, write_kind, base);
+    }
+    if reference == "slice" {
+        return slice_program(kind, nesting, context, write_kind);
+    }
     let body = match context {
         "same" => format!(
             "fn main () -> Int = {{\n let b = mk ()\n {}\n}}\n",
@@ -251,6 +270,82 @@ fn program(
             arms(nesting, &kind.view_at("b"), "let z = clob b", reference)
         ),
         _ => unreachable!("a context of the matrix"),
+    };
+    format!("{IMPORT}{WRAP}{}{}{body}", nesting.head(), kind.make(push))
+}
+
+/// A cell whose reference is an element, a payload or a nested element read through a slice.
+fn slice_element_program(
+    kind: Kind,
+    nesting: Nesting,
+    context: &str,
+    write_kind: &str,
+    base: &str,
+) -> String {
+    let push = nesting.full();
+    let ty = kind.ty();
+    let body = match context {
+        "same" => format!(
+            "fn main () -> Int = {{\n let b = mk ()\n let s = {}\n {}\n}}\n",
+            kind.slice_of("b"),
+            arms(
+                nesting,
+                "slice_at s 0",
+                &kind.write(write_kind, "b", push),
+                base
+            )
+        ),
+        "alias" => format!(
+            "fn go (a : edit {ty}) (r : view {ty}) -> Int = {{\n let s = {}\n {}\n}}\nfn main () -> Int = {{\n let b = mk ()\n go b b\n}}\n",
+            kind.slice_of("r"),
+            arms(
+                nesting,
+                "slice_at s 0",
+                &kind.write(write_kind, "a", push),
+                base
+            )
+        ),
+        "accessor" => format!(
+            "fn acc (s : view Slice[E]) -> Option[view E] = slice_at s 0\nfn main () -> Int = {{\n let b = mk ()\n let s = {}\n {}\n}}\n",
+            kind.slice_of("b"),
+            arms(nesting, "acc s", &kind.write(write_kind, "b", push), base)
+        ),
+        "callee" => format!(
+            "fn clob (c : edit {ty}) -> Int = {{\n {}\n 0\n}}\nfn main () -> Int = {{\n let b = mk ()\n let s = {}\n {}\n}}\n",
+            kind.write(write_kind, "c", push),
+            kind.slice_of("b"),
+            arms(nesting, "slice_at s 0", "let z = clob b", base)
+        ),
+        _ => unreachable!("a context of the matrix"),
+    };
+    format!("{IMPORT}{WRAP}{}{}{body}", nesting.head(), kind.make(push))
+}
+
+/// A cell whose reference is the slice itself, read after the write. A slice of a container reaches
+/// its whole buffer, so the slice is killed by every write that kills an element's container, and
+/// by no element write.
+fn slice_program(kind: Kind, nesting: Nesting, context: &str, write_kind: &str) -> String {
+    let push = nesting.full();
+    let ty = kind.ty();
+    let body = match context {
+        "same" => format!(
+            "fn main () -> Int = {{\n let b = mk ()\n let s = {}\n {}\n slice_len s\n}}\n",
+            kind.slice_of("b"),
+            kind.write(write_kind, "b", push)
+        ),
+        "alias" => format!(
+            "fn go (a : edit {ty}) (r : view {ty}) -> Int = {{\n let s = {}\n {}\n slice_len s\n}}\nfn main () -> Int = {{\n let b = mk ()\n go b b\n}}\n",
+            kind.slice_of("r"),
+            kind.write(write_kind, "a", push)
+        ),
+        "callee" => format!(
+            "fn clob (c : edit {ty}) -> Int = {{\n {}\n 0\n}}\nfn main () -> Int = {{\n let b = mk ()\n let s = {}\n let z = clob b\n slice_len s\n}}\n",
+            kind.write(write_kind, "c", push),
+            kind.slice_of("b")
+        ),
+        // A function cannot return a slice, so the slice is taken by a generic accessor only as a
+        // parameter, and the accessor is not a context of the slice itself.
+        _ => unreachable!("a context of the slice matrix"),
     };
     format!("{IMPORT}{WRAP}{}{}{body}", nesting.head(), kind.make(push))
 }
@@ -298,7 +393,8 @@ fn outcome(name: &str, text: &str) -> Outcome {
 /// The expected outcome of a cell. A whole-element write leaves a view of the element itself valid:
 /// the element keeps its place. A move through a parameter is a move out of a reference.
 fn expected(context: &str, write_kind: &str, reference: &str) -> &'static str {
-    if write_kind == "element" && reference == "element" {
+    // An element write leaves every reference to the element, and the slice of the buffer, valid.
+    if write_kind == "element" && matches!(reference, "element" | "slice" | "slice:element") {
         return "ran";
     }
     if write_kind == "move" && matches!(context, "alias" | "callee") {
@@ -314,7 +410,19 @@ fn failing_cells() -> Vec<String> {
         for nesting in NESTINGS {
             for context in ["same", "alias", "accessor", "callee"] {
                 for write_kind in ["element", "pop", "grow", "overwrite", "move"] {
-                    for reference in ["element", "payload", "nested"] {
+                    for reference in [
+                        "element",
+                        "payload",
+                        "nested",
+                        "slice",
+                        "slice:element",
+                        "slice:payload",
+                        "slice:nested",
+                    ] {
+                        // A slice is not returned, so the slice itself has no accessor context.
+                        if reference == "slice" && context == "accessor" {
+                            continue;
+                        }
                         let name = format!(
                             "{}-{}-{context}-{write_kind}-{reference}",
                             kind.name(),
