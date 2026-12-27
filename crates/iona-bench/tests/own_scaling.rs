@@ -42,9 +42,12 @@ fn time_check(text: &str, n: usize) -> Duration {
     elapsed
 }
 
+/// A generator of a shape's program at a size.
+type Generator = fn(usize) -> String;
+
 /// Checks one shape: the fastest run at `BASE` over the fastest at `FACTOR` times it. Returns the
 /// ratio, and reports it.
-fn ratio_of(name: &str, generate: fn(usize) -> String) -> f64 {
+fn ratio_of(name: &str, generate: Generator) -> f64 {
     let small_text = generate(BASE);
     let large_text = generate(BASE * FACTOR);
     let best = |text: &str, n: usize, runs: usize| {
@@ -72,7 +75,7 @@ fn the_use_mode_pass_grows_about_linearly() {
         return;
     }
     // All shapes run in this one test, so that no two of them time each other in parallel.
-    let shapes: [(&str, fn(usize) -> String); 2] = [
+    let shapes: [(&str, Generator); 2] = [
         ("reference_lets", reference_lets),
         ("field_path", field_path),
     ];
