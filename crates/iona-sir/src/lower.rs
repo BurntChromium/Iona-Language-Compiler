@@ -853,6 +853,7 @@ impl<'a> Lowering<'a> {
                     }
                 };
                 self.vals.push(val);
+                self.widen_node(i)?;
             }
             Kind::Call | Kind::Construct => {
                 self.tasks.push(Task::Finish(i));
@@ -924,6 +925,7 @@ impl<'a> Lowering<'a> {
 
     fn finish_node(&mut self, i: usize) -> Result<(), LowerError> {
         self.finish_kind(i)?;
+        self.widen_node(i)?;
         self.finish_marks(i)
     }
 
@@ -933,7 +935,6 @@ impl<'a> Lowering<'a> {
             Kind::Call => {
                 let n = body.children(i).len();
                 let args = self.pop_operands(n)?;
-                let args = self.widen_operands(i, args)?;
                 let ty = self.ty(body.ty[i])?;
                 let roots = self.roots_of(i, ty)?;
                 let callee = body.payload[i] as usize;
@@ -970,8 +971,7 @@ impl<'a> Lowering<'a> {
             Kind::Construct => {
                 let n = body.children(i).len();
                 let fields = self.pop_operands(n)?;
-                let fields = self.widen_operands(i, fields)?;
-                let ty = self.ty(body.ty[i])?;
+                let ty = self.construct_ty(i)?;
                 let roots = self.roots_of(i, ty)?;
                 let ctor = self.ctor_of[body.payload[i] as usize]
                     .ok_or_else(|| bug("a construction names a non-constructor", String::new()))?;
@@ -1281,65 +1281,91 @@ impl<'a> Lowering<'a> {
     }
 
     /// The last `n` values, in the order they were pushed.
-    /// The operands of a call or a construction, with each one that inference widened to an error union
-    /// converted by a [`Rvalue::Widen`] into a temporary of the union. `ops` are the operands in order.
-    fn widen_operands(
-        &mut self,
-        parent: usize,
-        mut ops: Vec<Operand>,
-    ) -> Result<Vec<Operand>, LowerError> {
+    /// Widens the value a node leaves on the stack, when inference widened the node to an error union:
+    /// a constructor written where the union is expected, or the error of a `?`. The value becomes a
+    /// temporary of the union, by a [`Rvalue::Widen`] of a member or a call of the pair's widening
+    /// function for a union. Every node that leaves a value passes through here, so every operand
+    /// and every arm is widened where it is produced.
+    fn widen_node(&mut self, i: usize) -> Result<(), LowerError> {
         let body = self.body();
-        for (k, kid) in body.children(parent).into_iter().enumerate() {
-            let Some(union) = body.widened_to(kid) else {
-                continue;
-            };
-            let CoreTy::Union(index) = self.program.types.get(union) else {
-                return Err(bug(
-                    "a widening's target is not an error union",
-                    String::new(),
-                ));
-            };
-            let to = self.union_data(index)?;
-            let ty = self.m.intern(Ty::Data(to));
-            let roots = self.roots_of(kid, ty)?;
-            let t = self.temp(ty, roots);
-            let rv = match self.program.types.get(body.ty[kid]) {
-                CoreTy::Union(from) => {
-                    let widener = self.union_widener(from, index)?;
-                    let args = self.operand_range(&[ops[k]]);
-                    Rvalue::Call(widener, Range::default(), args)
+        let Some(union) = body.widened_to(i) else {
+            return Ok(());
+        };
+        let CoreTy::Union(index) = self.program.types.get(union) else {
+            return Err(bug(
+                "a widening's target is not an error union",
+                String::new(),
+            ));
+        };
+        let to = self.union_data(index)?;
+        let ty = self.m.intern(Ty::Data(to));
+        let val = self.pop_val()?;
+        let roots = self.roots_of(i, ty)?;
+        let t = self.temp(ty, roots);
+        let union_source = match self.program.types.get(body.ty[i]) {
+            CoreTy::Union(from) if body.kind[i] != Kind::Construct => Some(from),
+            _ => None,
+        };
+        let rv = if let Some(from) = union_source {
+            let widener = self.union_widener(from, index)?;
+            let args = self.operand_range(&[val.op]);
+            Rvalue::Call(widener, Range::default(), args)
+        } else {
+            // A constructor's value is of its member's type, whatever type the node has.
+            let member = if body.kind[i] == Kind::Construct {
+                self.ctor_member(body.payload[i] as usize)?
+            } else {
+                match self.program.types.get(body.ty[i]) {
+                    CoreTy::Data(member) => member,
+                    _ => return Err(bug("a widened value is not a data type", String::new())),
                 }
-                CoreTy::Data(member) => {
-                    let from = self.data_of[member.index()]
-                        .ok_or_else(|| bug("a widened value has no data type", String::new()))?;
-                    let base = self
-                        .program
-                        .types
-                        .union_offset(index, member)
-                        .ok_or_else(|| {
-                            bug(
-                                "a widened value is not a member of its union",
-                                String::new(),
-                            )
-                        })?;
-                    Rvalue::Widen(Widening {
-                        src: ops[k],
-                        from,
-                        to,
-                        base,
-                    })
-                }
-                _ => {
-                    return Err(bug(
-                        "a widened value is neither data nor a union",
+            };
+            let from = self.data_of[member.index()]
+                .ok_or_else(|| bug("a widened value has no data type", String::new()))?;
+            let base = self
+                .program
+                .types
+                .union_offset(index, member)
+                .ok_or_else(|| {
+                    bug(
+                        "a widened value is not a member of its union",
                         String::new(),
-                    ));
-                }
-            };
-            self.emit(Stmt::Assign { dst: whole(t), rv }, kid);
-            ops[k] = Operand::Move(whole(t));
+                    )
+                })?;
+            Rvalue::Widen(Widening {
+                src: val.op,
+                from,
+                to,
+                base,
+            })
+        };
+        self.emit(Stmt::Assign { dst: whole(t), rv }, i);
+        self.vals.push(Val {
+            op: Operand::Move(whole(t)),
+            ty,
+        });
+        Ok(())
+    }
+
+    /// The data type of the member a constructor belongs to.
+    fn ctor_member(&self, ctor_def: usize) -> Result<DefId, LowerError> {
+        match self.program.defs[ctor_def].kind {
+            DefKind::Ctor { data, .. } => Ok(data),
+            _ => Err(bug("a construction names a non-constructor", String::new())),
         }
-        Ok(ops)
+    }
+
+    /// The type of the value a construction builds: its member's data type, when it is widened to a
+    /// union, since the widening changes only what the node is used as.
+    fn construct_ty(&mut self, i: usize) -> Result<TyId, LowerError> {
+        let body = self.body();
+        if body.widened_to(i).is_none() {
+            return self.ty(body.ty[i]);
+        }
+        let member = self.ctor_member(body.payload[i] as usize)?;
+        let data = self.data_of[member.index()]
+            .ok_or_else(|| bug("a widened value has no data type", String::new()))?;
+        Ok(self.m.intern(Ty::Data(data)))
     }
 
     /// The function that widens a value of the error union `from` to the union `to`, which has all

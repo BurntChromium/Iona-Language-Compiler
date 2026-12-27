@@ -471,6 +471,11 @@ fn forward(
                 return;
             };
             let help = operator_help(program, callee);
+            let widened = if body.kind[i] == Kind::Construct {
+                widened_ctor(st, program, expect, callee)
+            } else {
+                None
+            };
             let secondary_label = if body.kind[i] == Kind::Call {
                 "the parameter is declared here"
             } else {
@@ -480,10 +485,8 @@ fn forward(
                 if let (Some(&param), Some(&at)) =
                     (inst.params.get(k), callee_sig.param_spans.get(k))
                 {
-                    // A member written as a constructor, or a `?`'s error, is widened to a union position;
-                    // the node keeps its own type.
-                    let constructed = body.kind[kid] == Kind::Construct;
-                    if widens_to(st, program, tv[kid], param, constructed, at_exit) {
+                    // The error of a `?` is widened to the union it is returned as.
+                    if widens_to(st, program, tv[kid], param, at_exit) {
                         widen.push((kid as u32, param));
                         continue;
                     }
@@ -498,7 +501,17 @@ fn forward(
                     );
                 }
             }
-            st.vars.unify(tv[i], inst.ret, false);
+            // A constructor written where a union is expected is one of the union's members, widened
+            // to it: its node has the union as its type, and lowering performs the widening.
+            match widened {
+                Some(union) => {
+                    st.vars.unify(tv[i], union, false);
+                    widen.push((i as u32, union));
+                }
+                None => {
+                    st.vars.unify(tv[i], inst.ret, false);
+                }
+            }
         }
         Kind::CtorChoice => {
             // Not resolved, and already reported.

@@ -87,17 +87,40 @@ pub(super) fn pipe_into_no_parameters(
     );
 }
 
-/// Whether a value of type `actual` is widened to `expected`, an error union. A member's value is
-/// widened when it is written as a constructor in the union position (`constructed`), or when it is
-/// the error of a `?` (`at_exit`). A union's value is widened to a union that has all its members,
-/// and only at a `?`. Such a value is not unified with the union. Its node records the widening,
-/// which lowering performs, and the node keeps its own type.
+/// The union a constructor is widened to, when the constructor is written where a union is expected
+/// (through references, as a `view` parameter's expectation is) and is one of the union's members.
+/// The constructor's node takes the union as its type, and it is recorded as widened.
+pub(super) fn widened_ctor(
+    st: &mut State,
+    program: &Program,
+    expect: Option<Var>,
+    ctor: DefId,
+) -> Option<Var> {
+    let union = strip(st, expect?);
+    let Some(Term::Union(index)) = st.vars.term(union) else {
+        return None;
+    };
+    let DefKind::Ctor { data, .. } = program.defs[ctor.index()].kind else {
+        return None;
+    };
+    program
+        .types
+        .union_members(index)
+        .binary_search(&data)
+        .is_ok()
+        .then_some(union)
+}
+
+/// Whether a value of type `actual` is widened to `expected`, an error union. The error of a `?`
+/// (`at_exit`) is widened: a member's value, or a union's value to a union that has all its members.
+/// Such a value is not unified with the union. Its node records the widening, which lowering
+/// performs, and the node keeps its own type. A constructor written in a union position is widened
+/// by [`widened_ctor`] instead.
 pub(super) fn widens_to(
     st: &mut State,
     program: &Program,
     actual: Var,
     expected: Var,
-    constructed: bool,
     at_exit: bool,
 ) -> bool {
     let Some(Term::Union(index)) = st.vars.term(expected) else {
@@ -105,9 +128,7 @@ pub(super) fn widens_to(
     };
     let members = program.types.union_members(index);
     match st.vars.term(actual) {
-        Some(Term::Data(member)) => {
-            (constructed || at_exit) && members.binary_search(&member).is_ok()
-        }
+        Some(Term::Data(member)) => at_exit && members.binary_search(&member).is_ok(),
         Some(Term::Union(from)) => {
             at_exit
                 && from != index

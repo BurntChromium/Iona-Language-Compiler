@@ -18,7 +18,9 @@
 //! `run` returns the error union `EA | EB`, of a type with a field and a type of tags only. Each
 //! `?` in `run` fails with a member of one of them, which widens to the union at the exit, and
 //! `main` names the members in its match. `code_all` takes the union as a `view` parameter, and
-//! `main` passes it the error of `lvl2`. `lvl1` and `lvl2` chain `?`s whose union widens to each superset
+//! Unions are built under `if`, `let`, `match`, parentheses, and calls and pipes of `same`, and passed
+//! to `code` (a `view` parameter), `code_edit` (an `edit` parameter) and `same` (owned). `main` passes
+//! the error of `lvl2` to `code_all`. `lvl1` and `lvl2` chain `?`s whose union widens to each superset
 //! (`EA | EB | EC`, then `EA | EB | EC | ED`), and `main` passes the error to `code_all`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -158,6 +160,8 @@ enum E {
     Ctor(&'static str, Vec<E>),
     /// A postfix `?` on a result: `(value)?`.
     Try(Box<E>),
+    /// Parentheses around a value: `(value)`.
+    Paren(Box<E>),
 }
 
 fn boxed(e: E) -> Box<E> {
@@ -268,6 +272,11 @@ fn render(e: &E, out: &mut String) {
             render(inner, out);
             out.push_str(")?");
         }
+        E::Paren(inner) => {
+            out.push('(');
+            render(inner, out);
+            out.push(')');
+        }
     }
 }
 
@@ -302,6 +311,10 @@ type R {\n  l : L\n  n : Int\n}\n\
 type Box[A] {\n  | Full A\n  | Empty\n}\n\
 type EA {\n  | Nf\n  | Dn Int\n}\ntype EB {\n  | Bad\n  | Gone\n}\n\
 type EC {\n  | Lost\n  | Stale Int\n}\ntype ED {\n  | Ghost\n}\n\
+fn same (e : EA | EB) -> EA | EB = e\n\
+fn lift (r : Result[Int, EA | EB]) -> Result[Int, EA | EB] = r\n\
+fn code (e : view (EA | EB)) -> Int = match e {\n  | Nf -> 0 - 3000\n  | Dn k -> 0 - k\n  | Bad -> 0 - 1000\n  | Gone -> 0 - 2000\n}\n\
+fn code_edit (e : edit (EA | EB)) -> Int = match e {\n  | Nf -> 0 - 3000\n  | Dn k -> 0 - k\n  | Bad -> 0 - 1000\n  | Gone -> 0 - 2000\n}\n\
 fn code_all (e : view (EA | EB | EC | ED)) -> Int = match e {\n  | Nf -> 0 - 3000\n  | Dn k -> 0 - k\n  | Bad -> 0 - 1000\n  | Gone -> 0 - 2000\n  | Lost -> 0 - 4000\n  | Stale k -> 0 - 5000 - k\n  | Ghost -> 0 - 6000\n}\n\
 fn rd (p : view P) -> Int = p.n\n\
 fn sel (q : view Q) -> Int = q.p.n\n\
@@ -323,6 +336,10 @@ fn res_or[A, E] (r : Result[A, E]) (d : A) -> A = match r {\n  | Ok x -> x\n  | 
 /// The value of a builtin or a method, from its receiver or first argument and the rest.
 fn builtin(name: &str, args: &[V]) -> V {
     match (name, args) {
+        // The union functions of the prelude: `same` passes its union on, and each `code` reads a
+        // member's code back as the value `main` gives it.
+        ("same", [v]) | ("lift", [v]) => v.clone(),
+        ("code", [V::Int(k)]) | ("code_edit", [V::Int(k)]) => V::Int(-*k),
         ("rd", [V::P(n)]) => V::Int(*n),
         ("sel", [V::Q(n)]) => V::Int(*n),
         ("first", [V::Q(n)]) => V::P(*n),
@@ -371,6 +388,7 @@ fn bool_of(v: &V) -> bool {
 /// `funcs` the generated functions.
 fn eval(e: &E, env: &mut Vec<(String, V)>, funcs: &[Func]) -> V {
     match e {
+        E::Paren(inner) => eval(inner, env, funcs),
         E::Try(inner) => match eval(inner, env, funcs) {
             V::Ok(value) => *value,
             // An unwinding that carries no message: the exit is the program's outcome.
@@ -516,6 +534,7 @@ fn eval(e: &E, env: &mut Vec<(String, V)>, funcs: &[Func]) -> V {
                 ("Ok", [v]) => V::Ok(Box::new(v.clone())),
                 ("Err", [V::Int(k)]) => V::Err(*k),
                 // The members of the error union `EA | EB`: a code each, as an exit's value.
+                ("Nf", []) => V::Int(3000),
                 ("Dn", [V::Int(k)]) => V::Int(*k),
                 ("Bad", []) => V::Int(1000),
                 ("Gone", []) => V::Int(2000),
@@ -603,16 +622,33 @@ impl Gen {
         let value = self.expr(ty, false, d, vars);
         // The error is a member of `EA | EB`: `Dn` of `EA` with a code, or a tag of `EB`. Its
         // result has that member's type, and `run` widens it to the union at the exit.
-        let error = match self.rng.below(3) {
+        let member = match self.rng.below(3) {
             0 => E::Ctor("Dn", vec![E::Int(self.rng.below(50) as i64 + 1)]),
             1 => E::Ctor("Bad", Vec::new()),
             _ => E::Ctor("Gone", Vec::new()),
         };
-        E::Try(boxed(E::If(
-            boxed(cond),
-            boxed(E::Ctor("Ok", vec![value])),
-            boxed(E::Ctor("Err", vec![error])),
-        )))
+        // An `Int` operand is a union position: its error may be any union expression, and the
+        // operand goes through `lift`, whose parameter gives the operand its expected `Result`.
+        // Other operands keep to one member, since nothing else fixes their error's type.
+        if ty == Ty::Int {
+            let error = if self.rng.chance(2) {
+                self.union_expr(d, vars)
+            } else {
+                member
+            };
+            let branches = E::If(
+                boxed(cond),
+                boxed(E::Ctor("Ok", vec![value])),
+                boxed(E::Ctor("Err", vec![error])),
+            );
+            E::Try(boxed(E::Call("lift".into(), vec![branches])))
+        } else {
+            E::Try(boxed(E::If(
+                boxed(cond),
+                boxed(E::Ctor("Ok", vec![value])),
+                boxed(E::Ctor("Err", vec![member])),
+            )))
+        }
     }
 
     /// A variable of the type that may be read here, or a constant of the type.
@@ -690,8 +726,47 @@ impl Gen {
         E::Let(name, boxed(value), boxed(body))
     }
 
+    /// An expression of the union `EA | EB`, built in each position that forwards an expected union:
+    /// a member's constructor under an `if`, a `let`, a match, parentheses, a call of `same` and a
+    /// pipe into `same`.
+    fn union_expr(&mut self, d: u32, vars: &[Var]) -> E {
+        if d == 0 || self.rng.chance(3) {
+            return match self.rng.below(4) {
+                0 => E::Ctor("Dn", vec![E::Int(self.rng.below(50) as i64 + 1)]),
+                1 => E::Ctor("Bad", Vec::new()),
+                2 => E::Ctor("Gone", Vec::new()),
+                _ => E::Ctor("Nf", Vec::new()),
+            };
+        }
+        match self.rng.below(6) {
+            0 => E::If(
+                boxed(self.bool_expr(d - 1, vars)),
+                boxed(self.union_expr(d - 1, vars)),
+                boxed(self.union_expr(d - 1, vars)),
+            ),
+            1 => {
+                let name = self.fresh("u");
+                E::Let(
+                    name,
+                    boxed(self.expr(Ty::Int, false, d - 1, vars)),
+                    boxed(self.union_expr(d - 1, vars)),
+                )
+            }
+            2 => {
+                let scrut = self.expr(Ty::Int, false, d - 1, vars);
+                let zero = self.union_expr(d - 1, vars);
+                let binder = self.fresh("b");
+                let rest = self.union_expr(d - 1, vars);
+                E::MatchI(boxed(scrut), boxed(zero), binder, boxed(rest))
+            }
+            3 => E::Paren(boxed(self.union_expr(d - 1, vars))),
+            4 => E::Call("same".into(), vec![self.union_expr(d - 1, vars)]),
+            _ => E::Pipe(boxed(self.union_expr(d - 1, vars)), "same", Vec::new()),
+        }
+    }
+
     fn int(&mut self, d: u32, vars: &[Var]) -> E {
-        match self.rng.below(22) {
+        match self.rng.below(25) {
             0 => E::Add(
                 boxed(self.expr(Ty::Int, false, d, vars)),
                 boxed(self.expr(Ty::Int, false, d, vars)),
@@ -773,6 +848,9 @@ impl Gen {
                     self.expr(Ty::Int, false, d, vars),
                 ],
             ),
+            22 => E::Call("code".into(), vec![self.union_expr(d, vars)]),
+            23 => E::Call("code_edit".into(), vec![self.union_expr(d, vars)]),
+            24 => E::Pipe(boxed(self.union_expr(d, vars)), "code", Vec::new()),
             _ => {
                 let scrut = self.expr(Ty::Int, false, d, vars);
                 let zero = self.expr(Ty::Int, false, d, vars);

@@ -319,3 +319,30 @@ fn a_function_with_an_early_exit_and_a_nested_match_on_a_union_runs() {
     );
     assert_eq!(run_value("early_exit_taken", &text), "1");
 }
+
+#[test]
+fn a_constructor_widens_in_every_position_that_forwards_a_union() {
+    let text = "type Io {\n  | NotFound\n  | Denied Int\n}\ntype Pe {\n  | Bad Int\n  | Eof\n}\n\
+fn g (e : view (Io | Pe)) -> Int = match e {\n  | NotFound -> 1\n  | Denied k -> k\n  | Bad k -> k\n  | Eof -> 7\n}\n\
+fn h (e : edit (Io | Pe)) -> Int = match e {\n  | NotFound -> 1\n  | Denied k -> k\n  | Bad k -> k\n  | Eof -> 7\n}\n\
+fn pick (n : Int) -> Io | Pe = if n == 0 { NotFound } else { Bad n }\n\
+fn blk (n : Int) -> Io | Pe = {\n  let k = n + 1\n  (Denied k)\n}\n\
+fn mt (n : Int) -> Io | Pe = match n {\n  | 0 -> Eof\n  | 1 -> (Denied 2)\n  | _ -> Bad 9\n}\n\
+fn res (n : Int) -> Result[Int, Io | Pe] = if n == 0 { Err (Eof) } else { Ok (n) }\n\
+fn code (r : Result[Int, Io | Pe]) -> Int = match r {\n  | Ok v -> v\n  | Err e -> g e\n}\n\
+fn piped (n : Int) -> Int = Eof |> g\n\
+fn main () -> Int = g Eof + g (pick 0) + g (blk 4) + g (mt 1) + h (Bad 2) + g (Denied 0) + code (res 0) + code (res 3) + piped 1\n";
+    assert_eq!(run_value("every_position", text), "34");
+}
+
+#[test]
+fn a_member_held_in_a_variable_is_not_widened_by_a_union_parameter() {
+    let text = "type Io {\n  | NotFound\n}\ntype Pe {\n  | Bad Int\n}\n\
+fn g (e : view (Io | Pe)) -> Int = match e {\n  | NotFound -> 1\n  | Bad k -> k\n}\n\
+fn main () -> Int = {\n  let e = Bad 2\n  g e\n}\n";
+    let errors = errors_of("held_member", text).expect("the program is read");
+    assert!(
+        errors.iter().any(|(code, _)| code == "type-mismatch"),
+        "got {errors:?}"
+    );
+}
