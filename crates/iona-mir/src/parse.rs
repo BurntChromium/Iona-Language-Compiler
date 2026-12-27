@@ -529,7 +529,7 @@ impl<'a> Parser<'a> {
         self.bump();
         let name_tok = self.expect_kind(Kind::Ident, "a type name")?;
         let name = self.intern(self.text(name_tok));
-        if matches!(self.text(name_tok), "int" | "ref") {
+        if iona_bc::unit::DescTy::from_keyword(self.text(name_tok)).is_some() {
             return self.error(name_tok.start, "a type keyword is not a type name");
         }
         if self.types.contains_key(&name) {
@@ -606,10 +606,11 @@ impl<'a> Parser<'a> {
     /// The type a name stands for: `int`, `ref`, or a data type of the module.
     fn desc_ty_named(&self, name: Sym, offset: usize) -> Res<DescTy> {
         let text = self.module.name(name);
-        match text {
-            "int" => Ok(DescTy::Int),
-            "ref" => Ok(DescTy::Ref),
-            _ => match self.types.get(&name) {
+        match iona_bc::unit::DescTy::from_keyword(text) {
+            Some(iona_bc::unit::DescTy::Int) => Ok(DescTy::Int),
+            Some(iona_bc::unit::DescTy::Ref) => Ok(DescTy::Ref),
+            Some(_) => self.error(offset, format!("`{text}` is not a type")),
+            None => match self.types.get(&name) {
                 Some(&id) => Ok(DescTy::Data(id)),
                 None => self.error(offset, format!("`{text}` is not a type")),
             },

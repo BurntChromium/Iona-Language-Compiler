@@ -107,8 +107,8 @@ pub fn disassemble(unit: &Unit) -> Result<String, DisasmError> {
 /// The name a type is written with: `int`, `ref`, or the name of a data type.
 fn desc_ty_name(unit: &Unit, ty: DescTy) -> &str {
     match ty {
-        DescTy::Int => "int",
-        DescTy::Ref => "ref",
+        DescTy::Int => DescTy::INT_WORD,
+        DescTy::Ref => DescTy::REF_WORD,
         DescTy::Data(index) => unit
             .types
             .get(index as usize)

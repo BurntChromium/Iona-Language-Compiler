@@ -115,8 +115,8 @@ pub fn print(module: &Module) -> String {
 /// The name a type is written with: `int`, `ref`, or the name of a data type.
 fn desc_ty_name(module: &Module, ty: DescTy) -> String {
     match ty {
-        DescTy::Int => "int".to_owned(),
-        DescTy::Ref => "ref".to_owned(),
+        DescTy::Int => iona_bc::unit::DescTy::INT_WORD.to_owned(),
+        DescTy::Ref => iona_bc::unit::DescTy::REF_WORD.to_owned(),
         DescTy::Data(id) => quoted(module, module.types[id.ix()].name).into_owned(),
     }
 }

@@ -133,6 +133,23 @@ pub enum DescTy {
     Ref,
 }
 
+impl DescTy {
+    /// The word that names the integer type in the textual forms.
+    pub const INT_WORD: &'static str = "int";
+    /// The word that names the reference type in the textual forms.
+    pub const REF_WORD: &'static str = "ref";
+
+    /// The scalar or reference type a word names, if it is one of the two keywords. A data type
+    /// is named by its declaration, not by a keyword.
+    pub fn from_keyword(word: &str) -> Option<DescTy> {
+        match word {
+            Self::INT_WORD => Some(DescTy::Int),
+            Self::REF_WORD => Some(DescTy::Ref),
+            _ => None,
+        }
+    }
+}
+
 /// A field of a constructor: its name and its type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FieldDesc {

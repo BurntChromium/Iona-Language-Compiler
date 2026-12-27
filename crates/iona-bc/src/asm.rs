@@ -288,7 +288,7 @@ impl Reader {
             "type" => {
                 let name = c.word("a type name")?.to_owned();
                 c.end()?;
-                if name == "int" || name == "ref" {
+                if DescTy::from_keyword(&name).is_some() {
                     return Err(format!("`{name}` is a type keyword, not a type name"));
                 }
                 define(&mut self.type_names, &name, self.types.len())?;
@@ -585,17 +585,16 @@ impl Reader {
 
 /// The type a name stands for: `int`, `ref`, or a data type declared in the file.
 fn desc_ty(name: &str, types: &HashMap<String, u32>, line: usize) -> Result<DescTy, AsmError> {
-    match name {
-        "int" => Ok(DescTy::Int),
-        "ref" => Ok(DescTy::Ref),
-        _ => types
-            .get(name)
-            .map(|&index| DescTy::Data(index))
-            .ok_or_else(|| AsmError {
-                line,
-                message: format!("the type `{name}` is not declared"),
-            }),
+    if let Some(ty) = DescTy::from_keyword(name) {
+        return Ok(ty);
     }
+    types
+        .get(name)
+        .map(|&index| DescTy::Data(index))
+        .ok_or_else(|| AsmError {
+            line,
+            message: format!("the type `{name}` is not declared"),
+        })
 }
 
 fn define(map: &mut HashMap<String, u32>, name: &str, index: usize) -> Res<()> {
