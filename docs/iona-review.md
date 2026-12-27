@@ -39,3 +39,12 @@ Choices made where the docs were silent. Say if any is wrong.
   returning `None`, only in a function that returns an `Option`.
 - At the block that exits leave through, the SIR verifier now joins only the result. Drops after
   it are guarded, so this cannot free twice, but the verifier checks less there than before.
+
+## Error unions
+
+- A union may be written only as `Result`'s error type, a parameter type or a result type. In a
+  field, a type argument or an alias it is refused.
+- `?` widens into any union that has all the members. An ordinary argument does not: a member
+  widens only when a constructor is written there.
+- A union written inside a union with parentheses is refused, not flattened, and generic members
+  are not supported yet.
