@@ -63,5 +63,6 @@ Choices made where the docs were silent. Say if any is wrong.
 
 - A type with an inherent method and a trait method of the same name is an error
   (`ambiguous-method`); neither silently wins.
-- A call with a bound's evidence is not a tail call, so a recursive generic function with bounds
-  is a case to watch.
+- Before monomorphization the SIR verifier does not check the argument types of a call through a
+  bound; it checks them afterwards.
+- A generic implementation must be for a data type applied to distinct parameters.
