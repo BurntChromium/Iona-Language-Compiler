@@ -1923,6 +1923,10 @@ mark, or a bulk operation (copy, compare) that must run at memory speed.
 
 ## Buffers
 
+**Where they live.** `Buf[T]` and its operations are declared in the standard library under
+`internals` (`std.internals.buffers`), outside the prelude. Any program may import them, for
+writing new containers; application code is expected to use `Vec`, `String` and `Bytes`.
+
 **Proposed.** The primitive memory of the language, from which the library builds `Vec`,
 `Bytes`, `String`, hash tables and the rest. The design follows from totality (no access can
 fail at run time except by returning a value), linearity (every owned element is consumed
