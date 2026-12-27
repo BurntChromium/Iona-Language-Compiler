@@ -693,7 +693,10 @@ S ::= !τ.S | ?τ.S | ⊕{ℓ: S} | &{ℓ: S} | end | rec X.S | X   sessions, of
 - **Generalization** happens only at the top level, at the end of an inference group. Local
   `let` bindings are not generalized: generalizing them complicates inference with effects
   and modes and buys little ("Let should not be generalised", Vytiniotis, Peyton Jones and
-  Schrijvers). Polymorphic recursion is rejected, so monomorphization terminates.
+  Schrijvers). Polymorphic recursion is rejected, so monomorphization terminates. A call within a
+  recursive group may give each type parameter only one of the caller's own parameters or a type
+  that mentions none. A type that nests itself inside its own arguments (`T[T[A]]`) is rejected
+  too.
 - **No subtyping.** Rows are sets with optional tails, unified by Rémy and Leijen's row
   rewriting (`{ℓ̄₁ | ?r₁} ~ {ℓ̄₂ | ?r₂}` gives `?r₁ := {ℓ̄₂ ∖ ℓ̄₁ | ?r}`, `?r₂ := {ℓ̄₁ ∖ ℓ̄₂ | ?r}`).
   A function's row is the union of the rows of what it calls; an effect-polymorphic
