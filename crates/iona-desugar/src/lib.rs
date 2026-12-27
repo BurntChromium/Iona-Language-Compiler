@@ -143,6 +143,9 @@ pub(crate) struct Ds<'r> {
     /// Whether the type being translated sits in the error position of `Result`, where an error
     /// union may be written. Set by [`types::translate`]'s caller for that argument alone.
     pub union_here: bool,
+    /// Set while the return type of a function is translated, for the type it names at its top:
+    /// an applied type there may hold references as its arguments. Taken by the type it applies to.
+    pub ret_sum: bool,
     /// The implementations declared, until their traits and types are read.
     pub impls: Vec<traits::ImplJob>,
     /// Every trait, in declaration order, until its supertraits are read.
@@ -181,6 +184,7 @@ impl<'r> Ds<'r> {
             body: Body::default(),
             tasks: Vec::new(),
             union_here: false,
+            ret_sum: false,
             impls: Vec::new(),
             trait_jobs: Vec::new(),
             defaults: std::collections::HashSet::new(),

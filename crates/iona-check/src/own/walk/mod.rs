@@ -24,6 +24,7 @@ mod matches;
 mod patterns;
 mod places;
 mod scopes;
+mod sums;
 
 /// What the check leaves for the layers after it: Own's residue of one body.
 #[derive(Debug, Default)]
@@ -136,6 +137,8 @@ pub struct Walker<'a, 'e> {
     /// The assignments whose target held a value, so that the old value is dropped.
     assigns_full: Vec<u32>,
     report: bool,
+    /// Whether each node's value is the body's result; see [`sums::result_nodes`].
+    results: Vec<bool>,
     frames: Vec<MatchFrame>,
     /// Whether the path being checked has left by an early exit since its arm began. Such a path
     /// ends there: its arm contributes nothing to the state after its match.
@@ -226,6 +229,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             scope_drops: Vec::new(),
             node_roots: Vec::new(),
             assigns_full: Vec::new(),
+            results: sums::result_nodes(body),
             frames: Vec::new(),
             exited: false,
             vals: Vec::new(),
@@ -352,8 +356,12 @@ impl<'a, 'e> Walker<'a, 'e> {
                     self.occurrence(i);
                 }
             }
-            Kind::Call => self.call(i),
+            Kind::Call => {
+                self.sum_guard(i);
+                self.call(i);
+            }
             Kind::Construct => {
+                self.sum_guard(i);
                 let n = self.body.children(i).len();
                 self.pop_n(n);
                 self.vals.push(Val::Value);
@@ -379,6 +387,21 @@ impl<'a, 'e> Walker<'a, 'e> {
             Kind::Member | Kind::Method | Kind::PipeName | Kind::CtorChoice | Kind::PCtorChoice => {
                 unreachable!("a selector reached Own before inference resolved it")
             }
+        }
+    }
+
+    /// A sum holding a reference is not checked yet: a constructor may hold one only as the body's
+    /// result, and a call may give one only to be matched at once. Other uses are reported.
+    fn sum_guard(&mut self, i: usize) {
+        let ty = self.body.ty[i];
+        if !sums::holds_reference(&self.env.program.types, ty) {
+            return;
+        }
+        let span = self.body.origin[i];
+        if self.body.kind[i] == Kind::Construct && !self.results[i] {
+            self.error(diag::stored_reference_sum(span));
+        } else {
+            self.error(diag::sum_with_reference_unsupported(span));
         }
     }
 

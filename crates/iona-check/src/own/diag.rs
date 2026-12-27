@@ -169,3 +169,25 @@ pub fn not_copyable_param(name: &str, param: &str, span: Span) -> Diagnostic {
     .with_primary(span, format!("{name} is copied here"))
     .with_help("a type parameter has no copy: move the value, or take it as `view` to read it")
 }
+
+/// A sum holding a reference that a constructor makes where it is not the body's result: the sum
+/// would be stored in a value.
+pub fn stored_reference_sum(span: Span) -> Diagnostic {
+    Diagnostic::new(
+        Code::StoredReference,
+        "a sum that holds a reference can only be returned, and this one is stored",
+    )
+    .with_primary(span, "a reference is stored here")
+    .with_help("return the sum from the function, or store the value it refers to")
+}
+
+/// A sum holding a reference that a call gives, or a constructor returns: the arms that match it
+/// are not checked yet.
+pub fn sum_with_reference_unsupported(span: Span) -> Diagnostic {
+    Diagnostic::new(
+        Code::NotSupportedYet,
+        "a sum that holds a reference is not supported yet (roadmap item 15a)",
+    )
+    .with_primary(span, "not supported yet")
+    .with_help("it arrives with the element reads of buffers, roadmap item 15a")
+}

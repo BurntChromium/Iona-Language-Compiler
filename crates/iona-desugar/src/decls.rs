@@ -485,7 +485,9 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
         if let Some(ty_node) = type_child(ds, result) {
             ret_span = ds.span(ty_node);
             ds.union_here = true;
+            ds.ret_sum = true;
             ret = translate(ds, ty_node);
+            ds.ret_sum = false;
         }
     }
     // A body-less function's row is what it declares; a function with a body gets its row from

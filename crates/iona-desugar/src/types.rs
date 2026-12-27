@@ -28,6 +28,8 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
     // An error union is written only in the error position of `Result`; an alias that names one
     // keeps the position it is written in.
     let error_position = std::mem::take(&mut ds.union_here);
+    // A reference is a sum's argument only in a return type, and only in the type named at its top.
+    let ret_sum = std::mem::take(&mut ds.ret_sum);
     let base = loop {
         match ds.kind(node) {
             NodeKind::TyRef => {
@@ -61,7 +63,10 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                         Some(data) if args.is_none() && ds.text(last) == "Self" => {
                             break self_applied(ds, data);
                         }
-                        Some(data) => break applied(ds, data, last, args)?,
+                        Some(data) => {
+                            ds.ret_sum = ret_sum && modes.is_empty();
+                            break applied(ds, data, last, args)?;
+                        }
                         None => {
                             let span = ds.span(last);
                             ds.unsupported(span, "a generic type", "14");
@@ -204,6 +209,7 @@ fn applied(
     name: usize,
     args: Option<usize>,
 ) -> Option<TypeId> {
+    let allow_refs = std::mem::take(&mut ds.ret_sum);
     let arity = ds.program.defs[data.index()].arity();
     let written: Vec<usize> = args.map(|a| ds.kids(a)).unwrap_or_default();
     if written.len() != arity {
@@ -234,7 +240,7 @@ fn applied(
         // The error argument of `Result` is the one position an error union may occupy.
         ds.union_here = Some(data) == result && position == 1;
         let value = translate(ds, arg)?;
-        if matches!(ds.program.types.get(value), Ty::Ref(..)) {
+        if !allow_refs && matches!(ds.program.types.get(value), Ty::Ref(..)) {
             let span = ds.span(arg);
             ds.unsupported(span, "a reference as a type argument", "14");
             return None;

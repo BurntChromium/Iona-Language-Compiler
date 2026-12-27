@@ -11,7 +11,7 @@
 
 use iona_base::{Code, Diagnostic, Span};
 
-use iona_core::{Body, DefId, DefKind, Kind, Lang, PIPED_SEQ, Program, SymbolId, UseMode};
+use iona_core::{Body, DefId, DefKind, Kind, Lang, PIPED_SEQ, Program, SymbolId, Ty, UseMode};
 
 use crate::vars::{Term, Var};
 
@@ -506,15 +506,36 @@ fn forward(
                         widen.push((kid as u32, param));
                         continue;
                     }
-                    expect_value(
-                        st,
-                        program,
-                        tv[kid],
-                        param,
-                        body.origin[kid],
-                        Some((at, secondary_label)),
-                        None,
-                    );
+                    // A field of a constructor keeps a reference it is given: a view or edit parameter
+                    // in a field's position is a reference use, and the sum that holds it is checked
+                    // where it is used. A call's argument of a value parameter reads through it.
+                    // A field the context gives a reference keeps the reference it is given: a view or
+                    // edit parameter in that position is a reference use. Elsewhere it is read.
+                    if body.kind[i] == Kind::Construct
+                        && let Some(expected) = expect
+                        && field_is_reference(st, program, callee, k, expected)
+                    {
+                        expect_type(
+                            st,
+                            program,
+                            tv[kid],
+                            param,
+                            body.origin[kid],
+                            Some((at, secondary_label)),
+                            true,
+                            None,
+                        );
+                    } else {
+                        expect_value(
+                            st,
+                            program,
+                            tv[kid],
+                            param,
+                            body.origin[kid],
+                            Some((at, secondary_label)),
+                            None,
+                        );
+                    }
                 }
             }
             // A constructor written where a union is expected is one of the union's members, widened
@@ -604,4 +625,41 @@ fn forward(
             st.vars.unify(tv[i], error, false);
         }
     }
+}
+
+/// Whether field `k` of constructor `ctor` has a type the context gives as a reference: its declared
+/// type is a type parameter, and the expected type applies the constructor's data type to a
+/// reference at that parameter's position. Only the expected type is read; nothing is unified, so a
+/// failed comparison leaves no binding behind.
+fn field_is_reference(
+    st: &mut State,
+    program: &Program,
+    ctor: DefId,
+    k: usize,
+    expected: Var,
+) -> bool {
+    let DefKind::Ctor { data, fields, .. } = &program.defs[ctor.index()].kind else {
+        return false;
+    };
+    let Some(field_ty) = fields.get(k).and_then(|f| f.ty) else {
+        return false;
+    };
+    let Ty::Param { index, .. } = program.types.get(field_ty) else {
+        return false;
+    };
+    let mut args = Vec::new();
+    let mut current = expected;
+    loop {
+        match st.vars.term(current) {
+            Some(Term::Apply(head, arg)) => {
+                args.push(arg);
+                current = head;
+            }
+            Some(Term::Data(d)) if d == *data => break,
+            _ => return false,
+        }
+    }
+    args.reverse();
+    args.get(index as usize)
+        .is_some_and(|&arg| matches!(st.vars.term(arg), Some(Term::Ref(..))))
 }
