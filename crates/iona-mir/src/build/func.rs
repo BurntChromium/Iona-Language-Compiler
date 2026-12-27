@@ -649,8 +649,8 @@ impl<'c, 'a> Lower<'c, 'a> {
     fn stmt(&mut self, gidx: usize, stmt: Stmt) -> Result<(), BuildError> {
         match stmt {
             Stmt::Assign { dst, rv } => {
-                if self.tail[gidx] && self.try_tail(dst, rv)? {
-                    return Ok(());
+                if self.tail[gidx] {
+                    return self.tail_call(rv);
                 }
                 let v = self.rvalue(rv)?;
                 if dst.path.len == 0 && !dst.deref {
@@ -697,24 +697,22 @@ impl<'c, 'a> Lower<'c, 'a> {
         Ok(())
     }
 
-    /// Emits `_0 = call f(...)` as a tail call, when the statement is marked as one and calls a
-    /// function. The mark is lowering's decision, which already checked the arguments. Returns
-    /// whether it did; the caller lowers it as an ordinary call otherwise.
-    fn try_tail(&mut self, dst: Place, rv: Rvalue) -> Result<bool, BuildError> {
+    /// Emits a statement marked as a tail call as a tail call. The SIR verifier has checked the mark:
+    /// the statement assigns the whole result from a call of a function. The mark is the lowering's
+    /// decision, and the marked statements are the ones this lowers; a statement that breaks that
+    /// contract is a broken invariant of the SIR, reported as a build error.
+    fn tail_call(&mut self, rv: Rvalue) -> Result<(), BuildError> {
         let Rvalue::Call(global, args) = rv else {
-            return Ok(false);
+            return self.err("a tail mark on a statement that is not a call");
         };
-        if dst.path.len != 0 || dst.deref || dst.local != LocalId(0) {
-            return Ok(false);
-        }
         let sir::GlobalDef::Fn(fid) = self.sir().globals[global.ix()].def else {
-            return Ok(false);
+            return self.err("a tail mark on a call of something that is not a function");
         };
         let vals = self.operands(args)?;
         let list = self.e.list(&vals);
         self.e.tail_call(self.block, FuncId(fid.0), list);
         self.done = true;
-        Ok(true)
+        Ok(())
     }
 
     /// Calls the drop function of a heap type on a value.
