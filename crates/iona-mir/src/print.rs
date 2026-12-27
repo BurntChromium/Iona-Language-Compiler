@@ -110,9 +110,10 @@ fn print_function(module: &Module, function: &Function, out: &mut String) {
         .iter()
         .map(|&v| format!("%{}: {}", name(v), function.values[v.ix()].ty.name()))
         .collect();
+    let borrows = if function.borrows { " borrows" } else { "" };
     writeln!(
         out,
-        "fn {}({}) -> ({}) {{",
+        "fn {}({}) -> ({}){borrows} {{",
         module.name(function.name),
         params.join(", "),
         tys(&function.results)

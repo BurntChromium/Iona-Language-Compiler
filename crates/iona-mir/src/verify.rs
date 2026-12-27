@@ -824,8 +824,8 @@ fn check_function(
 /// The slot-escape analysis. See the module documentation.
 ///
 /// A pointer derived from one of the function's own slots is tainted. The taint flows through
-/// `ptr.add`, block arguments, and the pointer results of a call or intrinsic that is given a
-/// tainted argument. A load gives a tainted pointer only from a tainted address, and only once the
+/// `ptr.add`, block arguments, and the pointer results of an intrinsic or of a call that is given a
+/// tainted argument, unless the direct callee returns no reference ([`Function::borrows`]). A load gives a tainted pointer only from a tainted address, and only once the
 /// function stores a tainted pointer somewhere: until then no memory holds one. A tainted pointer
 /// may be stored only into a tainted address, which is a slot. It may not be returned, passed by a
 /// tail call, or carried around a back edge, because the frame that holds the slot is gone or
@@ -861,6 +861,11 @@ fn check_escape(checker: &Checker<'_>, cfg: &Cfg) -> Result<(), VerifyError> {
                     ptr_result(&mut edges, base, r, true);
                 }
             }
+            // A direct callee that returns no reference returns nothing derived from its arguments.
+            Op::Call {
+                callee: Callee::Direct(g),
+                ..
+            } if !checker.module.functions[g.ix()].borrows => {}
             Op::Call { args, .. } | Op::Intrinsic { args, .. } => {
                 for &a in func.list(args) {
                     for &r in results {

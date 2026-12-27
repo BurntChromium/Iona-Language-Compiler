@@ -119,6 +119,7 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
     let ret = repr(cx.sir, f.ret);
     let plan = plan(cx.sir, f);
     let mut e = Emit::new(name, vec![ret]);
+    e.borrows = matches!(cx.sir.ty(f.ret), STy::Ref(..));
     let mut store = Vec::with_capacity(plan.slot.len());
     for (l, &in_slot) in plan.slot.iter().enumerate() {
         store.push(if in_slot {

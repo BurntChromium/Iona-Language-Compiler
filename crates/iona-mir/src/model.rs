@@ -559,6 +559,11 @@ pub struct SlotDef {
 pub struct Function {
     pub name: Sym,
     pub results: Vec<Ty>,
+    /// Whether a result is a reference: a pointer into one of the arguments, which the caller's
+    /// slots may hold. A function whose results are not references returns what it made or copied,
+    /// so no result points into its arguments, and the verifier follows a call's results only for a
+    /// callee that borrows.
+    pub borrows: bool,
     pub slots: Vec<SlotDef>,
     pub values: Vec<ValueDef>,
     pub blocks: Vec<Block>,
