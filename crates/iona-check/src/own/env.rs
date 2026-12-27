@@ -204,6 +204,13 @@ impl<'a> Env<'a> {
             }
             out.push(t);
             if let Some(data) = self.data_of(t) {
+                // The contents of a buffer are its elements, and every type inside them: a
+                // buffer nested in an element holds its own elements, which a write can free.
+                if Some(data) == self.program.lang.get(Lang::Buf)
+                    && let Ty::Apply(_, elem) = self.ty(t)
+                {
+                    work.push(elem);
+                }
                 for &ctor in self.ctors(data) {
                     work.extend(self.field_types(t, ctor));
                 }
