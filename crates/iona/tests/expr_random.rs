@@ -26,7 +26,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
-use iona::pipeline::{Failure, Ran, load_program, run_main};
+use iona::pipeline::{Failure, Ran, Verdict, load_program, run_main, run_tests};
 use iona_base::{Severity, SourceMap};
 use iona_vm::Limits;
 
@@ -277,6 +277,19 @@ fn render(e: &E, out: &mut String) {
             render(inner, out);
             out.push(')');
         }
+    }
+}
+
+/// The result of a comparison operator over two integers.
+fn compare(op: &str, a: i64, b: i64) -> bool {
+    match op {
+        "==" => a == b,
+        "!=" => a != b,
+        "<" => a < b,
+        "<=" => a <= b,
+        ">" => a > b,
+        ">=" => a >= b,
+        _ => unreachable!("the generator writes only the six comparison operators"),
     }
 }
 
@@ -1117,6 +1130,74 @@ impl Gen {
 struct Program {
     text: String,
     expected: i64,
+    /// The generated tests, in the order they are written, with the verdict each must get.
+    tests: Vec<(String, Expect)>,
+}
+
+/// The verdict a generated test must get: `Pass`, or `Fail` with the two operands it shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Expect {
+    Pass,
+    Fail(i64, i64),
+}
+
+const COMPARISONS: [&str; 6] = ["==", "!=", "<", "<=", ">", ">="];
+
+/// The `test` blocks of a program: a few random `let`s, then a comparison of two random `Int`s
+/// over them. Each test's verdict and operands are computed by evaluating the same expressions,
+/// in the order the test runs them, so the runner's verdict is checked against the evaluator's.
+/// The blocks are `?`-free, and their lets may hold owned values, which must be freed at the end of
+/// the block.
+fn test_blocks(generator: &mut Gen, funcs: &[Func]) -> (String, Vec<(String, Expect)>) {
+    let mut text = String::from("tests {\n");
+    let mut expected = Vec::new();
+    let count = 1 + generator.rng.below(3) as usize;
+    for _ in 0..count {
+        let mut vars: Vec<Var> = Vec::new();
+        let mut bindings: Vec<(String, E)> = Vec::new();
+        let lets = generator.rng.below(4) as usize;
+        for _ in 0..lets {
+            let ty = generator.any_ty();
+            let value = generator.expr(ty, false, 2, &vars);
+            let name = generator.fresh("t");
+            vars.push(Var {
+                name: name.clone(),
+                ty,
+            });
+            bindings.push((name, value));
+        }
+        let op = COMPARISONS[generator.rng.below(COMPARISONS.len() as u64) as usize];
+        let left = generator.expr(Ty::Int, false, 3, &vars);
+        let right = generator.expr(Ty::Int, false, 2, &vars);
+
+        let mut env = Vec::new();
+        for (name, value) in &bindings {
+            let value = eval(value, &mut env, funcs);
+            env.push((name.clone(), value));
+        }
+        let (l, r) = (
+            int_of(&eval(&left, &mut env, funcs)),
+            int_of(&eval(&right, &mut env, funcs)),
+        );
+        let name = format!("rand{}", expected.len());
+        let verdict = if compare(op, l, r) {
+            Expect::Pass
+        } else {
+            Expect::Fail(l, r)
+        };
+        text.push_str(&format!("  test \"{name}\" {{\n"));
+        for (bound, value) in &bindings {
+            text.push_str(&format!("    let {bound} = "));
+            render(value, &mut text);
+            text.push('\n');
+        }
+        text.push_str("    ");
+        render_binary(&left, op, &right, &mut text);
+        text.push_str("\n  }\n");
+        expected.push((name, verdict));
+    }
+    text.push_str("}\n");
+    (text, expected)
 }
 
 /// The program of a seed. Its functions take parameters of every type, one returns a reference,
@@ -1182,7 +1263,14 @@ fn program(seed: u64) -> Program {
          fn lvl2 () -> Result[Int, EA | EB | EC | ED] = {\n  let v = lvl1 ()?\n  Ok v\n}\n\
          fn main () -> Int = match lvl2 () {\n | Ok v -> v\n | Err e -> code_all e\n}\n",
     );
-    Program { text, expected }
+    generator.in_main = false;
+    let (tests_text, tests) = test_blocks(&mut generator, &funcs);
+    text.push_str(&tests_text);
+    Program {
+        text,
+        expected,
+        tests,
+    }
 }
 
 /// The text of a generated function's signature and body.
@@ -1231,7 +1319,13 @@ fn check(seed: u64, program: &Program) -> Result<(), String> {
     if !errors.is_empty() {
         return Err(format!("false error: {errors:?}"));
     }
-    match run_main(&read.program, &map, &Limits::default()) {
+    check_main(&read.program, &map, program)?;
+    check_tests(&program.tests, &read.program, &map)
+}
+
+/// `main` must run to the program's value, and leave no object alive.
+fn check_main(core: &iona_core::Program, map: &SourceMap, program: &Program) -> Result<(), String> {
+    match run_main(core, map, &Limits::default()) {
         Ok(Ran::Value { text, run }) => {
             if !run.leaks.is_empty() {
                 Err(format!("{} objects left alive", run.leaks.len()))
@@ -1246,6 +1340,39 @@ fn check(seed: u64, program: &Program) -> Result<(), String> {
         Err(Failure::Fault(message)) => Err(format!("fault: {message}")),
         Err(Failure::Unsupported { what, .. }) => Err(format!("unsupported: {what}")),
     }
+}
+
+/// Every generated test must get the verdict the evaluator computed, in the order written, with the
+/// two operands it shows. Each test runs on its own, so a failure of one does not hide another.
+fn check_tests(
+    expected: &[(String, Expect)],
+    core: &iona_core::Program,
+    map: &SourceMap,
+) -> Result<(), String> {
+    let runs = run_tests(core, map, &Limits::default(), true)
+        .map_err(|failure| format!("the tests did not run: {failure:?}"))?;
+    if runs.len() != expected.len() {
+        return Err(format!(
+            "{} tests ran, expected {}",
+            runs.len(),
+            expected.len()
+        ));
+    }
+    for (run, (name, expect)) in runs.iter().zip(expected) {
+        let want = match *expect {
+            Expect::Pass => Verdict::Passed,
+            Expect::Fail(left, right) => {
+                Verdict::Failed(Some((left.to_string(), right.to_string())))
+            }
+        };
+        if run.name != *name || run.verdict != want {
+            return Err(format!(
+                "test {name}: the runner gave {:?} for `{}`, expected {want:?}",
+                run.verdict, run.name
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[test]
