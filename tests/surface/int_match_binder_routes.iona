@@ -1,0 +1,27 @@
+// expect: 28
+// An integer binder that is a reference of the scrutinee place, on each route of an integer
+// match: a chain (a repeated literal), a reference scrutinee, and a field; and a binder that is
+// used only as a value, which is a copy.
+type P { x : Int, y : Int }
+fn show (n : view Int) -> Int = n + 0
+fn chain (a : Int) -> Int = match a {
+  | 0 -> 1
+  | 0 -> 5
+  | k -> show k
+}
+fn viaref (a : view Int) -> Int = match a {
+  | 0 -> 1
+  | k -> show k
+}
+fn field (p : P) -> Int = match p.x {
+  | 0 -> 1
+  | k -> show k
+}
+fn value (a : Int) -> Int = match a {
+  | 0 -> 1
+  | k -> k + 1
+}
+fn main () -> Int = {
+  let x = 7
+  chain 7 + viaref x + field (P { x = 9, y = 0 }) + value 4
+}

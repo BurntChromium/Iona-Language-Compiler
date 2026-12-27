@@ -1,0 +1,7 @@
+// expect: 7
+fn show (n : view Int) -> Int = n + 0
+fn g (a : Int) -> Int = match a {
+  | 0 -> 1
+  | k5 -> show k5
+}
+fn main () -> Int = g 7

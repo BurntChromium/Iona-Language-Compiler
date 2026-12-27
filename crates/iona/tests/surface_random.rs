@@ -669,24 +669,10 @@ fn match_program(seed: u64) -> (String, i64) {
     (text, expected)
 }
 
-/// The seeds of the match programs that hit a known defect of Own: a temporary holds a reference
-/// result from an arm of a match, and another arm reads a by-reference binder as a reference. Own
-/// then misses the binder among the temporary's roots. The same shape gives the same defect with
-/// no temporary of the reference kind, so it predates them. Such a seed is reported as known and
-/// must keep giving the defect's message; a seed that passes is fixed, and is taken off this list.
-const KNOWN_ROOT_DEFECT: &[u64] = &[
-    245, 327, 629, 827, 911, 915, 924, 967, 1027, 1124, 1460, 1535, 1762, 1790, 1887, 2251, 2288,
-    2381, 2471, 2537, 2543, 2550, 2562, 2730,
-];
-
-/// The message of the known defect, in a compiler bug's text.
-const ROOT_DEFECT: &str = "is not among its roots";
-
 #[test]
 fn random_matches_by_reference_run_to_their_value() {
     let seeds = seed_count();
     let mut failures = Vec::new();
-    let mut known_seen = Vec::new();
     for seed in 1..=seeds {
         let (text, expected) = match_program(seed);
         let path = write("match", seed, &text);
@@ -702,10 +688,6 @@ fn random_matches_by_reference_run_to_their_value() {
         };
         if !read.bugs.is_empty() {
             let message = format!("{:?}", read.bugs);
-            if KNOWN_ROOT_DEFECT.contains(&seed) && message.contains(ROOT_DEFECT) {
-                known_seen.push(seed);
-                continue;
-            }
             failures.push(format!("seed {seed}: compiler bug: {message}\n{text}"));
             continue;
         }
@@ -733,23 +715,12 @@ fn random_matches_by_reference_run_to_their_value() {
                 failures.push(format!("seed {seed}: stopped: {name}\n{text}"))
             }
             Err(Failure::Bug(message)) => {
-                if KNOWN_ROOT_DEFECT.contains(&seed) && message.contains(ROOT_DEFECT) {
-                    known_seen.push(seed);
-                } else {
-                    failures.push(format!("seed {seed}: bug: {message}\n{text}"));
-                }
+                failures.push(format!("seed {seed}: bug: {message}\n{text}"));
             }
             Err(Failure::Fault(message)) => failures.push(format!("seed {seed}: fault: {message}")),
             Err(Failure::Unsupported { what, .. }) => {
                 failures.push(format!("seed {seed}: unsupported: {what}\n{text}"));
             }
-        }
-    }
-    for &seed in KNOWN_ROOT_DEFECT.iter().filter(|&&seed| seed <= seeds) {
-        if !known_seen.contains(&seed) {
-            failures.push(format!(
-                "seed {seed} is listed as a known defect, but it no longer gives one"
-            ));
         }
     }
     assert!(

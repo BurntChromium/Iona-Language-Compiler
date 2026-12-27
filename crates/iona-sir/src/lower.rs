@@ -132,6 +132,9 @@ struct MatchFrame {
     scrut: Option<Place>,
     /// For an `Int` match: the scrutinee's value, which the default arm copies from.
     int_temp: Option<LocalId>,
+    /// For an `Int` match: the place its scrutinee names, when it names one. A catch-all binder
+    /// that Own holds as a reference of the scrutinee borrows this place, not the copy.
+    int_place: Option<Place>,
     /// The reference a by-reference match consumes by moving it, released after the match.
     consumed: Option<LocalId>,
     /// The temporary that holds a reference scrutinee which is not a place, released after the match.
@@ -1055,6 +1058,7 @@ impl<'a> Lowering<'a> {
             mode,
             scrut: placed,
             int_temp: None,
+            int_place: None,
             consumed,
             scrut_ref: None,
             arms: Vec::new(),
@@ -1116,8 +1120,23 @@ impl<'a> Lowering<'a> {
                 }
                 (Operand::Copy(deref_of(r)), self.int_ty, Some(deref_of(r)))
             } else {
-                (val.op, val.ty, None)
+                // An integer scrutinee that a match views or edits names a place that stays
+                // whole for the match, so a binder Own holds as a reference of it borrows the
+                // place itself. A moved scrutinee is consumed, and its binders are copies.
+                let scrut_node = self.body().children(i)[0];
+                let body = self.body();
+                let kept = matches!(body.mode[scrut_node], Some(UseMode::View | UseMode::Edit));
+                let named = matches!(body.kind[scrut_node], Kind::Local | Kind::Field) && kept;
+                let place = if named {
+                    Some(self.place_of(scrut_node, false)?.0)
+                } else {
+                    None
+                };
+                (val.op, val.ty, place)
             };
+            if let Some(Frame::Match(frame)) = self.frames.last_mut() {
+                frame.int_place = referent;
+            }
             let s = self.temp(value_ty, None);
             self.emit_here(Stmt::Assign {
                 dst: whole(s),
@@ -1126,7 +1145,8 @@ impl<'a> Lowering<'a> {
             if let Some(Frame::Match(frame)) = self.frames.last()
                 && frame.chain
             {
-                // A chain copies the integer for each test, so the temporary itself is the place.
+                // A chain copies the integer for each test, so the place itself is the place of
+                // the tests when there is one, and the temporary otherwise.
                 let Some(Frame::Match(frame)) = self.frames.last_mut() else {
                     unreachable!("the match frame is on top");
                 };
@@ -1151,18 +1171,20 @@ impl<'a> Lowering<'a> {
         let body = self.body();
         let pattern = kids[1];
         let body_node = kids[2];
-        let (data, scrut_place, mode, int_temp, dst, chain, done) = match self.frames.last() {
-            Some(Frame::Match(frame)) => (
-                frame.data,
-                frame.scrut,
-                frame.mode,
-                frame.int_temp,
-                frame.dst,
-                frame.chain,
-                frame.done,
-            ),
-            _ => return Err(bug("an arm is outside its match", String::new())),
-        };
+        let (data, scrut_place, mode, int_temp, int_place, dst, chain, done) =
+            match self.frames.last() {
+                Some(Frame::Match(frame)) => (
+                    frame.data,
+                    frame.scrut,
+                    frame.mode,
+                    frame.int_temp,
+                    frame.int_place,
+                    frame.dst,
+                    frame.chain,
+                    frame.done,
+                ),
+                _ => return Err(bug("an arm is outside its match", String::new())),
+            };
         if chain {
             let done = match done {
                 Some(done) => done,
@@ -1239,19 +1261,37 @@ impl<'a> Lowering<'a> {
                     ));
                 }
                 let core = body.payload[pattern];
-                let int = self.int_ty;
                 let name = self.core_local_name(core);
-                let local = self.declare(self.cur(), name, int, LocalKind::Binder, Roots::None);
-                self.local_of[core as usize] = Some(local);
-                let source =
-                    int_temp.ok_or_else(|| bug("an integer match has no copy", String::new()))?;
-                self.emit(
-                    Stmt::Assign {
-                        dst: whole(local),
-                        rv: Rvalue::Use(Operand::Copy(whole(source))),
-                    },
-                    i,
-                );
+                let ty = self.ty(body.ty[pattern])?;
+                if let Ty::Ref(r, _) = self.m.ty(ty) {
+                    // Own holds the binder as a reference of the scrutinee's place, so it borrows
+                    // that place, and its roots are the place's roots.
+                    let place = int_place
+                        .ok_or_else(|| bug("an integer binder has no place", String::new()))?;
+                    let roots = self.roots_of(pattern, ty)?.unwrap_or(Roots::None);
+                    let local = self.declare(self.cur(), name, ty, LocalKind::Binder, roots);
+                    self.local_of[core as usize] = Some(local);
+                    self.emit(
+                        Stmt::Assign {
+                            dst: whole(local),
+                            rv: Rvalue::Borrow(r, place),
+                        },
+                        i,
+                    );
+                } else {
+                    let int = self.int_ty;
+                    let local = self.declare(self.cur(), name, int, LocalKind::Binder, Roots::None);
+                    self.local_of[core as usize] = Some(local);
+                    let source = int_temp
+                        .ok_or_else(|| bug("an integer match has no copy", String::new()))?;
+                    self.emit(
+                        Stmt::Assign {
+                            dst: whole(local),
+                            rv: Rvalue::Use(Operand::Copy(whole(source))),
+                        },
+                        i,
+                    );
+                }
                 (ArmKey::Default, Vec::new())
             }
             _ => return Err(bug("an arm has an unexpected pattern", String::new())),
