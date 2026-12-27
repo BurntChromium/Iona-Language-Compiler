@@ -141,7 +141,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 // parameter, so the references a read gives name the element of this call.
                 let elem = arg_tops
                     .first()
-                    .and_then(|&t| buffer_elem(self.env, body.ty[t]));
+                    .and_then(|&t| self.env.buffer_element(body.ty[t]));
                 let contract = intrinsic_contract(self.env, *prim, params, elem);
                 let none: Rc<[iona_core::Disjoint]> = Rc::from(Vec::new());
                 (def.name.clone(), *ret, none, contract)
@@ -267,15 +267,6 @@ impl<'a, 'e> Walker<'a, 'e> {
 
 /// The contract of an intrinsic: it writes through each edit parameter at its root, and its
 /// result, when it is a reference, refers to every reference parameter.
-/// The element type of a buffer, or of a reference to one, when the type is one.
-fn buffer_elem(env: &Env<'_>, ty: TypeId) -> Option<TypeId> {
-    let inner = env.deref(ty).map_or(ty, |(_, inner)| inner);
-    match env.ty(inner) {
-        Ty::Apply(_, elem) => Some(elem),
-        _ => None,
-    }
-}
-
 pub(super) fn intrinsic_contract(
     env: &Env<'_>,
     prim: Option<Primitive>,

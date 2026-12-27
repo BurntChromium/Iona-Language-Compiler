@@ -92,6 +92,17 @@ impl<'a> Env<'a> {
         }
     }
 
+    /// The element type of a buffer, when `ty` (or the referent of a reference to it) is one. The one
+    /// place that reads a buffer's element, so the element a step names, the contents a write frees
+    /// and the element a call's result refers to all agree.
+    pub fn buffer_element(&self, ty: TypeId) -> Option<TypeId> {
+        let inner = self.deref(ty).map_or(ty, |(_, inner)| inner);
+        match self.ty(inner) {
+            Ty::Apply(_, elem) if self.data_of(inner) == self.program.lang.get(Lang::Buf) => Some(elem),
+            _ => None,
+        }
+    }
+
     /// The type of the place a step reaches from a place of type `parent`, read at that type. A
     /// step recorded in a callee's contract carries the callee's declared type, so an instance
     /// reads it again here: the field of the constructor at the actual type, or the element of an
@@ -102,10 +113,7 @@ impl<'a> Env<'a> {
             return step.ty;
         };
         if step.ctor == ELEMENT {
-            return match self.ty(inner) {
-                Ty::Apply(_, elem) if Some(data) == self.program.lang.get(Lang::Buf) => elem,
-                _ => step.ty,
-            };
+            return self.buffer_element(inner).unwrap_or(step.ty);
         }
         let Some(&ctor) = self.ctors(data).get(step.ctor as usize) else {
             return step.ty;
@@ -174,9 +182,7 @@ impl<'a> Env<'a> {
             let Some(data) = self.data_of(t) else {
                 continue;
             };
-            if Some(data) == self.program.lang.get(Lang::Buf)
-                && let Ty::Apply(_, elem) = self.ty(t)
-            {
+            if let Some(elem) = self.buffer_element(t) {
                 elements.push(elem);
             }
             let ctors = self.ctors(data);
@@ -206,9 +212,7 @@ impl<'a> Env<'a> {
             if let Some(data) = self.data_of(t) {
                 // The contents of a buffer are its elements, and every type inside them: a
                 // buffer nested in an element holds its own elements, which a write can free.
-                if Some(data) == self.program.lang.get(Lang::Buf)
-                    && let Ty::Apply(_, elem) = self.ty(t)
-                {
+                if let Some(elem) = self.buffer_element(t) {
                     work.push(elem);
                 }
                 for &ctor in self.ctors(data) {
