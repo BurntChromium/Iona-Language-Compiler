@@ -859,8 +859,10 @@ the node of the event that set it, so a diagnostic can name the cause
   reference, which costs the path depth times the number of origins.
 - **The alias kill**, in a body checked against abstract parameter roots: a write of type τ
   through root ρ sets, for every other root ρ′ not declared disjoint from ρ and every type σ
-  inside a sum payload of τ, the bucket of (ρ′, σ) to (t, n). The types inside the sum
-  payloads of τ are memoized per type. A reference under ρ′ whose type is σ dies when that
+  inside a sum payload of τ ~~, the bucket of (ρ′, σ) to (t, n). The types inside the sum
+  payloads of τ are memoized per type.~~ or inside the contents of a `Buf` or `Frozen` in τ
+  ([callee aliasing](iona-semantics.md)), the bucket of (ρ′, σ) to (t, n). That set of types
+  is memoized per type. A reference under ρ′ whose type is σ dies when that
   bucket's time passes its creation.
 
 So a write costs O(1), plus the alias kill's O(parameters × payload types) in such a body; a

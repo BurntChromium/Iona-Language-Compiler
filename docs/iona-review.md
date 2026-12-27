@@ -78,3 +78,11 @@ Choices made where the docs were silent. Say if any is wrong.
   is in scope (methods come first).
 - A record literal in an `if` condition needs parentheses, and without them the message only
   says a line end or `}` was expected.
+
+## Buffers and aliasing (soundness gap in the spec, fixed)
+
+The alias kill covered only types inside sum payloads. With `f (a : edit Buf[Int]) (b : edit
+Buf[Int])` called on one buffer twice, a slice taken through `a` survived a grow through `b` and
+read freed memory. I extended the rule to the contents of `Buf` and `Frozen` (struck-through text
+in both docs). It is conservative: in such a function, resizing one buffer also kills element
+references under every parameter that may alias it, so such code needs `disjoint`.
