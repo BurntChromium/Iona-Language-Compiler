@@ -61,7 +61,7 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
         if let DefKind::Ctor { fields, .. } = &def.kind {
             for field in fields.iter() {
                 let Some(ty) = field.ty else { continue };
-                if env.holds_reference(ty) {
+                if env.ref_facts(ty).holds {
                     diags.push(diag::stored_reference(&field.name, field.span));
                 }
             }

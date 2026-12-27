@@ -453,8 +453,13 @@ impl<'a, 'e> Walker<'a, 'e> {
             Kind::Construct => {
                 let n = self.body.children(i).len();
                 let args = self.pop_n(n);
-                if !self.env.holds_reference(self.body.ty[i]) {
+                let ty = self.body.ty[i];
+                if !self.env.holds_reference(ty) {
                     self.vals.push(Val::Value);
+                } else if matches!(self.env.ty(ty), Ty::Data(_)) {
+                    // A data type that holds a reference in a field is reported where it is
+                    // declared; building one adds no further error.
+                    self.vals.push(Val::Error);
                 } else if self.sum_guard(i) {
                     // The sum holds the references its arguments give, so it refers to what they do.
                     let mut origins = Vec::new();
