@@ -6,8 +6,8 @@
 use std::path::PathBuf;
 
 use iona::pipeline::{Ran, load_program, run_main};
-use iona_core::Read;
 use iona_base::{Severity, SourceMap};
+use iona_core::Read;
 use iona_vm::Limits;
 
 const IMPORT: &str = "import std.vec with Vec\nimport std.option with Option, Some, None\n\
@@ -24,7 +24,11 @@ fn load(name: &str, text: &str) -> (Read, SourceMap) {
     let mut map = SourceMap::new();
     let read = load_program(&mut map, &path).expect("the file reads");
     std::fs::remove_dir_all(&dir).ok();
-    assert!(read.bugs.is_empty(), "{name}: a compiler bug: {:?}", read.bugs);
+    assert!(
+        read.bugs.is_empty(),
+        "{name}: a compiler bug: {:?}",
+        read.bugs
+    );
     (read, map)
 }
 
@@ -271,7 +275,10 @@ fn a_reference_from_an_index_dies_when_a_push_does_not_grow() {
   }}
 }}\n"
     );
-    assert_eq!(codes("push_plain", &text), vec!["use-after-kill".to_owned()]);
+    assert_eq!(
+        codes("push_plain", &text),
+        vec!["use-after-kill".to_owned()]
+    );
 }
 
 #[test]
@@ -375,9 +382,7 @@ fn a_program_that_uses_an_index_without_a_vector_is_an_error() {
 #[test]
 fn a_type_argument_list_still_names_a_function_instance() {
     // `f[Int, ...]` is not an index: it is parsed as type arguments and rejected, not read as one.
-    let text = format!(
-        "{IMPORT}fn f[A] (x : A) -> A = x\nfn main () -> Int = f[Int, {{}}] 3\n"
-    );
+    let text = format!("{IMPORT}fn f[A] (x : A) -> A = x\nfn main () -> Int = f[Int, {{}}] 3\n");
     assert!(!codes("targs", &text).is_empty());
 }
 
