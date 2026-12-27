@@ -199,13 +199,17 @@ pub struct Field {
     pub ty: TyId,
 }
 
-/// An intrinsic: the primitive it is, with its parameter and result types. The primitive is the
-/// reader's decision; its name is its display form.
+/// An intrinsic: the primitive it is, with its parameter and result types, and the element type of
+/// the buffer it works on. The primitive is the reader's decision; its name is its display form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Intrinsic {
     pub prim: Primitive,
     pub params: Vec<TyId>,
     pub ret: TyId,
+    /// The element type of the buffer or slice the intrinsic works on: the element of its first
+    /// parameter, or of its result for `buf_new`, which makes the buffer. Decided once, when the
+    /// intrinsic is pushed, by [`Module::push_intrinsic`]; `None` when it works on no buffer.
+    pub elem: Option<TyId>,
 }
 
 /// What a global name refers to. A name used but never defined is an error at the end of parsing.
@@ -670,6 +674,43 @@ impl Module {
 
     fn is_reference_or_holder(&self, ty: TyId) -> bool {
         matches!(self.ty(ty), Ty::Ref(..)) || self.holds_reference(ty)
+    }
+
+    /// Adds an intrinsic, deciding the element type of the buffer it works on. Returns its index.
+    pub fn push_intrinsic(&mut self, prim: Primitive, params: Vec<TyId>, ret: TyId) -> u32 {
+        let buffer = if prim == Primitive::BufNew {
+            Some(ret)
+        } else {
+            params.first().copied()
+        };
+        let elem = buffer.and_then(|ty| self.buffer_element(ty));
+        let index = self.intrinsics.len() as u32;
+        self.intrinsics.push(Intrinsic {
+            prim,
+            params,
+            ret,
+            elem,
+        });
+        index
+    }
+
+    /// The element type of a buffer or slice type, seen through references: the first argument of
+    /// the buffer's instance. The one place that reads a buffer's element.
+    pub fn buffer_element(&self, ty: TyId) -> Option<TyId> {
+        match self.ty(ty) {
+            Ty::Ref(_, inner) => self.buffer_element(inner),
+            Ty::Data(data) => self.data_element(data),
+            _ => None,
+        }
+    }
+
+    /// The element type of a buffer or slice data type, which is its first argument.
+    pub fn data_element(&self, data: DataId) -> Option<TyId> {
+        if self.is_buffer(data) || self.is_slice(data) {
+            self.datas[data.ix()].args.first().copied()
+        } else {
+            None
+        }
     }
 
     pub fn is_buffer(&self, data: DataId) -> bool {

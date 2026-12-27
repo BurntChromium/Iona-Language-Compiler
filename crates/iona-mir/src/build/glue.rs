@@ -226,10 +226,9 @@ pub fn drop_wrap(cx: &mut Ctx<'_>, data: sir::DataId, group_drop: FuncId, name: 
 /// object, and then the object is freed, as every drop function frees its own object. The loop walks the
 /// slots at the fill mark, so an element is dropped once, and a slot above the mark is never read.
 pub fn buf_drop(cx: &mut Ctx<'_>, data: sir::DataId, name: &str) -> Function {
-    let elem = cx.sir.datas[data.ix()]
-        .args
-        .first()
-        .copied()
+    let elem = cx
+        .sir
+        .data_element(data)
         .expect("a buffer's instance has an element type");
     let word = crate::build::repr(cx.sir, elem);
     let elem_drop = match cx.sir.ty(elem) {

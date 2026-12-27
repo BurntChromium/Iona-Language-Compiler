@@ -18,8 +18,8 @@ use iona_core::{Lang, Primitive};
 
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
-    ImplDef, Intrinsic, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range,
-    RefMode, Region, RegionId, Roots, Rvalue, Stmt, TraitDef, Ty, TyId, Witness,
+    ImplDef, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode, Region,
+    RegionId, Roots, Rvalue, Stmt, TraitDef, Ty, TyId, Witness,
 };
 
 /// A syntax or name error, at a byte offset of the source.
@@ -649,8 +649,7 @@ impl<'a> Parser<'a> {
         self.expect_sym(")")?;
         self.expect_sym("->")?;
         let ret = self.ty()?;
-        let index = self.m.intrinsics.len() as u32;
-        self.m.intrinsics.push(Intrinsic { prim, params, ret });
+        let index = self.m.push_intrinsic(prim, params, ret);
         self.m.globals[gid.ix()].def = GlobalDef::Intrinsic(index);
         Ok(())
     }

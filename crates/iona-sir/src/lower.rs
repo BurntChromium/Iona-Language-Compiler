@@ -30,9 +30,8 @@ use tailcall::{ArmScope, Callee, Shared};
 
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
-    ImplDef, Intrinsic, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range,
-    RefMode, Region, RegionId, Roots, Rvalue, Span, Stmt, Sym, TraitDef, Ty, TyId, Widening,
-    Witness,
+    ImplDef, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode, Region,
+    RegionId, Roots, Rvalue, Span, Stmt, Sym, TraitDef, Ty, TyId, Widening, Witness,
 };
 
 /// Why a body could not be lowered.
@@ -569,12 +568,7 @@ impl<'a> Lowering<'a> {
                     }
                     let ret = self.ret_ty(*ret, def.name.as_str())?;
                     let name = self.m.sym(&def.name);
-                    let iid = self.m.intrinsics.len() as u32;
-                    self.m.intrinsics.push(Intrinsic {
-                        prim,
-                        params: tys,
-                        ret,
-                    });
+                    let iid = self.m.push_intrinsic(prim, tys, ret);
                     self.global_of[index] = Some(self.push_global(name, GlobalDef::Intrinsic(iid)));
                 }
                 DefKind::Fn { ret, body, .. } => {

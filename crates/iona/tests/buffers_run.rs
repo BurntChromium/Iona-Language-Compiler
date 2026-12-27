@@ -178,3 +178,19 @@ fn main () -> Int = {{
         "scaling: {small}s for 20000, {large}s for 200000"
     );
 }
+
+#[test]
+fn a_generic_buffer_operation_runs_at_each_element_type() {
+    // The element of each instance is the instance's own, so the words and the drops of an `Int`
+    // buffer and of a heap-element buffer both come out right; a leak or a wrong length fails it.
+    let text = format!(
+        "{IMPORT}type List {{ | Nil | Cons Int List }}
+fn fill[A] (x : A) -> Int = {{
+  let b = buf_new 2
+  let r = buf_push b x
+  buf_len b
+}}
+fn main () -> Int = fill 3 + fill (Cons 1 (Cons 2 Nil))\n"
+    );
+    assert_eq!(value("generic", &text), "2");
+}

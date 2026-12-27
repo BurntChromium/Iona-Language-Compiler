@@ -98,15 +98,6 @@ const SLICE_START: u32 = 8;
 const SLICE_LEN: u32 = 16;
 const SLICE_HEADER: u32 = 24;
 
-/// The element type of a buffer type, seen through references: the `T` of `Buf[T]`.
-fn buffer_elem(m: &sir::Module, ty: sir::TyId) -> Option<sir::TyId> {
-    match m.ty(ty) {
-        STy::Ref(_, inner) => buffer_elem(m, inner),
-        STy::Data(d) if m.is_buffer(d) || m.is_slice(d) => m.datas[d.ix()].args.first().copied(),
-        _ => None,
-    }
-}
-
 /// The operation an intrinsic primitive lowers to, or `None` when the argument count is not the
 /// primitive's. This is the one place that decides what each intrinsic computes; the reader has
 /// already checked the names and signatures, and every later layer carries the primitive.
@@ -500,17 +491,13 @@ impl<'c, 'a> Lower<'c, 'a> {
         prim: Primitive,
         vals: &[ValueId],
     ) -> Result<ValueId, BuildError> {
-        let (ret, params) = {
-            let intrinsic = &self.sir().intrinsics[i as usize];
-            (intrinsic.ret, intrinsic.params.clone())
-        };
-        let buf_ty = match prim {
-            Primitive::BufNew => ret,
-            _ => params[0],
-        };
-        let elem = buffer_elem(self.sir(), buf_ty).ok_or_else(|| BuildError {
-            message: format!("`{}` names no buffer element", prim.name()),
-        })?;
+        // The element was decided when the intrinsic was made, so it is read here, not worked out.
+        let ret = self.sir().intrinsics[i as usize].ret;
+        let elem = self.sir().intrinsics[i as usize]
+            .elem
+            .ok_or_else(|| BuildError {
+                message: format!("`{}` names no buffer element", prim.name()),
+            })?;
         let word = repr(self.sir(), elem);
         let block = self.block;
         // A buffer taken by reference is a pointer to the place that holds the buffer's object.

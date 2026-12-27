@@ -161,12 +161,8 @@ impl Mono<'_> {
                 .map(|&t| self.conc(t))
                 .collect::<Result<Vec<_>, _>>()?;
             let ret = self.conc(intrinsic.ret)?;
-            self.intrinsic_map[i] = Some(self.out.intrinsics.len() as u32);
-            self.out.intrinsics.push(crate::model::Intrinsic {
-                prim: intrinsic.prim,
-                params,
-                ret,
-            });
+            let index = self.out.push_intrinsic(intrinsic.prim, params, ret);
+            self.intrinsic_map[i] = Some(index);
         }
         // The globals: each non-generic function is instantiated with no arguments, each intrinsic
         // is copied, and a generic function is instantiated where it is called.
@@ -649,24 +645,19 @@ impl Mono<'_> {
         // The instance's types are converted under its own arguments, and the caller's are restored.
         let saved_env = std::mem::replace(&mut self.env, args.clone());
         let saved_memo = std::mem::take(&mut self.memo);
-        let converted = (|| -> Result<crate::model::Intrinsic, MonoError> {
+        let converted = (|| -> Result<(Vec<TyId>, TyId), MonoError> {
             let params = source
                 .params
                 .iter()
                 .map(|&t| self.conc(t))
                 .collect::<Result<Vec<_>, _>>()?;
             let ret = self.conc(source.ret)?;
-            Ok(crate::model::Intrinsic {
-                prim: source.prim,
-                params,
-                ret,
-            })
+            Ok((params, ret))
         })();
         self.env = saved_env;
         self.memo = saved_memo;
-        let intrinsic = converted?;
-        let out_i = self.out.intrinsics.len() as u32;
-        self.out.intrinsics.push(intrinsic);
+        let (params, ret) = converted?;
+        let out_i = self.out.push_intrinsic(source.prim, params, ret);
         let name = self.out.sym(src.name(src.globals[g.ix()].name));
         let id = GlobalId(self.out.globals.len() as u32);
         self.out.globals.push(Global {
