@@ -26,7 +26,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
-use iona::pipeline::{Failure, Ran, Verdict, load_program, run_main, run_tests};
+use iona::pipeline::{Failure, Ran, TestRun, Verdict, load_program, run_main_and_tests};
 use iona_base::{Severity, SourceMap};
 use iona_vm::Limits;
 
@@ -1319,13 +1319,16 @@ fn check(seed: u64, program: &Program) -> Result<(), String> {
     if !errors.is_empty() {
         return Err(format!("false error: {errors:?}"));
     }
-    check_main(&read.program, &map, program)?;
-    check_tests(&program.tests, &read.program, &map)
+    // One compilation runs both: `main` must give the value, and the tests the verdicts.
+    let both = run_main_and_tests(&read.program, &map, &Limits::default(), true)
+        .map_err(|failure| format!("the program did not compile: {failure:?}"))?;
+    check_main(both.main, program)?;
+    check_tests(&program.tests, both.tests)
 }
 
 /// `main` must run to the program's value, and leave no object alive.
-fn check_main(core: &iona_core::Program, map: &SourceMap, program: &Program) -> Result<(), String> {
-    match run_main(core, map, &Limits::default()) {
+fn check_main(main: Result<Ran, Failure>, program: &Program) -> Result<(), String> {
+    match main {
         Ok(Ran::Value { text, run }) => {
             if !run.leaks.is_empty() {
                 Err(format!("{} objects left alive", run.leaks.len()))
@@ -1346,11 +1349,9 @@ fn check_main(core: &iona_core::Program, map: &SourceMap, program: &Program) -> 
 /// two operands it shows. Each test runs on its own, so a failure of one does not hide another.
 fn check_tests(
     expected: &[(String, Expect)],
-    core: &iona_core::Program,
-    map: &SourceMap,
+    runs: Result<Vec<TestRun>, Failure>,
 ) -> Result<(), String> {
-    let runs = run_tests(core, map, &Limits::default(), true)
-        .map_err(|failure| format!("the tests did not run: {failure:?}"))?;
+    let runs = runs.map_err(|failure| format!("the tests did not run: {failure:?}"))?;
     if runs.len() != expected.len() {
         return Err(format!(
             "{} tests ran, expected {}",

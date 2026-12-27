@@ -15,9 +15,7 @@ use iona_core::{DefId, Program, Read};
 use iona_mir::build::build;
 use iona_mir::{emit, verify};
 use iona_sir::Module;
-use iona_vm::{
-    DataValue, Limits, Outcome, Run, load, read_data, render, run_consuming, run_function_consuming,
-};
+use iona_vm::{DataValue, Limits, Outcome, Run, load, read_data, render, run_function_consuming};
 
 /// What running a program gave.
 pub enum Ran {
@@ -108,11 +106,43 @@ pub fn read_and_check(map: &mut SourceMap, file: FileId) -> Read {
 /// Runs `main` of a checked program on the VM under `limits`.
 pub fn run_main(program: &Program, map: &SourceMap, limits: &Limits) -> Result<Ran, Failure> {
     let (module, origins) = iona_sir::lower_with_defs(program, map).map_err(lower_failure)?;
-    // Monomorphization decides the capabilities of the instances it makes, so it works on a copy of
-    // the checked program.
+    let (loaded, fn_defs) = compile(program, &module, &origins)?;
+    run_loaded_main(&loaded, main_function(program, &fn_defs)?, limits)
+}
+
+/// The results of [`run_main_and_tests`]: the run of `main`, and the runs of the tests.
+pub struct Both {
+    pub main: Result<Ran, Failure>,
+    pub tests: Result<Vec<TestRun>, Failure>,
+}
+
+/// Runs `main` and the tests of a checked program, from one compilation: the program is lowered with
+/// its tests, and each is run from the loaded unit. The outer error is a failure to compile, which
+/// both runs share; each run then has its own result.
+pub fn run_main_and_tests(
+    program: &Program,
+    map: &SourceMap,
+    limits: &Limits,
+    entry_only: bool,
+) -> Result<Both, Failure> {
+    let (module, origins) = iona_sir::lower_tests_with_defs(program, map).map_err(lower_failure)?;
+    let (loaded, fn_defs) = compile(program, &module, &origins)?;
+    let main = main_function(program, &fn_defs).and_then(|f| run_loaded_main(&loaded, f, limits));
+    let tests = run_loaded_tests(&loaded, &fn_defs, program, limits, entry_only);
+    Ok(Both { main, tests })
+}
+
+/// Monomorphizes a lowered module and loads it. Monomorphization works on a copy of the checked
+/// program, since it decides the capabilities of the instances it makes. The result is the loaded
+/// unit and the definition each of its functions was copied from, by function id.
+fn compile(
+    program: &Program,
+    module: &Module,
+    origins: &iona_sir::Origins,
+) -> Result<(iona_vm::Program, Vec<DefId>), Failure> {
     let mut program = program.clone();
-    let (module, _) =
-        iona_sir::monomorphize(&mut program, &module, &origins).map_err(|error| match error {
+    let (module, fn_defs) =
+        iona_sir::monomorphize(&mut program, module, origins).map_err(|error| match error {
             iona_sir::MonoError::TooMany { function, limit } => {
                 let def = function
                     .map(|f| origins.func[f.ix()])
@@ -128,7 +158,18 @@ pub fn run_main(program: &Program, map: &SourceMap, limits: &Limits) -> Result<R
             }
             iona_sir::MonoError::Bug(detail) => Failure::Bug(format!("monomorphization: {detail}")),
         })?;
-    run_module(&module, limits)
+    Ok((load_module(&module)?, fn_defs))
+}
+
+/// The function of the program's `main`, by its id in the loaded unit.
+fn main_function(program: &Program, fn_defs: &[DefId]) -> Result<u32, Failure> {
+    let main = program
+        .main
+        .ok_or_else(|| Failure::Bug("the program has no `main`".to_owned()))?;
+    let index = fn_defs.iter().position(|&def| def == main);
+    index
+        .map(|index| index as u32)
+        .ok_or_else(|| Failure::Bug("the program's `main` was not compiled".to_owned()))
 }
 
 fn lower_failure(error: iona_sir::LowerError) -> Failure {
@@ -154,19 +195,29 @@ fn load_module(module: &Module) -> Result<iona_vm::Program, Failure> {
     load(verified_unit.unit).map_err(|e| Failure::Bug(format!("load: {e:?}")))
 }
 
-/// Runs `main` of a lowered module: it is loaded, and the result is printed from the loaded unit
-/// alone.
-pub fn run_module(module: &Module, limits: &Limits) -> Result<Ran, Failure> {
-    let loaded = load_module(module)?;
-    let main = loaded
+/// The result type of each entry of a loaded unit, by its function. Each entry is one function of
+/// the module, so a lookup by function is a map, built once.
+fn entry_results(loaded: &iona_vm::Program) -> HashMap<u32, Option<iona_bc::unit::DescTy>> {
+    loaded
         .verified
         .unit
         .entries
         .iter()
-        .find(|entry| entry.name == "main")
-        .ok_or_else(|| Failure::Bug("the program has no `main`".to_owned()))?;
-    let result = main.result;
-    let (run, text) = run_consuming(&loaded, "main", &[], limits, |heap, words| {
+        .map(|entry| (entry.function, entry.result))
+        .collect()
+}
+
+/// Runs a loaded `main`, and prints its result from the loaded unit alone.
+fn run_loaded_main(
+    loaded: &iona_vm::Program,
+    function: u32,
+    limits: &Limits,
+) -> Result<Ran, Failure> {
+    let result = entry_results(loaded)
+        .get(&function)
+        .copied()
+        .ok_or_else(|| Failure::Bug("the program's `main` has no entry".to_owned()))?;
+    let (run, text) = run_function_consuming(loaded, function, &[], limits, |heap, words| {
         let mut out = String::new();
         match result {
             Some(ty) => render(&loaded.verified.unit, heap, words, ty, &mut out).map(|()| out),
@@ -239,27 +290,21 @@ pub fn run_tests(
     entry_only: bool,
 ) -> Result<Vec<TestRun>, Failure> {
     let (module, origins) = iona_sir::lower_tests_with_defs(program, map).map_err(lower_failure)?;
-    // As for `main`, monomorphization works on a copy of the checked program.
-    let mut program = program.clone();
-    let (module, fn_defs) =
-        iona_sir::monomorphize(&mut program, &module, &origins).map_err(|error| {
-            Failure::Bug(match error {
-                iona_sir::MonoError::TooMany { limit, .. } => {
-                    format!("monomorphization passed its limit of {limit}")
-                }
-                iona_sir::MonoError::Bug(detail) => format!("monomorphization: {detail}"),
-            })
-        })?;
-    let loaded = load_module(&module)?;
+    let (loaded, fn_defs) = compile(program, &module, &origins)?;
+    run_loaded_tests(&loaded, &fn_defs, program, limits, entry_only)
+}
+
+/// Runs the tests of a loaded program, as [`run_tests`] does.
+fn run_loaded_tests(
+    loaded: &iona_vm::Program,
+    fn_defs: &[DefId],
+    program: &Program,
+    limits: &Limits,
+    entry_only: bool,
+) -> Result<Vec<TestRun>, Failure> {
     // Each test is found by its definition: the output function copied from it, and the entry of
-    // that function. The entry's function is the output function's id, so the lookup is a map.
-    let entry_of_function: HashMap<u32, Option<iona_bc::unit::DescTy>> = loaded
-        .verified
-        .unit
-        .entries
-        .iter()
-        .map(|entry| (entry.function, entry.result))
-        .collect();
+    // that function. The lookups are maps, built once.
+    let results = entry_results(loaded);
     let function_of_def: HashMap<DefId, u32> = fn_defs
         .iter()
         .enumerate()
@@ -271,7 +316,7 @@ pub fn run_tests(
             continue;
         }
         let function = function_of_def.get(&case.def).copied();
-        let result = function.and_then(|function| entry_of_function.get(&function).copied());
+        let result = function.and_then(|function| results.get(&function).copied());
         let (Some(function), Some(result)) = (function, result) else {
             return Err(Failure::Bug(format!(
                 "the test `{}` has no entry",
@@ -279,7 +324,7 @@ pub fn run_tests(
             )));
         };
         let (run, value) =
-            run_function_consuming(&loaded, function, &[], limits, |heap, words| match result {
+            run_function_consuming(loaded, function, &[], limits, |heap, words| match result {
                 Some(ty) => read_data(&loaded.verified.unit, heap, words, ty),
                 None => Err("a test has no result type".to_owned()),
             })
