@@ -76,8 +76,7 @@ Choices made where the docs were silent. Say if any is wrong.
 - `Bool` has no `==` yet.
 - Since `Int` now has a method `add`, `x |> add 7` means `Int`'s `add` even if a function `add`
   is in scope (methods come first).
-- A record literal in an `if` condition needs parentheses, and without them the message only
-  says a line end or `}` was expected.
+
 
 ## Buffers and aliasing (soundness gap in the spec, fixed)
 

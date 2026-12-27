@@ -504,9 +504,17 @@ judgment. Not proven: calls with more than two reference arguments.
 - **Open from audit 5:**
   - widening emits one function per pair of unions, so many distinct pairs cost more than
     linear;
-  - the test runner finds tests and verdicts by name;
+  - ~~the test runner finds tests and verdicts by name;~~
   - SIR lowering works out again what inference widened;
-  - the random test harness compiles each program twice.
+  - ~~the random test harness compiles each program twice.~~
+
+- **Open from audit 6:**
+  - a long supertrait chain and a type with many implementations both cost quadratic time;
+  - MIR decides twice which intrinsic view arguments are read at the call;
+  - the test outcome's constructor tags are copied into the runner, and printability is decided
+    in two places;
+  - `Self` is found by its text, and is parameter 0 by convention;
+  - the benchmark copies the driver's pipeline order.
 
 - [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
   bounds and `where` clauses, associated types,
