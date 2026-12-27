@@ -555,16 +555,17 @@ There is no borrow node: every occurrence's use mode is inferred, and Own record
 operator trait family that the package's [arithmetic mode](#arithmetic-modes) selects.
 Session, buffer and host operations are calls to intrinsics.
 
-**Exhaustiveness is decided on the core, once, when a body is read.** The reader checks each
-`Match` for coverage, and each `Let` pattern for refutability, with the usefulness test of
-Maranget's algorithm over `PVar`, `PLit` and `PCtor` (`crates/iona-core/src/reader/exhaust.rs`).
+~~**Exhaustiveness is decided on the core, once, when a body is read.** The reader checks each `Match` for coverage, and each `Let` pattern for refutability, with the usefulness test of Maranget's algorithm over `PVar`, `PLit` and `PCtor` (`crates/iona-core/src/reader/exhaust.rs`).~~
+**Exhaustiveness is decided on the core, once, after types are known.** Infer checks each `Match`
+for coverage, and each `Let` pattern for refutability, with the usefulness test of Maranget's
+algorithm over `PVar`, `PLit` and `PCtor` (`iona_core::exhaust`).
 A match with a catch-all arm needs no check. A split buckets the rows by constructor in one pass,
 so it costs the rows, not the constructors times the rows. Wildcard rows are copied into each
 bucket, so the cost is the buckets times the wildcard rows, and the step budget bounds it. A
 ~~pattern nested deeper than 256 levels is not read, and a check that runs out of budget reports
 `match-too-complex`.~~ A pattern nested deeper than `iona_base::limits::MAX_PATTERN_DEPTH` (256
 levels) is `match-too-complex` whether or not its match has a catch-all arm. The reader reports it
-once, replaces that subtree by a wildcard, and skips the exhaustiveness check of its body, so no
+once (the depth limit is the reader's and desugaring's), replaces that subtree by a wildcard, and skips the exhaustiveness check of its body, so no
 later pass recurses past the limit. A check that runs out of budget also reports
 `match-too-complex`. Lowering and `Own` take the patterns as given.
 
@@ -600,9 +601,10 @@ pat      = _ | integer | (bind name type) | (Ctor pat*)
 - **Match on a reference** is a match by reference: each binder below it has type
   `ref m` of its field's type. On an owned value, binders are owned.
 
-The reader derives each node's type from binder annotations and signatures, by synthesis
-alone. That is a temporary stand-in for `Infer`, and is deleted when `Infer` exists. The reader
-does not check ownership, exhaustiveness, or whether a view is written through. Until the parser
+~~The reader derives each node's type from binder annotations and signatures, by synthesis alone. That is a temporary stand-in for `Infer`, and is deleted when `Infer` exists. The reader does not check ownership, exhaustiveness, or whether a view is written through.~~
+The reader only parses, resolves names and checks what needs no types. Infer types textual and
+surface programs alike; in a textual program, which writes every use mode and reference type, it
+unifies them exactly. Neither checks ownership or whether a view is written through. Until the parser
 exists, a node's `origin` is its source span.
 
 ### Capabilities
@@ -1974,9 +1976,10 @@ make ([specification roadmap](iona-semantics.md#roadmap), item 7a).
 All total. Allocation that can exceed a configured limit has an ordinary form that stops and a
 `try_` form that returns a result, since library code has no way to stop by itself.
 
-The set the compiler implements today is closed: the 19 primitives in one table
-(`crates/iona-core/src/intrinsic.rs`), with their names and signatures. The prelude declares 16 of
-them, and a program may declare the other two (`ne`, `leu`). The reader checks each `intrinsic`
+~~The set the compiler implements today is closed: the 19 primitives in one table (`crates/iona-core/src/intrinsic.rs`), with their names and signatures. The prelude declares 16 of them, and a program may declare the other two (`ne`, `leu`).~~
+The set the compiler implements today is closed: the primitives in one table
+(`crates/iona-core/src/intrinsic.rs`), with their names and signatures, which the prelude
+declares. The reader checks each `intrinsic`
 declaration against the table, so an unknown name, a wrong arity or a wrong parameter or result
 type is a user diagnostic at the declaration. Every later layer selects an operation by its
 primitive, not by name. The table below describes the planned library, which is not in that set
