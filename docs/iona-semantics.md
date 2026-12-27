@@ -484,6 +484,9 @@ judgment. Not proven: calls with more than two reference arguments.
   - *Later, in the optimizer:* where a copy of a large value is only read, pass a reference
     or share a boxed value instead. It changes no program's meaning, and is worth doing once
     the runtime benchmarks show copies that cost something.
+- [ ] **14a. Build: a test runner** for the grammar's `test` declarations and `tests` blocks
+  (`iona test`). It comes early: it helps debug programs written in the language, and the
+  standard library will need it.
 - [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
   bounds and `where` clauses, associated types,
   [higher-kinded types and GATs](iona-implementation.md#higher-kinded-types-and-gats), trait
@@ -508,7 +511,10 @@ judgment. Not proven: calls with more than two reference arguments.
   elimination, inlining, and loop-invariant code motion. Loops are tail recursion, so self tail
   calls become loop headers first. A call may be removed or moved only when its effects (16) and
   termination (17) show that this is unobservable. No pass may break the constant-time or
-  erasure guarantees of secret values (25).
+  erasure guarantees of secret values (27).
+  - *Design pass first: optimization hints,* something like `@hint[…]`, telling the optimizer
+    what not to do (`NoOptimize`, `BlackBox`) or what to favor (`OptimizeForSpeed`,
+    `OptimizeForSize`, `BranchUncommon`). The list and the syntax are to be designed.
 - [ ] **18. Build: sessions and tasks,** from the literature. Session declarations, `Chan` and
   the session intrinsics ([Sessions and tasks](iona-implementation.md#sessions-and-tasks)).
   Channels carry values by move or copy, never references. Lending is a protocol that sends a
@@ -525,18 +531,24 @@ judgment. Not proven: calls with more than two reference arguments.
 - [ ] **21. Build: permissions, grants and auditing.** A dependency reaches files, the network
   or the environment only if it is granted, and what was granted can be audited. This is the
   base of the supply-chain story.
-- [ ] **22. Build: distribution of libraries.** The library system and dependency management,
-  with permissions part of what a dependency declares and is granted.
-- [ ] **23. Build: signed packages and dependencies.**
-- [ ] **24. Build: the standard library.** Fuller methods on the core types; containers beyond
+- [ ] **22. Build: developer tools.** A formatter, a language server, documentation
+  generation, stack traces and source maps, a debugger and a profiler.
+- [ ] **23. Build: a foreign function interface.** A foreign call has the top effect: the
+  compiler cannot verify what it does, so it may do anything. Granting it (21) grants
+  everything, and an audit says so.
+- [ ] **24. Build: distribution of libraries.** The library system and dependency management,
+  with permissions part of what a dependency declares and is granted, and language versioning.
+- [ ] **25. Build: signed packages and dependencies, and reproducible builds,** so that a
+  package's author is known and its build can be checked against its source.
+- [ ] **26. Build: the standard library.** Fuller methods on the core types; containers beyond
   `List` and `Vec` (trees, B-trees, maps, sets, queues); the host effects still missing
   (network, files, environment, console, system randomness); a first iterator library; small
   dense arrays stored inline.
-- [ ] **25. Build: `Secret[T]`** for personal data, keys and the like. The value is read only
+- [ ] **27. Build: `Secret[T]`** for personal data, keys and the like. The value is read only
   through an explicit `.reveal`. Every serialization redacts it, through traits. Comparison is
   constant-time for types that allow it (byte sequences and arrays of equal size).
 
-### After 25, order not decided
+### After 27, order not decided
 
 - Native code, with our own lowering from MIR to assembly
   ([back ends](iona-architecture.md#back-ends)).
@@ -552,20 +564,13 @@ judgment. Not proven: calls with more than two reference arguments.
 - A fast regular-expression library.
 - Standard file formats: plain text, CSV and TSV, a SQLite driver, a standard log format.
 
-Suggested, not yet placed:
-
-- A test runner: the grammar has `test` declarations and `tests` blocks, and nothing runs them.
-- A foreign function interface, or the decision to have none. It bears on the host effects, the
-  SQLite driver, native code and what permissions can guarantee.
-- A formatter, a language server and documentation generation.
-- Debugging native and bytecode programs: source maps, stack traces, a debugger, a profiler.
-- Language versioning, and reproducible builds for the supply-chain story.
-
 ### Later formalization
 
 Standard results, or extensions of what is proven, to formalize once the compiler
 exists.
 
+- [ ] **Effects, categorically.** An older Iona repository (the last before IsoRev) has a
+  categorical semantics of ROI effects. Bring it in, with the foreign call as the top effect.
 - [ ] **Recursion.** A function table with each body checked once, recursive calls and
   any number of parameters.
 - [ ] **P3 Linear soundness.** Every strict owner is consumed exactly once, and no
