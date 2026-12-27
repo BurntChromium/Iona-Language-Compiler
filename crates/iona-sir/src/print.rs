@@ -218,16 +218,7 @@ fn unique_local_names(m: &mut Module) {
             if seen.insert(name) {
                 continue;
             }
-            let mut k = 1usize;
-            let candidate = loop {
-                let c = format!("{name}_{k}");
-                if !taken.contains(&c) {
-                    break c;
-                }
-                k += 1;
-            };
-            taken.insert(candidate.clone());
-            plans.push((f, l, candidate));
+            plans.push((f, l, fresh_name(name, &mut taken)));
         }
     }
     for (f, l, candidate) in plans {
