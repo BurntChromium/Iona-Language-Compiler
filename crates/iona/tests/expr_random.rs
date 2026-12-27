@@ -14,6 +14,10 @@
 //! result whose error type nothing fixes), so those types are `Never` in the checked program. An owned value is moved
 //! when it is a value, so a variable of an owned type is only read where a reference is expected.
 //! The generated functions take value and view parameters, and one returns a reference.
+//!
+//! `run` returns the error union `EA | EB`, of a type with a field and a type of tags only. Each
+//! `?` in `run` fails with a member of one of them, which widens to the union at the exit, and
+//! `main` names the members in its match.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -294,6 +298,7 @@ type L {\n  | Nil\n  | Cons Int L\n\
   \x20 pub fn total (self : view Self) -> Int = match self {\n    | Nil -> 0\n    | Cons h t -> h + t.total\n  }\n}\n\
 type R {\n  l : L\n  n : Int\n}\n\
 type Box[A] {\n  | Full A\n  | Empty\n}\n\
+type EA {\n  | Nf\n  | Dn Int\n}\ntype EB {\n  | Bad\n  | Gone\n}\n\
 fn rd (p : view P) -> Int = p.n\n\
 fn sel (q : view Q) -> Int = q.p.n\n\
 fn first (q : view Q) -> view P = q.p\n\
@@ -506,6 +511,10 @@ fn eval(e: &E, env: &mut Vec<(String, V)>, funcs: &[Func]) -> V {
                 ("GCons", [_, V::G(n)]) => V::G(*n + 1),
                 ("Ok", [v]) => V::Ok(Box::new(v.clone())),
                 ("Err", [V::Int(k)]) => V::Err(*k),
+                // The members of the error union `EA | EB`: a code each, as an exit's value.
+                ("Dn", [V::Int(k)]) => V::Int(*k),
+                ("Bad", []) => V::Int(1000),
+                ("Gone", []) => V::Int(2000),
                 ("Cons", [V::Int(h), V::L(t)]) => {
                     let mut items = vec![*h];
                     items.extend(t.iter().copied());
@@ -588,11 +597,17 @@ impl Gen {
     fn try_expr(&mut self, ty: Ty, d: u32, vars: &[Var]) -> E {
         let cond = self.bool_expr(d, vars);
         let value = self.expr(ty, false, d, vars);
-        let code = self.rng.below(50) as i64 + 1;
+        // The error is a member of `EA | EB`: `Dn` of `EA` with a code, or a tag of `EB`. Its
+        // result has that member's type, and `run` widens it to the union at the exit.
+        let error = match self.rng.below(3) {
+            0 => E::Ctor("Dn", vec![E::Int(self.rng.below(50) as i64 + 1)]),
+            1 => E::Ctor("Bad", Vec::new()),
+            _ => E::Ctor("Gone", Vec::new()),
+        };
         E::Try(boxed(E::If(
             boxed(cond),
             boxed(E::Ctor("Ok", vec![value])),
-            boxed(E::Ctor("Err", vec![E::Int(code)])),
+            boxed(E::Ctor("Err", vec![error])),
         )))
     }
 
@@ -1076,9 +1091,11 @@ fn program(seed: u64) -> Program {
     let mut rendered = String::new();
     render(&main, &mut rendered);
     text.push_str(&format!(
-        "fn run () -> Result[Int, Int] = Ok ({rendered})\n"
+        "fn run () -> Result[Int, EA | EB] = Ok ({rendered})\n"
     ));
-    text.push_str("fn main () -> Int = match run () {\n | Ok v -> v\n | Err e -> 0 - e\n}\n");
+    text.push_str(
+        "fn main () -> Int = match run () {\n | Ok v -> v\n | Err (Dn k) -> 0 - k\n | Err Nf -> 0 - 3000\n | Err Bad -> 0 - 1000\n | Err Gone -> 0 - 2000\n}\n",
+    );
     Program { text, expected }
 }
 
