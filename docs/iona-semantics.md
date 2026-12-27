@@ -116,6 +116,8 @@ Only the kind of a reference parameter is written
   into it, so such a reference cannot outlive the item.
   Evaluation stays left to right: when an operand needs a temporary, the operands before it
   that are not literals are bound first, in order.
+  A branch of `if` or an arm of `match` is its own block item: a temporary made there ends with
+  it, so a reference into one cannot be the branch's value.
 
 A later use of a moved value is therefore an error at that use, which points at the move and
 says why it moved.
@@ -471,6 +473,8 @@ judgment. Not proven: calls with more than two reference arguments.
     members tail-call many different functions of the group while holding many values;
     callees with reference parameters, which drop at each call site; and the placement of the
     shared blocks, which walks the block tree once per callee.
+  - *Lending chains:* `Own` follows a chain of reference-returning calls once per link without
+    memoizing, so a chain costs its length squared. The parser's nesting limit bounds it.
   - *One type checker.* The textual core reader only parses and resolves; its output is typed by
     the same pass as surface programs, since annotated code is the easy case of inference. This
     is done before generics, together with splitting the large files of the ownership, inference
