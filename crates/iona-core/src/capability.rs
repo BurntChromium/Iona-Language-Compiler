@@ -119,7 +119,12 @@ pub fn compute(program: &mut Program) -> Vec<DefId> {
 /// decided keeps its answer. Linear in the number of types it adds.
 pub fn extend(program: &mut Program) {
     // A `Buf` is owned whatever its element, since it is the runtime's buffer and it owns its slots.
-    let buf = program.lang.get(crate::lang::Lang::Buf);
+    // A `Slice` is owned too, though it owns nothing: it has no value to copy, so a copy of the
+    // referent of a slice reference is a move out of that reference, which is refused.
+    let owners = Owners {
+        buf: program.lang.get(crate::lang::Lang::Buf),
+        slice: program.lang.get(crate::lang::Lang::Slice),
+    };
     let Program {
         types,
         defs,
@@ -188,7 +193,7 @@ pub fn extend(program: &mut Program) {
             defs,
             instances,
             recursive,
-            buf,
+            owners,
             &mut memo,
         );
         owned_ty.push(owned);
@@ -205,7 +210,7 @@ fn owned_of(
     defs: &[crate::program::Def],
     instances: &HashMap<TypeId, Box<[Box<[TypeId]>]>>,
     recursive: &[bool],
-    buf: Option<DefId>,
+    owners: Owners,
     memo: &mut [Option<bool>],
 ) -> bool {
     if let Some(known) = memo[t.index()] {
@@ -214,22 +219,22 @@ fn owned_of(
     let owned = match types.get(t) {
         Ty::Int | Ty::Ref(..) | Ty::Unknown => false,
         Ty::Param { .. } => true,
-        Ty::Data(d) => owned_data(d, types, defs, instances, recursive, buf, memo),
+        Ty::Data(d) => owned_data(d, types, defs, instances, recursive, owners, memo),
         // An error union is owned when one of its members is: its capability is the meet of theirs,
         // and a value of a member is plain only when that member is.
         Ty::Union(index) => types
             .union_members(index)
             .iter()
-            .any(|&m| owned_data(m, types, defs, instances, recursive, buf, memo)),
+            .any(|&m| owned_data(m, types, defs, instances, recursive, owners, memo)),
         Ty::Apply(..) => {
             let (head, _) = spine(types, t);
             match types.get(head) {
-                Ty::Data(d) if recursive[d.index()] || Some(d) == buf => true,
+                Ty::Data(d) if recursive[d.index()] || owners.always(d) => true,
                 Ty::Data(_) => match instances.get(&t) {
                     Some(per_ctor) => per_ctor.iter().any(|fields| {
-                        fields
-                            .iter()
-                            .any(|&ty| owned_of(ty, types, defs, instances, recursive, buf, memo))
+                        fields.iter().any(|&ty| {
+                            owned_of(ty, types, defs, instances, recursive, owners, memo)
+                        })
                     }),
                     None => true,
                 },
@@ -241,6 +246,20 @@ fn owned_of(
     owned
 }
 
+/// The data types that are owned whatever their constructors: the buffer, and the slice, which has
+/// no constructors and is only ever behind a reference.
+#[derive(Clone, Copy)]
+struct Owners {
+    buf: Option<DefId>,
+    slice: Option<DefId>,
+}
+
+impl Owners {
+    fn always(self, d: DefId) -> bool {
+        Some(d) == self.buf || Some(d) == self.slice
+    }
+}
+
 /// Whether a declared data type is owned: a recursive or parameterized one always is, and any
 /// other is when one of its constructors has an owned field.
 fn owned_data(
@@ -249,7 +268,7 @@ fn owned_data(
     defs: &[crate::program::Def],
     instances: &HashMap<TypeId, Box<[Box<[TypeId]>]>>,
     recursive: &[bool],
-    buf: Option<DefId>,
+    owners: Owners,
     memo: &mut [Option<bool>],
 ) -> bool {
     let def = &defs[d.index()];
@@ -260,7 +279,7 @@ fn owned_data(
             ctor_fields_of(defs, ctor)
                 .iter()
                 .any(|field| match field.ty {
-                    Some(ty) => owned_of(ty, types, defs, instances, recursive, buf, memo),
+                    Some(ty) => owned_of(ty, types, defs, instances, recursive, owners, memo),
                     None => false,
                 })
         }),

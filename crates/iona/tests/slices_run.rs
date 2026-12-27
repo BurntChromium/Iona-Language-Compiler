@@ -183,3 +183,44 @@ fn main () -> Int = {{
     );
     assert_eq!(rejected("trait", &text), vec!["use-after-kill".to_owned()]);
 }
+
+#[test]
+fn a_slice_passed_to_callees_is_read_and_changed_there() {
+    let text = format!(
+        "{IMPORT}fn total (s : view Slice[Int]) -> Int = {{
+  let n = slice_len s
+  let a = match slice_at s 0 {{ | Some v -> v | None -> 0 }}
+  let z = match slice_at s 1 {{ | Some v -> v | None -> 0 }}
+  n * 100 + a * 10 + z
+}}
+fn flip (s : edit Slice[Int]) -> Bool = slice_swap s 0 1
+fn main () -> Int = {{
+  let b = buf_new 2
+  let r1 = buf_push b 4
+  let r2 = buf_push b 6
+  let s = buf_slice_edit b
+  let f = flip s
+  total (buf_slice b)
+}}\n"
+    );
+    // The swap makes the buffer 6, 4, so the total is 2 * 100 + 6 * 10 + 4.
+    assert_eq!(value("callees", &text), "264");
+}
+
+#[test]
+fn a_slice_reference_cannot_be_rebound_as_a_value() {
+    let text = format!(
+        "{IMPORT}fn main () -> Int = {{
+  let b = buf_new 1
+  let r = buf_push b 3
+  let s = buf_slice b
+  let c = s
+  slice_len c
+}}\n"
+    );
+    // A slice has no value to copy, so binding one moves it out of its reference, as for a buffer.
+    assert_eq!(
+        rejected("rebind", &text),
+        vec!["move-out-of-reference".to_owned()]
+    );
+}
