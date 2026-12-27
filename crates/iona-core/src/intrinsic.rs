@@ -51,6 +51,7 @@ pub enum Primitive {
     SliceAtEdit,
     SliceSwap,
     SliceCopy,
+    BytesCompare,
     Freeze,
     FrozenSlice,
 }
@@ -80,6 +81,8 @@ pub enum Shape {
     ResultBuf,
     /// `ref[m] Slice[T]` for the mode of the reference: a view of a range of a buffer's slots.
     SliceRef(RefMode),
+    /// `ref[m] Slice[Byte]` for the mode of the reference: a view of a range of a buffer of bytes.
+    ByteSliceRef(RefMode),
     /// `Frozen[T]` owned by value.
     Frozen,
     /// `ref[m] Frozen[T]` for the mode of the reference.
@@ -110,6 +113,10 @@ const BUF_VIEW: &[Shape] = &[Shape::BufRef(RefMode::View)];
 const BUF_VIEW_INDEX: &[Shape] = &[Shape::BufRef(RefMode::View), Shape::Scalar(Int)];
 const BUF_EDIT_INDEX: &[Shape] = &[Shape::BufRef(RefMode::Edit), Shape::Scalar(Int)];
 const SLICE_VIEW: &[Shape] = &[Shape::SliceRef(RefMode::View)];
+const BYTES_COMPARE: &[Shape] = &[
+    Shape::ByteSliceRef(RefMode::View),
+    Shape::ByteSliceRef(RefMode::View),
+];
 const FROZEN_VIEW: &[Shape] = &[Shape::FrozenRef(RefMode::View)];
 const SLICE_VIEW_INDEX: &[Shape] = &[Shape::SliceRef(RefMode::View), Shape::Scalar(Int)];
 const SLICE_EDIT_INDEX: &[Shape] = &[Shape::SliceRef(RefMode::Edit), Shape::Scalar(Int)];
@@ -220,6 +227,12 @@ pub const TABLE: &[Row] = &[
         name: "slice_copy",
         params: SLICE_COPY,
         ret: Shape::Scalar(Bool),
+    },
+    Row {
+        prim: Primitive::BytesCompare,
+        name: "bytes_compare",
+        params: BYTES_COMPARE,
+        ret: Shape::Scalar(Int),
     },
     Row {
         prim: Primitive::Freeze,
@@ -477,6 +490,10 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
             Shape::Scalar(Bool) => types.is_role(ty, Lang::Bool),
             Shape::Unit => types.is_role(ty, Lang::Unit),
             Shape::Elem => self.elem(ty),
+            Shape::ByteSliceRef(mode) => match types.view(ty) {
+                TyView::Ref(m, inner) => m == mode && self.byte_slice(inner),
+                _ => false,
+            },
             Shape::Buf => self.buf_of_elem(ty),
             Shape::BufRef(mode) => match types.view(ty) {
                 TyView::Ref(m, inner) => m == mode && self.buf_of_elem(inner),
@@ -546,6 +563,17 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
         match types.applied(ty) {
             Some((head, args)) if args.len() == 1 => {
                 types.is_role(head, Lang::Slice) && self.matches(args[0], Shape::Elem, false)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a type is `Slice[Byte]`.
+    fn byte_slice(&mut self, ty: S::Id) -> bool {
+        let types = self.types;
+        match types.applied(ty) {
+            Some((head, args)) if args.len() == 1 => {
+                types.is_role(head, Lang::Slice) && types.is_role(args[0], Lang::Byte)
             }
             _ => false,
         }
@@ -667,6 +695,8 @@ fn shape_name(shape: Shape) -> &'static str {
         Shape::Buf => "Buf[T]",
         Shape::SliceRef(RefMode::View) => "view Slice[T]",
         Shape::SliceRef(RefMode::Edit) => "edit Slice[T]",
+        Shape::ByteSliceRef(RefMode::View) => "view Slice[Byte]",
+        Shape::ByteSliceRef(RefMode::Edit) => "edit Slice[Byte]",
         Shape::BufRef(RefMode::View) => "view Buf[T]",
         Shape::BufRef(RefMode::Edit) => "edit Buf[T]",
         Shape::Option => "Option[T]",

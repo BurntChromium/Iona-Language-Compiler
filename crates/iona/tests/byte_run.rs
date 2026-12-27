@@ -110,3 +110,53 @@ fn bytes_packed_in_a_buffer_do_not_disturb_their_neighbours() {
     assert_eq!(popped_byte("middle", "p2").as_deref(), Some("2"));
     assert_eq!(popped_byte("last", "p1").as_deref(), Some("255"));
 }
+
+/// A program that pushes the bytes of `xs` and `ys` into two buffers, and returns the comparison of
+/// their slices.
+fn compare_program(xs: &[i64], ys: &[i64]) -> String {
+    let mut body = String::new();
+    for (name, values) in [("a", xs), ("b", ys)] {
+        body.push_str(&format!(
+            "  let {name} : Buf[Byte] = buf_new {}\n",
+            values.len().max(1)
+        ));
+        for (k, v) in values.iter().enumerate() {
+            body.push_str(&format!(
+                "  let {name}{k} : Byte = {v}\n  let {name}r{k} = buf_push {name} {name}{k}\n"
+            ));
+        }
+        body.push_str(&format!("  let s{name} = buf_slice {name}\n"));
+    }
+    format!(
+        "import std.internals.buffers with Buf, Byte, buf_new, buf_push, buf_slice, bytes_compare\n\
+fn main () -> Int = {{\n{body}  bytes_compare sa sb\n}}\n"
+    )
+}
+
+#[test]
+fn bytes_compare_orders_bytes_as_unsigned_then_by_length() {
+    let cases: [(&[i64], &[i64], &str); 5] = [
+        (&[1, 2], &[1, 3], "-1"),
+        (&[1, 2], &[1, 2], "0"),
+        (&[1, 2, 0], &[1, 2], "1"),
+        (&[255], &[1], "1"),
+        (&[1], &[255], "-1"),
+    ];
+    for (xs, ys, want) in cases {
+        let text = compare_program(xs, ys);
+        assert_eq!(
+            check_and_run("compare", &text),
+            (0, Some(want.to_string())),
+            "{xs:?} vs {ys:?}"
+        );
+    }
+}
+
+#[test]
+fn bytes_compare_takes_only_slices_of_bytes() {
+    let text = "import std.internals.buffers with Buf, buf_new, buf_push, buf_slice, bytes_compare\n\
+fn main () -> Int = {\n  let a : Buf[Int] = buf_new 1\n  let r = buf_push a 1\n  let s = buf_slice a\n  bytes_compare s s\n}\n";
+    let (diagnostics, printed) = check_and_run("ints", text);
+    assert!(diagnostics > 0, "a slice of Int is not a slice of bytes");
+    assert_eq!(printed, None);
+}

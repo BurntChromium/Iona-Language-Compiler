@@ -145,6 +145,7 @@ fn intrinsic_op(prim: Primitive, args: &[ValueId]) -> Option<Op> {
         | Primitive::SliceAtEdit
         | Primitive::SliceSwap
         | Primitive::SliceCopy
+        | Primitive::BytesCompare
         | Primitive::Freeze
         | Primitive::FrozenSlice => None,
     }
@@ -899,6 +900,20 @@ impl<'c, 'a> Lower<'c, 'a> {
     }
 
     /// The buffer, first slot and length of a slice header, read from the reference to it.
+    /// Compares the bytes of two slices, given as pointers to their headers.
+    fn bytes_compare_call(&mut self, vals: &[ValueId]) -> ValueId {
+        let (x, xs, xl) = self.slice_fields(vals[0]);
+        let (y, ys, yl) = self.slice_fields(vals[1]);
+        crate::build::glue::intrinsic_call(
+            self.cx,
+            &mut self.e,
+            self.block,
+            Runtime::BytesCompare,
+            &[x, xs, xl, y, ys, yl],
+            Ty::I64,
+        )[0]
+    }
+
     fn slice_fields(&mut self, header: ValueId) -> (ValueId, ValueId, ValueId) {
         let buffer = self.load(header, SLICE_BUFFER, Ty::Ptr);
         let start = self.load(header, SLICE_START, Ty::I64);
@@ -1261,6 +1276,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                         }
                         if prim.is_buffer() {
                             return self.buffer_call(i, prim, &vals);
+                        }
+                        if prim == Primitive::BytesCompare {
+                            return Ok(self.bytes_compare_call(&vals));
                         }
                         let out = self.e.value(Ty::I64);
                         let Some(op) = intrinsic_op(prim, &vals) else {

@@ -988,6 +988,31 @@ impl<'p> Machine<'p> {
                 }
                 self.set(base, a, u64::from(ok));
             }
+            Runtime::BytesCompare => {
+                // Compares the elements of two slices in order, as unsigned values, and then their lengths.
+                let (x, xs, xl) = (
+                    self.get(base, a),
+                    self.get(base, a + 1),
+                    self.get(base, a + 2),
+                );
+                let (y, ys, yl) = (
+                    self.get(base, a + 3),
+                    self.get(base, a + 4),
+                    self.get(base, a + 5),
+                );
+                let mut order = std::cmp::Ordering::Equal;
+                for k in 0..xl.min(yl) {
+                    let (p, q) = (self.buf_elem(x, xs + k)?, self.buf_elem(y, ys + k)?);
+                    if p != q {
+                        order = p.cmp(&q);
+                        break;
+                    }
+                }
+                if order == std::cmp::Ordering::Equal {
+                    order = xl.cmp(&yl);
+                }
+                self.set(base, a, order as i64 as u64);
+            }
             Runtime::BufAt => {
                 // A reference to the element at an index below the fill mark: the element's word
                 // inside the buffer's object, so a load or store through it is checked like any

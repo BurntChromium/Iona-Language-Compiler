@@ -55,6 +55,11 @@ pub fn buf_delete[T] (b : Buf[T]) -> Result[Unit, Buf[T]]
 pub fn buf_slice[T] (b : view Buf[T]) -> view Slice[T]
 pub fn buf_slice_edit[T] (b : edit Buf[T]) -> edit Slice[T]
 
+// Compares the bytes of two slices of bytes, in order, as unsigned values, and then their lengths. The
+// result is negative, zero or positive as the first slice is less than, equal to or greater than the
+// second.
+pub fn bytes_compare (a : view Slice[Byte]) (b : view Slice[Byte]) -> Int
+
 // The number of slots in the slice.
 pub fn slice_len[T] (s : view Slice[T]) -> Int
 

@@ -35,6 +35,9 @@ pub enum Runtime {
     SliceSwap = 10,
     /// Copies the elements of one slice into another of the same length, if the lengths agree.
     SliceCopy = 11,
+    /// Compares the bytes of two slices in order, as unsigned values, then by length: negative, zero
+    /// or positive as the first is less than, equal to or greater than the second.
+    BytesCompare = 12,
 }
 
 use Word::{Elem, Int, Ptr};
@@ -125,6 +128,14 @@ pub const TABLE: &[(Runtime, &str, Signature)] = &[
     (
         Runtime::SliceCopy,
         "slice_copy",
+        Signature {
+            params: &[Ptr, Int, Int, Ptr, Int, Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::BytesCompare,
+        "bytes_compare",
         Signature {
             params: &[Ptr, Int, Int, Ptr, Int, Int],
             results: &[Int],
