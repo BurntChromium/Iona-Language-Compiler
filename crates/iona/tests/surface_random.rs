@@ -738,3 +738,187 @@ fn random_matches_by_reference_run_to_their_value() {
         failures.join("\n")
     );
 }
+
+/// A call of a trait-program's `main`, by the function or method it names.
+#[derive(Clone, Copy)]
+enum TraitCall {
+    /// The bounded function of one trait, `g{k}`.
+    Bounded(usize),
+    /// A function that forwards its parameter to the bounded one, `f{k}`.
+    Forward(usize),
+    /// The bounded function of two traits, `p`.
+    Pair,
+    /// The method of one trait, called on the value.
+    Method(usize),
+}
+
+/// The value of a trait program's method on a value: the implementation's `v * c + d`.
+fn method_value(impls: &[Vec<Option<(i64, i64)>>], data: usize, k: usize, n: i64) -> Option<i64> {
+    impls[data][k].map(|(c, d)| n * c + d)
+}
+
+/// One trait program from a seed: its text and the value `main` must return. Each data type
+/// implements some of the traits, each trait's method is on the implementations of its trait, and
+/// each call is one that the types it is given satisfy.
+fn trait_program(seed: u64) -> (String, i64) {
+    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let types = 1 + rng.below(3) as usize;
+    let traits = 1 + rng.below(3) as usize;
+    let impls: Vec<Vec<Option<(i64, i64)>>> = (0..types)
+        .map(|_| {
+            (0..traits)
+                .map(|_| (rng.below(3) != 0).then(|| (rng.below(4) as i64, rng.below(5) as i64)))
+                .collect()
+        })
+        .collect();
+    let extra: Vec<i64> = (0..traits).map(|_| rng.below(5) as i64).collect();
+    let mut text = String::new();
+    for j in 0..types {
+        text.push_str(&format!("type D{j} {{\n  v : Int\n}}\n"));
+    }
+    for k in 0..traits {
+        text.push_str(&format!(
+            "trait T{k} {{\n  fn m{k} (self : view Self) -> Int\n}}\n"
+        ));
+    }
+    for (j, row) in impls.iter().enumerate() {
+        for (k, implementation) in row.iter().enumerate() {
+            if let Some((c, d)) = implementation {
+                text.push_str(&format!(
+                    "impl T{k} for D{j} {{\n  fn m{k} (self : view D{j}) -> Int = self.v * {c} + {d}\n}}\n"
+                ));
+            }
+        }
+    }
+    for k in 0..traits {
+        text.push_str(&format!(
+            "fn g{k}[T] (v : view T) -> Int where T : T{k} = v.m{k} + {}\n",
+            extra[k]
+        ));
+        text.push_str(&format!(
+            "fn f{k}[U] (v : view U) -> Int where U : T{k} = g{k} v\n"
+        ));
+    }
+    let pair = traits >= 2;
+    if pair {
+        text.push_str("fn p[T] (v : view T) -> Int where T : T0 + T1 = v.m0 + v.m1\n");
+    }
+    // The value each call gives on a data type's value, when the type satisfies the call.
+    let value = |call: TraitCall, data: usize, n: i64| -> Option<i64> {
+        match call {
+            TraitCall::Bounded(k) => Some(method_value(&impls, data, k, n)? + extra[k]),
+            TraitCall::Forward(k) => Some(method_value(&impls, data, k, n)? + extra[k]),
+            TraitCall::Method(k) => method_value(&impls, data, k, n),
+            TraitCall::Pair => {
+                Some(method_value(&impls, data, 0, n)? + method_value(&impls, data, 1, n)?)
+            }
+        }
+    };
+    let mut main = String::from("fn main () -> Int = {\n  let s0 = 0\n");
+    let steps = 1 + rng.below(4) as usize;
+    let mut total = 0;
+    for step in 0..steps {
+        let data = rng.below(types as u64) as usize;
+        let n = rng.below(5) as i64;
+        let mut calls = Vec::new();
+        for k in 0..traits {
+            for call in [
+                TraitCall::Bounded(k),
+                TraitCall::Forward(k),
+                TraitCall::Method(k),
+            ] {
+                if value(call, data, n).is_some() {
+                    calls.push(call);
+                }
+            }
+        }
+        if pair && value(TraitCall::Pair, data, n).is_some() {
+            calls.push(TraitCall::Pair);
+        }
+        let shown = format!("(D{data} {{ v = {n} }})");
+        let (call_text, added) = if calls.is_empty() {
+            ("0".to_string(), 0)
+        } else {
+            let call = calls[rng.below(calls.len() as u64) as usize];
+            let added = value(call, data, n).expect("the call is one the type satisfies");
+            let text = match call {
+                TraitCall::Bounded(k) => format!("(g{k} {shown})"),
+                TraitCall::Forward(k) => format!("(f{k} {shown})"),
+                TraitCall::Pair => format!("(p {shown})"),
+                TraitCall::Method(k) => format!("{shown}.m{k}"),
+            };
+            (text, added)
+        };
+        total += added;
+        main.push_str(&format!(
+            "  let s{next} = s{step} + {call_text}\n",
+            next = step + 1
+        ));
+    }
+    main.push_str(&format!("  s{steps}\n}}\n"));
+    text.push_str(&main);
+    (text, total)
+}
+
+#[test]
+fn random_trait_programs_run_to_their_value() {
+    let seeds = seed_count();
+    let mut failures = Vec::new();
+    for seed in 1..=seeds {
+        let (text, expected) = trait_program(seed);
+        let path = write("trait", seed, &text);
+        let mut map = SourceMap::new();
+        let loaded = load_program(&mut map, &path);
+        let _ = std::fs::remove_file(&path);
+        let read = match loaded {
+            Ok(read) => read,
+            Err(message) => {
+                failures.push(format!("seed {seed}: {message}"));
+                continue;
+            }
+        };
+        if !read.bugs.is_empty() {
+            failures.push(format!(
+                "seed {seed}: compiler bug: {:?}\n{text}",
+                read.bugs
+            ));
+            continue;
+        }
+        // The generator writes only programs whose calls the types satisfy, so a diagnostic is a
+        // defect of the compiler.
+        if !read.diagnostics.is_empty() {
+            failures.push(format!(
+                "seed {seed}: diagnostics: {:?}\n{text}",
+                read.diagnostics
+                    .iter()
+                    .map(|d| d.code.name())
+                    .collect::<Vec<_>>()
+            ));
+            continue;
+        }
+        match run_main(&read.program, &map, &Limits::default()) {
+            Ok(Ran::Value { text: got, .. }) => {
+                if got != expected.to_string() {
+                    failures.push(format!(
+                        "seed {seed}: expected {expected}, got {got}\n{text}"
+                    ));
+                }
+            }
+            Ok(Ran::Stop { name, .. }) => {
+                failures.push(format!("seed {seed}: stopped: {name}\n{text}"))
+            }
+            Err(Failure::Bug(message)) => {
+                failures.push(format!("seed {seed}: bug: {message}\n{text}"))
+            }
+            Err(Failure::Fault(message)) => failures.push(format!("seed {seed}: fault: {message}")),
+            Err(Failure::Unsupported { what, .. }) => {
+                failures.push(format!("seed {seed}: unsupported: {what}\n{text}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "trait programs failed:\n{}",
+        failures.join("\n")
+    );
+}
