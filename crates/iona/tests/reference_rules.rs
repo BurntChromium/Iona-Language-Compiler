@@ -85,3 +85,20 @@ fn main () -> Int = {{\n  let a = buf_new 2\n  let s = buf_push a (P {{ x = 3, y
     let codes = codes("control_direct", &text);
     assert!(codes.iter().any(|c| c == "use-after-kill"), "got {codes:?}");
 }
+
+/// Callee aliasing at a trait call: the method may run any implementation, and this one declares
+/// `disjoint a b` while the trait does not. The caller must satisfy it, so passing one buffer for
+/// both arguments is rejected; a read of `v` after the pop would reach freed memory.
+#[test]
+fn a_trait_call_checks_the_disjointness_each_implementation_declares() {
+    let text = format!(
+        "{IMPORT}type P {{ x : Int, y : Int }}\ntype W {{ k : Int }}\n\
+trait T {{\n  fn m (self : view Self) (a : edit Buf[P]) (b : view Buf[P]) -> Int\n}}\n\
+impl T for W {{\n  fn m (self : view W) (a : edit Buf[P]) (b : view Buf[P]) -> Int where disjoint a b =\n\
+    match buf_at b 0 {{\n      | Some v -> {{\n          let q = buf_pop a\n          v.x\n        }}\n      | None -> 0\n    }}\n}}\n\
+fn main () -> Int = {{\n  let w = W {{ k = 1 }}\n  let buf = buf_new 2\n  let r = buf_push buf (P {{ x = 3, y = 4 }})\n  \
+w.m buf buf\n}}\n"
+    );
+    let codes = codes("trait_extra_disjoint", &text);
+    assert!(codes.iter().any(|c| c == "not-disjoint"), "got {codes:?}");
+}

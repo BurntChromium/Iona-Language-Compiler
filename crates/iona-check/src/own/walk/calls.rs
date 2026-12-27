@@ -118,12 +118,22 @@ impl<'a, 'e> Walker<'a, 'e> {
         let call_span = body.origin[i];
         let def = &self.env.program.defs[def_index];
         let (name, ret, disjoint, contract) = match &def.kind {
-            DefKind::Fn { ret, disjoint, .. } => (
-                def.name.clone(),
-                *ret,
-                disjoint.clone(),
-                self.callee_contract(def_index),
-            ),
+            DefKind::Fn { ret, disjoint, .. } => {
+                // A trait method may run any of its implementations, and each may declare
+                // disjointness the method does not: the caller must satisfy all of them.
+                let mut pairs: Vec<Disjoint> = disjoint.to_vec();
+                for &imp in self.env.implementations(def_index) {
+                    if let DefKind::Fn { disjoint, .. } = &self.env.program.defs[imp].kind {
+                        pairs.extend(disjoint.iter().cloned());
+                    }
+                }
+                (
+                    def.name.clone(),
+                    *ret,
+                    Rc::from(pairs),
+                    self.callee_contract(def_index),
+                )
+            }
             DefKind::Intrinsic {
                 prim, params, ret, ..
             } => {
