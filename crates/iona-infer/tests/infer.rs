@@ -111,6 +111,9 @@ fn show(c: &Checked, ty: Ty) -> String {
             };
             format!("ref {word} {}", show(c, c.program.types.get(inner)))
         }
+        Ty::Proj { name, of, .. } => {
+            format!("{}.{}", show_id(c, of), c.program.symbols[name.index()])
+        }
     }
 }
 

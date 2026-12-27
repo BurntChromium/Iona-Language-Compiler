@@ -45,8 +45,11 @@ pub(super) fn try_member(st: &mut State, program: &Program, index: usize) {
             Some(Term::Proj { .. }) => {
                 let span = st.members[index].span;
                 st.diags.push(
-                    Diagnostic::new(Code::TypeMismatch, "an associated type of a parameter has no fields")
-                        .with_primary(span, "this field is read here"),
+                    Diagnostic::new(
+                        Code::TypeMismatch,
+                        "an associated type of a parameter has no fields",
+                    )
+                    .with_primary(span, "this field is read here"),
                 );
                 fail_member(st, index);
                 return;

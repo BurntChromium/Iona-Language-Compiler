@@ -430,7 +430,12 @@ pub(crate) fn impl_assoc(ds: &mut Ds<'_>) {
         let DefKind::Impl { trait_def, .. } = ds.program.defs[job.def.index()].kind.clone() else {
             continue;
         };
-        let names = ds.program.trait_assoc.get(&trait_def).cloned().unwrap_or_default();
+        let names = ds
+            .program
+            .trait_assoc
+            .get(&trait_def)
+            .cloned()
+            .unwrap_or_default();
         let mut values: Vec<Option<TypeId>> = vec![None; names.len()];
         for &node in &job.assoc {
             let Some(name) = ds.child(node, NodeKind::Name) else {
@@ -461,12 +466,12 @@ pub(crate) fn impl_assoc(ds: &mut Ds<'_>) {
                 ds.unsupported(span, "an associated type with type parameters", "15");
                 continue;
             }
-            let Some(value) = ds
-                .kids(node)
-                .into_iter()
-                .rev()
-                .find(|&k| !matches!(ds.kind(k), NodeKind::Kw | NodeKind::Name | NodeKind::Generics))
-            else {
+            let Some(value) = ds.kids(node).into_iter().rev().find(|&k| {
+                !matches!(
+                    ds.kind(k),
+                    NodeKind::Kw | NodeKind::Name | NodeKind::Generics
+                )
+            }) else {
                 continue;
             };
             // A type that does not translate, or a reference, is reported where it is written. The
@@ -709,12 +714,9 @@ fn signature_mismatch(
     }
     // A projection with no type is reported where it is declared: the signatures are not compared.
     for (w, g) in want.iter().zip(got.iter()) {
-        let Some(expected) = w.ty.map_or(Some(None), |t| normal_at(ds, t, self_ty).map(Some)) else {
-            return None;
-        };
-        let Some(actual) = g.ty.map_or(Some(None), |t| normalized(ds, t).map(Some)) else {
-            return None;
-        };
+        let expected =
+            w.ty.map_or(Some(None), |t| normal_at(ds, t, self_ty).map(Some))?;
+        let actual = g.ty.map_or(Some(None), |t| normalized(ds, t).map(Some))?;
         if expected != actual {
             return Some(mismatch("a parameter has a different type"));
         }

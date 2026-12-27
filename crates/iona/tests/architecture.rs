@@ -159,7 +159,19 @@ const RAISERS: &[(Code, &[(&str, &str)])] = &[
     (Code::ExtraMethod, &[("iona-desugar", "")]),
     (Code::MissingAssocType, &[("iona-desugar", "")]),
     (Code::ExtraAssocType, &[("iona-desugar", "")]),
-    (Code::UnknownAssocType, &[("iona-desugar", "")]),
+    (
+        Code::UnknownAssocType,
+        &[
+            (
+                "iona-desugar",
+                "a projection whose name no bound or data type declares",
+            ),
+            (
+                "iona-infer",
+                "a projection whose type has no implementation of its trait, or that names itself",
+            ),
+        ],
+    ),
     (Code::AssocTypeReference, &[("iona-desugar", "")]),
     (Code::SignatureMismatch, &[("iona-desugar", "")]),
     (Code::DuplicateImpl, &[("iona-desugar", "")]),

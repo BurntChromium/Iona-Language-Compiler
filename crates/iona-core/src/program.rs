@@ -601,6 +601,17 @@ pub enum Owner {
 /// would otherwise never end.
 const MAX_PROJECTION_DEPTH: usize = 64;
 
+/// The type an implementation gives an associated type, with what its head's parameters are.
+#[derive(Clone, Debug)]
+pub struct AssocValue {
+    /// The parameter of the implementation that each argument of its head is, in order.
+    pub head_params: Vec<u32>,
+    /// The number of the implementation's parameters.
+    pub params: usize,
+    /// The type, in the implementation's parameters.
+    pub value: TypeId,
+}
+
 /// Why a projection does not normalize to a type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unnormalized {
@@ -798,27 +809,16 @@ impl Program {
                         of,
                     }));
                 };
-                let args = self.applied_head(of).map(|(_, args)| args).unwrap_or_default();
-                let Some(&implementation) = self.impls.get(&(trait_def, head)) else {
-                    return Err(Unnormalized::NoImpl { trait_def, head });
-                };
-                let DefKind::Impl { head_params, .. } = &self.defs[implementation.index()].kind
-                else {
-                    return Err(Unnormalized::NoValue);
-                };
-                let mut subst: Vec<Option<TypeId>> =
-                    vec![None; self.defs[implementation.index()].params.len()];
-                for (&index, &arg) in head_params.iter().zip(&args) {
+                let args = self
+                    .applied_head(of)
+                    .map(|(_, args)| args)
+                    .unwrap_or_default();
+                let assoc = self.assoc_value(trait_def, slot, head)?;
+                let mut subst: Vec<Option<TypeId>> = vec![None; assoc.params];
+                for (&index, &arg) in assoc.head_params.iter().zip(&args) {
                     subst[index as usize] = Some(arg);
                 }
-                let value = self
-                    .impl_assoc
-                    .get(&implementation)
-                    .and_then(|values| values.get(slot as usize))
-                    .copied()
-                    .flatten()
-                    .ok_or(Unnormalized::NoValue)?;
-                let value = self.substitute_params(value, &subst);
+                let value = self.substitute_params(assoc.value, &subst);
                 self.normalize_at(value, depth + 1)
             }
             Ty::Apply(f, a) => {
@@ -838,6 +838,35 @@ impl Program {
             }
             _ => Ok(ty),
         }
+    }
+
+    /// The type an implementation gives an associated type of its trait, for a data type `head`: the
+    /// type in the implementation's own parameters, and the parameter of each argument of its head.
+    /// Inference reads the same rule through its variables, and calls this for the implementation.
+    pub fn assoc_value(
+        &self,
+        trait_def: DefId,
+        slot: u32,
+        head: DefId,
+    ) -> Result<AssocValue, Unnormalized> {
+        let Some(&implementation) = self.impls.get(&(trait_def, head)) else {
+            return Err(Unnormalized::NoImpl { trait_def, head });
+        };
+        let DefKind::Impl { head_params, .. } = &self.defs[implementation.index()].kind else {
+            return Err(Unnormalized::NoValue);
+        };
+        let value = self
+            .impl_assoc
+            .get(&implementation)
+            .and_then(|values| values.get(slot as usize))
+            .copied()
+            .flatten()
+            .ok_or(Unnormalized::NoValue)?;
+        Ok(AssocValue {
+            head_params: head_params.clone(),
+            params: self.defs[implementation.index()].params.len(),
+            value,
+        })
     }
 
     /// The type with each parameter `i` replaced by `subst[i]`, where that is given.

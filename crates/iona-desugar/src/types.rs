@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use iona_base::{Code, Diagnostic};
 use iona_core::{DefId, DefKind, Lang, RefMode, Ty, TypeId};
-use iona_resolve::{DefKind as RKind, DefId as RDefId, Res};
+use iona_resolve::{DefId as RDefId, DefKind as RKind, Res};
 use iona_syntax::{NodeKind, TokenKind};
 
 use crate::Ds;
@@ -57,7 +57,11 @@ fn projection(ds: &mut Ds<'_>, names: &[usize], has_args: bool) -> Option<TypeId
     let (&head, &last) = (names.first()?, names.last()?);
     if names.len() != 2 || has_args {
         let span = ds.span(last);
-        ds.unsupported(span, "a projection of a path of more than one associated type", "15");
+        ds.unsupported(
+            span,
+            "a projection of a path of more than one associated type",
+            "15",
+        );
         return None;
     }
     let text = ds.text(last);
@@ -68,7 +72,10 @@ fn projection(ds: &mut Ds<'_>, names: &[usize], has_args: bool) -> Option<TypeId
             let parent = ds.res.def(def).parent;
             let direct = match parent.map(|p| ds.rdef_kind(p)) {
                 Some(RKind::Trait) => ds.core_of(parent?).into_iter().collect(),
-                Some(RKind::Impl) => match ds.core_of(parent?).map(|i| &ds.program.defs[i.index()].kind) {
+                Some(RKind::Impl) => match ds
+                    .core_of(parent?)
+                    .map(|i| &ds.program.defs[i.index()].kind)
+                {
                     Some(DefKind::Impl { trait_def, .. }) => vec![*trait_def],
                     _ => Vec::new(),
                 },

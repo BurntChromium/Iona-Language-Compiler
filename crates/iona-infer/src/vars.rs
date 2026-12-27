@@ -10,8 +10,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use iona_base::limits::MAX_SYNTAX_NESTING;
 use iona_base::Span;
+use iona_base::limits::MAX_SYNTAX_NESTING;
 use iona_core::{DefId, Program, RefMode, SymbolId, Ty, TypeId, Types};
 
 /// The tag of a waiting item that is a projection, by its index in [`Vars::projs`]. A projection

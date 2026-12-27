@@ -29,10 +29,10 @@ pub use intrinsic::{
 };
 pub use lang::{Lang, LangItems};
 pub use program::{
-    Body, Bound, Def, DefKind, Disjoint, Evidence, FUNCTION_SCOPE, Form, Kind, MatchDrop, MoveWhy,
-    NO_CANDIDATE, NO_EVIDENCE, NO_INST, Named, NodeRoots, Owner, PIPED_SEQ, Program, RefRoots,
-    ScopeDrop, TestCase, UseMode, copyable_in, is_owned_in, occurrence_result, push_list,
-    read_list,
+    AssocValue, Body, Bound, Def, DefKind, Disjoint, Evidence, FUNCTION_SCOPE, Form, Kind,
+    MatchDrop, MoveWhy, NO_CANDIDATE, NO_EVIDENCE, NO_INST, Named, NodeRoots, Owner, PIPED_SEQ,
+    Program, RefRoots, ScopeDrop, TestCase, Unnormalized, UseMode, copyable_in, is_owned_in,
+    occurrence_result, push_list, read_list,
 };
 pub use reader::{Read, read};
 pub use types::{RefMode, Ty, Types};

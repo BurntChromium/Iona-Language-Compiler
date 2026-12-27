@@ -4,7 +4,7 @@
 //! projection then stands for itself and is equal only to itself.
 
 use iona_base::{Code, Diagnostic, Span};
-use iona_core::{DefKind, Program};
+use iona_core::{Program, Unnormalized};
 
 use super::*;
 use crate::vars::{PROJ_WAIT, Projection};
@@ -74,32 +74,24 @@ pub(super) fn wake(st: &mut State, program: &Program, index: usize) {
         ));
         return finish(st, index);
     }
-    let Some(&implementation) = program.impls.get(&(trait_def, head)) else {
-        report_missing(st, program, index);
-        return finish(st, index);
-    };
-    let value = program
-        .impl_assoc
-        .get(&implementation)
-        .and_then(|values| values.get(slot as usize))
-        .copied()
-        .flatten();
-    let (Some(value), DefKind::Impl { head_params, .. }) = (
-        value,
-        &program.defs[implementation.index()].kind,
-    ) else {
+    // The implementation's type, which the core reads once for every projection.
+    let assoc = match program.assoc_value(trait_def, slot, head) {
+        Ok(assoc) => assoc,
+        Err(Unnormalized::NoImpl { .. }) => {
+            report_missing(st, program, index);
+            return finish(st, index);
+        }
         // The implementation's error is reported where it is written.
-        return finish(st, index);
+        Err(_) => return finish(st, index),
     };
     // The implementation's parameters: those of its head take the arguments, and any other is free.
-    let params = program.defs[implementation.index()].params.len();
-    let mut subst: Vec<Var> = (0..params).map(|_| st.vars.new_var()).collect();
-    for (&param, &arg) in head_params.iter().zip(&args) {
+    let mut subst: Vec<Var> = (0..assoc.params).map(|_| st.vars.new_var()).collect();
+    for (&param, &arg) in assoc.head_params.iter().zip(&args) {
         subst[param as usize] = arg;
     }
     let outer = st.vars.proj_depth;
     st.vars.proj_depth = depth + 1;
-    let declared = crate::decl::var_of(program, &mut st.vars, Some(value));
+    let declared = crate::decl::var_of(program, &mut st.vars, Some(assoc.value));
     let ty = st.vars.instantiate(declared, &subst);
     st.vars.proj_depth = outer;
     if !st.vars.unify(result, ty, false) {

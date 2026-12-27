@@ -889,10 +889,7 @@ fn a_projection_used_as_another_type_is_refused() {
 fn an_associated_type_given_a_reference_is_refused() {
     rejected(
         "assoc_ref",
-        &format!(
-            "trait Iter {{\n  type Item\n}}\ntype Counter {{\n  n : Int\n}}\n\
-             impl Iter for Counter {{\n  type Item = view Counter\n}}\nfn main () -> Int = 0\n"
-        ),
+        "trait Iter {\n  type Item\n}\ntype Counter {\n  n : Int\n}\nimpl Iter for Counter {\n  type Item = view Counter\n}\nfn main () -> Int = 0\n",
         &["assoc-type-reference 8:15"],
     );
 }
@@ -923,7 +920,9 @@ fn an_implementation_that_gives_an_undeclared_associated_type_is_refused() {
 fn a_projection_no_bound_declares_is_refused() {
     rejected(
         "assoc_unknown",
-        &format!("{ITER}fn get[S] (s : view S) -> S.Index where S : Iter = s.first\nfn main () -> Int = 0\n"),
+        &format!(
+            "{ITER}fn get[S] (s : view S) -> S.Index where S : Iter = s.first\nfn main () -> Int = 0\n"
+        ),
         &["unknown-assoc-type 5:29"],
     );
 }
@@ -965,7 +964,9 @@ fn a_projection_of_a_reference_argument_reads_its_referent() {
 fn a_bound_on_a_projection_is_not_supported_yet() {
     rejected(
         "assoc_bound",
-        &format!("{ITER}fn f[S] (x : view S) -> Int where S.Item : Eq = 1\nfn main () -> Int = 0\n"),
+        &format!(
+            "{ITER}fn f[S] (x : view S) -> Int where S.Item : Eq = 1\nfn main () -> Int = 0\n"
+        ),
         &["not-supported-yet 5:35"],
     );
 }
