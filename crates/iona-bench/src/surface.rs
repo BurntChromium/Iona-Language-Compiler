@@ -142,3 +142,15 @@ pub mod stage {
         bytes.len()
     }
 }
+
+/// A surface module of `n` tests in one `tests` block, each over a helper of its own. Every test
+/// passes, so the run of the tests is the whole cost: each comparison is one entry of the unit.
+pub fn many_tests(n: usize) -> String {
+    let mut text = String::from("fn main () -> Int = 0\ntests {\n");
+    for k in 0..n {
+        writeln!(text, "  fn f{k} (x : Int) -> Int = x + {k}").unwrap();
+        writeln!(text, "  test \"t{k}\" {{ f{k} 1 == 1 + {k} }}").unwrap();
+    }
+    text.push_str("}\n");
+    text
+}
