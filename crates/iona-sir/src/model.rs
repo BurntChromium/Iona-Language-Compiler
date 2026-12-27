@@ -706,7 +706,7 @@ impl Module {
 
     /// The element type of a buffer or slice data type, which is its first argument.
     pub fn data_element(&self, data: DataId) -> Option<TyId> {
-        if self.is_buffer(data) || self.is_slice(data) {
+        if self.is_buffer(data) || self.is_slice(data) || self.is_frozen(data) {
             self.datas[data.ix()].args.first().copied()
         } else {
             None
@@ -720,6 +720,11 @@ impl Module {
     /// Whether a data type is a slice: a range of a buffer's slots, which is only ever behind a reference.
     pub fn is_slice(&self, data: DataId) -> bool {
         self.datas[data.ix()].lang == Some(Lang::Slice)
+    }
+
+    /// Whether a data type is a frozen buffer: the buffer's object, shared through a count.
+    pub fn is_frozen(&self, data: DataId) -> bool {
+        self.datas[data.ix()].lang == Some(Lang::Frozen)
     }
 
     /// Whether an intrinsic is generic: one of its parameter or result types mentions a type parameter.
@@ -954,10 +959,12 @@ impl Module {
         self.datas[data.ix()].tag = tag;
     }
 
-    /// Whether a data type is a tag: all its constructors are nullary. A buffer has no constructors,
-    /// but it is a heap object, never a tag.
+    /// Whether a data type is a tag: all its constructors are nullary. A buffer or a frozen buffer has
+    /// no constructors, but it is a heap object, never a tag.
     pub fn expected_tag(&self, data: DataId) -> bool {
-        !matches!(self.datas[data.ix()].lang, Some(Lang::Buf | Lang::Slice))
-            && self.ctors_of(data).iter().all(|c| c.fields.len == 0)
+        !matches!(
+            self.datas[data.ix()].lang,
+            Some(Lang::Buf | Lang::Slice | Lang::Frozen)
+        ) && self.ctors_of(data).iter().all(|c| c.fields.len == 0)
     }
 }

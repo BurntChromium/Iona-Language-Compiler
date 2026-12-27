@@ -29,11 +29,14 @@ pub enum Lang {
     /// A range of a buffer's full slots. It has no constructors and one type parameter, and it
     /// appears only behind a reference ([Buffers](docs)).
     Slice,
+    /// A frozen buffer: an immutable buffer of plain elements, counted. It has no constructors and one
+    /// type parameter ([Buffers](docs)).
+    Frozen,
 }
 
 impl Lang {
     /// Every role the core reads, in declaration order.
-    pub const ALL: [Lang; 7] = [
+    pub const ALL: [Lang; 8] = [
         Lang::Unit,
         Lang::Bool,
         Lang::Never,
@@ -41,6 +44,7 @@ impl Lang {
         Lang::Option,
         Lang::Buf,
         Lang::Slice,
+        Lang::Frozen,
     ];
 
     /// The shared role this one is.
@@ -53,13 +57,14 @@ impl Lang {
             Lang::Option => LangRole::Option,
             Lang::Buf => LangRole::Buf,
             Lang::Slice => LangRole::Slice,
+            Lang::Frozen => LangRole::Frozen,
         }
     }
 
     /// Whether the textual prelude may leave this role unmarked. The core's own rules need the first
     /// four. `Option` is the library's, and `Buf` is marked only where the library's internals are read.
     pub fn optional_in_prelude(self) -> bool {
-        matches!(self, Lang::Option | Lang::Buf | Lang::Slice)
+        matches!(self, Lang::Option | Lang::Buf | Lang::Slice | Lang::Frozen)
     }
 
     /// The role's word in a `lang` marker, in the core and in SIR.

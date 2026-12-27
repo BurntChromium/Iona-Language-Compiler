@@ -258,7 +258,8 @@ impl<'a> Env<'a> {
             Ty::Apply(_, elem)
                 if matches!(self.data_of(inner), Some(d)
                     if Some(d) == self.program.lang.get(Lang::Buf)
-                        || Some(d) == self.program.lang.get(Lang::Slice)) =>
+                        || Some(d) == self.program.lang.get(Lang::Slice)
+                        || Some(d) == self.program.lang.get(Lang::Frozen)) =>
             {
                 Some(elem)
             }

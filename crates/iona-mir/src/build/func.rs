@@ -144,7 +144,9 @@ fn intrinsic_op(prim: Primitive, args: &[ValueId]) -> Option<Op> {
         | Primitive::SliceAt
         | Primitive::SliceAtEdit
         | Primitive::SliceSwap
-        | Primitive::SliceCopy => None,
+        | Primitive::SliceCopy
+        | Primitive::Freeze
+        | Primitive::FrozenSlice => None,
     }
 }
 
@@ -513,6 +515,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 | Primitive::BufAtEdit
                 | Primitive::BufSlice
                 | Primitive::BufSliceEdit
+                | Primitive::FrozenSlice
         ) {
             vals[0] = self.load(vals[0], 0, Ty::Ptr);
         }
@@ -613,7 +616,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                     |s, b| s.alloc_ctor(b, none, &[]),
                 )
             }
-            Primitive::BufSlice | Primitive::BufSliceEdit => {
+            // A frozen buffer is the buffer's object, with the same fill mark, so its slice is the buffer's.
+            Primitive::Freeze => Ok(vals[0]),
+            Primitive::BufSlice | Primitive::BufSliceEdit | Primitive::FrozenSlice => {
                 // The slice is a header in a slot of this function: the buffer's object, the first
                 // slot it views, which is the first, and its length, the buffer's fill mark.
                 let len = crate::build::glue::intrinsic_call(

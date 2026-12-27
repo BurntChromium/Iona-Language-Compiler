@@ -85,6 +85,8 @@ pub struct GlueOf {
     pub drop: FuncId,
     pub copy: FuncId,
     pub copy_into: FuncId,
+    /// The drop of a frozen buffer's object, which the count releases to when its last copy goes.
+    pub object_drop: Option<FuncId>,
 }
 
 /// The loops of a recursive group of more than one type, shared by its members.
@@ -314,8 +316,13 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
             drop: FuncId(next),
             copy: FuncId(next + 1),
             copy_into: FuncId(next + 2),
+            object_drop: None,
         });
         next += 3;
+        if src.is_frozen(sir::DataId(d as u32)) {
+            cx.glue[d].as_mut().expect("just set").object_drop = Some(FuncId(next));
+            next += 1;
+        }
     }
     for g in 0..src.datas.len() {
         if cx.members[g].len() > 1 {
@@ -341,6 +348,13 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
             // A buffer is owned, so it is never copied: its copy is unreachable.
             bodies[g.drop.0 as usize] = Some(glue::buf_drop(&mut cx, data, &tname));
             bodies[g.copy_into.0 as usize] = Some(glue::unreachable_copy(&mut cx, &cname));
+        } else if let Some(object_drop) = g.object_drop {
+            // A frozen buffer is counted: a copy retains the object, and a drop releases it, so the
+            // object's own drop runs once, when the last copy goes.
+            let oname = glue::glue_name(&cx, data, "object_drop");
+            bodies[object_drop.0 as usize] = Some(glue::frozen_object_drop(&mut cx, data, &oname));
+            bodies[g.drop.0 as usize] = Some(glue::frozen_drop(&mut cx, object_drop, &tname));
+            bodies[g.copy_into.0 as usize] = Some(glue::frozen_copy_into(&mut cx, &cname));
         } else if cx.members[rep].len() > 1 {
             let shared = cx.shared[rep].expect("a group of several types has shared loops");
             bodies[g.drop.0 as usize] = Some(glue::drop_wrap(&mut cx, data, shared.drop, &tname));

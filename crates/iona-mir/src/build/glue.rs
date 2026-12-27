@@ -226,6 +226,16 @@ pub fn drop_wrap(cx: &mut Ctx<'_>, data: sir::DataId, group_drop: FuncId, name: 
 /// object, and then the object is freed, as every drop function frees its own object. The loop walks the
 /// slots at the fill mark, so an element is dropped once, and a slot above the mark is never read.
 pub fn buf_drop(cx: &mut Ctx<'_>, data: sir::DataId, name: &str) -> Function {
+    buf_drop_body(cx, data, name, true)
+}
+
+/// The drop of a frozen buffer's object, run by the count when its last copy goes. It drops the
+/// full slots and does not free the object: the VM frees an object whose drop function returns.
+pub fn frozen_object_drop(cx: &mut Ctx<'_>, data: sir::DataId, name: &str) -> Function {
+    buf_drop_body(cx, data, name, false)
+}
+
+fn buf_drop_body(cx: &mut Ctx<'_>, data: sir::DataId, name: &str, free: bool) -> Function {
     let elem = cx
         .sir
         .data_element(data)
@@ -289,7 +299,9 @@ pub fn buf_drop(cx: &mut Ctx<'_>, data: sir::DataId, name: &str) -> Function {
         },
     );
     e.jump(body, head, &[next]);
-    e.op0(done, Op::Free(p));
+    if free {
+        e.op0(done, Op::Free(p));
+    }
     e.ret(done, &[]);
     e.finish(&mut |t| cx.fresh(t))
 }
@@ -318,6 +330,36 @@ pub fn intrinsic_call(
     let outs: Vec<ValueId> = results.iter().map(|&ty| e.value(ty)).collect();
     e.inst(block, Op::Intrinsic { id, args: list }, &outs);
     outs
+}
+
+/// The drop of a frozen buffer's value: it releases the object, whose own drop runs at zero.
+pub fn frozen_drop(cx: &mut Ctx<'_>, object_drop: FuncId, name: &str) -> Function {
+    let name = cx.sym(name);
+    let mut e = Emit::new(name, Vec::new());
+    let entry = e.block();
+    let p = e.param(entry, Ty::Ptr);
+    e.op0(
+        entry,
+        Op::Release {
+            value: p,
+            drop: object_drop,
+        },
+    );
+    e.ret(entry, &[]);
+    e.finish(&mut |t| cx.fresh(t))
+}
+
+/// The copy of a frozen buffer: it retains the object, and stores the same object into the hole.
+pub fn frozen_copy_into(cx: &mut Ctx<'_>, name: &str) -> Function {
+    let name = cx.sym(name);
+    let mut e = Emit::new(name, Vec::new());
+    let entry = e.block();
+    let p = e.param(entry, Ty::Ptr);
+    let hole = e.param(entry, Ty::Ptr);
+    e.op0(entry, Op::Retain(p));
+    store(&mut e, entry, hole, 0, p);
+    e.ret(entry, &[]);
+    e.finish(&mut |t| cx.fresh(t))
 }
 
 /// The copy of a buffer, which is never reached: an owned value is moved, not copied.

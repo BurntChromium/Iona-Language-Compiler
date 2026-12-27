@@ -299,6 +299,7 @@ pub(super) fn intrinsic_contract(
                     | Primitive::SliceAtEdit
                     | Primitive::SliceSwap
                     | Primitive::SliceCopy
+                    | Primitive::FrozenSlice
             )
         );
         if mode == RefMode::Edit && shape {
@@ -313,7 +314,9 @@ pub(super) fn intrinsic_contract(
             (Some(Primitive::BufAt | Primitive::BufAtEdit), 0) => {
                 element(elem).map(|e| vec![contents, e])
             }
-            (Some(Primitive::BufSlice | Primitive::BufSliceEdit), 0) => Some(vec![contents]),
+            (Some(Primitive::BufSlice | Primitive::BufSliceEdit | Primitive::FrozenSlice), 0) => {
+                Some(vec![contents])
+            }
             (Some(Primitive::SliceAt | Primitive::SliceAtEdit), 0) => {
                 element(elem).map(|e| vec![e])
             }
