@@ -103,13 +103,6 @@ pub(super) struct Tree {
     pub moves: Vec<(u32, MoveWhy)>,
 }
 
-/// Whether an expression of this kind is a place: a local or a field path, which a match takes by
-/// reference rather than moving.
-/// Whether a node names a place: a variable or a field path, whose top is what the path reads.
-pub fn is_place_kind(kind: Kind) -> bool {
-    matches!(kind, Kind::Local | Kind::Field)
-}
-
 impl Tree {
     /// Whether a local is a binder of an arm of a match on a place. Its type is decided by the
     /// match, after the contexts are.
@@ -163,7 +156,7 @@ impl Tree {
                 local_ty[local] = Some(node.ty);
                 local_span[local] = Some(node.origin);
             }
-            if node.kind == Kind::Match && is_place_kind(nodes[node.kids[0] as usize].kind) {
+            if node.kind == Kind::Match && nodes[node.kids[0] as usize].kind.is_place() {
                 for &arm in &node.kids[1..] {
                     let offset = nodes[arm as usize].payload as usize;
                     let count = body.extra[offset] as usize;

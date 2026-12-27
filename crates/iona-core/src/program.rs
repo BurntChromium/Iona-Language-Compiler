@@ -76,6 +76,14 @@ pub enum Kind {
     PCtorChoice,
 }
 
+impl Kind {
+    /// Whether a node of this kind is a place: a local or a field path, which a match or a
+    /// reference reads where it stands rather than as a value.
+    pub fn is_place(self) -> bool {
+        matches!(self, Kind::Local | Kind::Field)
+    }
+}
+
 /// How a path occurrence uses its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UseMode {

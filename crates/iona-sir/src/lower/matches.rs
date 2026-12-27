@@ -40,7 +40,7 @@ impl<'a> Lowering<'a> {
                     CoreTy::Data(_) | CoreTy::Apply(..) => {
                         let data = self.core_data_head(inner)?;
                         let mode = MatchMode::Ref(ref_mode(ref_mode_of));
-                        let placed = if matches!(body.kind[scrut], Kind::Local | Kind::Field) {
+                        let placed = if body.kind[scrut].is_place() {
                             let (place, _) = self.place_of(scrut, true)?;
                             // Matching a moved reference through it consumes the reference: its
                             // local is released once the match is done, when the arms' references
@@ -164,7 +164,7 @@ impl<'a> Lowering<'a> {
                 let scrut_node = self.body().children(i)[0];
                 let body = self.body();
                 let kept = matches!(body.mode[scrut_node], Some(UseMode::View | UseMode::Edit));
-                let named = matches!(body.kind[scrut_node], Kind::Local | Kind::Field) && kept;
+                let named = body.kind[scrut_node].is_place() && kept;
                 let place = if named {
                     Some(self.place_of(scrut_node, false)?.0)
                 } else {

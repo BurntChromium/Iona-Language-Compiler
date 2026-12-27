@@ -24,7 +24,7 @@ use iona_base::Span;
 use iona_core::{DefId, DefKind, Kind, MoveWhy, Ty, TypeId};
 
 use super::Cx;
-use super::tree::{Ctx, Summary, Tree, is_place_kind as is_place};
+use super::tree::{Ctx, Summary, Tree};
 
 /// Assigns every node its context, and binds each temporary the body needs. Returns the number of
 /// temporaries bound: a textual body has none, since the reader rejects a value where a reference
@@ -211,7 +211,7 @@ fn chain_sites(tree: &mut Tree, cx: &Cx<'_>, bottom: u32, out: &mut Vec<Site>) {
 fn needs_temporary(tree: &Tree, cx: &Cx<'_>, node: u32, ctx: Ctx) -> bool {
     let entry = &tree.nodes[node as usize];
     // An arm takes the type of its body, but it is not a value of its own.
-    if is_place(entry.kind) || entry.kind == Kind::Arm {
+    if entry.kind.is_place() || entry.kind == Kind::Arm {
         return false;
     }
     match ctx {
@@ -499,7 +499,7 @@ fn operand_sites(tree: &mut Tree, cx: &Cx<'_>, node: u32, out: &mut Vec<Site>) {
             continue;
         }
         // A place passed by reference is taken when the call runs, so it stays where it is.
-        if passes_ref(slots[slot]) && is_place(kind) {
+        if passes_ref(slots[slot]) && kind.is_place() {
             continue;
         }
         out.push(Site {

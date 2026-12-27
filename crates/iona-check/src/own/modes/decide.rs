@@ -15,7 +15,7 @@ use iona_core::{Kind, MoveWhy, RefMode, Ty, TypeId, UseMode, copyable_in, occurr
 
 use super::super::diag;
 use super::Cx;
-use super::tree::{Ctx, Tree, is_place_kind};
+use super::tree::{Ctx, Tree};
 
 /// What the bottom-up pass knows of each local so far.
 struct Facts {
@@ -37,7 +37,7 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
     // A textual body writes every mode, so it has nothing to decide.
     let surface = post.iter().any(|&node| {
         let entry = &tree.nodes[node as usize];
-        matches!(entry.kind, Kind::Local | Kind::Field)
+        entry.kind.is_place()
             && entry.mode.is_none()
             && entry.ctx != Ctx::Chain
             && entry.ctx != Ctx::Target
@@ -157,7 +157,7 @@ pub fn settle_copied_lets(tree: &mut Tree, cx: &Cx<'_>) {
         }
         let kids = tree.nodes[node].kids.clone();
         let (value, binder) = (kids[1], kids[2]);
-        let is_path = matches!(tree.nodes[value as usize].kind, Kind::Local | Kind::Field);
+        let is_path = tree.nodes[value as usize].kind.is_place();
         if !is_path || tree.nodes[binder as usize].kind != Kind::PVar {
             continue;
         }
@@ -280,7 +280,7 @@ fn settle_root_type(tree: &mut Tree, facts: &mut Facts, node: u32, root: u32) {
 fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) {
     let kids = tree.nodes[node as usize].kids.clone();
     let scrutinee = kids[0];
-    let is_place = is_place_kind(tree.nodes[scrutinee as usize].kind);
+    let is_place = tree.nodes[scrutinee as usize].kind.is_place();
     let arms = &kids[1..];
     let mut binders: Vec<u32> = Vec::new();
     for &arm in arms {
