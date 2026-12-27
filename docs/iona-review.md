@@ -157,3 +157,8 @@ also describe `Slice` and `Frozen`, which don't exist yet.
 - `Slice` is "owned" in the capability table where the docs say "none", so `let c = s` is refused.
 - A slice parameter survived an overwrite through an aliasing parameter (use-after-free), found
   by probing and fixed. The elements were already covered; the slice type itself was not.
+
+## Associated types
+
+- `S.Item` finds its trait from `S`'s bounds; projection chains are cut off at depth 64.
+- `type Item = view X` is refused.

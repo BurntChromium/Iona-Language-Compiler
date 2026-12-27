@@ -551,6 +551,8 @@ judgment. Not proven: calls with more than two reference arguments.
     bounds are tail calls. Left: associated types, trait type parameters, operator traits,
     `derives`.
   - *Third slice done:* operator traits (`Eq`, `Ord`, `Add` and the rest), in `wrap` mode only.
+  - *Fourth slice done:* associated types of kind `Type`. Left: trait type parameters, bounds on
+    projections, projections in data fields, running generic code that uses one, `derives`.
 - [ ] **15a. Build: buffers,** and on them `Vec`, strings and string literals
   ([Data representation](iona-implementation.md#data-representation)). The proof (7a) is
   finished first.
