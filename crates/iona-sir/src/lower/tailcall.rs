@@ -36,6 +36,20 @@ pub(super) enum ArmScope {
     Match(usize),
 }
 
+/// The callee and the static parts of a call: its global, its type arguments and its evidence.
+#[derive(Clone, Copy)]
+pub(super) struct Callee {
+    pub(super) global: GlobalId,
+    pub(super) targs: Range,
+    pub(super) witnesses: Range,
+}
+
+/// Whether a call can share its callee's tail block: it has no type arguments and no evidence, so
+/// every site of the block makes the same call.
+fn shareable(body: &Body, node: usize) -> bool {
+    body.inst[node] == NO_INST && !body.has_evidence(node)
+}
+
 /// A node a shared block wraps, and where its statements begin: in `region`, at `index`.
 #[derive(Clone, Copy)]
 pub(super) struct Mark {
@@ -69,9 +83,9 @@ impl Lowering<'_> {
         }
         let caller_group = self.group[self.caller];
         for i in 0..body.len() {
-            // A call of a generic callee is never shared: each site releases its own scopes, so a
-            // shared block needs no type arguments.
-            if body.kind[i] == Kind::Call && body.inst[i] == NO_INST {
+            // A call of a generic callee, or one with evidence, is never shared: each site releases its
+            // own scopes, so a shared block needs no type arguments or evidence.
+            if body.kind[i] == Kind::Call && shareable(body, i) {
                 let callee = body.payload[i] as usize;
                 if self.group[callee] == caller_group {
                     self.group_calls[callee] += 1;
@@ -115,15 +129,16 @@ impl Lowering<'_> {
 
     /// Decides a call in tail position to a callee of the caller's group. Returns whether the call
     /// was lowered as a tail call; when it was not, nothing has been emitted, and the caller
-    /// lowers an ordinary call.
+    /// lowers an ordinary call. The call's evidence is its own: a call that takes evidence is
+    /// released at its site, never at a shared block.
     pub(super) fn tail_call(
         &mut self,
         node: usize,
         callee: usize,
-        global: GlobalId,
-        targs: Range,
+        call: Callee,
         args: &[Operand],
     ) -> Result<bool, LowerError> {
+        let (global, witnesses) = (call.global, call.witnesses);
         if !self.call_args_ok(args) {
             return Ok(false);
         }
@@ -149,10 +164,13 @@ impl Lowering<'_> {
         let live_moved = moved.iter().filter(|&&l| self.is_live(l)).count();
         let needs = !inner.is_empty() || self.lets.len() + self.param_drops > live_moved;
         if !needs {
-            self.emit_tail_call(node, global, targs, args);
+            self.emit_tail_call(node, call, args);
             return Ok(true);
         }
-        if !self.planned.contains(&callee) || !self.no_ref_params(callee)? {
+        let shared = witnesses.count() == 0
+            && self.planned.contains(&callee)
+            && self.no_ref_params(callee)?;
+        if !shared {
             // The only call: its releases are written here, and it exits the body.
             for l in inner {
                 self.emit(Stmt::Release(l), node);
@@ -166,7 +184,7 @@ impl Lowering<'_> {
             for l in params.into_iter().filter(|l| !moved.contains(l)) {
                 self.emit(Stmt::Release(l), node);
             }
-            self.emit_tail_call(node, global, targs, args);
+            self.emit_tail_call(node, call, args);
             self.emit(Stmt::Exit(RegionId(0)), node);
             return Ok(true);
         }
@@ -263,12 +281,12 @@ impl Lowering<'_> {
     }
 
     /// Emits the tail call: the assignment of the result, which the back end may make a tail call.
-    fn emit_tail_call(&mut self, node: usize, global: GlobalId, targs: Range, args: &[Operand]) {
+    fn emit_tail_call(&mut self, node: usize, call: Callee, args: &[Operand]) {
         let range = self.operand_range(args);
         self.emit_tail(
             Stmt::Assign {
                 dst: whole(self.result_local()),
-                rv: Rvalue::Call(global, targs, range, Range::default()),
+                rv: Rvalue::Call(call.global, call.targs, range, call.witnesses),
             },
             node,
         );
@@ -369,7 +387,7 @@ impl Lowering<'_> {
         let caller_group = self.group[self.caller];
         let mut span: HashMap<usize, (usize, usize)> = HashMap::new();
         for i in 0..n {
-            if body.kind[i] != Kind::Call || body.inst[i] != NO_INST {
+            if body.kind[i] != Kind::Call || !shareable(body, i) {
                 continue;
             }
             let callee = body.payload[i] as usize;

@@ -26,7 +26,7 @@ mod tailcall;
 mod unions;
 
 use chain::{ChainArm, deref_of};
-use tailcall::{ArmScope, Shared};
+use tailcall::{ArmScope, Callee, Shared};
 
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
@@ -111,6 +111,28 @@ fn lower_defs(
                     edges[index].push(body.payload[i] as usize);
                 }
             }
+        }
+    }
+    // A trait's required method has no body, so it is a node of its own. Its calls reach each
+    // implementation's method through it, so a recursion through the trait is one component.
+    for def in program.defs.iter() {
+        let DefKind::Impl {
+            trait_def, methods, ..
+        } = &def.kind
+        else {
+            continue;
+        };
+        let Some(trait_def) = program.defs.get(trait_def.index()) else {
+            continue;
+        };
+        let DefKind::Trait { methods: required } = &trait_def.kind else {
+            continue;
+        };
+        for (slot, method) in methods.iter().enumerate() {
+            let (Some(method), Some(&required)) = (method, required.get(slot)) else {
+                continue;
+            };
+            edges[required.index()].push(method.index());
         }
     }
     lw.group = components(&edges);
@@ -1069,12 +1091,16 @@ impl<'a> Lowering<'a> {
                 } else {
                     self.type_args_of(body.inst[i])?
                 };
-                // Only a call within the caller's recursive group can be a tail call, and one whose callee
-                // takes no witnesses: any other call keeps the drop order of its scopes.
+                // Only a call within the caller's recursive group can be a tail call. Its evidence is
+                // passed on: a trait method's implementation is chosen by monomorphization from it.
+                let call = Callee {
+                    global,
+                    targs,
+                    witnesses,
+                };
                 if self.is_tail(i)
-                    && witnesses.count() == 0
                     && self.group[callee] == self.group[self.caller]
-                    && self.tail_call(i, callee, global, targs, &args)?
+                    && self.tail_call(i, callee, call, &args)?
                 {
                     self.vals.push(Val {
                         op: Operand::Move(whole(self.result_local())),

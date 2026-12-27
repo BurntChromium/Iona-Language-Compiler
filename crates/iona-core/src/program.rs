@@ -395,6 +395,12 @@ impl Body {
             .collect()
     }
 
+    /// Whether a node's use takes any evidence, without reading the terms.
+    pub fn has_evidence(&self, node: usize) -> bool {
+        let at = self.evid[node];
+        at != NO_EVIDENCE && self.extra[at as usize] > 0
+    }
+
     /// Records the evidence of a node, appending its terms to [`Body::extra`]. A node with none keeps
     /// [`NO_EVIDENCE`].
     pub fn set_evidence(&mut self, node: usize, terms: &[Evidence]) {

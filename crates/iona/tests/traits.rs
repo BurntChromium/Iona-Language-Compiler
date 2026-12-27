@@ -269,3 +269,52 @@ fn an_implementation_for_a_generic_type_is_not_supported_yet() {
         &["not-supported-yet 8:15"],
     );
 }
+
+// ----- Tail calls with evidence -----
+
+const AREA: &str = "trait Area {\n  fn area (self : view Self) -> Int\n}\n";
+const SQUARE: &str = "type Sq {\n  s : Int\n}\n\
+                      impl Area for Sq {\n  fn area (self : view Sq) -> Int = self.s * self.s\n}\n";
+
+#[test]
+fn a_self_tail_call_with_evidence_runs_in_constant_stack() {
+    let text = format!(
+        "{AREA}{SQUARE}fn loop[T] (x : view T) (n : Int) (acc : Int) -> Int where T : Area = \
+         if n == 0 {{ acc }} else {{ loop x (n - 1) (acc + x.area) }}\n\
+         fn main () -> Int = loop (Sq {{ s = 1 }}) 3000000 0\n"
+    );
+    assert_eq!(run_value("self_evidence", &text), "3000000");
+}
+
+#[test]
+fn a_mutual_tail_call_with_evidence_runs_in_constant_stack() {
+    let text = format!(
+        "{AREA}{SQUARE}fn ev[T] (x : view T) (n : Int) (acc : Int) -> Int where T : Area = \
+         if n == 0 {{ acc }} else {{ od x (n - 1) (acc + x.area) }}\n\
+         fn od[T] (x : view T) (n : Int) (acc : Int) -> Int where T : Area = \
+         if n == 0 {{ acc }} else {{ ev x (n - 1) (acc + x.area) }}\n\
+         fn main () -> Int = ev (Sq {{ s = 1 }}) 3000000 0\n"
+    );
+    assert_eq!(run_value("mutual_evidence", &text), "3000000");
+}
+
+#[test]
+fn a_method_that_recurses_through_its_trait_runs_in_constant_stack() {
+    let text = "trait Walk {\n  fn walk (self : view Self) (n : Int) (acc : Int) -> Int\n}\n\
+                type Sq {\n  s : Int\n}\n\
+                impl Walk for Sq {\n  fn walk (self : view Sq) (n : Int) (acc : Int) -> Int = \
+                if n == 0 { acc } else { self.walk (n - 1) (acc + self.s) }\n}\n\
+                fn main () -> Int = (Sq { s = 1 }).walk 3000000 0\n";
+    assert_eq!(run_value("through_trait", text), "3000000");
+}
+
+#[test]
+fn a_tail_call_with_evidence_at_several_sites_runs_in_constant_stack() {
+    let text = format!(
+        "{AREA}{SQUARE}fn walk[T] (x : view T) (n : Int) (acc : Int) -> Int where T : Area = \
+         if n == 0 {{ acc }} else {{ if n == 1 {{ walk x (n - 1) (acc + 1) }} else {{ \
+         walk x (n - 1) (acc + x.area) }} }}\n\
+         fn main () -> Int = walk (Sq {{ s = 1 }}) 3000000 0\n"
+    );
+    assert_eq!(run_value("several_sites", &text), "3000000");
+}
