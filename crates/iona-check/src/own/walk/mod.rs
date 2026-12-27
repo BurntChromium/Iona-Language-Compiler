@@ -499,9 +499,11 @@ impl<'a, 'e> Walker<'a, 'e> {
                 self.vals.push(second);
             }
             Kind::Exit => {
-                // The value is the function's result, and the path ends here. The placeholder
-                // stands for the value that no path after the exit ever uses.
-                self.pop();
+                // The value is the function's result, and the path leaves the function here, so
+                // the value is checked as the result is: it may refer to no local and must be live.
+                // The placeholder stands for the value that no path after the exit ever uses.
+                let value = self.pop();
+                self.check_return(value);
                 self.exited = true;
                 self.vals.push(Val::Value);
             }

@@ -229,3 +229,52 @@ fn two (a : edit P) (b : edit P) -> Int where disjoint a b = {\n  a.x := 1\n  b.
     let codes = codes("accessor_disjoint_bad", &bad);
     assert!(codes.iter().any(|c| c == "not-disjoint"), "got {codes:?}");
 }
+
+/// The error codes of a textual program's ownership diagnostics.
+fn textual_codes(name: &str, text: &str) -> Vec<String> {
+    let mut map = SourceMap::new();
+    let file = map
+        .add(format!("{name}.core"), text)
+        .expect("a generated file");
+    let mut read = iona_infer::read_textual(&mut map, &[file]);
+    assert!(
+        read.bugs.is_empty(),
+        "{name}: a compiler bug: {:?}",
+        read.bugs
+    );
+    if let Some(first) = read
+        .diagnostics
+        .iter()
+        .find(|d| d.severity() == Severity::Error)
+    {
+        return vec![format!("unreadable: {}", first.message)];
+    }
+    iona_check::check(&mut read.program)
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| d.code.name().to_string())
+        .collect()
+}
+
+/// An early exit returns its value from the function, so the value is checked as the result is: a
+/// reference to a local of the function may not leave it.
+#[test]
+fn an_early_exit_may_not_return_a_reference_to_a_local() {
+    let text = "(fn leak ((k Int)) (ref view Int) (let (bind u Int) (copy k) (exit (view u))))\n(fn main () Int 3)\n";
+    let codes = textual_codes("exit_escape", text);
+    assert!(
+        !codes.is_empty(),
+        "accepted: a reference to a local leaves the function"
+    );
+    assert!(
+        codes.iter().any(|c| c == "reference-escapes"),
+        "got {codes:?}"
+    );
+}
+
+#[test]
+fn an_early_exit_may_return_a_reference_to_a_parameter() {
+    let text = "(data P (Pt (x Int) (y Int)))\n(fn pass ((a (ref view P))) (ref view Int) (exit (view a.x)))\n(fn main () Int 3)\n";
+    let codes = textual_codes("exit_param", text);
+    assert!(codes.is_empty(), "got {codes:?}");
+}
