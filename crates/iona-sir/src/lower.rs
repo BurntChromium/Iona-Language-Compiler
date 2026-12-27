@@ -659,7 +659,6 @@ impl<'a> Lowering<'a> {
         self.type_args.clear();
         self.shared.clear();
         self.shared_of.clear();
-        self.exit_block = None;
         self.count_group_calls(body);
         self.marks.clear();
         self.plan_shared(body);
@@ -687,8 +686,6 @@ impl<'a> Lowering<'a> {
         self.mark_param_drops()?;
         // The body of a function with early exits is a labelled block, so that every exit leaves
         // it for the one exit chain after it, which releases what the exits may hold.
-        // Lowering is reused across functions, and only this body's exits have an exit block.
-        self.exit_block = None;
         let has_exit = body.kind.contains(&Kind::Exit);
         if has_exit {
             let block = self.new_region();
