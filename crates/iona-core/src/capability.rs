@@ -118,6 +118,8 @@ pub fn compute(program: &mut Program) -> Vec<DefId> {
 /// The rules and the tables are those of [`compute`]: nothing is decided twice, and a type already
 /// decided keeps its answer. Linear in the number of types it adds.
 pub fn extend(program: &mut Program) {
+    // A `Buf` is owned whatever its element, since it is the runtime's buffer and it owns its slots.
+    let buf = program.lang.get(crate::lang::Lang::Buf);
     let Program {
         types,
         defs,
@@ -180,7 +182,15 @@ pub fn extend(program: &mut Program) {
         *slot = Some(owned_ty[t]);
     }
     for t in start..len {
-        let owned = owned_of(TypeId::new(t), types, defs, instances, recursive, &mut memo);
+        let owned = owned_of(
+            TypeId::new(t),
+            types,
+            defs,
+            instances,
+            recursive,
+            buf,
+            &mut memo,
+        );
         owned_ty.push(owned);
     }
     *computed = len;
@@ -195,6 +205,7 @@ fn owned_of(
     defs: &[crate::program::Def],
     instances: &HashMap<TypeId, Box<[Box<[TypeId]>]>>,
     recursive: &[bool],
+    buf: Option<DefId>,
     memo: &mut [Option<bool>],
 ) -> bool {
     if let Some(known) = memo[t.index()] {
@@ -203,22 +214,22 @@ fn owned_of(
     let owned = match types.get(t) {
         Ty::Int | Ty::Ref(..) | Ty::Unknown => false,
         Ty::Param { .. } => true,
-        Ty::Data(d) => owned_data(d, types, defs, instances, recursive, memo),
+        Ty::Data(d) => owned_data(d, types, defs, instances, recursive, buf, memo),
         // An error union is owned when one of its members is: its capability is the meet of theirs,
         // and a value of a member is plain only when that member is.
         Ty::Union(index) => types
             .union_members(index)
             .iter()
-            .any(|&m| owned_data(m, types, defs, instances, recursive, memo)),
+            .any(|&m| owned_data(m, types, defs, instances, recursive, buf, memo)),
         Ty::Apply(..) => {
             let (head, _) = spine(types, t);
             match types.get(head) {
-                Ty::Data(d) if recursive[d.index()] => true,
+                Ty::Data(d) if recursive[d.index()] || Some(d) == buf => true,
                 Ty::Data(_) => match instances.get(&t) {
                     Some(per_ctor) => per_ctor.iter().any(|fields| {
                         fields
                             .iter()
-                            .any(|&ty| owned_of(ty, types, defs, instances, recursive, memo))
+                            .any(|&ty| owned_of(ty, types, defs, instances, recursive, buf, memo))
                     }),
                     None => true,
                 },
@@ -238,6 +249,7 @@ fn owned_data(
     defs: &[crate::program::Def],
     instances: &HashMap<TypeId, Box<[Box<[TypeId]>]>>,
     recursive: &[bool],
+    buf: Option<DefId>,
     memo: &mut [Option<bool>],
 ) -> bool {
     let def = &defs[d.index()];
@@ -248,7 +260,7 @@ fn owned_data(
             ctor_fields_of(defs, ctor)
                 .iter()
                 .any(|field| match field.ty {
-                    Some(ty) => owned_of(ty, types, defs, instances, recursive, memo),
+                    Some(ty) => owned_of(ty, types, defs, instances, recursive, buf, memo),
                     None => false,
                 })
         }),

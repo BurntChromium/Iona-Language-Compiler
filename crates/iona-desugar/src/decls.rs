@@ -287,7 +287,9 @@ fn declare_fn(ds: &mut Ds<'_>, decl: usize, inherited: &[iona_core::SymbolId]) {
         return;
     };
     let has_body = ds.has_child(decl, NodeKind::Body);
-    if !params.is_empty() && !has_body {
+    // A generic intrinsic is declared only in the standard library, where the runtime's generic
+    // primitives (the buffers) are. A body-less generic function anywhere else is a reader error.
+    if !params.is_empty() && !has_body && !ds.info().std {
         ds.unsupported(span, "a generic intrinsic", "14");
         return;
     }

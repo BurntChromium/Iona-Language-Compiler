@@ -23,7 +23,7 @@ mod types;
 
 pub use effects::{Atom, AtomId, Declared, EffectRow, Effects};
 pub use ids::{DefId, LocalId, NodeId, SymbolId, TypeId};
-pub use intrinsic::{Primitive, Row, Scalar, TABLE as INTRINSICS, check_declaration};
+pub use intrinsic::{Primitive, Row, Scalar, Shape, TABLE as INTRINSICS, check_declaration};
 pub use lang::{Lang, LangItems};
 pub use program::{
     Body, Bound, Def, DefKind, Disjoint, Evidence, FUNCTION_SCOPE, Form, Kind, MatchDrop, MoveWhy,

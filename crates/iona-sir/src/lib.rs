@@ -21,7 +21,7 @@ pub mod parse;
 pub mod print;
 pub mod verify;
 
-pub use iona_core::{Primitive, Scalar};
+pub use iona_core::{Primitive, Scalar, Shape};
 pub use lower::{DataOrigin, LowerError, Origins, lower, lower_tests_with_defs, lower_with_defs};
 pub use mono::{INSTANCE_LIMIT, MonoError, monomorphize, monomorphize_with_limit};
 

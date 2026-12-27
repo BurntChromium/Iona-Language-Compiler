@@ -233,10 +233,18 @@ impl<'r> Ds<'r> {
             );
             return false;
         };
+        let option = found(iona_resolve::Lang::Option);
+        let buf = found(iona_resolve::Lang::Buf);
         self.program.lang.set(CoreLang::Bool, boolean);
         self.program.lang.set(CoreLang::Unit, unit);
         self.program.lang.set(CoreLang::Never, never);
         self.program.lang.set(CoreLang::Result, result);
+        if let Some(option) = option {
+            self.program.lang.set(CoreLang::Option, option);
+        }
+        if let Some(buf) = buf {
+            self.program.lang.set(CoreLang::Buf, buf);
+        }
         let ctors = |def: DefId| match &self.program.defs[def.index()].kind {
             DefKind::Data { ctors } => ctors.clone(),
             _ => Vec::new(),

@@ -99,7 +99,10 @@ mod tests {
         let file = map.add("test.core", "(fn main () Int 1)").unwrap();
         let out = super::read(&mut map, &[file]);
         assert!(out.diagnostics.is_empty());
-        for lang in Lang::ALL {
+        for lang in Lang::ALL
+            .into_iter()
+            .filter(|lang| !lang.optional_in_prelude())
+        {
             assert!(out.program.lang.get(lang).is_some(), "{lang:?}");
         }
     }

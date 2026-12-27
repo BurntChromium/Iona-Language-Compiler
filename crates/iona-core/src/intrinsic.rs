@@ -35,6 +35,36 @@ pub enum Primitive {
     Lt,
     Le,
     Ltu,
+    BufNew,
+    BufCapacity,
+    BufLen,
+    BufPush,
+    BufPop,
+    BufGrow,
+    BufDelete,
+}
+
+/// The shape of a type an intrinsic takes or returns. A scalar is what the runtime computes on
+/// directly. The buffer shapes name a type by its lang role, and `Elem` is the element type, the
+/// intrinsic's one type parameter, which is rigid in the declaration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// `Int`, `Bool`: a scalar. An `Int` parameter also takes a view of an `Int`.
+    Scalar(Scalar),
+    /// `Unit`, the empty value.
+    Unit,
+    /// The element type `T`.
+    Elem,
+    /// `Buf[T]` owned by value.
+    Buf,
+    /// `ref[m] Buf[T]` for the mode of the reference.
+    BufRef(RefMode),
+    /// `Option[T]`.
+    Option,
+    /// `Result[Unit, T]`: the element given back when an operation fails.
+    ResultElem,
+    /// `Result[Unit, Buf[T]]`: the buffer given back when a delete fails.
+    ResultBuf,
 }
 
 /// One row of the table: an intrinsic's identity, name and signature.
@@ -42,125 +72,168 @@ pub enum Primitive {
 pub struct Row {
     pub prim: Primitive,
     pub name: &'static str,
-    pub params: &'static [Scalar],
-    pub ret: Scalar,
+    pub params: &'static [Shape],
+    pub ret: Shape,
 }
 
 use Scalar::{Bool, Int};
 
 use iona_base::{Code, Diagnostic, Span};
 
-use crate::ids::TypeId;
+use crate::ids::{DefId, TypeId};
 use crate::lang::Lang;
 use crate::program::{Named, Program};
-use crate::types::{RefMode, Ty};
+use crate::types::{RefMode, Ty, Types};
 
-const INT2: &[Scalar] = &[Int, Int];
-const INT1: &[Scalar] = &[Int];
+const INT2: &[Shape] = &[Shape::Scalar(Int), Shape::Scalar(Int)];
+const INT1: &[Shape] = &[Shape::Scalar(Int)];
+const BUF_VIEW: &[Shape] = &[Shape::BufRef(RefMode::View)];
 
 /// The closed set. A name is in the set exactly when it has a row here.
 pub const TABLE: &[Row] = &[
     Row {
+        prim: Primitive::BufNew,
+        name: "buf_new",
+        params: INT1,
+        ret: Shape::Buf,
+    },
+    Row {
+        prim: Primitive::BufCapacity,
+        name: "buf_capacity",
+        params: BUF_VIEW,
+        ret: Shape::Scalar(Int),
+    },
+    Row {
+        prim: Primitive::BufLen,
+        name: "buf_len",
+        params: BUF_VIEW,
+        ret: Shape::Scalar(Int),
+    },
+    Row {
+        prim: Primitive::BufPush,
+        name: "buf_push",
+        params: &[Shape::BufRef(RefMode::Edit), Shape::Elem],
+        ret: Shape::ResultElem,
+    },
+    Row {
+        prim: Primitive::BufPop,
+        name: "buf_pop",
+        params: &[Shape::BufRef(RefMode::Edit)],
+        ret: Shape::Option,
+    },
+    Row {
+        prim: Primitive::BufGrow,
+        name: "buf_grow",
+        params: &[Shape::BufRef(RefMode::Edit), Shape::Scalar(Int)],
+        ret: Shape::Unit,
+    },
+    Row {
+        prim: Primitive::BufDelete,
+        name: "buf_delete",
+        params: &[Shape::Buf],
+        ret: Shape::ResultBuf,
+    },
+    Row {
         prim: Primitive::Add,
         name: "add",
         params: INT2,
-        ret: Int,
+        ret: Shape::Scalar(Int),
     },
     Row {
         prim: Primitive::Sub,
         name: "sub",
         params: INT2,
-        ret: Int,
+        ret: Shape::Scalar(Int),
     },
     Row {
         prim: Primitive::Mul,
         name: "mul",
         params: INT2,
-        ret: Int,
+        ret: Shape::Scalar(Int),
     },
     Row {
         prim: Primitive::Div,
         name: "div",
         params: INT2,
-        ret: Int,
+        ret: Shape::Scalar(Int),
     },
     Row {
         prim: Primitive::Rem,
         name: "rem",
         params: INT2,
-        ret: Int,
+        ret: Shape::Scalar(Int),
     },
     Row {
         prim: Primitive::Neg,
         name: "neg",
         params: INT1,
-        ret: Int,
+        ret: Shape::Scalar(Int),
     },
     Row {
         prim: Primitive::And,
         name: "and",
         params: INT2,
-        ret: Int,
+        ret: Shape::Scalar(Int),
     },
     Row {
         prim: Primitive::Or,
         name: "or",
         params: INT2,
-        ret: Int,
+        ret: Shape::Scalar(Int),
     },
     Row {
         prim: Primitive::Xor,
         name: "xor",
         params: INT2,
-        ret: Int,
+        ret: Shape::Scalar(Int),
     },
     Row {
         prim: Primitive::Not,
         name: "not",
         params: INT1,
-        ret: Int,
+        ret: Shape::Scalar(Int),
     },
     Row {
         prim: Primitive::Shl,
         name: "shl",
         params: INT2,
-        ret: Int,
+        ret: Shape::Scalar(Int),
     },
     Row {
         prim: Primitive::Shr,
         name: "shr",
         params: INT2,
-        ret: Int,
+        ret: Shape::Scalar(Int),
     },
     Row {
         prim: Primitive::Sar,
         name: "sar",
         params: INT2,
-        ret: Int,
+        ret: Shape::Scalar(Int),
     },
     Row {
         prim: Primitive::Eq,
         name: "eq",
         params: INT2,
-        ret: Bool,
+        ret: Shape::Scalar(Bool),
     },
     Row {
         prim: Primitive::Lt,
         name: "lt",
         params: INT2,
-        ret: Bool,
+        ret: Shape::Scalar(Bool),
     },
     Row {
         prim: Primitive::Le,
         name: "le",
         params: INT2,
-        ret: Bool,
+        ret: Shape::Scalar(Bool),
     },
     Row {
         prim: Primitive::Ltu,
         name: "ltu",
         params: INT2,
-        ret: Bool,
+        ret: Shape::Scalar(Bool),
     },
 ];
 
@@ -187,12 +260,12 @@ impl Primitive {
     }
 }
 
-/// Checks an intrinsic declaration against the closed table: its name, its arity, and the scalar
-/// type of each parameter and of the result. The reader and the desugarer both check their
-/// declarations here, so one rule decides which intrinsics exist and what each takes. A declaration
-/// that passes names its primitive. `None` is returned when a type the declaration mentions is an
-/// error that is already reported, so a check against it is suppressed; any other mismatch is the
-/// diagnostic at the declaration.
+/// Checks an intrinsic declaration against the closed table: its name, its arity, and the shape of
+/// each parameter and of the result. The reader and the desugarer both check their declarations
+/// here, so one rule decides which intrinsics exist and what each takes. A declaration that passes
+/// names its primitive. `None` is returned when a type the declaration mentions is an error that is
+/// already reported, so a check against it is suppressed; any other mismatch is the diagnostic at
+/// the declaration.
 pub fn check_declaration(
     program: &Program,
     name: &str,
@@ -212,10 +285,10 @@ pub fn check_declaration(
         "({}) -> {}",
         row.params
             .iter()
-            .map(|s| scalar_name(*s))
+            .map(|s| shape_name(*s))
             .collect::<Vec<_>>()
             .join(", "),
-        scalar_name(row.ret)
+        shape_name(row.ret)
     );
     if params.len() != row.params.len() {
         return Err(Box::new(
@@ -231,20 +304,6 @@ pub fn check_declaration(
             .with_note(format!("the signature of `{name}` is {expected}")),
         ));
     }
-    let bool_def = program.lang.get(Lang::Bool);
-    let scalar_of = |ty: TypeId| match program.types.get(ty) {
-        Ty::Int => Some(Scalar::Int),
-        Ty::Data(d) if Some(d) == bool_def => Some(Scalar::Bool),
-        _ => None,
-    };
-    // A parameter may be a view of an `Int`: a view of a plain `Int` is that `Int`'s value, so the
-    // comparisons of the operator traits, which take their operands by view, are the intrinsics.
-    let param_scalar_of = |ty: TypeId| match program.types.get(ty) {
-        Ty::Ref(RefMode::View, inner) if matches!(program.types.get(inner), Ty::Int) => {
-            Some(Scalar::Int)
-        }
-        _ => scalar_of(ty),
-    };
     let Some(ret) = ret else { return Ok(None) };
     let Some(param_tys) = params.iter().map(|p| p.ty).collect::<Option<Vec<TypeId>>>() else {
         return Ok(None);
@@ -252,8 +311,8 @@ pub fn check_declaration(
     let params_ok = param_tys
         .iter()
         .zip(row.params)
-        .all(|(&ty, want)| param_scalar_of(ty) == Some(*want));
-    if !(params_ok && scalar_of(ret) == Some(row.ret)) {
+        .all(|(&ty, &want)| has_shape(program, ty, want, true));
+    if !(params_ok && has_shape(program, ret, row.ret, false)) {
         return Err(Box::new(
             Diagnostic::new(
                 Code::TypeMismatch,
@@ -266,11 +325,96 @@ pub fn check_declaration(
     Ok(Some(row.prim))
 }
 
-/// The surface name of a scalar, as a signature in a diagnostic writes it.
-fn scalar_name(scalar: Scalar) -> &'static str {
-    match scalar {
-        Scalar::Int => "Int",
-        Scalar::Bool => "Bool",
+/// Whether a type has a shape. A parameter (`param`) of an `Int` shape also takes a view of an `Int`:
+/// a view of a plain `Int` is that `Int`'s value, so the comparisons of the operator traits, which
+/// take their operands by view, are the intrinsics.
+fn has_shape(program: &Program, ty: TypeId, shape: Shape, param: bool) -> bool {
+    let types = &program.types;
+    let lang = |role: Lang| program.lang.get(role);
+    match shape {
+        Shape::Scalar(Int) => match types.get(ty) {
+            Ty::Int => true,
+            Ty::Ref(RefMode::View, inner) => param && matches!(types.get(inner), Ty::Int),
+            _ => false,
+        },
+        Shape::Scalar(Bool) => is_data(types, ty, lang(Lang::Bool)),
+        Shape::Unit => is_data(types, ty, lang(Lang::Unit)),
+        Shape::Elem => matches!(types.get(ty), Ty::Param { index: 0, .. }),
+        Shape::Buf => is_buf_of_elem(program, ty),
+        Shape::BufRef(mode) => match types.get(ty) {
+            Ty::Ref(m, inner) => m == mode && is_buf_of_elem(program, inner),
+            _ => false,
+        },
+        Shape::Option => match applied(types, ty) {
+            Some((head, args)) if args.len() == 1 => {
+                is_data(types, head, lang(Lang::Option))
+                    && has_shape(program, args[0], Shape::Elem, false)
+            }
+            _ => false,
+        },
+        Shape::ResultElem => result_of(program, ty, Shape::Unit, Shape::Elem),
+        Shape::ResultBuf => result_of(program, ty, Shape::Unit, Shape::Buf),
+    }
+}
+
+/// `Result[ok, err]`, with each argument of the given shape.
+fn result_of(program: &Program, ty: TypeId, ok: Shape, err: Shape) -> bool {
+    let types = &program.types;
+    match applied(types, ty) {
+        Some((head, args)) if args.len() == 2 => {
+            is_data(types, head, program.lang.get(Lang::Result))
+                && has_shape(program, args[0], ok, false)
+                && has_shape(program, args[1], err, false)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a type is `Buf[T]` for the element `T`.
+fn is_buf_of_elem(program: &Program, ty: TypeId) -> bool {
+    match applied(&program.types, ty) {
+        Some((head, args)) if args.len() == 1 => {
+            is_data(&program.types, head, program.lang.get(Lang::Buf))
+                && has_shape(program, args[0], Shape::Elem, false)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a type is the data type `def` (not applied).
+fn is_data(types: &Types, ty: TypeId, def: Option<DefId>) -> bool {
+    matches!(types.get(ty), Ty::Data(d) if Some(d) == def)
+}
+
+/// The head and the arguments of an applied type, when it is one: `Result[A, B]` is
+/// `(Result, [A, B])`. The spine is walked once.
+fn applied(types: &Types, ty: TypeId) -> Option<(TypeId, Vec<TypeId>)> {
+    let mut args = Vec::new();
+    let mut current = ty;
+    while let Ty::Apply(f, a) = types.get(current) {
+        args.push(a);
+        current = f;
+    }
+    if args.is_empty() {
+        return None;
+    }
+    args.reverse();
+    Some((current, args))
+}
+
+/// The surface name of a shape, as a signature in a diagnostic writes it.
+fn shape_name(shape: Shape) -> &'static str {
+    match shape {
+        Shape::Scalar(Int) => "Int",
+        Shape::Scalar(Bool) => "Bool",
+        Shape::Unit => "Unit",
+        Shape::Elem => "T",
+        Shape::Buf => "Buf[T]",
+        Shape::BufRef(RefMode::View) => "view Buf[T]",
+        Shape::BufRef(RefMode::Edit) => "edit Buf[T]",
+        Shape::Option => "Option[T]",
+        Shape::ResultElem => "Result[Unit, T]",
+        Shape::ResultBuf => "Result[Unit, Buf[T]]",
     }
 }
 

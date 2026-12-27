@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use iona_core::{Lang, Scalar};
+use iona_core::{Lang, Scalar, Shape};
 
 use crate::model::{
     Arm, ArmKey, CtorId, DataId, Function, GlobalDef, GlobalId, LocalId, LocalKind, MatchMode,
@@ -165,13 +165,20 @@ pub fn verify(m: &Module) -> Result<(), VerifyError> {
             Ty::Ref(RefMode::View, target) if m.ty(target) == Ty::Int => Some(Scalar::Int),
             _ => scalar(ty),
         };
+        // The scalar shapes are checked against the types here. A buffer shape is checked by the core
+        // when the declaration is read; its instances are not yet verified against their element type.
+        let scalar_of_shape = |shape: Shape| match shape {
+            Shape::Scalar(s) => Some(s),
+            _ => None,
+        };
         let params_ok = decl.params.len() == row.params.len()
             && decl
                 .params
                 .iter()
                 .zip(row.params)
-                .all(|(&ty, &want)| param(ty) == Some(want));
-        if !params_ok || scalar(decl.ret) != Some(row.ret) {
+                .all(|(&ty, &want)| scalar_of_shape(want).is_none_or(|s| param(ty) == Some(s)));
+        let ret_ok = scalar_of_shape(row.ret).is_none_or(|s| scalar(decl.ret) == Some(s));
+        if !params_ok || !ret_ok {
             return Err(VerifyError {
                 code: Code::Type,
                 function: row.name.to_owned(),

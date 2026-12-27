@@ -119,6 +119,14 @@ fn intrinsic_op(prim: Primitive, args: &[ValueId]) -> Option<Op> {
         Primitive::Lt => bin(BinOp::Lt),
         Primitive::Le => bin(BinOp::Le),
         Primitive::Ltu => bin(BinOp::Ltu),
+        // The buffer operations are runtime calls, and are not lowered yet.
+        Primitive::BufNew
+        | Primitive::BufCapacity
+        | Primitive::BufLen
+        | Primitive::BufPush
+        | Primitive::BufPop
+        | Primitive::BufGrow
+        | Primitive::BufDelete => None,
     }
 }
 

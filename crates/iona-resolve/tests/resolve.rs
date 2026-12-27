@@ -835,7 +835,7 @@ fn the_standard_library_marks_every_lang_role_once() {
     // at the library, so a clean program means every role is present and well formed.
     let p = prog(&[("main.iona", "fn main () -> Int = 1\n")]);
     p.expect_clean();
-    for lang in Lang::ALL {
+    for lang in Lang::ALL.into_iter().filter(|lang| !lang.optional_in_std()) {
         assert!(p.res.lang(lang).is_some(), "no `{}` role", lang.word());
     }
 }

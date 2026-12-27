@@ -1,0 +1,28 @@
+// The runtime's buffers: an owned buffer of one element type, with a fixed capacity and a fill
+// mark. Its full slots are a prefix, so push and pop work at the mark. It is outside the prelude,
+// so a program asks for it by importing it. Application code should use the library's containers
+// instead; these are for writing new ones.
+import std.unit with Unit
+import std.option with Option, Some, None
+import std.result with Result, Ok, Err
+
+lang "buf" pub type Buf[T] {}
+
+// A buffer with room for `capacity` elements, and none of them full.
+pub fn buf_new[T] (capacity : Int) -> Buf[T]
+
+// The number of slots the buffer has, and the number of full slots.
+pub fn buf_capacity[T] (b : view Buf[T]) -> Int
+pub fn buf_len[T] (b : view Buf[T]) -> Int
+
+// Adds an element at the fill mark. A full buffer gives the element back.
+pub fn buf_push[T] (b : edit Buf[T]) (x : T) -> Result[Unit, T]
+
+// Removes the element at the fill mark, if there is one.
+pub fn buf_pop[T] (b : edit Buf[T]) -> Option[T]
+
+// Sets the capacity. A capacity below the fill mark is raised to the fill mark, so no element moves.
+pub fn buf_grow[T] (b : edit Buf[T]) (capacity : Int) -> Unit
+
+// Frees an empty buffer. A buffer with elements in it is given back.
+pub fn buf_delete[T] (b : Buf[T]) -> Result[Unit, Buf[T]]

@@ -455,7 +455,8 @@ pub fn resolve_entry(
         for &m in &program.order {
             process_module(&mut cx, m);
         }
-        for lang in Lang::ALL {
+        // A role the library marks only in its internals (the buffers) need not be declared.
+        for lang in Lang::ALL.into_iter().filter(|lang| !lang.optional_in_std()) {
             if cx.lang[lang as usize].is_none() {
                 cx.diags.push(Diagnostic::new(
                     Code::LangRoleMissing,

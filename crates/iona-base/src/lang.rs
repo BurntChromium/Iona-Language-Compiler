@@ -10,6 +10,9 @@ pub enum LangRole {
     Option,
     Result,
     Never,
+    /// The owned buffer of a type's elements: a primitive whose instances the runtime builds. It is
+    /// declared with no constructors and one type parameter, in the standard library's internals.
+    Buf,
     /// The equality trait family: `==` and `!=` call its method.
     Eq,
     /// The order trait family: `<` and `<=` call its methods, and `>` and `>=` negate them.
@@ -30,12 +33,13 @@ pub enum LangRole {
 
 impl LangRole {
     /// Every role, in declaration order.
-    pub const ALL: [LangRole; 13] = [
+    pub const ALL: [LangRole; 14] = [
         LangRole::Bool,
         LangRole::Unit,
         LangRole::Option,
         LangRole::Result,
         LangRole::Never,
+        LangRole::Buf,
         LangRole::Eq,
         LangRole::Ord,
         LangRole::Add,
@@ -48,6 +52,12 @@ impl LangRole {
     /// The number of roles, for tables indexed by `role as usize`.
     pub const COUNT: usize = LangRole::ALL.len();
 
+    /// Whether the standard library must declare this role. The buffers are declared only where the
+    /// library's internals are imported, so their role is optional.
+    pub fn optional_in_std(self) -> bool {
+        matches!(self, LangRole::Buf)
+    }
+
     /// The role's word in a `lang` marker.
     pub fn word(self) -> &'static str {
         match self {
@@ -56,6 +66,7 @@ impl LangRole {
             LangRole::Option => "option",
             LangRole::Result => "result",
             LangRole::Never => "never",
+            LangRole::Buf => "buf",
             LangRole::Eq => "eq",
             LangRole::Ord => "ord",
             LangRole::Add => "add",

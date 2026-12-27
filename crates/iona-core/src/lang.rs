@@ -21,11 +21,23 @@ pub enum Lang {
     /// The type of a fallible value: `Ok` with the value, then `Err` with the error. The postfix `?`
     /// is a match on it, and returns its `Err` from the function.
     Result,
+    /// The type of a value that may be missing: `Some` with the value, then `None`.
+    Option,
+    /// The owned buffer of a type's elements, whose instances the runtime builds. It has no
+    /// constructors and one type parameter ([Buffers](docs)).
+    Buf,
 }
 
 impl Lang {
     /// Every role the core reads, in declaration order.
-    pub const ALL: [Lang; 4] = [Lang::Unit, Lang::Bool, Lang::Never, Lang::Result];
+    pub const ALL: [Lang; 6] = [
+        Lang::Unit,
+        Lang::Bool,
+        Lang::Never,
+        Lang::Result,
+        Lang::Option,
+        Lang::Buf,
+    ];
 
     /// The shared role this one is.
     pub fn role(self) -> LangRole {
@@ -34,7 +46,15 @@ impl Lang {
             Lang::Bool => LangRole::Bool,
             Lang::Never => LangRole::Never,
             Lang::Result => LangRole::Result,
+            Lang::Option => LangRole::Option,
+            Lang::Buf => LangRole::Buf,
         }
+    }
+
+    /// Whether the textual prelude may leave this role unmarked. The core's own rules need the first
+    /// four. `Option` is the library's, and `Buf` is marked only where the library's internals are read.
+    pub fn optional_in_prelude(self) -> bool {
+        matches!(self, Lang::Option | Lang::Buf)
     }
 
     /// The role's word in a `lang` marker, in the core and in SIR.

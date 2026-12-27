@@ -161,7 +161,10 @@ fn named_pair<'a>(ctx: &mut Ctx<'_, 'a>, node: u32) -> Result<(&'a str, u32), St
 /// prelude. Returns whether every role is marked.
 fn check_lang_roles_marked(program: &Program, diags: &mut Vec<Diagnostic>, prelude: Span) -> bool {
     let mut marked_all = true;
-    for lang in Lang::ALL {
+    for lang in Lang::ALL
+        .into_iter()
+        .filter(|lang| !lang.optional_in_prelude())
+    {
         if program.lang.get(lang).is_none() {
             marked_all = false;
             diags.push(
@@ -195,14 +198,18 @@ fn check_lang_shapes(program: &Program, diags: &mut Vec<Diagnostic>) -> bool {
         let (count, shape) = match lang {
             Lang::Unit => (1, "exactly one constructor, with no fields"),
             Lang::Bool => (2, "exactly two constructors, with no fields, false first"),
-            Lang::Never => (0, "no constructors"),
+            Lang::Never | Lang::Buf => (0, "no constructors"),
+            Lang::Option => (
+                2,
+                "exactly two constructors, `Some` with one field, then `None`",
+            ),
             Lang::Result => (
                 2,
                 "exactly two constructors, `Ok` then `Err`, with one field each",
             ),
         };
         // A result's constructors carry the value and the error; the other roles have no fields.
-        let fieldless = lang == Lang::Result
+        let fieldless = matches!(lang, Lang::Result | Lang::Option)
             || ctors.iter().all(|ctor| {
                 matches!(
                     &program.defs[ctor.index()].kind,
