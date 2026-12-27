@@ -50,7 +50,10 @@ impl<'a> Parser<'a> {
             self.leaf(N::Name, name);
             let mut type_args = false;
             // In an expression, a `[` after a lowercase name may be an index, which `postfix` takes.
-            let index = mode == PathMode::Expr && !is_upper && self.bracket_is_index();
+            let index = mode == PathMode::Expr
+                && !is_upper
+                && self.at(K::LBracket)
+                && self.bracket_is_index();
             if self.at(K::LBracket)
                 && !index
                 && !matches!(mode, PathMode::Import | PathMode::Pattern)
