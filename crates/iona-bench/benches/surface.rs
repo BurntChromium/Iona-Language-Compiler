@@ -5,7 +5,7 @@
 //! The sizes are 200 and 2000 functions. Throughput is in bytes of source, so the rates compare
 //! across sizes.
 //!
-//! Run with `cargo bench -p iona-bench --bench surface`.
+//! Run with `cargo bench -p iona-bench --features bench --bench surface`.
 
 use std::hint::black_box;
 use std::path::{Path, PathBuf};

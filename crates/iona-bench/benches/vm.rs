@@ -1,6 +1,6 @@
 //! Criterion benches of the bytecode: decoding and verifying, and the VM's run loop.
 //!
-//! Run with `cargo bench -p iona-bench --bench vm`.
+//! Run with `cargo bench -p iona-bench --features bench --bench vm`.
 
 use std::hint::black_box;
 

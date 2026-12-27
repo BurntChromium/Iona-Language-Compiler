@@ -215,7 +215,7 @@ def stage_timings():
         # Criterion keeps old estimates; only this run's may be read.
         shutil.rmtree(os.path.join(criterion, group), ignore_errors=True)
     bench = subprocess.run(
-        ["cargo", "bench", "-p", "iona-bench", "--bench", "surface"],
+        ["cargo", "bench", "-p", "iona-bench", "--features", "bench", "--bench", "surface"],
         cwd=ROOT,
         capture_output=True,
         text=True,

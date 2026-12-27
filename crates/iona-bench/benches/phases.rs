@@ -4,7 +4,7 @@
 //! are measured per byte of source. Renders are measured per diagnostic, and runs per unit of
 //! the case's size (a call, a function or a list cell), so that the rates compare across sizes.
 //!
-//! Run with `cargo bench -p iona-bench`.
+//! Run with `cargo bench -p iona-bench --features bench`.
 
 use std::hint::black_box;
 

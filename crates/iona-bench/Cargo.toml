@@ -18,23 +18,34 @@ iona-syntax = { path = "../iona-syntax" }
 iona-resolve = { path = "../iona-resolve" }
 iona-mir = { path = "../iona-mir" }
 
-[dev-dependencies]
-# Criterion's default features add plotting and rayon, which the benches here do not use. Only
+# Criterion is needed only by the benches, and is optional so that `cargo test` does not build it:
+# with it as a dev-dependency, every test build of this crate compiled criterion and its dependencies.
+# Its default features add plotting and rayon, which the benches here do not use; only
 # `cargo_bench_support` is needed, so that `cargo bench` runs the bench files as harness-less
 # binaries that report through Criterion.
-criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+[dependencies.criterion]
+version = "0.8"
+default-features = false
+features = ["cargo_bench_support"]
+optional = true
+
+[features]
+bench = ["dep:criterion"]
 
 [[bench]]
 name = "phases"
 harness = false
+required-features = ["bench"]
 
 [[bench]]
 name = "vm"
 harness = false
+required-features = ["bench"]
 
 [[bench]]
 name = "surface"
 harness = false
+required-features = ["bench"]
 
 [lib]
 # The library has no benchmarks of its own; the benches are in `benches/`.
