@@ -67,6 +67,11 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
                     if callee < n && has_body(callee) {
                         callees[index].push(callee);
                     }
+                    // A trait method's effects are those of its implementations, so a caller is
+                    // checked after each of them.
+                    if callee < n {
+                        callees[index].extend_from_slice(env.implementations(callee));
+                    }
                 }
             }
             callees[index].sort_unstable();

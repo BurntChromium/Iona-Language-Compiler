@@ -3,6 +3,17 @@
 use super::*;
 
 impl<'a, 'e> Walker<'a, 'e> {
+    /// The contract of a call to a definition: its own, and for a trait method, those of every
+    /// implementation, since the call runs one of them.
+    fn callee_contract(&self, def: usize) -> Contract {
+        self.env
+            .implementations(def)
+            .iter()
+            .fold(self.contracts[def].clone(), |acc, &imp| {
+                acc.union(&self.contracts[imp])
+            })
+    }
+
     pub(super) fn call(&mut self, i: usize) {
         let body = self.body;
         let def_index = body.payload[i] as usize;
@@ -16,7 +27,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 def.name.clone(),
                 *ret,
                 disjoint.clone(),
-                self.contracts[def_index].clone(),
+                self.callee_contract(def_index),
             ),
             DefKind::Intrinsic {
                 prim, params, ret, ..

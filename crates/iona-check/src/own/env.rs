@@ -12,14 +12,44 @@ use iona_core::{DefId, DefKind, Lang, Named, Program, RefMode, Ty, TypeId};
 pub struct Env<'a> {
     pub program: &'a Program,
     payloads: RefCell<HashMap<TypeId, Rc<[TypeId]>>>,
+    /// The implementations of each trait method, by the method's definition. A call to a trait
+    /// method runs one of them, which one is decided only when the call is instantiated, so its
+    /// effects are those of all of them.
+    implementations: HashMap<usize, Vec<usize>>,
 }
 
 impl<'a> Env<'a> {
     pub fn new(program: &'a Program) -> Self {
+        let mut implementations: HashMap<usize, Vec<usize>> = HashMap::new();
+        for def in &program.defs {
+            let DefKind::Impl {
+                trait_def, methods, ..
+            } = &def.kind
+            else {
+                continue;
+            };
+            let DefKind::Trait { methods: required } = &program.defs[trait_def.index()].kind else {
+                continue;
+            };
+            for (&required, implemented) in required.iter().zip(methods) {
+                if let Some(implemented) = implemented {
+                    implementations
+                        .entry(required.index())
+                        .or_default()
+                        .push(implemented.index());
+                }
+            }
+        }
         Env {
             program,
             payloads: RefCell::new(HashMap::new()),
+            implementations,
         }
+    }
+
+    /// The implementations of a trait method, or none when the definition is not one.
+    pub fn implementations(&self, method: usize) -> &[usize] {
+        self.implementations.get(&method).map_or(&[], Vec::as_slice)
     }
 
     pub fn ty(&self, ty: TypeId) -> Ty {
