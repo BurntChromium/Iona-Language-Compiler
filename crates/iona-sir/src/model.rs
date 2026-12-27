@@ -190,6 +190,28 @@ pub enum GlobalDef {
     Undefined,
     Fn(FnId),
     Intrinsic(u32),
+    /// A required method of a trait, by its slot among the trait's methods. It has no body: a call of it
+    /// takes its implementation from the call's first witness, and monomorphization makes it a call of
+    /// that implementation's method.
+    Method(u32),
+}
+
+/// The evidence of one bound of a call: the implementation of the bound's trait for the type it is
+/// on, by its index in [`Module::impls`], or the caller's witness of the same bound, by its index
+/// among the caller's bounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Witness {
+    Param(u32),
+    Impl(u32),
+}
+
+/// An implementation of a trait for a data type: its name, the data type, and the method at each
+/// slot of the trait's methods.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImplDef {
+    pub trait_name: Sym,
+    pub head: DataId,
+    pub methods: Vec<GlobalId>,
 }
 
 /// A global name.
@@ -321,7 +343,8 @@ pub enum Rvalue {
     Construct(CtorId, Range, Range),
     /// A call of a global with operands, a run of [`Function::operands`]. The first range is the
     /// type arguments of the callee, a run of [`Function::type_args`].
-    Call(GlobalId, Range, Range),
+    /// The third range is its witnesses, a run of [`Function::witness_pool`].
+    Call(GlobalId, Range, Range, Range),
 }
 
 /// A statement.
@@ -392,6 +415,11 @@ pub struct Function {
     pub exit_block: Option<RegionId>,
     /// Type arguments of calls and constructions, a run of this array per node.
     pub type_args: Vec<TyId>,
+    /// The number of bounds the function declares: each call of it takes one witness per bound, and its
+    /// body refers to them by index.
+    pub witnesses: u32,
+    /// Witnesses of calls, a run of this array per call.
+    pub witness_pool: Vec<Witness>,
 }
 
 impl Function {
@@ -419,6 +447,8 @@ impl Function {
             type_names: Vec::new(),
             exit_block: None,
             type_args: Vec::new(),
+            witnesses: 0,
+            witness_pool: Vec::new(),
         }
     }
 
@@ -474,6 +504,8 @@ pub struct Module {
     /// The applied types, by id: each is declared before use with its capability, and sealed with
     /// its field types. An applied type that is interned but not declared is an error.
     pub applied: HashMap<TyId, Applied>,
+    /// The implementations of traits for data types, by index.
+    pub impls: Vec<ImplDef>,
 }
 
 impl Module {

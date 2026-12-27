@@ -16,8 +16,8 @@ use std::collections::HashMap;
 use iona_base::scc::components;
 use iona_base::{FileId, SourceMap, Span as CoreSpan};
 use iona_core::{
-    Body, DefId, DefKind, FUNCTION_SCOPE, Kind, Lang, NO_INST, Named, Program, RefMode as CoreRef,
-    RefRoots, Ty as CoreTy, TypeId as CoreTypeId, UseMode,
+    Body, DefId, DefKind, Evidence, FUNCTION_SCOPE, Kind, Lang, NO_INST, Named, Owner, Program,
+    RefMode as CoreRef, RefRoots, Ty as CoreTy, TypeId as CoreTypeId, UseMode,
 };
 
 mod chain;
@@ -30,8 +30,8 @@ use tailcall::{ArmScope, Shared};
 
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
-    Intrinsic, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode,
-    Region, RegionId, Roots, Rvalue, Span, Stmt, Sym, Ty, TyId, Widening,
+    ImplDef, Intrinsic, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range,
+    RefMode, Region, RegionId, Roots, Rvalue, Span, Stmt, Sym, Ty, TyId, Widening, Witness,
 };
 
 /// Why a body could not be lowered.
@@ -122,6 +122,9 @@ fn lower_defs(
         if !lw.lowered(def) {
             continue;
         }
+        if matches!(def.owner, Some(Owner::Trait { .. })) {
+            continue;
+        }
         let Some(body) = body.as_deref() else {
             return Err(bug("a function has no body", format!("`{}`", def.name)));
         };
@@ -129,6 +132,7 @@ fn lower_defs(
         lw.caller = index;
         let mut f = lw.function(body, params, def.name.as_str(), fid)?;
         f.type_names = lw.param_names(&def.params);
+        f.witnesses = def.bounds.len() as u32;
         lw.m.fns[fid.0 as usize] = f;
     }
     let mut data_def = vec![DataOrigin::Def(DefId::new(0)); lw.m.datas.len()];
@@ -298,6 +302,10 @@ struct Lowering<'a> {
     group_calls: Vec<u32>,
     /// The type arguments of the calls and constructions of the body being lowered, in one array.
     type_args: Vec<TyId>,
+    /// The witnesses of calls in the function being lowered, a run per call.
+    witnesses: Vec<Witness>,
+    /// The index in the module's implementations of each implementation definition.
+    impl_of: Vec<Option<u32>>,
 
     /// The arm and match scopes enclosing the current point, innermost last.
     arm_scopes: Vec<ArmScope>,
@@ -343,6 +351,7 @@ impl<'a> Lowering<'a> {
             union_of: vec![None; program.types.union_count()],
             global_of: vec![None; program.defs.len()],
             fn_of: vec![None; program.defs.len()],
+            impl_of: vec![None; program.defs.len()],
             ty_memo: HashMap::new(),
             file_syms: HashMap::new(),
             unit_ctor: None,
@@ -368,6 +377,7 @@ impl<'a> Lowering<'a> {
             caller: 0,
             group_calls: Vec::new(),
             type_args: Vec::new(),
+            witnesses: Vec::new(),
 
             arm_scopes: Vec::new(),
             lets: Vec::new(),
@@ -515,6 +525,13 @@ impl<'a> Lowering<'a> {
                     self.global_of[index] = Some(self.push_global(name, GlobalDef::Intrinsic(iid)));
                 }
                 DefKind::Fn { ret, .. } => {
+                    if let Some(Owner::Trait { slot, .. }) = def.owner {
+                        // A required method has no function: its calls are made at the implementation.
+                        let name = self.m.sym(&def.name);
+                        self.global_of[index] =
+                            Some(self.push_global(name, GlobalDef::Method(slot)));
+                        continue;
+                    }
                     let ret = self.ret_ty(*ret, def.name.as_str())?;
                     let name = self.m.sym(&def.name);
                     let fid = FnId(self.m.fns.len() as u32);
@@ -524,6 +541,47 @@ impl<'a> Lowering<'a> {
                 }
                 _ => {}
             }
+        }
+        // The implementations, once the methods they define have globals.
+        for (index, def) in program.defs.iter().enumerate() {
+            let DefKind::Impl {
+                trait_def,
+                head,
+                methods,
+            } = &def.kind
+            else {
+                continue;
+            };
+            if !self.lowered(def) {
+                continue;
+            }
+            let DefKind::Trait {
+                methods: trait_methods,
+            } = &program.defs[trait_def.index()].kind
+            else {
+                return Err(bug("an implementation", "its trait is not a trait"));
+            };
+            let mut globals = Vec::with_capacity(trait_methods.len());
+            for slot in 0..trait_methods.len() {
+                let method = methods.get(slot).copied().flatten().ok_or_else(|| {
+                    bug(
+                        "an implementation",
+                        "an implementation lacks a method of its trait",
+                    )
+                })?;
+                let global = self.global_of[method.index()]
+                    .ok_or_else(|| bug("an implementation", "a method has no global"))?;
+                globals.push(global);
+            }
+            let data = self.data_of[head.index()]
+                .ok_or_else(|| bug("an implementation", "its type is not a data type"))?;
+            let trait_name = self.m.sym(&program.defs[trait_def.index()].name);
+            self.impl_of[index] = Some(self.m.impls.len() as u32);
+            self.m.impls.push(ImplDef {
+                trait_name,
+                head: data,
+                methods: globals,
+            });
         }
         Ok(())
     }
@@ -568,6 +626,28 @@ impl<'a> Lowering<'a> {
 
     /// The type arguments of a call or construction, read from its instantiation: a count, then the
     /// core types. Appended to the function's array, and empty for a node with no instantiation.
+    /// The witnesses of a call, from the evidence the core recorded at its node: a run of the function's
+    /// witnesses per call.
+    fn witnesses_of(&mut self, node: usize) -> Result<Range, LowerError> {
+        let evidence = self.body().evidence(node);
+        let start = self.witnesses.len() as u32;
+        for term in evidence {
+            let witness = match term {
+                Evidence::Param(k) => Witness::Param(k),
+                Evidence::Impl(implementation) => {
+                    let index = self.impl_of[implementation.index()]
+                        .ok_or_else(|| bug("evidence", "evidence names no implementation"))?;
+                    Witness::Impl(index)
+                }
+            };
+            self.witnesses.push(witness);
+        }
+        Ok(Range {
+            start,
+            len: self.witnesses.len() as u32 - start,
+        })
+    }
+
     fn type_args_of(&mut self, inst: u32) -> Result<Range, LowerError> {
         if inst == NO_INST {
             return Ok(Range::default());
@@ -700,6 +780,7 @@ impl<'a> Lowering<'a> {
         self.live.clear();
         self.arm_scopes.clear();
         self.type_args.clear();
+        self.witnesses.clear();
         self.shared.clear();
         self.shared_of.clear();
         self.count_group_calls(body);
@@ -981,10 +1062,17 @@ impl<'a> Lowering<'a> {
                 let global = self.global_of[callee].ok_or_else(|| {
                     bug("a call names a definition with no global", String::new())
                 })?;
-                let targs = self.type_args_of(body.inst[i])?;
-                // Only a call within the caller's recursive group can be a tail call: any other
-                // call keeps the drop order of its scopes.
+                let witnesses = self.witnesses_of(i)?;
+                // A trait method's implementation is named by its witness, so the call has no type arguments.
+                let targs = if matches!(self.m.globals[global.ix()].def, GlobalDef::Method(_)) {
+                    Range::default()
+                } else {
+                    self.type_args_of(body.inst[i])?
+                };
+                // Only a call within the caller's recursive group can be a tail call, and one whose callee
+                // takes no witnesses: any other call keeps the drop order of its scopes.
                 if self.is_tail(i)
+                    && witnesses.count() == 0
                     && self.group[callee] == self.group[self.caller]
                     && self.tail_call(i, callee, global, targs, &args)?
                 {
@@ -999,7 +1087,7 @@ impl<'a> Lowering<'a> {
                 self.emit(
                     Stmt::Assign {
                         dst: whole(t),
-                        rv: Rvalue::Call(global, targs, range),
+                        rv: Rvalue::Call(global, targs, range, witnesses),
                     },
                     i,
                 );
@@ -1556,6 +1644,8 @@ impl<'a> Lowering<'a> {
             tail,
             type_names: Vec::new(),
             type_args: std::mem::take(&mut self.type_args),
+            witnesses: 0,
+            witness_pool: std::mem::take(&mut self.witnesses),
         }
     }
 }

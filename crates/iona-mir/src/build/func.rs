@@ -679,7 +679,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 }
                 Ok(n)
             }
-            Rvalue::Call(global, _, args) => {
+            Rvalue::Call(global, _, args, _) => {
                 let def = self.sir().globals[global.ix()].def;
                 let vals = self.operands(args)?;
                 match def {
@@ -713,6 +713,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                         Ok(out)
                     }
                     sir::GlobalDef::Undefined => self.err("a call of an undefined global"),
+                    sir::GlobalDef::Method(_) => {
+                        self.err("a call of a trait method that is not resolved")
+                    }
                 }
             }
         }
@@ -775,7 +778,7 @@ impl<'c, 'a> Lower<'c, 'a> {
     /// decision, and the marked statements are the ones this lowers; a statement that breaks that
     /// contract is a broken invariant of the SIR, reported as a build error.
     fn tail_call(&mut self, rv: Rvalue) -> Result<(), BuildError> {
-        let Rvalue::Call(global, _, args) = rv else {
+        let Rvalue::Call(global, _, args, _) = rv else {
             return self.err("a tail mark on a statement that is not a call");
         };
         let sir::GlobalDef::Fn(fid) = self.sir().globals[global.ix()].def else {

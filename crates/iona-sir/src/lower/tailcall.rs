@@ -268,7 +268,7 @@ impl Lowering<'_> {
         self.emit_tail(
             Stmt::Assign {
                 dst: whole(self.result_local()),
-                rv: Rvalue::Call(global, targs, range),
+                rv: Rvalue::Call(global, targs, range, Range::default()),
             },
             node,
         );
@@ -496,7 +496,12 @@ impl Lowering<'_> {
         let range = self.operand_range(&ops);
         let call = Stmt::Assign {
             dst: whole(self.result_local()),
-            rv: Rvalue::Call(self.shared[s].global, Range::default(), range),
+            rv: Rvalue::Call(
+                self.shared[s].global,
+                Range::default(),
+                range,
+                Range::default(),
+            ),
         };
         after.push((call, None));
         let tail_at = after.len() - 1;

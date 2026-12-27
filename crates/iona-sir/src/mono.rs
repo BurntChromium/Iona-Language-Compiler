@@ -23,7 +23,7 @@ use iona_core::{DefId, Program, Ty as CoreTy, TypeId as CoreTypeId, capability};
 use crate::lower::{DataOrigin, Origins};
 use crate::model::{
     ArmKey, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId, Module, Range,
-    Rvalue, Stmt, Ty, TyId, Widening,
+    Rvalue, Stmt, Ty, TyId, Widening, Witness,
 };
 
 /// The most instances of one program that are made. Each instance is a function or a data type, so
@@ -66,6 +66,7 @@ pub fn monomorphize_with_limit(
 ) -> Result<(Module, Vec<DefId>), MonoError> {
     let mut mono = Mono {
         src: module,
+        wenv: Vec::new(),
         origins,
         core: program,
         out: Module::new(),
@@ -104,9 +105,11 @@ struct Mono<'a> {
     /// The core type of each output data type, by its id.
     core_of_data: Vec<CoreTypeId>,
     /// The output function of each source function instance, by its arguments.
-    fn_instances: HashMap<(FnId, Vec<TyId>), FnId>,
-    /// The functions allocated and not yet copied, with their source function and arguments.
-    fn_queue: Vec<(FnId, Vec<TyId>, FnId)>,
+    fn_instances: HashMap<(FnId, Vec<TyId>, Vec<Witness>), FnId>,
+    /// The functions allocated and not yet copied, with their source function, arguments and witnesses.
+    fn_queue: Vec<(FnId, Vec<TyId>, Vec<Witness>, FnId)>,
+    /// The witnesses of the instance in hand, as the output implementations: the caller's own bounds.
+    wenv: Vec<Witness>,
     /// The global of each output function, by its id.
     fn_global: Vec<GlobalId>,
     /// The core definition each output function was copied from, by its id.
@@ -160,10 +163,12 @@ impl Mono<'_> {
             match global.def {
                 GlobalDef::Fn(f) => {
                     if src.fns[f.ix()].type_names.is_empty() {
-                        let id = self.fn_instance(f, Vec::new())?;
+                        let id = self.fn_instance(f, Vec::new(), Vec::new())?;
                         self.global_map[g] = Some(self.fn_global[id.ix()]);
                     }
                 }
+                // A required method has no function of its own: its calls are made at the implementations.
+                GlobalDef::Method(_) => {}
                 GlobalDef::Intrinsic(i) => {
                     let name = self.out.sym(src.name(global.name));
                     let id = GlobalId(self.out.globals.len() as u32);
@@ -182,8 +187,8 @@ impl Mono<'_> {
         loop {
             if let Some((d, args, id)) = self.data_queue.pop() {
                 self.fill_data(d, args, id)?;
-            } else if let Some((f, env, id)) = self.fn_queue.pop() {
-                self.fill_fn(f, env, id)?;
+            } else if let Some((f, env, wit, id)) = self.fn_queue.pop() {
+                self.fill_fn(f, env, wit, id)?;
             } else {
                 break;
             }
@@ -358,19 +363,24 @@ impl Mono<'_> {
     }
 
     /// The output function of an instance of a source function, made on its first use.
-    fn fn_instance(&mut self, f: FnId, env: Vec<TyId>) -> Result<FnId, MonoError> {
-        if let Some(&id) = self.fn_instances.get(&(f, env.clone())) {
+    fn fn_instance(
+        &mut self,
+        f: FnId,
+        env: Vec<TyId>,
+        wit: Vec<Witness>,
+    ) -> Result<FnId, MonoError> {
+        if let Some(&id) = self.fn_instances.get(&(f, env.clone(), wit.clone())) {
             return Ok(id);
         }
-        // A function with no type parameters is one instance, which is not a copy of anything.
-        if !env.is_empty() {
+        // A function with no type parameters and no bounds is one instance, which is not a copy of anything.
+        if !env.is_empty() || !wit.is_empty() {
             self.count_instance()?;
         }
         let src = self.src;
         let source = &src.fns[f.ix()];
-        if env.len() != source.type_names.len() {
+        if env.len() != source.type_names.len() || wit.len() != source.witnesses as usize {
             return Err(bug(
-                "a call gives a generic function the wrong number of type arguments",
+                "a call gives a generic function the wrong number of type arguments or witnesses",
             ));
         }
         let text = if env.is_empty() {
@@ -391,22 +401,31 @@ impl Mono<'_> {
         });
         self.fn_global.push(global);
         self.fn_def.push(self.origins.func[f.ix()]);
-        self.fn_instances.insert((f, env.clone()), id);
-        self.fn_queue.push((f, env, id));
+        self.fn_instances.insert((f, env.clone(), wit.clone()), id);
+        self.fn_queue.push((f, env, wit, id));
         Ok(id)
     }
 
     /// Copies a source function under its arguments: its locals' types, its calls and constructions,
     /// and the constructors its matches name, are rewritten; everything else is the source's.
-    fn fill_fn(&mut self, f: FnId, env: Vec<TyId>, id: FnId) -> Result<(), MonoError> {
+    fn fill_fn(
+        &mut self,
+        f: FnId,
+        env: Vec<TyId>,
+        wit: Vec<Witness>,
+        id: FnId,
+    ) -> Result<(), MonoError> {
         let src = self.src;
         let source = &src.fns[f.ix()];
         self.current = Some(f);
         self.env = env.clone();
+        self.wenv = wit;
         self.memo.clear();
         let mut func = source.clone();
         func.name = self.out.fns[id.ix()].name;
         func.type_names.clear();
+        func.witnesses = 0;
+        func.witness_pool.clear();
         func.type_args.clear();
         func.ret = self.conc(source.ret)?;
         for (l, local) in source.locals.iter().enumerate() {
@@ -416,12 +435,13 @@ impl Mono<'_> {
             match func.stmts[i] {
                 Stmt::Assign {
                     dst,
-                    rv: Rvalue::Call(g, targs, ops),
+                    rv: Rvalue::Call(g, targs, ops, wr),
                 } => {
-                    let callee = self.call_global(g, targs, source)?;
+                    let wit = self.witnesses_of(wr, source)?;
+                    let callee = self.call_global(g, targs, wit, source)?;
                     func.stmts[i] = Stmt::Assign {
                         dst,
-                        rv: Rvalue::Call(callee, Range::default(), ops),
+                        rv: Rvalue::Call(callee, Range::default(), ops, Range::default()),
                     };
                 }
                 // A widening's data types are non-generic, so they are the output's data types.
@@ -488,14 +508,27 @@ impl Mono<'_> {
         &mut self,
         g: GlobalId,
         targs: Range,
+        wit: Vec<Witness>,
         caller: &Function,
     ) -> Result<GlobalId, MonoError> {
         let src = self.src;
         match src.globals[g.ix()].def {
             GlobalDef::Fn(f) => {
                 let args = self.type_args(targs, caller)?;
-                let id = self.fn_instance(f, args)?;
+                let id = self.fn_instance(f, args, wit)?;
                 Ok(self.fn_global[id.ix()])
+            }
+            // The implementation the first witness names is chosen by the core, so this is a lookup of its
+            // method at the trait method's slot, not a selection.
+            GlobalDef::Method(slot) => {
+                let Some(&Witness::Impl(implementation)) = wit.first() else {
+                    return Err(bug("a trait method is called with no implementation"));
+                };
+                let method = *src.impls[implementation as usize]
+                    .methods
+                    .get(slot as usize)
+                    .ok_or_else(|| bug("an implementation lacks a method of its trait"))?;
+                self.call_global(method, Range::default(), Vec::new(), caller)
             }
             GlobalDef::Intrinsic(_) => {
                 self.global_map[g.ix()].ok_or_else(|| bug("an intrinsic has no global"))
@@ -580,5 +613,23 @@ impl Mono<'_> {
         for (d, &rep) in group.iter().enumerate() {
             self.out.datas[d].group = DataId(rep as u32);
         }
+    }
+}
+
+impl Mono<'_> {
+    /// The witnesses of a call in the instance in hand: the caller's own witnesses for a witness it
+    /// takes from its bounds, and the implementations the core chose for the others.
+    fn witnesses_of(&mut self, range: Range, caller: &Function) -> Result<Vec<Witness>, MonoError> {
+        let mut out = Vec::with_capacity(range.count());
+        for &witness in &caller.witness_pool[range.ix()] {
+            out.push(match witness {
+                Witness::Param(k) => *self
+                    .wenv
+                    .get(k as usize)
+                    .ok_or_else(|| bug("a witness names no bound of its instance"))?,
+                Witness::Impl(i) => Witness::Impl(i),
+            });
+        }
+        Ok(out)
     }
 }

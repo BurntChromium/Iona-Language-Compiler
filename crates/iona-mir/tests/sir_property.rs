@@ -234,7 +234,7 @@ impl<'m> Eval<'m> {
                     _ => return Err("a widening of an empty value".to_owned()),
                 }
             }
-            Rvalue::Call(global, _, args) => {
+            Rvalue::Call(global, _, args, _) => {
                 let vals = self.operands(f, *args);
                 match m.globals[global.ix()].def {
                     GlobalDef::Fn(fid) => self.call(fid.ix(), vals)?,
@@ -242,6 +242,9 @@ impl<'m> Eval<'m> {
                         intrinsic(m.intrinsics[i as usize].prim.name(), &vals)?
                     }
                     GlobalDef::Undefined => return Err("a call of an undefined global".to_owned()),
+                    GlobalDef::Method(_) => {
+                        return Err("a call of an unresolved trait method".to_owned());
+                    }
                 }
             }
         })

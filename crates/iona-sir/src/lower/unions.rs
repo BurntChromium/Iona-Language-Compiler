@@ -36,7 +36,7 @@ impl<'a> Lowering<'a> {
         let rv = if let Some(from) = union_source {
             let widener = self.union_widener(from, index)?;
             let args = self.operand_range(&[val.op]);
-            Rvalue::Call(widener, Range::default(), args)
+            Rvalue::Call(widener, Range::default(), args, Range::default())
         } else {
             // A constructor's value is of its member's type, whatever type the node has.
             let member = if body.kind[i] == Kind::Construct {

@@ -127,7 +127,13 @@ const RAISERS: &[(Code, &[(&str, &str)])] = &[
     (Code::ImportCycle, &[("iona-resolve", "")]),
     (Code::PrivateAccess, &[("iona-resolve", "")]),
     (Code::PubImportNeedsList, &[("iona-resolve", "")]),
-    (Code::MissingBody, &[("iona-resolve", "")]),
+    (
+        Code::MissingBody,
+        &[
+            ("iona-resolve", "a function with no body"),
+            ("iona-desugar", "an implementation method with no body"),
+        ],
+    ),
     (Code::MissingResultType, &[("iona-resolve", "")]),
     (Code::LangOutsideStd, &[("iona-resolve", "")]),
     (Code::LangRoleUnknown, &[("iona-resolve", "")]),
@@ -136,6 +142,26 @@ const RAISERS: &[(Code, &[(&str, &str)])] = &[
     (Code::LangRoleShape, &[("iona-resolve", "")]),
     (Code::AmbiguousConstructor, &[("iona-infer", "")]),
     (Code::TypeAnnotationNeeded, &[("iona-infer", "")]),
+    (
+        Code::UnknownTrait,
+        &[
+            (
+                "iona-resolve",
+                "a trait named in a bound or an implementation that is not in scope",
+            ),
+            (
+                "iona-desugar",
+                "a trait named in an implementation whose name resolves to something else",
+            ),
+        ],
+    ),
+    (Code::MissingMethod, &[("iona-desugar", "")]),
+    (Code::ExtraMethod, &[("iona-desugar", "")]),
+    (Code::SignatureMismatch, &[("iona-desugar", "")]),
+    (Code::DuplicateImpl, &[("iona-desugar", "")]),
+    (Code::OrphanImpl, &[("iona-desugar", "")]),
+    (Code::AmbiguousMethod, &[("iona-infer", "")]),
+    (Code::TraitNotImplemented, &[("iona-infer", "")]),
     (Code::NotSupportedYet, &[("iona-desugar", "")]),
     (Code::PolymorphicRecursion, &[("iona-infer", "")]),
     (Code::UnboundedType, &[("iona-desugar", "")]),

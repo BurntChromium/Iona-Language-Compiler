@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, DataId, Function, LocalKind, MatchMode, Module, Operand, Place,
-    Range, RefMode, Region, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
+    Range, RefMode, Region, RegionId, Roots, Rvalue, Stmt, Ty, TyId, Witness,
 };
 
 /// Writes a list of type parameter names in brackets, when there are any.
@@ -407,6 +407,24 @@ fn print_operands(m: &Module, func: &Function, range: Range, out: &mut String) {
 }
 
 /// The type arguments of a call or construction, in brackets when there are any.
+/// The witnesses of a call, after its operands, when it has any.
+fn print_witnesses(func: &Function, range: Range, out: &mut String) {
+    if range.count() == 0 {
+        return;
+    }
+    out.push_str(" with [");
+    for (i, witness) in func.witness_pool[range.ix()].iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        match witness {
+            Witness::Param(k) => out.push_str(&format!("param {k}")),
+            Witness::Impl(n) => out.push_str(&format!("impl {n}")),
+        }
+    }
+    out.push(']');
+}
+
 fn print_type_args(m: &Module, func: &Function, range: Range, out: &mut String) {
     let args = &func.type_args[range.ix()];
     if args.is_empty() {
@@ -446,11 +464,12 @@ fn print_rvalue(m: &Module, func: &Function, rv: Rvalue, out: &mut String) {
             print_type_args(m, func, targs, out);
             print_operands(m, func, args, out);
         }
-        Rvalue::Call(global, targs, args) => {
+        Rvalue::Call(global, targs, args, witnesses) => {
             out.push_str("call ");
             out.push_str(m.name(m.globals[global.ix()].name));
             print_type_args(m, func, targs, out);
             print_operands(m, func, args, out);
+            print_witnesses(func, witnesses, out);
         }
     }
 }

@@ -352,11 +352,25 @@ fn choose(
     // A method of a trait: of an implementation of the receiver's type, or of a bound of the caller on
     // the receiver's type parameter. The trait method takes the receiver's type as its `Self`.
     let (trait_method, self_term) = match (inherent, data, param) {
-        (Some(_), _, _) => (None, None),
+        (Some(_), Some(data), _) => {
+            // A name that is both an inherent method and a trait method of the type is ambiguous, rather
+            // than one hiding the other.
+            if matches!(
+                trait_method_of_type(program, data, name),
+                Ok(Some(_)) | Err(())
+            ) {
+                let shown = program.defs[data.index()].name.clone();
+                ambiguous_method(st, program, index, &shown, true);
+                return fail(st, index);
+            }
+            (None, None)
+        }
+        (Some(_), None, _) => (None, None),
         (None, Some(data), _) => match trait_method_of_type(program, data, name) {
             Ok(found) => (found, Some(Term::Data(data))),
             Err(()) => {
-                ambiguous_method(st, program, index, &receiver_shown);
+                let shown = program.defs[data.index()].name.clone();
+                ambiguous_method(st, program, index, &shown, false);
                 return fail(st, index);
             }
         },
@@ -371,7 +385,7 @@ fn choose(
                     }),
                 ),
                 Err(()) => {
-                    ambiguous_method(st, program, index, &receiver_shown);
+                    ambiguous_method(st, program, index, &receiver_shown, false);
                     return fail(st, index);
                 }
             }
@@ -763,17 +777,27 @@ fn trait_method_of_bounds(
 }
 
 /// Reports a method name that two traits declare for one receiver.
-fn ambiguous_method(st: &mut State, program: &Program, index: usize, shown: &str) {
+fn ambiguous_method(st: &mut State, program: &Program, index: usize, shown: &str, clash: bool) {
     let call = &st.calls[index];
     let name = program.symbols[call.name.index()].clone();
     let span = call.name_span;
-    st.diags.push(
-        Diagnostic::new(
-            Code::AmbiguousMethod,
-            format!("`{name}` is a method of more than one trait for `{shown}`"),
+    let (message, primary, help) = if clash {
+        (
+            format!("`{name}` is both an inherent method and a trait method of `{shown}`"),
+            "this method name is declared twice",
+            "rename one of the two methods",
         )
-        .with_primary(span, "this method name is declared by two traits")
-        .with_help("a method name must be declared by one trait the type implements"),
+    } else {
+        (
+            format!("`{name}` is a method of more than one trait for `{shown}`"),
+            "this method name is declared by two traits",
+            "a method name must be declared by one trait the type implements",
+        )
+    };
+    st.diags.push(
+        Diagnostic::new(Code::AmbiguousMethod, message)
+            .with_primary(span, primary)
+            .with_help(help),
     );
 }
 

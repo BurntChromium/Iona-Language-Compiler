@@ -19,7 +19,7 @@ use iona_core::{Lang, Primitive};
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
     Intrinsic, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode,
-    Region, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
+    Region, RegionId, Roots, Rvalue, Stmt, Ty, TyId, Witness,
 };
 
 /// A syntax or name error, at a byte offset of the source.
@@ -1059,6 +1059,44 @@ impl<'a> Parser<'a> {
     }
 
     /// A parenthesized list of operands, collected and then appended to the function's array.
+    /// The witnesses of a call, in brackets after its operands when it has any, appended to the
+    /// function's witness pool.
+    fn witness_list(&mut self, st: &mut FnState<'a>) -> Res<Range> {
+        let start = st.func.witness_pool.len() as u32;
+        if self.is_word("with") {
+            self.pos += 1;
+            self.expect_sym("[")?;
+            loop {
+                let witness = if self.is_word("param") {
+                    self.pos += 1;
+                    Witness::Param(self.number()? as u32)
+                } else {
+                    self.expect_word("impl")?;
+                    Witness::Impl(self.number()? as u32)
+                };
+                st.func.witness_pool.push(witness);
+                if self.is_sym(",") {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+            self.expect_sym("]")?;
+        }
+        Ok(Range {
+            start,
+            len: st.func.witness_pool.len() as u32 - start,
+        })
+    }
+
+    fn number(&mut self) -> Res<i64> {
+        if let Kind::Int(n) = self.toks[self.pos].kind {
+            self.pos += 1;
+            return Ok(n);
+        }
+        self.err(format!("expected a number, found {}", self.describe()))
+    }
+
     fn operand_list(&mut self, st: &mut FnState<'a>) -> Res<Range> {
         self.expect_sym("(")?;
         let mut list = Vec::new();
@@ -1144,7 +1182,8 @@ impl<'a> Parser<'a> {
             let gid = self.global_ref(name);
             let targs = self.type_arg_list(st)?;
             let args = self.operand_list(st)?;
-            return Ok(Rvalue::Call(gid, targs, args));
+            let witnesses = self.witness_list(st)?;
+            return Ok(Rvalue::Call(gid, targs, args, witnesses));
         }
         Ok(Rvalue::Use(self.operand(st)?))
     }

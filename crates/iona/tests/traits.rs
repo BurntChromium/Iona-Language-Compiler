@@ -1,0 +1,261 @@
+//! Traits (slice one): a trait declares methods over its own `Self`, a data type implements it once,
+//! a bound on a type parameter lets its methods be called, and a call of a generic function needs
+//! an implementation for each bound. Well-formed programs run to the value they state; ill-formed
+//! ones get the diagnostic of their rule, at the place the rule names.
+
+use std::path::PathBuf;
+
+use iona::pipeline::{Failure, Ran, load_program, run_main};
+use iona_base::{Severity, SourceMap};
+use iona_vm::Limits;
+
+/// The errors a program gets, as `code line:column` of each primary label, and the bugs.
+fn errors(name: &str, text: &str) -> (Vec<String>, Vec<&'static str>) {
+    let dir = std::env::temp_dir().join(format!("iona-traits-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a writable temporary directory");
+    let path = dir.join("traits.iona");
+    std::fs::write(&path, text).expect("the program is written");
+    let mut map = SourceMap::new();
+    let read = load_program(&mut map, &path).expect("the file reads");
+    let _ = std::fs::remove_dir_all(&dir);
+    let found = read
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| match &d.primary {
+            Some(label) => {
+                let at = map.line_col(label.span.file, label.span.start);
+                format!("{} {}:{}", d.code.name(), at.line, at.column)
+            }
+            None => d.code.name().to_string(),
+        })
+        .collect();
+    (found, read.bugs.iter().map(|b| b.check).collect())
+}
+
+/// A well-formed program is accepted with no error and no bug.
+fn accepted(name: &str, text: &str) {
+    let (found, bugs) = errors(name, text);
+    assert!(bugs.is_empty(), "{name}: a compiler bug: {bugs:?}");
+    assert_eq!(found, Vec::<String>::new(), "{name}: rejected");
+}
+
+/// An ill-formed program gets exactly these errors, each at its place.
+fn rejected(name: &str, text: &str, want: &[&str]) {
+    let (found, bugs) = errors(name, text);
+    assert!(bugs.is_empty(), "{name}: a compiler bug: {bugs:?}");
+    assert_eq!(found, want, "{name}");
+}
+
+/// Runs a program: it must check cleanly, run to a value, and leave no object alive. Returns the
+/// printed value.
+fn run_value(name: &str, text: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("iona-traits-run-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a writable temporary directory");
+    let path: PathBuf = dir.join("program.iona");
+    std::fs::write(&path, text).expect("the program is written");
+    let mut map = SourceMap::new();
+    let read = load_program(&mut map, &path).expect("the file reads");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        read.bugs.is_empty(),
+        "{name}: a compiler bug: {:?}",
+        read.bugs
+    );
+    let errors: Vec<&str> = read
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| d.code.name())
+        .collect();
+    assert!(errors.is_empty(), "{name}: rejected: {errors:?}");
+    match run_main(&read.program, &map, &Limits::default()) {
+        Ok(Ran::Value { text, run }) => {
+            assert!(
+                run.leaks.is_empty(),
+                "{name}: {} objects left alive",
+                run.leaks.len()
+            );
+            text
+        }
+        Ok(Ran::Stop { name: stop, .. }) => panic!("{name}: stopped: {stop}"),
+        Err(Failure::Bug(message)) => panic!("{name}: bug: {message}"),
+        Err(Failure::Fault(message)) => panic!("{name}: fault: {message}"),
+        Err(Failure::Unsupported { what, .. }) => panic!("{name}: unsupported: {what}"),
+    }
+}
+
+const SHOW: &str = "trait Show {\n  fn show (self : view Self) -> Int\n}\n";
+const POINT: &str = "type Point {\n  x : Int\n  y : Int\n}\n";
+const POINT_SHOW: &str =
+    "impl Show for Point {\n  fn show (self : view Point) -> Int = self.x + self.y\n}\n";
+
+// ----- Clean programs -----
+
+#[test]
+fn a_method_of_an_implementation_is_accepted() {
+    accepted(
+        "method",
+        &format!("{POINT}{SHOW}{POINT_SHOW}fn main () -> Int = (Point {{ x = 1, y = 2 }}).show\n"),
+    );
+}
+
+#[test]
+fn a_bounded_parameter_has_the_trait_methods() {
+    accepted(
+        "bounded",
+        &format!(
+            "{POINT}{SHOW}{POINT_SHOW}fn twice[T] (v : view T) -> Int where T : Show = v.show + v.show\n\
+             fn main () -> Int = twice (Point {{ x = 1, y = 2 }})\n"
+        ),
+    );
+}
+
+#[test]
+fn a_bound_is_passed_on_by_a_caller_with_the_same_bound() {
+    accepted(
+        "forwarded",
+        &format!(
+            "{POINT}{SHOW}{POINT_SHOW}fn twice[T] (v : view T) -> Int where T : Show = v.show + v.show\n\
+             fn quad[T] (v : view T) -> Int where T : Show = twice v + twice v\n\
+             fn main () -> Int = quad (Point {{ x = 1, y = 2 }})\n"
+        ),
+    );
+}
+
+// ----- Running -----
+
+#[test]
+fn a_method_call_runs_the_implementation() {
+    assert_eq!(
+        run_value(
+            "run_method",
+            &format!(
+                "{POINT}{SHOW}{POINT_SHOW}fn main () -> Int = (Point {{ x = 1, y = 2 }}).show\n"
+            ),
+        ),
+        "3"
+    );
+}
+
+#[test]
+fn a_bounded_call_runs_each_use_at_its_implementation() {
+    assert_eq!(
+        run_value(
+            "run_bounded",
+            &format!(
+                "{POINT}{SHOW}{POINT_SHOW}\
+                 type Box {{\n  n : Int\n}}\n\
+                 impl Show for Box {{\n  fn show (self : view Box) -> Int = self.n * 10\n}}\n\
+                 fn twice[T] (v : view T) -> Int where T : Show = v.show + v.show\n\
+                 fn quad[T] (v : view T) -> Int where T : Show = twice v + twice v\n\
+                 fn main () -> Int = quad (Point {{ x = 1, y = 2 }}) + quad (Box {{ n = 1 }})\n"
+            ),
+        ),
+        "52"
+    );
+}
+
+#[test]
+fn a_trait_method_on_a_data_type_with_no_bound_runs() {
+    assert_eq!(
+        run_value(
+            "run_plain",
+            &format!(
+                "{POINT}{SHOW}{POINT_SHOW}fn read (p : view Point) -> Int = p.show * 2\n\
+                 fn main () -> Int = read (Point {{ x = 4, y = 5 }})\n"
+            ),
+        ),
+        "18"
+    );
+}
+
+// ----- Ill-formed programs -----
+
+#[test]
+fn a_trait_method_without_self_is_not_supported_yet() {
+    rejected(
+        "no_self",
+        "trait Show {\n  fn show (x : Int) -> Int\n}\nfn main () -> Int = 1\n",
+        &["not-supported-yet 2:6"],
+    );
+}
+
+#[test]
+fn an_unknown_trait_is_reported_where_it_is_named() {
+    rejected(
+        "unknown_trait",
+        &format!(
+            "{POINT}impl Nope for Point {{\n  fn show (self : view Point) -> Int = 1\n}}\nfn main () -> Int = 0\n"
+        ),
+        &["unknown-trait 5:6"],
+    );
+}
+
+#[test]
+fn a_missing_method_is_reported_at_the_implementation() {
+    rejected(
+        "missing",
+        &format!(
+            "{POINT}trait Both {{\n  fn show (self : view Self) -> Int\n  fn size (self : view Self) -> Int\n}}\n\
+             impl Both for Point {{\n  fn show (self : view Point) -> Int = 1\n}}\nfn main () -> Int = 0\n"
+        ),
+        &["missing-method 9:1"],
+    );
+}
+
+#[test]
+fn an_extra_method_is_reported_where_it_is_declared() {
+    rejected(
+        "extra",
+        &format!(
+            "{POINT}{SHOW}impl Show for Point {{\n  fn show (self : view Point) -> Int = 1\n  \
+             fn extra (self : view Point) -> Int = 2\n}}\nfn main () -> Int = 0\n"
+        ),
+        &["extra-method 10:6"],
+    );
+}
+
+#[test]
+fn a_method_with_another_signature_is_reported() {
+    rejected(
+        "signature",
+        &format!(
+            "{POINT}{SHOW}impl Show for Point {{\n  fn show (self : view Point) -> Bool = True\n}}\nfn main () -> Int = 0\n"
+        ),
+        &["signature-mismatch 9:6"],
+    );
+}
+
+#[test]
+fn a_second_implementation_for_a_type_is_a_duplicate() {
+    rejected(
+        "duplicate",
+        &format!("{POINT}{SHOW}{POINT_SHOW}{POINT_SHOW}fn main () -> Int = 0\n"),
+        &["duplicate-impl 11:1"],
+    );
+}
+
+#[test]
+fn a_type_that_does_not_implement_a_bound_is_refused_at_the_call() {
+    rejected(
+        "not_implemented",
+        &format!(
+            "{POINT}{SHOW}{POINT_SHOW}fn twice[T] (v : view T) -> Int where T : Show = v.show + v.show\n\
+             fn main () -> Int = twice 3\n"
+        ),
+        &["trait-not-implemented 12:21"],
+    );
+}
+
+#[test]
+fn a_method_both_inherent_and_from_a_trait_is_ambiguous() {
+    rejected(
+        "clash",
+        &format!(
+            "type Point {{\n  x : Int\n  fn show (self : view Point) -> Int = 100\n}}\n{SHOW}impl Show for Point {{\n  fn show (self : view Point) -> Int = self.x\n}}\n\
+             fn main () -> Int = (Point {{ x = 3 }}).show\n"
+        ),
+        &["ambiguous-method 11:39"],
+    );
+}

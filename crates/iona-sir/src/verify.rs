@@ -24,7 +24,7 @@ use iona_core::{Lang, Scalar};
 
 use crate::model::{
     Arm, ArmKey, CtorId, DataId, Function, GlobalDef, GlobalId, LocalId, LocalKind, MatchMode,
-    Module, Operand, Place, Range, RefMode, RegionId, Roots, Rvalue, Stmt, Ty, TyId,
+    Module, Operand, Place, Range, RefMode, RegionId, Roots, Rvalue, Stmt, Ty, TyId, Witness,
 };
 
 /// The class of a verification error. Each has a short name for tests and reports.
@@ -941,8 +941,9 @@ impl<'a> Checker<'a> {
                 }
                 Ok(())
             }
-            Rvalue::Call(global, targs, args) => {
+            Rvalue::Call(global, targs, args, witnesses) => {
                 let targs = self.f.type_args[targs.ix()].to_vec();
+                let global = self.call_target(global, witnesses)?;
                 let (params, ret): (Vec<TyId>, TyId) = match self.m.globals[global.ix()].def {
                     GlobalDef::Fn(fid) => {
                         let callee = &self.m.fns[fid.ix()];
@@ -956,6 +957,9 @@ impl<'a> Checker<'a> {
                     GlobalDef::Intrinsic(i) => {
                         let decl = &self.m.intrinsics[i as usize];
                         (decl.params.clone(), decl.ret)
+                    }
+                    GlobalDef::Method(_) => {
+                        unreachable!("a trait method is resolved to its implementation")
                     }
                     GlobalDef::Undefined => unreachable!("the parser defines every global"),
                 };
@@ -1019,8 +1023,54 @@ impl<'a> Checker<'a> {
                 }
             }
             GlobalDef::Intrinsic(_) => None,
+            GlobalDef::Method(_) => unreachable!("a method is resolved to its implementation"),
             GlobalDef::Undefined => unreachable!("the parser defines every global"),
         }
+    }
+
+    /// The global a call names, once its witnesses are checked: a trait method is the method of the
+    /// implementation its first witness names, at the method's slot.
+    fn call_target(&self, global: GlobalId, witnesses: Range) -> Result<GlobalId, VerifyError> {
+        let pool = &self.f.witness_pool[witnesses.ix()];
+        for &witness in pool {
+            let known = match witness {
+                Witness::Param(k) => k < self.f.witnesses,
+                Witness::Impl(i) => (i as usize) < self.m.impls.len(),
+            };
+            if !known {
+                return Err(self.e(Code::Type, "a witness names no bound or implementation"));
+            }
+        }
+        let GlobalDef::Method(slot) = self.m.globals[global.ix()].def else {
+            if let GlobalDef::Fn(fid) = self.m.globals[global.ix()].def
+                && self.m.fns[fid.ix()].witnesses as usize != pool.len()
+            {
+                return Err(self.e(Code::Type, "a call gives the wrong number of witnesses"));
+            }
+            return Ok(global);
+        };
+        if pool.is_empty() {
+            return Err(self.e(
+                Code::Type,
+                "a trait method is called with no implementation",
+            ));
+        }
+        let Witness::Impl(implementation) = pool[0] else {
+            return Err(self.e(
+                Code::Type,
+                "a trait method is called with no implementation",
+            ));
+        };
+        self.m
+            .impls
+            .get(implementation as usize)
+            .and_then(|i| i.methods.get(slot as usize).copied())
+            .ok_or_else(|| {
+                self.e(
+                    Code::Type,
+                    "a trait method has no implementation at its slot",
+                )
+            })
     }
 
     /// The local of a callee's `k`th parameter. Only a function has parameter locals.
@@ -1130,7 +1180,7 @@ impl<'a> Checker<'a> {
     fn check_tail(&self, stmt: Stmt) -> Result<(), VerifyError> {
         let Stmt::Assign {
             dst,
-            rv: Rvalue::Call(global, _, _),
+            rv: Rvalue::Call(global, _, _, _),
         } = stmt
         else {
             return Err(self.e(
