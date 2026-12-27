@@ -171,7 +171,9 @@ impl<'a> Env<'a> {
     pub fn buffer_element(&self, ty: TypeId) -> Option<TypeId> {
         let inner = self.deref(ty).map_or(ty, |(_, inner)| inner);
         match self.ty(inner) {
-            Ty::Apply(_, elem) if self.data_of(inner) == self.program.lang.get(Lang::Buf) => Some(elem),
+            Ty::Apply(_, elem) if self.data_of(inner) == self.program.lang.get(Lang::Buf) => {
+                Some(elem)
+            }
             _ => None,
         }
     }

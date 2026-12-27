@@ -34,7 +34,8 @@ fn codes(name: &str, text: &str) -> Vec<String> {
 
 /// Checks and runs a program, and returns its value text.
 fn value(name: &str, text: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("iona-ref-rules-run-{}-{name}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("iona-ref-rules-run-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path: PathBuf = dir.join("input.iona");
     std::fs::write(&path, text).unwrap();

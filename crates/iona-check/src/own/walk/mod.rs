@@ -273,7 +273,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             env,
             body,
             params,
-            store: Store::new(local_count, body.param_count, pairs),
+            store: Store::new(local_count, pairs),
             roles: roles(body),
             local_ty: vec![None; local_count as usize],
             contracts,

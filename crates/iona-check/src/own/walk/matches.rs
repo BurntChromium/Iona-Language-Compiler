@@ -213,10 +213,7 @@ fn pend_result(store: &Store, result: &mut Val) {
             .iter()
             .map(|&o| {
                 if store.dead(o).is_none() {
-                    Origin {
-                        time: PENDING,
-                        ..o
-                    }
+                    Origin { time: PENDING, ..o }
                 } else {
                     o
                 }
