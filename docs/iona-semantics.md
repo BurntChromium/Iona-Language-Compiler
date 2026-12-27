@@ -501,6 +501,8 @@ judgment. Not proven: calls with more than two reference arguments.
 - [ ] **15a. Build: buffers,** and on them `Vec`, strings and string literals
   ([Data representation](iona-implementation.md#data-representation)). The proof (7a) is
   finished first.
+  - *Index syntax:* `v[i]` desugars to `v.get i`, so it gives an `Option`. A `[` after a local
+    is an index; after a field, the receiver's type decides between an index and type arguments.
 - [ ] **16. Build: effects and resources.** Effect rows, `!!` inferred per strongly connected
   component, and containment of each inferred row in the declared one. `resource` declarations,
   index domains through `Index` with their literals parsed at compile time, `commute`, and grants
