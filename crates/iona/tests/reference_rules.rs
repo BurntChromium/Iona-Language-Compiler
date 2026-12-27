@@ -102,3 +102,18 @@ w.m buf buf\n}}\n"
     let codes = codes("trait_extra_disjoint", &text);
     assert!(codes.iter().any(|c| c == "not-disjoint"), "got {codes:?}");
 }
+
+#[test]
+fn probe_join_own_arm_only() {
+    let text = "type P { x : Int, y : Int }
+fn pick (a : edit P) (c : Bool) -> edit Int = if c { a.x } else { a := P { x = 1, y = 2 }
+  a.y }
+fn get (a : edit P) (c : Bool) -> Int = pick a c
+fn main () -> Int = {
+  let p = P { x = 3, y = 4 }
+  get p True
+}
+";
+    eprintln!("JOIN VARIANT: {:?}", codes("probe_join", text));
+    eprintln!("JOIN RUN: {}", value("probe_join_run", text));
+}
