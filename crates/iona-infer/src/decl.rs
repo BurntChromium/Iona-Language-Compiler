@@ -176,6 +176,11 @@ pub(crate) fn write_results(
             {
                 removed.push(unit as usize);
             }
+            if resolved.drop_receiver
+                && let Some(unit) = call.unit_receiver
+            {
+                removed.push(unit as usize);
+            }
         }
         let mut reported = false;
         for (i, &var) in nodes.iter().enumerate() {

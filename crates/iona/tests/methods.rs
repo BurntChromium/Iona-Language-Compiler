@@ -252,6 +252,28 @@ fn a_pipe_into_a_method_with_an_argument() {
     );
 }
 
+#[test]
+fn a_unit_piped_into_a_function_with_no_parameters_runs_when_a_method_has_its_name() {
+    value(
+        "pipe_unit_collision",
+        "type Other {\n  k : Int\n  pub fn seven (self : view Self) -> Int = self.k\n}\n\
+         fn seven () -> Int = 7\n\
+         fn main () -> Int = (Other { k = 1 }).seven () + (() |> seven)\n",
+        "8",
+    );
+}
+
+#[test]
+fn a_value_piped_into_a_function_with_no_parameters_is_rejected_when_a_method_has_its_name() {
+    rejected(
+        "pipe_value_collision",
+        "type Other {\n  k : Int\n  pub fn seven (self : view Self) -> Int = self.k\n}\n\
+         fn seven () -> Int = 7\n\
+         fn main () -> Int = 1 |> seven\n",
+        &["wrong-argument-count 6:26"],
+    );
+}
+
 // ----- Diagnostics -----
 
 #[test]

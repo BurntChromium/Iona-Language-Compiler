@@ -35,6 +35,9 @@ pub(crate) struct PendingCall {
     /// The trailing `()` of a method call whose method takes no parameter but the receiver: the
     /// `()` is passed as no argument, so the node is removed.
     pub unit_leaf: Option<u32>,
+    /// The receiver of a pipe stage, when it is a `()` literal: a free function with no parameters
+    /// takes it as no argument, as a pipe of `()` into it does, and the node is removed.
+    pub unit_receiver: Option<u32>,
     /// The parameters of the body the call is in, which a recursive group's use is checked against.
     pub caller_arity: u32,
     pub state: CallState,
@@ -58,6 +61,8 @@ pub(crate) struct Resolved {
     pub param_spans: Vec<Span>,
     pub inst: Vec<Var>,
     pub drop_unit: bool,
+    /// Whether the receiver `()` is removed: a pipe into a free function with no parameters.
+    pub drop_receiver: bool,
 }
 
 /// The data type a receiver's head is, or what the receiver is when it is not one.
@@ -108,6 +113,7 @@ pub(super) fn pending(
         result: tv[node],
         candidate,
         unit_leaf,
+        unit_receiver: is_unit_leaf(program, body, receiver_node).then_some(receiver_node as u32),
         caller_arity,
         state: CallState::Waiting,
         closed: false,
@@ -250,10 +256,13 @@ fn try_resolve(st: &mut State, program: &Program, index: usize) {
     // A method's parameters include its receiver, which is not written, and a method's arity is
     // stated without it. A pipe's candidate takes the piped value as its first parameter.
     let drop_unit = is_method && params.len() == 1 && written == 1 && call.unit_leaf.is_some();
-    let (expected, given) = match (is_method, drop_unit) {
-        (true, true) => (0, 0),
-        (true, false) => (params.len() - 1, written),
-        (false, _) => (params.len(), written + 1),
+    let drop_receiver =
+        !is_method && params.is_empty() && written == 0 && call.unit_receiver.is_some();
+    let (expected, given) = match (is_method, drop_unit, drop_receiver) {
+        (true, true, _) => (0, 0),
+        (true, false, _) => (params.len() - 1, written),
+        (false, _, true) => (0, 0),
+        (false, _, false) => (params.len(), written + 1),
     };
     if expected != given {
         let owner = program.defs[callee.index()].name.clone();
@@ -308,6 +317,7 @@ fn try_resolve(st: &mut State, program: &Program, index: usize) {
         param_spans: sig.param_spans.clone(),
         inst,
         drop_unit,
+        drop_receiver,
     });
     st.vars.unify(result, ret, false);
 }
@@ -328,12 +338,17 @@ fn check_args(st: &mut State, program: &Program, index: usize) {
         }
     };
     let label = "the parameter is declared here";
-    let mut checks: Vec<(Var, Var, Span, Span)> = vec![(
-        call.receiver,
-        resolved.params[0],
-        call.receiver_span,
-        resolved.param_spans[0],
-    )];
+    // A dropped receiver is a `()` literal, which has no parameter to be checked against.
+    let mut checks: Vec<(Var, Var, Span, Span)> = if resolved.drop_receiver {
+        Vec::new()
+    } else {
+        vec![(
+            call.receiver,
+            resolved.params[0],
+            call.receiver_span,
+            resolved.param_spans[0],
+        )]
+    };
     for k in 0..call.arg_nodes.len() {
         if is_dropped(call, resolved, k) {
             continue;
