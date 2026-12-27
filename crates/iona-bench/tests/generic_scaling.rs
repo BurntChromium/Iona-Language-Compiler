@@ -191,7 +191,8 @@ fn best_mono(map: &SourceMap, copies: Vec<Program>) -> Duration {
             let start = Instant::now();
             let (module, origins) =
                 black_box(iona_sir::lower_with_defs(black_box(&program), map).expect("it lowers"));
-            let mono = black_box(iona_sir::monomorphize(&mut program, &module, &origins));
+            let mono =
+                black_box(iona_sir::monomorphize(&mut program, &module, &origins).map(|_| ()));
             let elapsed = start.elapsed();
             assert!(mono.is_ok(), "the generated program monomorphizes");
             elapsed
@@ -230,7 +231,7 @@ fn the_generated_generic_program_monomorphizes_and_verifies_at_a_small_size() {
     let (map, copies) = checked(&program(16), 1);
     for mut program in copies {
         let (module, origins) = iona_sir::lower_with_defs(&program, &map).expect("it lowers");
-        let mono =
+        let (mono, _) =
             iona_sir::monomorphize(&mut program, &module, &origins).expect("it monomorphizes");
         iona_sir::verify(&mono).expect("the monomorphic module verifies");
         assert!(

@@ -339,7 +339,7 @@ fn passing_the_instance_limit_is_a_user_diagnostic_at_the_generic_function() {
     // The program makes two instances of `len` (at Int and at Bool) and two of the list type (at Int
     // and at Bool): four instances in all. A limit of four passes, and three stops it.
     let mut program = read.program.clone();
-    let within = iona_sir::monomorphize_with_limit(&mut program, &module, &origins, 4);
+    let within = iona_sir::monomorphize_with_limit(&mut program, &module, &origins, 4).map(|_| ());
     assert!(within.is_ok(), "four instances fit within four");
     let mut program = read.program.clone();
     match iona_sir::monomorphize_with_limit(&mut program, &module, &origins, 3) {

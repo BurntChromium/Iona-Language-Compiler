@@ -46,7 +46,7 @@ pub fn render(
                         out.push_str("<dangling>");
                         continue;
                     };
-                    let (ctor, field_words) = take_object(desc, heap, slot)?;
+                    let (_, ctor, field_words) = take_object(desc, heap, slot)?;
                     if field_words.is_empty() {
                         out.push_str(&ctor.name);
                         continue;
@@ -72,6 +72,8 @@ pub fn render(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataValue {
     pub ctor: String,
+    /// The constructor's tag: its position in the type, as the type declares its constructors.
+    pub tag: u64,
     pub fields: Vec<i64>,
 }
 
@@ -93,13 +95,14 @@ pub fn read_data(
         let ctor = ctor_of_tag(desc, word)?;
         return Ok(DataValue {
             ctor: ctor.name.clone(),
+            tag: word,
             fields: Vec::new(),
         });
     }
     let slot = heap
         .resolve(word)
         .ok_or_else(|| "the result is a dangling value".to_owned())?;
-    let (ctor, field_words) = take_object(desc, heap, slot)?;
+    let (tag, ctor, field_words) = take_object(desc, heap, slot)?;
     let mut fields = Vec::with_capacity(field_words.len());
     for (field, word) in ctor.fields.iter().zip(field_words) {
         if field.ty != DescTy::Int {
@@ -109,6 +112,7 @@ pub fn read_data(
     }
     Ok(DataValue {
         ctor: ctor.name.clone(),
+        tag,
         fields,
     })
 }
@@ -119,18 +123,19 @@ fn take_object<'u>(
     desc: &'u TypeDesc,
     heap: &mut Heap,
     slot: usize,
-) -> Result<(&'u CtorDesc, Vec<u64>), String> {
-    let (ctor, field_words) = {
+) -> Result<(u64, &'u CtorDesc, Vec<u64>), String> {
+    let (tag, ctor, field_words) = {
         let bytes = &heap.object(slot).bytes;
-        let ctor = ctor_of_tag(desc, read_word(bytes, TAG_OFFSET)?)?;
+        let tag = read_word(bytes, TAG_OFFSET)?;
+        let ctor = ctor_of_tag(desc, tag)?;
         let mut field_words = Vec::with_capacity(ctor.fields.len());
         for k in 0..ctor.fields.len() {
             field_words.push(read_word(bytes, field_offset(k))?);
         }
-        (ctor, field_words)
+        (tag, ctor, field_words)
     };
     heap.free(slot);
-    Ok((ctor, field_words))
+    Ok((tag, ctor, field_words))
 }
 
 /// The type a `Data` index names.

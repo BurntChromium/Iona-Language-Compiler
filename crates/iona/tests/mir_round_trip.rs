@@ -51,7 +51,7 @@ fn printed_mir(path: &Path) -> Result<Option<String>, String> {
     let mut program = read.program.clone();
     let (module, origins) =
         iona_sir::lower_with_defs(&program, &map).map_err(|e| format!("lower: {e:?}"))?;
-    let module = iona_sir::monomorphize(&mut program, &module, &origins)
+    let (module, _) = iona_sir::monomorphize(&mut program, &module, &origins)
         .map_err(|e| format!("monomorphize: {e:?}"))?;
     let mir = build(&module).map_err(|e| format!("build: {e}"))?;
     Ok(Some(print(&mir)))

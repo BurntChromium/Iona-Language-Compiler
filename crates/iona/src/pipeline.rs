@@ -11,7 +11,7 @@ use iona_base::{Code, FileId, SourceMap, Span, has_errors, sort_diagnostics};
 use iona_bc::codec::{decode, encode};
 use iona_bc::unit::StopCode;
 use iona_bc::verify::verify as verify_unit;
-use iona_core::{Program, Read};
+use iona_core::{DefId, Program, Read};
 use iona_mir::build::build;
 use iona_mir::{emit, verify};
 use iona_sir::Module;
@@ -111,7 +111,7 @@ pub fn run_main(program: &Program, map: &SourceMap, limits: &Limits) -> Result<R
     // Monomorphization decides the capabilities of the instances it makes, so it works on a copy of
     // the checked program.
     let mut program = program.clone();
-    let module =
+    let (module, _) =
         iona_sir::monomorphize(&mut program, &module, &origins).map_err(|error| match error {
             iona_sir::MonoError::TooMany { function, limit } => {
                 let def = function
@@ -241,30 +241,38 @@ pub fn run_tests(
     let (module, origins) = iona_sir::lower_tests_with_defs(program, map).map_err(lower_failure)?;
     // As for `main`, monomorphization works on a copy of the checked program.
     let mut program = program.clone();
-    let module = iona_sir::monomorphize(&mut program, &module, &origins).map_err(|error| {
-        Failure::Bug(match error {
-            iona_sir::MonoError::TooMany { limit, .. } => {
-                format!("monomorphization passed its limit of {limit}")
-            }
-            iona_sir::MonoError::Bug(detail) => format!("monomorphization: {detail}"),
-        })
-    })?;
+    let (module, fn_defs) =
+        iona_sir::monomorphize(&mut program, &module, &origins).map_err(|error| {
+            Failure::Bug(match error {
+                iona_sir::MonoError::TooMany { limit, .. } => {
+                    format!("monomorphization passed its limit of {limit}")
+                }
+                iona_sir::MonoError::Bug(detail) => format!("monomorphization: {detail}"),
+            })
+        })?;
     let loaded = load_module(&module)?;
-    // Each entry is found once, by name: a name is looked up for each test, so the lookup is a map.
-    let functions: HashMap<&str, (u32, Option<iona_bc::unit::DescTy>)> = loaded
+    // Each test is found by its definition: the output function copied from it, and the entry of
+    // that function. The entry's function is the output function's id, so the lookup is a map.
+    let entry_of_function: HashMap<u32, Option<iona_bc::unit::DescTy>> = loaded
         .verified
         .unit
         .entries
         .iter()
-        .map(|entry| (entry.name.as_str(), (entry.function, entry.result)))
+        .map(|entry| (entry.function, entry.result))
+        .collect();
+    let function_of_def: HashMap<DefId, u32> = fn_defs
+        .iter()
+        .enumerate()
+        .map(|(function, &def)| (def, function as u32))
         .collect();
     let mut runs = Vec::new();
     for case in &program.tests {
         if entry_only && !case.entry {
             continue;
         }
-        let name = program.defs[case.def.index()].name.as_str();
-        let Some(&(function, result)) = functions.get(name) else {
+        let function = function_of_def.get(&case.def).copied();
+        let result = function.and_then(|function| entry_of_function.get(&function).copied());
+        let (Some(function), Some(result)) = (function, result) else {
             return Err(Failure::Bug(format!(
                 "the test `{}` has no entry",
                 case.name
@@ -301,15 +309,23 @@ pub fn run_tests(
     Ok(runs)
 }
 
-/// The verdict of a test that returned, from its value: for a plain test the constructor of its
-/// `Bool`, and for a comparison `Pass`, or `Fail` over the two operands. The constructor names are
-/// those the desugaring gives the outcome; the operands are the fields, read as integers.
+/// The tags of the outcome types, which are the constructors' positions in their types. `Bool` is
+/// the lang item with `False` first (see `Lang::Bool`); the test outcome is declared by the
+/// desugaring with `Pass` first, then `Fail`.
+const FALSE_TAG: u64 = 0;
+const TRUE_TAG: u64 = 1;
+const PASS_TAG: u64 = 0;
+const FAIL_TAG: u64 = 1;
+
+/// The verdict of a test that returned, from its value: for a plain test the tag of its `Bool`, and
+/// for a comparison the tag of `Pass`, or of `Fail` over the two operands. The operands are the
+/// fields, read as integers.
 fn outcome_of(value: &DataValue, compare: bool) -> Result<Verdict, Failure> {
-    match (compare, value.ctor.as_str(), value.fields.as_slice()) {
-        (false, "True", []) => Ok(Verdict::Passed),
-        (false, "False", []) => Ok(Verdict::Failed(None)),
-        (true, "Pass", []) => Ok(Verdict::Passed),
-        (true, "Fail", [left, right]) => {
+    match (compare, value.tag, value.fields.as_slice()) {
+        (false, TRUE_TAG, []) => Ok(Verdict::Passed),
+        (false, FALSE_TAG, []) => Ok(Verdict::Failed(None)),
+        (true, PASS_TAG, []) => Ok(Verdict::Passed),
+        (true, FAIL_TAG, [left, right]) => {
             Ok(Verdict::Failed(Some((left.to_string(), right.to_string()))))
         }
         _ => Err(Failure::Bug(format!(

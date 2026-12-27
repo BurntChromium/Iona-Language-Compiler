@@ -18,7 +18,7 @@
 
 use std::collections::HashMap;
 
-use iona_core::{Program, Ty as CoreTy, TypeId as CoreTypeId, capability};
+use iona_core::{DefId, Program, Ty as CoreTy, TypeId as CoreTypeId, capability};
 
 use crate::lower::{DataOrigin, Origins};
 use crate::model::{
@@ -45,22 +45,25 @@ pub enum MonoError {
     Bug(String),
 }
 
-/// Monomorphizes a lowered module with the default instance limit.
+/// Monomorphizes a lowered module with the default instance limit. The output comes with, for each of
+/// its functions by id, the core definition it was copied from, so a caller finds a function of the
+/// output from its definition and never by name.
 pub fn monomorphize(
     program: &mut Program,
     module: &Module,
     origins: &Origins,
-) -> Result<Module, MonoError> {
+) -> Result<(Module, Vec<DefId>), MonoError> {
     monomorphize_with_limit(program, module, origins, INSTANCE_LIMIT)
 }
 
-/// Monomorphizes a lowered module, making at most `limit` instances.
+/// Monomorphizes a lowered module, making at most `limit` instances. See [`monomorphize`] for the
+/// definitions the output carries.
 pub fn monomorphize_with_limit(
     program: &mut Program,
     module: &Module,
     origins: &Origins,
     limit: usize,
-) -> Result<Module, MonoError> {
+) -> Result<(Module, Vec<DefId>), MonoError> {
     let mut mono = Mono {
         src: module,
         origins,
@@ -75,6 +78,7 @@ pub fn monomorphize_with_limit(
         fn_instances: HashMap::new(),
         fn_queue: Vec::new(),
         fn_global: Vec::new(),
+        fn_def: Vec::new(),
         global_map: vec![None; module.globals.len()],
         memo: HashMap::new(),
         env: Vec::new(),
@@ -105,6 +109,8 @@ struct Mono<'a> {
     fn_queue: Vec<(FnId, Vec<TyId>, FnId)>,
     /// The global of each output function, by its id.
     fn_global: Vec<GlobalId>,
+    /// The core definition each output function was copied from, by its id.
+    fn_def: Vec<DefId>,
     /// The output global of each source global, when it is not a function.
     global_map: Vec<Option<GlobalId>>,
     /// The output type of each source type, for the instance in hand.
@@ -120,7 +126,7 @@ fn bug(what: &str) -> MonoError {
 }
 
 impl Mono<'_> {
-    fn run(&mut self) -> Result<Module, MonoError> {
+    fn run(&mut self) -> Result<(Module, Vec<DefId>), MonoError> {
         let src = self.src;
         // The names are the source's, so a symbol of a copied span or name means the same in the output.
         self.out.names = src.names.clone();
@@ -190,7 +196,10 @@ impl Mono<'_> {
             let core = self.core_of_data[d];
             data.owned = self.core.owned_ty[core.index()];
         }
-        Ok(std::mem::take(&mut self.out))
+        Ok((
+            std::mem::take(&mut self.out),
+            std::mem::take(&mut self.fn_def),
+        ))
     }
 
     /// The output type of a source type, under the arguments of the instance in hand.
@@ -381,6 +390,7 @@ impl Mono<'_> {
             def: GlobalDef::Fn(id),
         });
         self.fn_global.push(global);
+        self.fn_def.push(self.origins.func[f.ix()]);
         self.fn_instances.insert((f, env.clone()), id);
         self.fn_queue.push((f, env, id));
         Ok(id)
