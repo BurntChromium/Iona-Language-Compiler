@@ -50,6 +50,18 @@ fn an_expression_is_missing() {
 }
 
 #[test]
+fn a_record_literal_in_a_condition_needs_parentheses() {
+    expect(
+        "fn f () = if V { x = 1 } == v { 1 } else { 2 }\n",
+        &["syntax-error 1:14"],
+    );
+    expect(
+        "fn f () = match V { x = 1 } { | _ -> 1 }\n",
+        &["syntax-error 1:17"],
+    );
+}
+
+#[test]
 fn a_binding_is_malformed() {
     expect(
         "fn f () = {\n  let mut x = 1\n  x\n}\n",

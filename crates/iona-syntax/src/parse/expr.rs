@@ -312,9 +312,23 @@ impl<'a> Parser<'a> {
         let first = self.pos as TokenId;
         self.path(PathMode::Expr)?;
         let ends_upper = self.pos > 0 && self.toks[self.pos - 1].kind == K::Upper;
-        if self.at(K::LBrace) && !self.no_brace && ends_upper && self.record_follows() {
-            self.record_fields()?;
-            self.finish(N::Record, first, s);
+        if self.at(K::LBrace) && ends_upper && self.record_follows() {
+            // In a condition or a scrutinee the `{` opens a block, unless it is `name =`: no block
+            // begins so, which makes this a record written without parentheses. It is read as a
+            // record and reported, so the parse goes on past it. `{ }` there is still a block.
+            let bare = self.kind_at(1) == K::Lower;
+            if !self.no_brace || bare {
+                if self.no_brace {
+                    self.report(
+                        Code::SyntaxError,
+                        "a record literal in an `if` condition or a `match` scrutinee needs parentheses",
+                        "wrap the record literal in parentheses, as in `(Point { x = 1 })`",
+                        first,
+                    );
+                }
+                self.record_fields()?;
+                self.finish(N::Record, first, s);
+            }
         }
         Ok(())
     }
