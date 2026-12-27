@@ -1,0 +1,51 @@
+// The sieve of Eratosthenes over a vector of flags, up to N, and the number of primes found. The
+// vector is a library type over a buffer: each flag is read through an index and written through
+// an edit read.
+import std.vec with Vec
+import std.option with Option, Some, None
+import std.unit with Unit
+import std.bool with Bool
+
+fn fill (v : edit Vec[Bool]) (n : Int) -> Unit = if n == 0 { () } else {
+  let u = v.push True
+  fill v (n - 1)
+}
+
+// Clears the flags of the multiples of p from j up to n.
+fn clear (v : edit Vec[Bool]) (step : Int) (j : Int) (n : Int) -> Unit = if j >= n { () } else {
+  let u = match v.get_mut j {
+    | Some f -> f := False
+    | None -> ()
+  }
+  clear v step (j + step) n
+}
+
+// For each prime p with p * p at most n, clears its multiples.
+fn sieve (v : edit Vec[Bool]) (i : Int) (n : Int) -> Unit = if i * i >= n { () } else {
+  let flag = match v[i] {
+    | Some b -> b
+    | None -> False
+  }
+  match flag {
+    | True -> clear v i (i * i) n
+    | False -> ()
+  }
+  sieve v (i + 1) n
+}
+
+// Counts the flags that are still set, from index i on.
+fn count (v : view Vec[Bool]) (i : Int) (acc : Int) -> Int = match v[i] {
+  | Some b -> match b {
+      | True -> count v (i + 1) (acc + 1)
+      | False -> count v (i + 1) acc
+    }
+  | None -> acc
+}
+
+fn main () -> Int = {
+  let n = 200000
+  let v = Vec.new ()
+  let u = fill v n
+  let s = sieve v 2 n
+  count v 2 0
+}
