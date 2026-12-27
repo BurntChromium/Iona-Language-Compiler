@@ -161,8 +161,21 @@ const RAISERS: &[(Code, &[(&str, &str)])] = &[
     (Code::DuplicateImpl, &[("iona-desugar", "")]),
     (Code::OrphanImpl, &[("iona-desugar", "")]),
     (Code::AmbiguousMethod, &[("iona-infer", "")]),
-    (Code::TraitNotImplemented, &[("iona-infer", "")]),
+    (
+        Code::TraitNotImplemented,
+        &[
+            (
+                "iona-infer",
+                "a use whose type does not implement a bound or a trait method's trait",
+            ),
+            (
+                "iona-desugar",
+                "an implementation whose trait has a supertrait the type does not implement",
+            ),
+        ],
+    ),
     (Code::PatersonCondition, &[("iona-desugar", "")]),
+    (Code::SupertraitCycle, &[("iona-desugar", "")]),
     (Code::NotSupportedYet, &[("iona-desugar", "")]),
     (Code::PolymorphicRecursion, &[("iona-infer", "")]),
     (Code::UnboundedType, &[("iona-desugar", "")]),

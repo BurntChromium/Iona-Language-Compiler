@@ -427,3 +427,65 @@ fn a_method_of_a_generic_implementation_at_a_larger_type_is_polymorphic_recursio
         &["polymorphic-recursion 12:28"],
     );
 }
+
+// ----- Supertraits -----
+
+const SUPER_POINT: &str = "trait Named {\n  fn name (self : view Self) -> Int\n}\n\
+    trait Tagged where Self : Named {\n  fn tag (self : view Self) -> Int\n}\n\
+    type Point {\n  x : Int\n}\n\
+    impl Named for Point {\n  fn name (self : view Point) -> Int = self.x\n}\n\
+    impl Tagged for Point {\n  fn tag (self : view Point) -> Int = self.x + 1\n}\n";
+
+#[test]
+fn a_bound_implies_its_supertraits_in_a_function() {
+    assert_eq!(
+        run_value(
+            "supertrait_run",
+            &format!(
+                "{SUPER_POINT}fn both[T] (v : view T) -> Int where T : Tagged = v.name + v.tag\n\
+                 fn main () -> Int = both (Point {{ x = 3 }})\n"
+            ),
+        ),
+        "7"
+    );
+}
+
+#[test]
+fn a_supertrait_of_a_supertrait_is_implied_too() {
+    assert_eq!(
+        run_value(
+            "supertrait_chain",
+            &format!(
+                "{SUPER_POINT}trait Sized where Self : Tagged {{\n  fn size (self : view Self) -> Int\n}}\n\
+                 impl Sized for Point {{\n  fn size (self : view Point) -> Int = self.name * 10\n}}\n\
+                 fn all[T] (v : view T) -> Int where T : Sized = v.size + v.name + v.tag\n\
+                 fn main () -> Int = all (Point {{ x = 2 }})\n"
+            ),
+        ),
+        "25"
+    );
+}
+
+#[test]
+fn an_implementation_needs_its_supertraits_implementations() {
+    rejected(
+        "supertrait_missing",
+        "trait Named {\n  fn name (self : view Self) -> Int\n}\n\
+         trait Tagged where Self : Named {\n  fn tag (self : view Self) -> Int\n}\n\
+         type Point {\n  x : Int\n}\n\
+         impl Tagged for Point {\n  fn tag (self : view Point) -> Int = 1\n}\n\
+         fn main () -> Int = 0\n",
+        &["trait-not-implemented 10:1"],
+    );
+}
+
+#[test]
+fn a_supertrait_cycle_is_refused_where_its_trait_is_declared() {
+    rejected(
+        "supertrait_cycle",
+        "trait A where Self : B {\n  fn a (self : view Self) -> Int\n}\n\
+         trait B where Self : A {\n  fn b (self : view Self) -> Int\n}\n\
+         fn main () -> Int = 0\n",
+        &["supertrait-cycle 1:7", "supertrait-cycle 4:7"],
+    );
+}

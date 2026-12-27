@@ -28,6 +28,14 @@ pub(crate) struct ImplJob {
     pub methods: Vec<(DefId, Span)>,
 }
 
+/// A trait, from declaration until its supertraits are read.
+pub(crate) struct TraitJob {
+    pub module: ModId,
+    /// The `Trait` node.
+    pub decl: usize,
+    pub def: DefId,
+}
+
 /// Pass 1: declares a trait, and its required methods, each with its own bound on `Self`.
 pub(crate) fn declare_trait(ds: &mut Ds<'_>, decl: usize) {
     let Some(rdef) = name_def(ds, decl) else {
@@ -42,14 +50,6 @@ pub(crate) fn declare_trait(ds: &mut Ds<'_>, decl: usize) {
         ds.unsupported(span, "a trait with type parameters", "15");
         return;
     }
-    if ds.has_child(decl, NodeKind::Where) {
-        ds.unsupported(
-            span,
-            "a where clause on a trait, such as a supertrait",
-            "15",
-        );
-        return;
-    }
     let self_sym = ds.symbol("Self");
     let trait_def = ds.new_def(
         text,
@@ -60,6 +60,12 @@ pub(crate) fn declare_trait(ds: &mut Ds<'_>, decl: usize) {
     );
     ds.program.defs[trait_def.index()].params = vec![self_sym];
     ds.core[rdef.0 as usize] = Some(trait_def);
+    let module = ds.module;
+    ds.trait_jobs.push(TraitJob {
+        module,
+        decl,
+        def: trait_def,
+    });
     let mut methods = Vec::new();
     for function in ds.kids(decl) {
         if ds.kind(function) != NodeKind::Fn {
@@ -498,6 +504,34 @@ pub(crate) fn check_impls(ds: &mut Ds<'_>) {
                 ds.diags.push(diagnostic);
             }
         }
+        // Each supertrait of the trait is implemented for the same type. Only an implementation that
+        // was entered is checked, so a rejected one is not reported twice.
+        if ds.program.impls.get(&(trait_def, head)) != Some(&job.def) {
+            continue;
+        }
+        let supers: Vec<DefId> = ds.program.defs[trait_def.index()]
+            .bounds
+            .iter()
+            .filter(|bound| bound.param == 0)
+            .map(|bound| bound.trait_def)
+            .collect();
+        for sup in supers {
+            if ds.program.impls.contains_key(&(sup, head)) {
+                continue;
+            }
+            let shown = ds.program.defs[head.index()].name.clone();
+            let trait_name = ds.program.defs[trait_def.index()].name.clone();
+            let sup_name = ds.program.defs[sup.index()].name.clone();
+            let span = ds.span(job.decl);
+            ds.diags.push(
+                Diagnostic::new(
+                    Code::TraitNotImplemented,
+                    format!("`{shown}` implements `{trait_name}`, which needs its supertrait `{sup_name}`"),
+                )
+                .with_primary(span, format!("`{shown}` does not implement `{sup_name}` here"))
+                .with_help(format!("write `impl {sup_name} for {shown}`")),
+            );
+        }
     }
     ds.impls = jobs;
 }
@@ -574,6 +608,141 @@ fn substitute_self(ds: &mut Ds<'_>, ty: TypeId, self_ty: TypeId) -> TypeId {
     }
 }
 
+/// Reads each trait's supertraits: the `where Self : Trait` constraints on it. A supertrait is a bound
+/// of the trait's `Self`, so each of the trait's methods has it too. A bound on a parameter also
+/// implies the trait's supertraits, which [`push_bound`] adds once, when the bound is read. A cycle
+/// of supertraits is reported where its trait is named, and the edges that close it are dropped.
+pub(crate) fn supertraits(ds: &mut Ds<'_>) {
+    let jobs = std::mem::take(&mut ds.trait_jobs);
+    for job in &jobs {
+        ds.module = job.module;
+        let Some(where_node) = ds.child(job.decl, NodeKind::Where) else {
+            continue;
+        };
+        for constraint in ds.kids(where_node) {
+            if ds.kind(constraint) != NodeKind::ConstraintBound {
+                let span = ds.span(constraint);
+                ds.unsupported(
+                    span,
+                    "a where clause on a trait other than a supertrait",
+                    "15",
+                );
+                continue;
+            }
+            let kids = ds.kids(constraint);
+            let Some((&subject, bounds)) = kids.split_first() else {
+                continue;
+            };
+            if ds.text(subject_name(ds, subject)) != "Self" {
+                let span = ds.span(subject);
+                ds.unsupported(span, "a bound on a type other than `Self` in a trait", "15");
+                continue;
+            }
+            for bound in bounds {
+                let Some(name) = last_name(ds, *bound) else {
+                    continue;
+                };
+                let name_span = ds.span(name);
+                let text = ds.text(name).to_string();
+                match ds.res_of(name) {
+                    Res::Def(rdef) if ds.rdef_kind(rdef) == RKind::Trait => {
+                        if let Some(super_def) = ds.core_of(rdef) {
+                            ds.program.defs[job.def.index()].bounds.push(Bound {
+                                param: 0,
+                                trait_def: super_def,
+                                span: name_span,
+                            });
+                        }
+                    }
+                    _ => ds.diags.push(
+                        Diagnostic::new(Code::UnknownTrait, format!("`{text}` is not a trait"))
+                            .with_primary(name_span, "no trait of this name is in scope"),
+                    ),
+                }
+            }
+        }
+    }
+    break_cycles(ds, &jobs);
+    for job in &jobs {
+        let supers: Vec<Bound> = ds.program.defs[job.def.index()].bounds.clone();
+        let methods = match &ds.program.defs[job.def.index()].kind {
+            DefKind::Trait { methods } => methods.clone(),
+            _ => continue,
+        };
+        for method in methods {
+            for sup in &supers {
+                push_bound(ds, method, 0, sup.trait_def, sup.span);
+            }
+        }
+    }
+    ds.trait_jobs = jobs;
+}
+
+/// Drops each supertrait edge that closes a cycle: one between two traits of the same strongly
+/// connected component, including a trait that is its own supertrait. Each trait on a cycle is
+/// reported once, where it is declared.
+fn break_cycles(ds: &mut Ds<'_>, jobs: &[TraitJob]) {
+    let count = ds.program.defs.len();
+    let mut edges: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for job in jobs {
+        for bound in &ds.program.defs[job.def.index()].bounds {
+            edges[job.def.index()].push(bound.trait_def.index());
+        }
+    }
+    let component = iona_base::scc::components(&edges);
+    for job in jobs {
+        let def = job.def.index();
+        let on_cycle = |other: DefId| {
+            component[other.index()] == component[def]
+                && (other.index() != def || edges[def].contains(&def))
+        };
+        let supers = ds.program.defs[def].bounds.clone();
+        if !supers.iter().any(|b| on_cycle(b.trait_def)) {
+            continue;
+        }
+        let name = ds.program.defs[def].name.clone();
+        let span = ds.program.defs[def].span;
+        ds.diags.push(
+            Diagnostic::new(
+                Code::SupertraitCycle,
+                format!("`{name}` is its own supertrait, through a chain of supertraits"),
+            )
+            .with_primary(span, "this trait"),
+        );
+        ds.program.defs[def]
+            .bounds
+            .retain(|b| !on_cycle(b.trait_def));
+    }
+}
+
+/// Adds the bound `param : trait_def`, and the bounds that the trait's supertraits imply, to a
+/// definition, each once. Supertraits are followed transitively, so the bounds are the trait's
+/// closure under its supertraits.
+fn push_bound(ds: &mut Ds<'_>, def: DefId, param: u32, trait_def: DefId, span: Span) {
+    let mut todo = vec![trait_def];
+    while let Some(next) = todo.pop() {
+        let bounds = &mut ds.program.defs[def.index()].bounds;
+        if bounds
+            .iter()
+            .any(|b| b.param == param && b.trait_def == next)
+        {
+            continue;
+        }
+        bounds.push(Bound {
+            param,
+            trait_def: next,
+            span,
+        });
+        todo.extend(
+            ds.program.defs[next.index()]
+                .bounds
+                .iter()
+                .filter(|b| b.param == 0)
+                .map(|b| b.trait_def),
+        );
+    }
+}
+
 /// Adds one bound of a `where` constraint, `T : Trait + Other`, to the definition it constrains.
 pub(crate) fn add_bounds(ds: &mut Ds<'_>, constraint: usize, def: DefId) {
     let kids = ds.kids(constraint);
@@ -604,11 +773,7 @@ pub(crate) fn add_bounds(ds: &mut Ds<'_>, constraint: usize, def: DefId) {
         match ds.res_of(name) {
             Res::Def(rdef) if ds.rdef_kind(rdef) == RKind::Trait => {
                 if let Some(trait_def) = ds.core_of(rdef) {
-                    ds.program.defs[def.index()].bounds.push(Bound {
-                        param,
-                        trait_def,
-                        span: name_span,
-                    });
+                    push_bound(ds, def, param, trait_def, name_span);
                 }
             }
             _ => {

@@ -385,6 +385,12 @@ codes! {
         "method of a trait can be called only on a type that implements the trait.\n\n",
         "For example, `show_all (Point { x = 1 })` is rejected when `Point` has no `impl Show`.\n",
     );
+    SupertraitCycle => "supertrait-cycle", Error, concat!(
+        "A trait is its own supertrait, through a chain of supertraits. A trait's supertraits are the traits\n",
+        "its implementations need, and each trait is implemented before its subtraits, so a cycle has no\n",
+        "order in which to implement them.\n\n",
+        "For example, `trait A where Self : B` and `trait B where Self : A` are rejected.\n",
+    );
     PatersonCondition => "paterson-condition", Error, concat!(
         "A bound in an implementation's `where` clause is on a type parameter that the implementation's\n",
         "head does not mention. Each bound must be on a parameter of the head, so that the implementation\n",
