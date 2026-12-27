@@ -270,12 +270,12 @@ concrete. If code size or compile time grows, adopt Go's approach: stencil by sh
 ## Back ends
 
 The interpreter back end emits register bytecode for a standalone VM written in Rust
-([interpreter](iona-implementation.md#interpreter)). For native code, proposed:
-lower MIR to an existing code generator rather than writing instruction selection
-and register allocation. Cranelift fits best (fast compilation, a clean SSA input
-close to MIR, usable as a library); LLVM generates faster code at a much higher
-compile-time and build cost and can be a later release target. Both depend on relaxing
-the no-dependency rule.
+([interpreter](iona-implementation.md#interpreter)). ~~For native code, proposed: lower MIR to an existing code generator rather than writing instruction selection and register allocation. Cranelift fits best (fast compilation, a clean SSA input close to MIR, usable as a library); LLVM generates faster code at a much higher compile-time and build cost and can be a later release target. Both depend on relaxing the no-dependency rule.~~
+
+Native code is not early work. When it comes, we lower MIR to assembly ourselves. The
+optimization passes are ours anyway, so an external code generator would mostly save back-end
+targets, at the price of a large dependency. A debug native build is less needed, since the
+interpreter covers it.
 
 ## Implementation language
 

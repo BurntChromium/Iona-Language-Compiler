@@ -501,6 +501,14 @@ judgment. Not proven: calls with more than two reference arguments.
 - [ ] **17. Build: termination.** The [size-change check](iona-implementation.md#termination) per
   strongly connected component, with size contracts, and productivity of processes. Until it
   runs, totality is assumed rather than checked.
+- [ ] **17a. Build: the optimizer.** A framework and registry for passes over
+  [MIR](iona-implementation.md#mir): each pass declares what it needs and preserves, passes are
+  switched on by level and by name, and each is verified after it runs and benchmarked. Then the
+  basic passes: constant folding and propagation, dead code elimination, common subexpression
+  elimination, inlining, and loop-invariant code motion. Loops are tail recursion, so self tail
+  calls become loop headers first. A call may be removed or moved only when its effects (16) and
+  termination (17) show that this is unobservable. No pass may break the constant-time or
+  erasure guarantees of secret values (25).
 - [ ] **18. Build: sessions and tasks,** from the literature. Session declarations, `Chan` and
   the session intrinsics ([Sessions and tasks](iona-implementation.md#sessions-and-tasks)).
   Channels carry values by move or copy, never references. Lending is a protocol that sends a
@@ -514,6 +522,44 @@ judgment. Not proven: calls with more than two reference arguments.
   packages with their own manifests.
 - [ ] **20. Build: automatic parallelism.** Scheduling of commuting subterms, including parts
   of a split buffer, on the [per-task heaps](iona-implementation.md#heap).
+- [ ] **21. Build: permissions, grants and auditing.** A dependency reaches files, the network
+  or the environment only if it is granted, and what was granted can be audited. This is the
+  base of the supply-chain story.
+- [ ] **22. Build: distribution of libraries.** The library system and dependency management,
+  with permissions part of what a dependency declares and is granted.
+- [ ] **23. Build: signed packages and dependencies.**
+- [ ] **24. Build: the standard library.** Fuller methods on the core types; containers beyond
+  `List` and `Vec` (trees, B-trees, maps, sets, queues); the host effects still missing
+  (network, files, environment, console, system randomness); a first iterator library; small
+  dense arrays stored inline.
+- [ ] **25. Build: `Secret[T]`** for personal data, keys and the like. The value is read only
+  through an explicit `.reveal`. Every serialization redacts it, through traits. Comparison is
+  constant-time for types that allow it (byte sequences and arrays of equal size).
+
+### After 25, order not decided
+
+- Native code, with our own lowering from MIR to assembly
+  ([back ends](iona-architecture.md#back-ends)).
+- Advanced optimization: peephole passes, the passes of LLVM and GCC that benchmarks justify,
+  profile-guided and link-time optimization.
+- Better memory and code generation: precise reference counting (Perceus or similar), automatic
+  arenas, optimized register allocation, better heap layouts.
+- The [REPL](iona-implementation.md#repl).
+- Running a program across a network
+  ([remote peers](iona-implementation.md#remote-peers)).
+- Matrices and tensors in the library, with automatic GPU parallelism.
+- Compile time and compiler memory, parallel compilation included.
+- A fast regular-expression library.
+- Standard file formats: plain text, CSV and TSV, a SQLite driver, a standard log format.
+
+Suggested, not yet placed:
+
+- A test runner: the grammar has `test` declarations and `tests` blocks, and nothing runs them.
+- A foreign function interface, or the decision to have none. It bears on the host effects, the
+  SQLite driver, native code and what permissions can guarantee.
+- A formatter, a language server and documentation generation.
+- Debugging native and bytecode programs: source maps, stack traces, a debugger, a profiler.
+- Language versioning, and reproducible builds for the supply-chain story.
 
 ### Later formalization
 
