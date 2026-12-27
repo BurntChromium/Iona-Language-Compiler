@@ -533,9 +533,10 @@ judgment. Not proven: calls with more than two reference arguments.
   base of the supply-chain story.
 - [ ] **22. Build: developer tools.** A formatter, a language server, documentation
   generation, stack traces and source maps, a debugger and a profiler.
-- [ ] **23. Build: a foreign function interface.** A foreign call has the top effect: the
-  compiler cannot verify what it does, so it may do anything. Granting it (21) grants
-  everything, and an audit says so.
+- [ ] **23. Build: a foreign function interface.** The compiler cannot verify what a
+  foreign call does, so it is typed with the top effect, all effects, as an upper bound.
+  Granting it (21) grants everything, and an audit says so. Open: whether a declaration may
+  claim a narrower effect, which the audit would then list as trusted, not checked.
 - [ ] **24. Build: distribution of libraries.** The library system and dependency management,
   with permissions part of what a dependency declares and is granted, and language versioning.
 - [ ] **25. Build: signed packages and dependencies, and reproducible builds,** so that a
