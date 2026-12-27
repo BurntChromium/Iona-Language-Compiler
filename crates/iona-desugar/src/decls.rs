@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use iona_base::{Code, Diagnostic, Span};
-use iona_core::{Declared, DefId, DefKind, Disjoint, EffectRow, Effects, Named, SymbolId};
+use iona_core::{Declared, DefId, DefKind, Disjoint, EffectRow, Effects, Named, SymbolId, Unnormalized};
 use iona_resolve::{DefId as RDefId, ModId, Res};
 use iona_syntax::NodeKind;
 
@@ -414,6 +414,20 @@ fn field_type(ds: &mut Ds<'_>, node: usize) -> Option<iona_core::TypeId> {
     let ty = translate(ds, node)?;
     let ty = match ds.program.normalize(ty) {
         Ok(ty) => ty,
+        // An associated type that names itself has no type to give the field. Inference reports the
+        // same projection where it is used; a field is read here, so it is reported here.
+        Err(Unnormalized::Cycle) => {
+            let span = ds.span(node);
+            ds.diags.push(
+                Diagnostic::new(
+                    Code::UnknownAssocType,
+                    "this field's associated type refers to itself".to_string(),
+                )
+                .with_primary(span, "this projection never ends"),
+            );
+            return None;
+        }
+        // The other failures are reported where their implementation or projection is written.
         Err(_) => return None,
     };
     if mentions_projection(ds, ty) {

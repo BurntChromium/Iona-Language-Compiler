@@ -1090,3 +1090,14 @@ fn a_type_applied_to_many_arguments_keeps_its_fields() {
     );
     assert_eq!(run_value("many_args", &text), "4");
 }
+
+#[test]
+fn a_field_of_an_associated_type_that_names_itself_is_reported() {
+    rejected(
+        "field_cycle",
+        "trait Store {\n  type Item\n}\ntype Holder { n : Int }\n\
+         impl Store for Holder {\n  type Item = Holder.Item\n}\n\
+         type R { f : Holder.Item }\nfn main () -> Int = 0\n",
+        &["unknown-assoc-type 8:14"],
+    );
+}
