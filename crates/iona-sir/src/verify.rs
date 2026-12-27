@@ -17,6 +17,7 @@
 //! roots are its result. It checks what lowering can break.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use iona_core::{Lang, Scalar};
@@ -132,6 +133,8 @@ struct MatchFrame {
 /// it ends, contributes the changes it made; the block's end joins them.
 struct BlockFrame {
     id: RegionId,
+    /// The region sequence number when the block began: the regions entered after it are above it.
+    seq: u64,
     /// The log position when the block began. The changes of a path through the block are the
     /// log entries since this position, so a block records nothing of its own while it is open.
     base: usize,
@@ -329,6 +332,14 @@ struct Checker<'a> {
     /// rather than every local of the regions it leaves, so a body with many exits costs no more
     /// per exit than the regions it leaves hold open.
     held: Vec<u32>,
+    /// The sequence number of each region when it was entered, and the open regions that hold a
+    /// value, by sequence number. An exit's regions are those entered after its block, so the exit
+    /// checks the first held region after the block's sequence number, not every frame above it.
+    region_seq: Vec<u64>,
+    seq: u64,
+    held_open: BTreeSet<(u64, u32)>,
+    /// The frame index of each open block, by its region, or `usize::MAX`.
+    block_index: Vec<usize>,
     /// A stamp per local, to collect the locals an arm changed once each.
     stamp: Vec<u32>,
     stamp_now: u32,
@@ -423,6 +434,10 @@ impl<'a> Checker<'a> {
             open: vec![false; f.regions.len()],
             owned,
             held,
+            region_seq: vec![0; f.regions.len()],
+            seq: 0,
+            held_open: BTreeSet::new(),
+            block_index: vec![usize::MAX; f.regions.len()],
             stamp: vec![0; f.locals.len()],
             flat: RefCell::new(vec![None; f.locals.len()]),
             stamp_now: 0,
@@ -466,8 +481,25 @@ impl<'a> Checker<'a> {
         match (was, now) {
             (false, true) => self.held[region] += 1,
             (true, false) => self.held[region] -= 1,
-            _ => {}
+            _ => return,
         }
+        self.index_held(RegionId(region as u32));
+    }
+
+    /// Keeps `held_open` true for an open region that holds a value.
+    fn index_held(&mut self, id: RegionId) {
+        let key = (self.region_seq[id.ix()], id.0);
+        if self.open[id.ix()] && self.held[id.ix()] > 0 {
+            self.held_open.insert(key);
+        } else {
+            self.held_open.remove(&key);
+        }
+    }
+
+    /// Opens or closes a region, keeping `held_open` in step.
+    fn set_open(&mut self, id: RegionId, open: bool) {
+        self.open[id.ix()] = open;
+        self.index_held(id);
     }
 
     /// The locals an open block has changed on the current path, with their current states. The
@@ -989,7 +1021,9 @@ impl<'a> Checker<'a> {
 
     /// Opens a region: its declared roots must be in scope, and it is marked open.
     fn enter_region(&mut self, id: RegionId) -> Result<(), VerifyError> {
-        self.open[id.ix()] = true;
+        self.seq += 1;
+        self.region_seq[id.ix()] = self.seq;
+        self.set_open(id, true);
         for &l in &self.f.lists[self.f.regions[id.ix()].locals.ix()] {
             let local = &self.f.locals[l.ix()];
             if let Roots::List(r) = local.roots {
@@ -1025,7 +1059,7 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
-        self.open[id.ix()] = false;
+        self.set_open(id, false);
         Ok(())
     }
 
@@ -1157,8 +1191,10 @@ impl<'a> Checker<'a> {
             }
             Stmt::Block(id) => {
                 if self.targets[id.ix()] {
+                    self.block_index[id.ix()] = self.frames.len();
                     self.frames.push(Frame::Block(BlockFrame {
                         id,
+                        seq: self.seq,
                         base: self.log.len(),
                         diffs: Vec::new(),
                         live: 0,
@@ -1180,7 +1216,7 @@ impl<'a> Checker<'a> {
             match self.frames.last() {
                 Some(Frame::Region { id, .. }) => {
                     let id = *id;
-                    self.open[id.ix()] = false;
+                    self.set_open(id, false);
                     self.frames.pop();
                 }
                 Some(Frame::Match(_)) => return self.arm_done(true),
@@ -1198,37 +1234,31 @@ impl<'a> Checker<'a> {
     /// are closed without their checks. The regions it leaves may hold references, but no owned
     /// value: an exit must not drop anything.
     fn exit(&mut self, target: RegionId) -> Result<(), VerifyError> {
-        let Some(index) = self
-            .frames
-            .iter()
-            .rposition(|f| matches!(f, Frame::Block(b) if b.id == target))
-        else {
+        let index = self.block_index[target.ix()];
+        let Some(Frame::Block(block)) = self.frames.get(index) else {
             return Err(self.e(Code::Scope, "an exit names a block that is not open"));
         };
-        // The result is the value the exiting path delivers, so it is full, and is not counted.
-        for frame in &self.frames[index + 1..] {
-            if let Frame::Region { id, .. } = frame
-                && self.held[id.ix()] > 0
-            {
-                let l = self
-                    .f
-                    .region_locals(*id)
-                    .iter()
-                    .copied()
-                    .find(|l| self.owned[l.ix()] && self.states[l.ix()].st != St::Empty)
-                    .expect("a held count names a held local");
-                return Err(self.e(
-                    Code::Scope,
-                    format!(
-                        "`{}` still holds a value where the path exits its block",
-                        self.local_name(l)
-                    ),
-                ));
-            }
+        let block_seq = block.seq;
+        // The result is the value the exiting path delivers, so it is full, and is not counted. The
+        // regions it leaves are the open ones entered after the block: the first that holds a value
+        // is named.
+        if let Some(&(_, id)) = self.held_open.range((block_seq + 1, 0)..).next() {
+            let id = RegionId(id);
+            let l = self
+                .f
+                .region_locals(id)
+                .iter()
+                .copied()
+                .find(|l| self.owned[l.ix()] && self.states[l.ix()].st != St::Empty)
+                .expect("a held count names a held local");
+            return Err(self.e(
+                Code::Scope,
+                format!(
+                    "`{}` still holds a value where the path exits its block",
+                    self.local_name(l)
+                ),
+            ));
         }
-        // The exit block of a function is left for its exit chain, which reads only the result, so
-        // an exit delivers the result alone: the states of every other local would cost a log scan
-        // per exit, and a body with many exits would then cost quadratic time to verify.
         let ends = if self.f.exit_block == Some(target) {
             let result = self.f.result();
             vec![(result, self.states[result.ix()].clone())]
@@ -1255,6 +1285,7 @@ impl<'a> Checker<'a> {
         let Some(Frame::Block(mut block)) = self.frames.pop() else {
             unreachable!("the frame is a block");
         };
+        self.block_index[block.id.ix()] = usize::MAX;
         if fallthrough {
             block.diffs.extend(ends);
             block.live += 1;
@@ -1266,7 +1297,7 @@ impl<'a> Checker<'a> {
         // The body's block ends the function, and its locals (the result among them) are what the
         // paths deliver, so they stay in scope for the join.
         if block.id == RegionId(0) {
-            self.open[0] = true;
+            self.set_open(RegionId(0), true);
         }
         self.join_paths(block.diffs, block.live);
         Ok(())
@@ -1541,8 +1572,10 @@ impl<'a> Checker<'a> {
         // The body is a labelled block when an exit names it: a tail call exits to its end, which
         // is the function's return, past the releases that follow in the body.
         if self.targets[body.ix()] {
+            self.block_index[body.ix()] = self.frames.len();
             self.frames.push(Frame::Block(BlockFrame {
                 id: body,
+                seq: self.seq,
                 base: self.log.len(),
                 diffs: Vec::new(),
                 live: 0,

@@ -151,6 +151,7 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
         cur: vec![None; f.locals.len()],
         block: BlockId(0),
         frames: Vec::new(),
+        block_index: vec![usize::MAX; f.regions.len()],
         targets,
         tail,
         done: false,
@@ -341,6 +342,9 @@ struct Lower<'c, 'a> {
     cur: Vec<Option<ValueId>>,
     block: BlockId,
     frames: Vec<WFrame>,
+    /// The frame index of each open labelled block, by its region, or `usize::MAX`: an exit finds
+    /// its block in constant time, not by scanning the frames above it.
+    block_index: Vec<usize>,
     /// Whether each region is named by an exit, so that it is a labelled block with a join.
     targets: Vec<bool>,
     /// Whether each statement is in tail position, as the SIR sealed it.
@@ -707,6 +711,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             Stmt::Release(l) => self.release(l)?,
             Stmt::Block(id) => {
                 if self.targets[id.ix()] {
+                    self.block_index[id.ix()] = self.frames.len();
                     self.frames
                         .push(WFrame::Block(BlockFrame { id, join: None }));
                 }
@@ -988,13 +993,10 @@ impl<'c, 'a> Lower<'c, 'a> {
     /// A path leaves the labelled block `target`: it jumps to the block's join, and its path is
     /// then dead, as an unreachable path is.
     fn exit(&mut self, target: sir::RegionId) -> Result<(), BuildError> {
-        let index = self
-            .frames
-            .iter()
-            .rposition(|f| matches!(f, WFrame::Block(b) if b.id == target));
-        let Some(index) = index else {
+        let index = self.block_index[target.ix()];
+        if index == usize::MAX {
             return self.err("an exit names a block that is not open");
-        };
+        }
         let join = self.join_block_at(index);
         self.e.jump(self.block, join, &[]);
         self.done = true;
@@ -1028,6 +1030,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let Some(WFrame::Block(frame)) = self.frames.pop() else {
             unreachable!("the frame is a block");
         };
+        self.block_index[frame.id.ix()] = usize::MAX;
         self.done = false;
         let Some(join) = frame.join else {
             self.done = true;
@@ -1057,6 +1060,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         }
         // A body that an exit names is a labelled block: its end is the return.
         if self.targets[0] {
+            self.block_index[0] = self.frames.len();
             self.frames.push(WFrame::Block(BlockFrame {
                 id: sir::RegionId(0),
                 join: None,
