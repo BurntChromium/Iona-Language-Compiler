@@ -288,6 +288,13 @@ impl Ds<'_> {
         match &self.program.defs[core.index()].kind {
             DefKind::Fn { .. } | DefKind::Intrinsic { .. } => Some(Callee::Fun(core)),
             DefKind::Ctor { .. } => Some(Callee::Ctor(core)),
+            DefKind::Trait { .. } | DefKind::Impl { .. } => {
+                self.bug(
+                    "a value names a trait or an implementation",
+                    "resolution gives a trait's name only in type positions",
+                );
+                None
+            }
             DefKind::Data { .. } => {
                 self.bug(
                     "a value names a data type",

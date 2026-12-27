@@ -131,6 +131,20 @@ pub struct MatchDrop {
 /// The instantiation of a node with no type arguments: see [`Body::inst`].
 pub const NO_INST: u32 = u32::MAX;
 
+/// The evidence of a node that needs none: see [`Body::evid`].
+pub const NO_EVIDENCE: u32 = u32::MAX;
+
+/// The evidence a generic use takes for one of its bounds: a bound of the enclosing function, by its
+/// index among the function's bounds, or the implementation of the bound's trait for the type it is
+/// used at. Infer chooses it once; no later pass selects one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Evidence {
+    /// Bound `k` of the function the use is in.
+    Param(u32),
+    /// The implementation, a [`DefKind::Impl`] definition.
+    Impl(DefId),
+}
+
 /// The candidate of a [`Kind::PipeName`] that names no function: the name is only a method.
 pub const NO_CANDIDATE: u32 = u32::MAX;
 
@@ -225,6 +239,10 @@ pub struct Body {
     /// value in a union position (an error of `?`, or a constructor's field of a union type). The
     /// node's own type is the member's; lowering converts it to the union. Written by inference.
     pub widen: Vec<(u32, TypeId)>,
+    /// The evidence of each use of a bounded definition, as an offset into [`Body::extra`] of a count
+    /// then one pair of words per term (a tag, then the index or definition), or [`NO_EVIDENCE`]. One
+    /// entry per node, written by inference once the types the bounds are at are known.
+    pub evid: Vec<u32>,
 }
 
 impl Body {
@@ -291,6 +309,7 @@ impl Body {
             out.origin.push(self.origin[i]);
             out.ty.push(self.ty[i]);
             out.inst.push(self.inst[i]);
+            out.evid.push(self.evid[i]);
             out.mode.push(self.mode[i]);
             out.flat.push(false);
         }
@@ -348,9 +367,48 @@ impl Body {
         self.origin.push(origin);
         self.ty.push(ty);
         self.inst.push(NO_INST);
+        self.evid.push(NO_EVIDENCE);
         self.mode.push(mode);
         self.flat.push(false);
         index
+    }
+
+    /// The evidence a node's use takes, one term per bound of the definition it uses, in the order of
+    /// the bounds. Empty when the node has none.
+    pub fn evidence(&self, node: usize) -> Vec<Evidence> {
+        let at = self.evid[node];
+        if at == NO_EVIDENCE {
+            return Vec::new();
+        }
+        let at = at as usize;
+        let count = self.extra[at] as usize;
+        (0..count)
+            .map(|k| {
+                let tag = self.extra[at + 1 + 2 * k];
+                let value = self.extra[at + 2 + 2 * k];
+                if tag == 0 {
+                    Evidence::Param(value)
+                } else {
+                    Evidence::Impl(DefId::new(value as usize))
+                }
+            })
+            .collect()
+    }
+
+    /// Records the evidence of a node, appending its terms to [`Body::extra`]. A node with none keeps
+    /// [`NO_EVIDENCE`].
+    pub fn set_evidence(&mut self, node: usize, terms: &[Evidence]) {
+        if terms.is_empty() {
+            return;
+        }
+        self.evid[node] = self.extra.len() as u32;
+        self.extra.push(terms.len() as u32);
+        for term in terms {
+            match *term {
+                Evidence::Param(k) => self.extra.extend([0, k]),
+                Evidence::Impl(def) => self.extra.extend([1, def.index() as u32]),
+            }
+        }
     }
 
     /// The union a node's value is widened to, when it is widened.
@@ -425,13 +483,25 @@ pub enum DefKind {
         ret_span: Span,
     },
     /// A function. `body` is absent only when its body had an error, in which case the
-    /// program is not run. `disjoint` lists the declared pairs of reference parameters.
+    /// program is not run, or when it is a trait's required method, which has no body of its own.
+    /// `disjoint` lists the declared pairs of reference parameters.
     Fn {
         params: Rc<[Named]>,
         ret: Option<TypeId>,
         ret_span: Span,
         disjoint: Rc<[Disjoint]>,
         body: Option<Box<Body>>,
+    },
+    /// A trait, with its own type parameter `Self` as its only parameter. `methods` are its methods, in
+    /// declaration order: each is a [`DefKind::Fn`] whose [`Def::owner`] is this trait.
+    Trait { methods: Vec<DefId> },
+    /// An implementation of `trait_def` for `head`, a data type with no parameters. `methods` holds the
+    /// implementation of each method of the trait, in the trait's order; one that is not written is
+    /// `None`, which is an error reported at the implementation.
+    Impl {
+        trait_def: DefId,
+        head: DefId,
+        methods: Vec<Option<DefId>>,
     },
 }
 
@@ -448,6 +518,28 @@ pub struct Def {
     /// test runner makes. It is checked like any other definition, and lowered only by the test
     /// runner, so a run of the program pays nothing for it.
     pub test_only: bool,
+    /// The trait or implementation the definition is a method of, when it is one.
+    pub owner: Option<Owner>,
+    /// The trait bounds the definition declares on its type parameters, in the order written. An
+    /// evidence parameter of the definition is one bound, by its index here. A trait's required
+    /// method is bounded by its trait at `Self`.
+    pub bounds: Vec<Bound>,
+}
+
+/// The trait or implementation a method belongs to. A trait method names its trait and its position
+/// in the trait; an implementation method names its implementation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    Trait { of: DefId, slot: u32 },
+    Impl(DefId),
+}
+
+/// A trait bound of a definition: the type parameter it bounds, by index, and the trait.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bound {
+    pub param: u32,
+    pub trait_def: DefId,
+    pub span: Span,
 }
 
 /// A `test` declaration: its function, the name it is written with, and where it is.
@@ -538,6 +630,13 @@ pub struct Program {
     /// The data type whose body declares each function of a type body, methods and functions that
     /// take no `self` alike. A function not listed here is a free function.
     pub declared_in: HashMap<DefId, DefId>,
+    /// The implementation of each trait for each data type, keyed by the trait and the data type. Desugar
+    /// fills it, and at most one implementation has each key: a second is a duplicate.
+    pub impls: HashMap<(DefId, DefId), DefId>,
+    /// The implementations of each data type, in declaration order, for a method call to search.
+    pub impls_of: HashMap<DefId, Vec<DefId>>,
+    /// The methods of each trait, by the trait and the method name.
+    pub trait_methods: HashMap<(DefId, SymbolId), DefId>,
     /// The symbol of each name in [`Program::symbols`], so a name is interned once.
     symbol_ids: HashMap<String, SymbolId>,
 }

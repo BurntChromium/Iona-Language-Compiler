@@ -374,6 +374,8 @@ impl<'r> Ds<'r> {
             kind,
             params: Vec::new(),
             test_only: false,
+            owner: None,
+            bounds: Vec::new(),
         });
         id
     }
@@ -458,7 +460,7 @@ impl<'r> Ds<'r> {
         match &self.program.defs[def.index()].kind {
             DefKind::Fn { params, .. } | DefKind::Intrinsic { params, .. } => params.len(),
             DefKind::Ctor { fields, .. } => fields.len(),
-            DefKind::Data { .. } => 0,
+            DefKind::Data { .. } | DefKind::Trait { .. } | DefKind::Impl { .. } => 0,
         }
     }
 

@@ -261,6 +261,8 @@ fn new_def(ctx: &mut Ctx<'_, '_>, name: String, span: Span, kind: DefKind) -> De
         kind,
         params: Vec::new(),
         test_only: false,
+        owner: None,
+        bounds: Vec::new(),
     });
     id
 }

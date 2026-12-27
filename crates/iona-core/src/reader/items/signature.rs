@@ -16,6 +16,8 @@ pub(super) fn signature<'a>(
         DefKind::Ctor { .. } => unreachable!("constructors are resolved with their data type"),
         DefKind::Intrinsic { .. } => Which::Intrinsic,
         DefKind::Fn { .. } => Which::Fn,
+        // The textual form has no traits or implementations, so there is nothing to read.
+        DefKind::Trait { .. } | DefKind::Impl { .. } => return Ok(()),
     };
     match which {
         Which::Data(ctors) => {

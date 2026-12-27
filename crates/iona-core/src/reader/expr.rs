@@ -501,6 +501,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
                     Some((params.len(), def.span))
                 }
                 DefKind::Ctor { .. } | DefKind::Data { .. } => None,
+                DefKind::Trait { .. } | DefKind::Impl { .. } => None,
             },
             None => None,
         };

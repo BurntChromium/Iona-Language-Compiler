@@ -51,7 +51,9 @@ pub(crate) fn signatures(program: &Program, vars: &mut Vars) -> Vec<Option<Sig>>
                     ret_span: def.span,
                 })
             }
-            iona_core::DefKind::Data { .. } => None,
+            iona_core::DefKind::Data { .. }
+            | iona_core::DefKind::Trait { .. }
+            | iona_core::DefKind::Impl { .. } => None,
         };
         sigs.push(sig);
     }

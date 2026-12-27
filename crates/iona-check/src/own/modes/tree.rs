@@ -3,7 +3,7 @@
 //! and a temporary is added by editing the tree, so no node's position is computed twice.
 
 use iona_base::Span;
-use iona_core::{Body, Kind, MoveWhy, NO_INST, Named, RefMode, TypeId, UseMode};
+use iona_core::{Body, Kind, MoveWhy, NO_EVIDENCE, NO_INST, Named, RefMode, TypeId, UseMode};
 
 /// The context a node is in: what its value is for. Decided top-down, before any mode is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +55,8 @@ pub(super) struct TNode {
     pub ty: TypeId,
     /// The instantiation of the node, carried through unchanged: see `Body::inst`.
     pub inst: u32,
+    /// The evidence of the node, carried through unchanged: see `Body::evid`.
+    pub evid: u32,
     pub mode: Option<UseMode>,
     /// The children, in evaluation order. Tree indices, not body indices.
     pub kids: Vec<u32>,
@@ -126,6 +128,7 @@ impl Tree {
                 origin: body.origin[i],
                 ty: body.ty[i],
                 inst: body.inst[i],
+                evid: body.evid[i],
                 mode: body.mode[i],
                 kids: body.children(i).into_iter().map(|k| k as u32).collect(),
                 ctx: Ctx::Plain,
@@ -238,6 +241,7 @@ impl Tree {
             origin,
             ty,
             inst: NO_INST,
+            evid: NO_EVIDENCE,
             mode: None,
             kids,
             ctx,
@@ -301,6 +305,7 @@ impl Tree {
             body.origin.push(entry.origin);
             body.ty.push(entry.ty);
             body.inst.push(entry.inst);
+            body.evid.push(entry.evid);
             body.mode.push(entry.mode);
             body.flat.push(false);
         }
