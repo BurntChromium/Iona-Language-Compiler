@@ -553,3 +553,74 @@ fn a_method_read_that_two_traits_declare_is_ambiguous() {
         &["ambiguous-method 14:39"],
     );
 }
+
+/// The errors of a program of several modules, as [`errors`] gives them for one file. The entry is
+/// `main.iona`, and the other modules are written beside it, under the names they are imported by.
+fn errors_in_modules(name: &str, files: &[(&str, &str)]) -> (Vec<String>, Vec<&'static str>) {
+    let dir = std::env::temp_dir().join(format!("iona-traits-mods-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a writable temporary directory");
+    for (file, text) in files {
+        std::fs::write(dir.join(file), text).expect("the module is written");
+    }
+    let mut map = SourceMap::new();
+    let read = load_program(&mut map, &dir.join("main.iona")).expect("the entry reads");
+    let _ = std::fs::remove_dir_all(&dir);
+    let found = read
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| match &d.primary {
+            Some(label) => {
+                let at = map.line_col(label.span.file, label.span.start);
+                format!("{} {}:{}", d.code.name(), at.line, at.column)
+            }
+            None => d.code.name().to_string(),
+        })
+        .collect();
+    (found, read.bugs.iter().map(|b| b.check).collect())
+}
+
+const TRAIT_MODULE: &str = "pub trait Show {\n  fn show (self : view Self) -> Int\n}\n";
+const TYPE_MODULE: &str = "pub type Point {\n  x : Int\n}\n";
+
+#[test]
+fn an_implementation_in_a_module_of_neither_its_trait_nor_its_type_is_an_orphan() {
+    let (found, bugs) = errors_in_modules(
+        "orphan",
+        &[
+            ("traits.iona", TRAIT_MODULE),
+            ("types.iona", TYPE_MODULE),
+            (
+                "main.iona",
+                "import traits with Show\nimport types with Point\n\
+                 impl Show for Point {\n  fn show (self : view Point) -> Int = self.x\n}\n\
+                 fn main () -> Int = 0\n",
+            ),
+        ],
+    );
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, vec!["orphan-impl 3:1".to_string()]);
+}
+
+#[test]
+fn an_implementation_in_the_module_of_its_trait_for_another_modules_type_is_accepted() {
+    let (found, bugs) = errors_in_modules(
+        "not_orphan",
+        &[
+            ("types.iona", TYPE_MODULE),
+            (
+                "traits.iona",
+                "import types with Point\n\
+                 pub trait Show {\n  fn show (self : view Self) -> Int\n}\n\
+                 impl Show for Point {\n  fn show (self : view Point) -> Int = self.x\n}\n",
+            ),
+            (
+                "main.iona",
+                "import traits with Show\nimport types with Point\n\
+                 fn main () -> Int = (Point { x = 5 }).show\n",
+            ),
+        ],
+    );
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, Vec::<String>::new());
+}
