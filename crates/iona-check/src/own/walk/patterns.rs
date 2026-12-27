@@ -56,13 +56,17 @@ impl<'a, 'e> Walker<'a, 'e> {
                             field: field as u32,
                             ty,
                         };
-                        // A field that is not a reference of a sum holding references is read from the
-                        // sum, so the references it holds do not reach it.
+                        // In a sum holding references, a reference field is one of the references: it names
+                        // the place they name, not a part of the sum, so it is not extended by the
+                        // variant. A field that is not a reference is read from the sum, so the
+                        // references it holds do not reach it.
                         let is_ref = matches!(self.env.ty(ty), iona_core::Ty::Ref(..));
-                        let derived = if !is_ref
-                            && sums::holds_reference(&self.env.program.types, scrutinee)
-                        {
-                            Val::Value
+                        let derived = if sums::holds_reference(&self.env.program.types, scrutinee) {
+                            if is_ref {
+                                self.derive_val(&v, None)
+                            } else {
+                                Val::Value
+                            }
                         } else {
                             self.derive_val(&v, Some(step))
                         };
