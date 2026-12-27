@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use iona_base::{Code, Diagnostic, Span};
-use iona_core::{DefKind, Disjoint, Named, Primitive};
+use iona_core::{DefKind, Disjoint, Named};
 use iona_resolve::{DefId as RDefId, ModId, Res};
 use iona_syntax::NodeKind;
 
@@ -204,15 +204,10 @@ fn declare_fn(ds: &mut Ds<'_>, decl: usize) {
         if !ds.info().std {
             return;
         }
-        let Some(prim) = Primitive::from_name(text) else {
-            ds.diags.push(
-                Diagnostic::new(Code::UnknownName, format!("no intrinsic named `{text}`"))
-                    .with_primary(span, "this intrinsic is not in the runtime's set"),
-            );
-            return;
-        };
+        // The name, arity and types are checked against the table once they are read, in the
+        // signature pass, by the rule the reader uses too.
         DefKind::Intrinsic {
-            prim: Some(prim),
+            prim: None,
             params: Vec::new().into(),
             ret: None,
             ret_span: span,
@@ -426,6 +421,25 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
         }
     }
     let def = job.def;
+    let checked = match &ds.program.defs[def.index()].kind {
+        DefKind::Intrinsic { .. } => {
+            let declared = &ds.program.defs[def.index()];
+            match iona_core::check_declaration(
+                &ds.program,
+                &declared.name,
+                declared.span,
+                &params,
+                ret,
+            ) {
+                Ok(prim) => prim,
+                Err(diagnostic) => {
+                    ds.diags.push(*diagnostic);
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
     let kind = match std::mem::replace(
         &mut ds.program.defs[def.index()].kind,
         DefKind::Fn {
@@ -443,8 +457,8 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
             disjoint: disjoint.into(),
             body: None,
         },
-        DefKind::Intrinsic { prim, .. } => DefKind::Intrinsic {
-            prim,
+        DefKind::Intrinsic { .. } => DefKind::Intrinsic {
+            prim: checked,
             params: params.into(),
             ret,
             ret_span,

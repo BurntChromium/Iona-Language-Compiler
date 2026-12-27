@@ -1,6 +1,7 @@
 //! Signatures and data fields, and the declaration checks on written types: intrinsics against the runtime table, and `disjoint` clauses.
 
 use super::*;
+use crate::intrinsic::check_declaration;
 
 /// Pass 2: resolves the types of one declaration's fields, parameters and result.
 pub(super) fn signature<'a>(
@@ -97,9 +98,9 @@ pub(super) fn signature<'a>(
     Ok(())
 }
 
-/// Checks an intrinsic declaration against the closed table: its name, its arity, and the scalar
-/// type of each parameter and of the result. A declaration that passes is the primitive it names;
-/// any other is a user diagnostic at the declaration, and yields no primitive.
+/// Checks an intrinsic declaration against the closed table, with the rule the desugarer shares. A
+/// declaration that passes is the primitive it names; any other is a user diagnostic at the
+/// declaration, and yields no primitive.
 pub(super) fn intrinsic_primitive(
     ctx: &mut Ctx<'_, '_>,
     def: DefId,
@@ -110,73 +111,12 @@ pub(super) fn intrinsic_primitive(
         let d = &ctx.program.defs[def.index()];
         (d.name.clone(), d.span)
     };
-    let Some(row) = TABLE.iter().find(|row| row.name == name) else {
-        let known: Vec<&str> = TABLE.iter().map(|row| row.name).collect();
-        ctx.diags.push(
-            Diagnostic::new(Code::UnknownName, format!("no intrinsic named `{name}`"))
-                .with_primary(span, "this intrinsic is not in the runtime's set")
-                .with_note(format!("the intrinsics are: {}", known.join(", "))),
-        );
-        return None;
-    };
-    let expected = format!(
-        "({}) -> {}",
-        row.params
-            .iter()
-            .map(|s| scalar_name(*s))
-            .collect::<Vec<_>>()
-            .join(", "),
-        scalar_name(row.ret)
-    );
-    if params.len() != row.params.len() {
-        ctx.diags.push(
-            Diagnostic::new(
-                Code::WrongArgumentCount,
-                format!(
-                    "intrinsic `{name}` takes {} parameters, not {}",
-                    row.params.len(),
-                    params.len()
-                ),
-            )
-            .with_primary(span, "this declaration has the wrong number of parameters")
-            .with_note(format!("the signature of `{name}` is {expected}")),
-        );
-        return None;
-    }
-    let bool_def = ctx.program.lang.get(Lang::Bool);
-    let scalar_of = |ty: TypeId| match ctx.program.types.get(ty) {
-        Ty::Int => Some(Scalar::Int),
-        Ty::Data(d) if Some(d) == bool_def => Some(Scalar::Bool),
-        _ => None,
-    };
-    // A type with an error is already reported; checks against it are suppressed.
-    let ret = ret?;
-    let param_tys = params
-        .iter()
-        .map(|p| p.ty)
-        .collect::<Option<Vec<TypeId>>>()?;
-    let params_ok = param_tys
-        .iter()
-        .zip(row.params)
-        .all(|(&ty, want)| scalar_of(ty) == Some(*want));
-    if !(params_ok && scalar_of(ret) == Some(row.ret)) {
-        ctx.diags.push(
-            Diagnostic::new(
-                Code::TypeMismatch,
-                format!("intrinsic `{name}` has the wrong signature"),
-            )
-            .with_primary(span, "this declaration's types are not the runtime's")
-            .with_note(format!("the signature of `{name}` is {expected}")),
-        );
-        return None;
-    }
-    Some(row.prim)
-}
-
-pub(super) fn scalar_name(scalar: Scalar) -> &'static str {
-    match scalar {
-        Scalar::Int => "Int",
-        Scalar::Bool => "Bool",
+    match check_declaration(ctx.program, &name, span, params, ret) {
+        Ok(prim) => prim,
+        Err(diagnostic) => {
+            ctx.diags.push(*diagnostic);
+            None
+        }
     }
 }
 

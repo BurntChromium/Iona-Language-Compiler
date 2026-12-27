@@ -48,6 +48,13 @@ pub struct Row {
 
 use Scalar::{Bool, Int};
 
+use iona_base::{Code, Diagnostic, Span};
+
+use crate::ids::TypeId;
+use crate::lang::Lang;
+use crate::program::{Named, Program};
+use crate::types::Ty;
+
 const INT2: &[Scalar] = &[Int, Int];
 const INT1: &[Scalar] = &[Int];
 
@@ -177,6 +184,85 @@ impl Primitive {
             .iter()
             .find(|row| row.name == name)
             .map(|row| row.prim)
+    }
+}
+
+/// Checks an intrinsic declaration against the closed table: its name, its arity, and the scalar
+/// type of each parameter and of the result. The reader and the desugarer both check their
+/// declarations here, so one rule decides which intrinsics exist and what each takes. A declaration
+/// that passes names its primitive. `None` is returned when a type the declaration mentions is an
+/// error that is already reported, so a check against it is suppressed; any other mismatch is the
+/// diagnostic at the declaration.
+pub fn check_declaration(
+    program: &Program,
+    name: &str,
+    span: Span,
+    params: &[Named],
+    ret: Option<TypeId>,
+) -> Result<Option<Primitive>, Box<Diagnostic>> {
+    let Some(row) = TABLE.iter().find(|row| row.name == name) else {
+        let known: Vec<&str> = TABLE.iter().map(|row| row.name).collect();
+        return Err(Box::new(
+            Diagnostic::new(Code::UnknownName, format!("no intrinsic named `{name}`"))
+                .with_primary(span, "this intrinsic is not in the runtime's set")
+                .with_note(format!("the intrinsics are: {}", known.join(", "))),
+        ));
+    };
+    let expected = format!(
+        "({}) -> {}",
+        row.params
+            .iter()
+            .map(|s| scalar_name(*s))
+            .collect::<Vec<_>>()
+            .join(", "),
+        scalar_name(row.ret)
+    );
+    if params.len() != row.params.len() {
+        return Err(Box::new(
+            Diagnostic::new(
+                Code::WrongArgumentCount,
+                format!(
+                    "intrinsic `{name}` takes {} parameters, not {}",
+                    row.params.len(),
+                    params.len()
+                ),
+            )
+            .with_primary(span, "this declaration has the wrong number of parameters")
+            .with_note(format!("the signature of `{name}` is {expected}")),
+        ));
+    }
+    let bool_def = program.lang.get(Lang::Bool);
+    let scalar_of = |ty: TypeId| match program.types.get(ty) {
+        Ty::Int => Some(Scalar::Int),
+        Ty::Data(d) if Some(d) == bool_def => Some(Scalar::Bool),
+        _ => None,
+    };
+    let Some(ret) = ret else { return Ok(None) };
+    let Some(param_tys) = params.iter().map(|p| p.ty).collect::<Option<Vec<TypeId>>>() else {
+        return Ok(None);
+    };
+    let params_ok = param_tys
+        .iter()
+        .zip(row.params)
+        .all(|(&ty, want)| scalar_of(ty) == Some(*want));
+    if !(params_ok && scalar_of(ret) == Some(row.ret)) {
+        return Err(Box::new(
+            Diagnostic::new(
+                Code::TypeMismatch,
+                format!("intrinsic `{name}` has the wrong signature"),
+            )
+            .with_primary(span, "this declaration's types are not the runtime's")
+            .with_note(format!("the signature of `{name}` is {expected}")),
+        ));
+    }
+    Ok(Some(row.prim))
+}
+
+/// The surface name of a scalar, as a signature in a diagnostic writes it.
+fn scalar_name(scalar: Scalar) -> &'static str {
+    match scalar {
+        Scalar::Int => "Int",
+        Scalar::Bool => "Bool",
     }
 }
 

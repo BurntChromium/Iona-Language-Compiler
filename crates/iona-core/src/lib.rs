@@ -21,7 +21,7 @@ mod sexp;
 mod types;
 
 pub use ids::{DefId, LocalId, NodeId, SymbolId, TypeId};
-pub use intrinsic::{Primitive, Row, Scalar, TABLE as INTRINSICS};
+pub use intrinsic::{Primitive, Row, Scalar, TABLE as INTRINSICS, check_declaration};
 pub use lang::{Lang, LangItems};
 pub use program::{
     Body, Def, DefKind, Disjoint, FUNCTION_SCOPE, Form, Kind, MatchDrop, MoveWhy, NO_CANDIDATE,

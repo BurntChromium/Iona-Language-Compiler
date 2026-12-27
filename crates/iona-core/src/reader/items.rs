@@ -10,7 +10,7 @@ use super::{Names, Read};
 
 use crate::ids::{DefId, TypeId};
 
-use crate::intrinsic::{Primitive, Scalar, TABLE};
+use crate::intrinsic::Primitive;
 
 use crate::lang::Lang;
 
