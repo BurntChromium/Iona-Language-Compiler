@@ -4,6 +4,7 @@
 //! Every stage after the lowering is a compiler stage, so its failure is a compiler bug. A stop
 //! is the program's own outcome, and a fault of a checked program is a bug as well.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use iona_base::{Code, FileId, SourceMap, Span, has_errors, sort_diagnostics};
@@ -14,7 +15,7 @@ use iona_core::{Program, Read};
 use iona_mir::build::build;
 use iona_mir::{emit, verify};
 use iona_sir::Module;
-use iona_vm::{Limits, Outcome, Run, load, render, run_consuming};
+use iona_vm::{Limits, Outcome, Run, load, render, run_consuming, run_function_consuming};
 
 /// What running a program gave.
 pub enum Ran {
@@ -137,9 +138,9 @@ fn lower_failure(error: iona_sir::LowerError) -> Failure {
     }
 }
 
-/// Runs `main` of a lowered module: SIR verify, build, MIR verify, emit, bytecode verify, load and
-/// run. The result is printed from the loaded unit alone.
-pub fn run_module(module: &Module, limits: &Limits) -> Result<Ran, Failure> {
+/// Compiles a lowered module to a loaded unit: SIR verify, build, MIR verify, emit, bytecode
+/// verify, load. Every entry of the module is an entry of the unit.
+fn load_module(module: &Module) -> Result<iona_vm::Program, Failure> {
     iona_sir::verify(module).map_err(|e| Failure::Bug(format!("sir verify: {e}")))?;
     let mir = build(module).map_err(|e| Failure::Bug(format!("build: {e}")))?;
     let verified = verify(mir).map_err(|e| Failure::Bug(format!("mir verify: {e}")))?;
@@ -148,7 +149,13 @@ pub fn run_module(module: &Module, limits: &Limits) -> Result<Ran, Failure> {
     let unit = decode(&bytes).map_err(|e| Failure::Bug(format!("decode: {e:?}")))?;
     let verified_unit =
         verify_unit(unit).map_err(|e| Failure::Bug(format!("bytecode verify: {e}")))?;
-    let loaded = load(verified_unit.unit).map_err(|e| Failure::Bug(format!("load: {e:?}")))?;
+    load(verified_unit.unit).map_err(|e| Failure::Bug(format!("load: {e:?}")))
+}
+
+/// Runs `main` of a lowered module: it is loaded, and the result is printed from the loaded unit
+/// alone.
+pub fn run_module(module: &Module, limits: &Limits) -> Result<Ran, Failure> {
+    let loaded = load_module(module)?;
     let main = loaded
         .verified
         .unit
@@ -195,5 +202,127 @@ fn surface_stop_name(code: StopCode) -> &'static str {
         StopCode::StackExhausted => "stack-depth-exceeded",
         StopCode::HeapExhausted => "heap-exhausted",
         StopCode::Interrupted => "interrupted",
+    }
+}
+
+/// How one test ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// The test returned `True`, or, for a comparison, `Pass`.
+    Passed,
+    /// The test returned `False`. A comparison gives its two operands, as printed.
+    Failed(Option<(String, String)>),
+    /// The test returned, and left this many objects allocated.
+    Leaked(usize),
+    /// The run stopped, by the name the surface uses.
+    Stopped(&'static str),
+    /// The run faulted, which is a compiler bug.
+    Faulted(String),
+}
+
+/// The outcome of one test, with where it is declared.
+pub struct TestRun {
+    pub name: String,
+    pub span: Span,
+    pub verdict: Verdict,
+}
+
+/// Runs the tests of a checked program, in declaration order. The module is lowered and compiled
+/// once; each test is then one entry of the loaded unit, run on its own heap. With `entry_only`,
+/// only the tests of the entry module run.
+pub fn run_tests(
+    program: &Program,
+    map: &SourceMap,
+    limits: &Limits,
+    entry_only: bool,
+) -> Result<Vec<TestRun>, Failure> {
+    let (module, origins) = iona_sir::lower_tests_with_defs(program, map).map_err(lower_failure)?;
+    // As for `main`, monomorphization works on a copy of the checked program.
+    let mut program = program.clone();
+    let module = iona_sir::monomorphize(&mut program, &module, &origins).map_err(|error| {
+        Failure::Bug(match error {
+            iona_sir::MonoError::TooMany { limit, .. } => {
+                format!("monomorphization passed its limit of {limit}")
+            }
+            iona_sir::MonoError::Bug(detail) => format!("monomorphization: {detail}"),
+        })
+    })?;
+    let loaded = load_module(&module)?;
+    // Each entry is found once, by name: a name is looked up for each test, so the lookup is a map.
+    let functions: HashMap<&str, (u32, Option<iona_bc::unit::DescTy>)> = loaded
+        .verified
+        .unit
+        .entries
+        .iter()
+        .map(|entry| (entry.name.as_str(), (entry.function, entry.result)))
+        .collect();
+    let mut runs = Vec::new();
+    for case in &program.tests {
+        if entry_only && !case.entry {
+            continue;
+        }
+        let name = program.defs[case.def.index()].name.as_str();
+        let Some(&(function, result)) = functions.get(name) else {
+            return Err(Failure::Bug(format!(
+                "the test `{}` has no entry",
+                case.name
+            )));
+        };
+        let (run, text) = run_function_consuming(&loaded, function, &[], limits, |heap, words| {
+            let mut out = String::new();
+            match result {
+                Some(ty) => render(&loaded.verified.unit, heap, words, ty, &mut out).map(|()| out),
+                None => Ok(out),
+            }
+        })
+        .map_err(|e| Failure::Bug(format!("run: {e:?}")))?;
+        let verdict = match &run.outcome {
+            Outcome::Returned(_) => {
+                let text = match text {
+                    Some(Ok(text)) => text,
+                    Some(Err(message)) => return Err(Failure::Bug(message)),
+                    None => String::new(),
+                };
+                if !run.leaks.is_empty() {
+                    Verdict::Leaked(run.leaks.len())
+                } else {
+                    outcome_of(&text, case.compare)?
+                }
+            }
+            Outcome::Stopped(stop) => Verdict::Stopped(surface_stop_name(stop.code)),
+            Outcome::Faulted(fault) => Verdict::Faulted(format!("{fault:?}")),
+        };
+        runs.push(TestRun {
+            name: case.name.clone(),
+            span: case.span,
+            verdict,
+        });
+    }
+    Ok(runs)
+}
+
+/// The verdict of a test that returned, from its printed result: `True` or `False`, or for a
+/// comparison `Pass` or `(Fail left right)`, which the printer writes with the constructor's name
+/// and its fields in turn.
+fn outcome_of(text: &str, compare: bool) -> Result<Verdict, Failure> {
+    if !compare {
+        return match text {
+            "True" => Ok(Verdict::Passed),
+            "False" => Ok(Verdict::Failed(None)),
+            _ => Err(Failure::Bug(format!(
+                "a test returned `{text}`, not a Bool"
+            ))),
+        };
+    }
+    if text == "Pass" {
+        return Ok(Verdict::Passed);
+    }
+    let inner = text
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or("");
+    match inner.split_whitespace().collect::<Vec<_>>()[..] {
+        ["Fail", left, right] => Ok(Verdict::Failed(Some((left.to_owned(), right.to_owned())))),
+        _ => Err(Failure::Bug(format!("a comparison test returned `{text}`"))),
     }
 }

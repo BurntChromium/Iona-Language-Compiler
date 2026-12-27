@@ -17,6 +17,7 @@
 
 mod body;
 mod decls;
+mod tests;
 mod types;
 
 use std::collections::{HashMap, HashSet};
@@ -50,6 +51,7 @@ pub fn desugar(map: &SourceMap, res: &Resolution) -> Desugared {
     if ds.setup_consts() {
         decls::signatures(&mut ds);
         decls::bodies(&mut ds);
+        tests::bodies(&mut ds);
     }
     ds.finish()
 }
@@ -76,6 +78,15 @@ pub(crate) struct FnJob {
     pub module: ModId,
     pub decl: usize,
     pub def: DefId,
+}
+
+/// The type a comparison test returns, and its two constructors: `Pass`, and `Fail` over the two
+/// operands. It is a type of the test runner's alone, so a run of the program never lowers it.
+#[derive(Clone, Copy)]
+pub(crate) struct Outcome {
+    pub ty: TypeId,
+    pub pass: DefId,
+    pub fail: DefId,
 }
 
 /// A declared data type, and its constructors, to be given their fields.
@@ -114,7 +125,11 @@ pub(crate) struct Ds<'r> {
     /// The core local of each resolver local, per module: indices are resolver local ids.
     pub locals: Vec<Vec<u32>>,
     pub fns: Vec<FnJob>,
+    /// The `test` declarations, whose bodies are desugared once the constants exist.
+    pub tests: Vec<FnJob>,
     pub datas: Vec<DataJob>,
+    /// The outcome type of comparison tests, created on the first one.
+    pub outcome: Option<Outcome>,
     pub consts: Option<Consts>,
     /// The module whose syntax the current function reads.
     pub module: ModId,
@@ -146,7 +161,9 @@ impl<'r> Ds<'r> {
             prims: HashMap::new(),
             locals,
             fns: Vec::new(),
+            tests: Vec::new(),
             datas: Vec::new(),
+            outcome: None,
             consts: None,
             module: ModId(0),
             body: Body::default(),
@@ -352,6 +369,7 @@ impl<'r> Ds<'r> {
             span,
             kind,
             params: Vec::new(),
+            test_only: false,
         });
         id
     }

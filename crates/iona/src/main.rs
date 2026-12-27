@@ -3,14 +3,14 @@
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
-use iona::pipeline::{self, Failure, Ran};
+use iona::pipeline::{self, Failure, Ran, Verdict};
 use iona_base::{
     Bug, Code, Diagnostic, Options, Severity, SourceMap, color_enabled, exit_status, render,
     render_bug, sort_diagnostics,
 };
 use iona_vm::Limits;
 
-const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona resolve <file>\n       iona desugar <file>\n       iona check <file>\n       iona run [--stats] <file>";
+const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona resolve <file>\n       iona desugar <file>\n       iona check <file>\n       iona run [--stats] <file>\n       iona test <file>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -23,6 +23,7 @@ fn main() -> ExitCode {
         ["check", path] => check_file(path),
         ["run", path] => run_file(path, false),
         ["run", "--stats", path] => run_file(path, true),
+        ["test", path] => test_file(path),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(1)
@@ -202,6 +203,95 @@ fn run_file(path: &str, stats: bool) -> ExitCode {
             ExitCode::from(101)
         }
     }
+}
+
+/// Runs the tests of the entry file, in declaration order, and prints each one's result with its
+/// location, then a summary line. Diagnostics stop the run as they do for `run`.
+///
+/// Exit status: 0 when every test passes, 1 when a test fails or stops or the program has errors,
+/// and 101 for a compiler bug, which a fault of a test is.
+fn test_file(path: &str) -> ExitCode {
+    let mut map = SourceMap::new();
+    let read = match pipeline::load_program(&mut map, std::path::Path::new(path)) {
+        Ok(read) => read,
+        Err(message) => {
+            eprintln!("iona: {message}");
+            return ExitCode::from(1);
+        }
+    };
+    report(&map, &read.diagnostics, &read.bugs);
+    if !read.bugs.is_empty()
+        || read
+            .diagnostics
+            .iter()
+            .any(|d| d.severity() == Severity::Error)
+    {
+        return ExitCode::from(exit_status(&read.diagnostics, !read.bugs.is_empty()));
+    }
+    let runs = match pipeline::run_tests(&read.program, &map, &Limits::default(), true) {
+        Ok(runs) => runs,
+        Err(Failure::Unsupported { what, span }) => {
+            let at = map
+                .text(span.file)
+                .get(span.start as usize..span.end as usize)
+                .unwrap_or("");
+            eprintln!("iona: compiler bug: not lowered: {what} (at `{at}`)");
+            return ExitCode::from(101);
+        }
+        Err(Failure::Fault(message) | Failure::Bug(message)) => {
+            eprintln!("iona: compiler bug: {message}");
+            return ExitCode::from(101);
+        }
+    };
+    let (mut passed, mut failed, mut stopped, mut bugs) = (0, 0, 0, 0);
+    for run in &runs {
+        let at = map.line_col(run.span.file, run.span.start);
+        let location = format!("{}:{}:{}", map.path(run.span.file), at.line, at.column);
+        let name = &run.name;
+        match &run.verdict {
+            Verdict::Passed => {
+                passed += 1;
+                println!("{location}: test \"{name}\" ... ok");
+            }
+            Verdict::Failed(values) => {
+                failed += 1;
+                println!("{location}: test \"{name}\" ... FAILED");
+                if let Some((left, right)) = values {
+                    println!("    left = {left}, right = {right}");
+                }
+            }
+            Verdict::Leaked(count) => {
+                failed += 1;
+                println!("{location}: test \"{name}\" ... FAILED");
+                println!("    the test leaked {count} objects");
+            }
+            Verdict::Stopped(stop) => {
+                stopped += 1;
+                println!("{location}: test \"{name}\" ... STOPPED");
+                println!("    the run stopped: {stop}");
+            }
+            Verdict::Faulted(fault) => {
+                bugs += 1;
+                println!("{location}: test \"{name}\" ... BUG");
+                println!("    the run faulted: {fault}");
+            }
+        }
+    }
+    let outcome = if failed + stopped + bugs == 0 {
+        "ok"
+    } else {
+        "FAILED"
+    };
+    println!(
+        "test result: {outcome}. {passed} passed; {failed} failed; {stopped} stopped; {bugs} bugs"
+    );
+    ExitCode::from(if bugs > 0 {
+        101
+    } else if failed + stopped > 0 {
+        1
+    } else {
+        0
+    })
 }
 
 /// Writes the heap's counters of a run to standard error, one line.

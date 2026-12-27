@@ -445,6 +445,26 @@ pub struct Def {
     /// its position here. A constructor's are its data type's, since its fields and its result are
     /// written over the data type's parameters.
     pub params: Vec<SymbolId>,
+    /// Whether the definition exists only for the tests: a `test` block's function, or a type the
+    /// test runner makes. It is checked like any other definition, and lowered only by the test
+    /// runner, so a run of the program pays nothing for it.
+    pub test_only: bool,
+}
+
+/// A `test` declaration: its function, the name it is written with, and where it is.
+#[derive(Clone, Debug)]
+pub struct TestCase {
+    /// The function whose result is the test's outcome.
+    pub def: DefId,
+    /// The string written after `test`, with its escapes read.
+    pub name: String,
+    /// The span of the declaration's name.
+    pub span: Span,
+    /// Whether the test is declared in the entry module, which is the module `iona test` runs.
+    pub entry: bool,
+    /// Whether the block ends in a comparison. Such a test returns the operands with its outcome,
+    /// so a failure can show both values.
+    pub compare: bool,
 }
 
 impl Def {
@@ -505,6 +525,8 @@ pub struct Program {
     /// The first generic declaration the user wrote, when there is one. The back end does not lower
     /// generic code yet, so a program with one is reported there, at this span.
     pub first_generic: Option<Span>,
+    /// The `test` declarations of every module, in source order, once desugaring has declared them.
+    pub tests: Vec<TestCase>,
     /// The prelude's lang items. Set by the reader; every role is present in a program that is
     /// read without errors.
     pub lang: LangItems,

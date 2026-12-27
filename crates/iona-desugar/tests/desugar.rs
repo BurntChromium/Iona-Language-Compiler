@@ -104,8 +104,9 @@ fn the_rules_of_the_surface_desugar_without_diagnostics() {
 }
 
 #[test]
-fn a_tests_block_is_skipped_and_not_desugared() {
-    let text = "fn main () -> Int = 1\ntests {\n  fn t () -> Int = (1, 2)\n}\n";
+fn a_tests_block_is_desugared_with_its_items_and_tests() {
+    let text =
+        "fn main () -> Int = 1\ntests {\n  fn t () -> Int = 2\n  test \"one\" { 1 == 1 }\n}\n";
     let r = run(text);
     assert!(r.resolve_errors.is_empty(), "{:?}", r.resolve_errors);
     assert_clean(&r);

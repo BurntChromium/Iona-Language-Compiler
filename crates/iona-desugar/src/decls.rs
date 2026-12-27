@@ -21,7 +21,11 @@ pub(crate) fn declare(ds: &mut Ds<'_>) {
         ds.module = ModId(index as u32);
         let tree = ds.tree();
         let Some(root) = tree.root() else { continue };
-        for item in ds.kids(root) {
+        for item in module_items(ds, root) {
+            if ds.kind(item) == NodeKind::Test {
+                crate::tests::declare(ds, item);
+                continue;
+            }
             if ds.kind(item) != NodeKind::Item {
                 continue;
             }
@@ -52,6 +56,24 @@ pub(crate) fn declare(ds: &mut Ds<'_>) {
             }
         }
     }
+}
+
+/// The items of a module, in source order: its items and its tests, with the items and tests of
+/// each `tests` block in place of the block. Each is an `Item` or a `Test`; the keyword leaf of a
+/// `tests` block is neither, so the passes skip it.
+fn module_items(ds: &Ds<'_>, root: usize) -> Vec<usize> {
+    let mut items = Vec::new();
+    for kid in ds.kids(root) {
+        // A `tests` block is an item whose last child is the block.
+        let block = ds.kids(kid).last().copied();
+        match block {
+            Some(block) if ds.kind(kid) == NodeKind::Item && ds.kind(block) == NodeKind::Tests => {
+                items.extend(ds.kids(block));
+            }
+            _ => items.push(kid),
+        }
+    }
+    items
 }
 
 /// The resolver definition a declaration's name refers to.

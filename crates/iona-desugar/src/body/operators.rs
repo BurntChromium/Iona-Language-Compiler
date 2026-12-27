@@ -39,37 +39,14 @@ pub(super) fn binary(ds: &mut Ds<'_>, node: usize) {
         | TokenKind::Le
         | TokenKind::Gt
         | TokenKind::Ge => {
-            // `a > b` is `not (a <= b)`, and so on: the operands keep their order.
-            let (prim, negate) = match op {
-                TokenKind::EqEq => (Primitive::Eq, false),
-                TokenKind::NotEq => (Primitive::Eq, true),
-                TokenKind::Lt => (Primitive::Lt, false),
-                TokenKind::Le => (Primitive::Le, false),
-                TokenKind::Gt => (Primitive::Le, true),
-                _ => (Primitive::Lt, true),
-            };
-            let target = ds.prim(prim, span);
-            let call = vec![
-                Task::Expr(left),
-                Task::Expr(right),
-                Task::Node {
-                    kind: Kind::Call,
-                    payload: target.raw(),
-                    span,
-                    children: 2,
-                },
-            ];
-            if negate {
-                let seq = ds.bool_match(
-                    span,
-                    call,
-                    vec![ds.bool_value(false, span)],
-                    vec![ds.bool_value(true, span)],
-                );
-                ds.push_seq(seq);
-            } else {
-                ds.push_seq(call);
-            }
+            let seq = comparison(
+                ds,
+                op,
+                span,
+                vec![Task::Expr(left)],
+                vec![Task::Expr(right)],
+            );
+            ds.push_seq(seq);
         }
         TokenKind::Plus
         | TokenKind::Minus
@@ -102,6 +79,57 @@ pub(super) fn binary(ds: &mut Ds<'_>, node: usize) {
             );
             ds.placeholder(span);
         }
+    }
+}
+
+/// Whether an operator is a comparison, which the operands of a test's block may end with.
+pub(super) fn is_comparison(op: TokenKind) -> bool {
+    matches!(
+        op,
+        TokenKind::EqEq
+            | TokenKind::NotEq
+            | TokenKind::Lt
+            | TokenKind::Le
+            | TokenKind::Gt
+            | TokenKind::Ge
+    )
+}
+
+/// A comparison over two operands, each given as the tasks that produce it, in the order written.
+/// `a > b` is `not (a <= b)`, and so on: the operands keep their order, and each is evaluated once.
+pub(super) fn comparison(
+    ds: &mut Ds<'_>,
+    op: TokenKind,
+    span: Span,
+    left: Vec<Task>,
+    right: Vec<Task>,
+) -> Vec<Task> {
+    let (prim, negate) = match op {
+        TokenKind::EqEq => (Primitive::Eq, false),
+        TokenKind::NotEq => (Primitive::Eq, true),
+        TokenKind::Lt => (Primitive::Lt, false),
+        TokenKind::Le => (Primitive::Le, false),
+        TokenKind::Gt => (Primitive::Le, true),
+        _ => (Primitive::Lt, true),
+    };
+    let target = ds.prim(prim, span);
+    let mut call = left;
+    call.extend(right);
+    call.push(Task::Node {
+        kind: Kind::Call,
+        payload: target.raw(),
+        span,
+        children: 2,
+    });
+    if negate {
+        ds.bool_match(
+            span,
+            call,
+            vec![ds.bool_value(false, span)],
+            vec![ds.bool_value(true, span)],
+        )
+    } else {
+        call
     }
 }
 

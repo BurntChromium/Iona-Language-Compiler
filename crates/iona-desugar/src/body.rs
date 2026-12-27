@@ -396,6 +396,86 @@ impl Ds<'_> {
     }
 }
 
+/// The binary comparison that ends a test's block, if the block ends in one.
+pub(crate) fn comparison_of(ds: &Ds<'_>, block: usize) -> Option<usize> {
+    let &last = ds.kids(block).last()?;
+    (ds.kind(last) == NodeKind::Binary && operators::is_comparison(ds.token_kind(last)))
+        .then_some(last)
+}
+
+/// Desugars the body of a test, whose block is `block`. A block that ends in a comparison binds
+/// its operands once, and returns `Pass`, or `Fail` over both operands, so that the runner can
+/// show them. Any other block is an ordinary body returning `Bool`.
+pub(crate) fn test_function(ds: &mut Ds<'_>, decl: usize, block: usize) -> Option<Body> {
+    let Some(binary) = comparison_of(ds, block) else {
+        return function(ds, decl, block);
+    };
+    let span = ds.span(binary);
+    let &[left, right] = ds.kids(binary).as_slice() else {
+        return None;
+    };
+    let op = ds.token_kind(binary);
+    ds.body = Body::default();
+    let outcome = ds.outcome(span);
+    let left_temp = ds.new_local("left");
+    let right_temp = ds.new_local("right");
+    let mut seq = Vec::new();
+    let mut closes = Vec::new();
+    for (temp, value) in [(left_temp, left), (right_temp, right)] {
+        seq.push(Task::Leaf {
+            kind: Kind::LetIntro,
+            payload: 0,
+            span,
+        });
+        seq.push(Task::Expr(value));
+        seq.push(Task::Leaf {
+            kind: Kind::PVar,
+            payload: temp,
+            span,
+        });
+        closes.push(Task::Scoped {
+            kind: Kind::Let,
+            span,
+            children: 4,
+            pattern: 2,
+        });
+    }
+    let local = |temp: u32| Task::Leaf {
+        kind: Kind::Local,
+        payload: temp,
+        span,
+    };
+    let test = operators::comparison(
+        ds,
+        op,
+        span,
+        vec![local(left_temp)],
+        vec![local(right_temp)],
+    );
+    let on_true = vec![Task::Leaf {
+        kind: Kind::Construct,
+        payload: outcome.pass.raw(),
+        span,
+    }];
+    let on_false = vec![
+        local(left_temp),
+        local(right_temp),
+        Task::Node {
+            kind: Kind::Construct,
+            payload: outcome.fail.raw(),
+            span,
+            children: 2,
+        },
+    ];
+    seq.extend(ds.bool_match(span, test, on_true, on_false));
+    closes.reverse();
+    seq.extend(closes);
+    ds.push_seq(seq);
+    run(ds);
+    ds.body.local_count = ds.body.local_names.len() as u32;
+    Some(std::mem::take(&mut ds.body))
+}
+
 /// Emits a `Let` or an `Arm`, whose payload lists the binders of the pattern child.
 fn scoped(ds: &mut Ds<'_>, kind: Kind, span: Span, children: usize, pattern: usize) {
     let ranges = ds.child_ranges(children);

@@ -65,12 +65,32 @@ pub enum DataOrigin {
     Union(u32),
 }
 
-/// Lowers a checked program to SIR, and returns with it the core definitions it came from.
+/// Lowers a checked program to SIR, and returns with it the core definitions it came from. The
+/// definitions that exist only for the tests are not lowered: a run of the program pays nothing for
+/// them. [`lower_tests_with_defs`] lowers them too.
 pub fn lower_with_defs(
     program: &Program,
     map: &SourceMap,
 ) -> Result<(Module, Origins), LowerError> {
+    lower_defs(program, map, false)
+}
+
+/// As [`lower_with_defs`], and also lowers the definitions of the `test` declarations and the types
+/// the test runner makes, so that each test is a function of the module.
+pub fn lower_tests_with_defs(
+    program: &Program,
+    map: &SourceMap,
+) -> Result<(Module, Origins), LowerError> {
+    lower_defs(program, map, true)
+}
+
+fn lower_defs(
+    program: &Program,
+    map: &SourceMap,
+    include_tests: bool,
+) -> Result<(Module, Origins), LowerError> {
     let mut lw = Lowering::new(program, map);
+    lw.include_tests = include_tests;
     lw.declare_items()?;
     lw.declare_applied()?;
     lw.m.seal_applied()
@@ -78,6 +98,9 @@ pub fn lower_with_defs(
     // The recursive groups: the strongly connected components of the call graph, once per program.
     let mut edges: Vec<Vec<usize>> = vec![Vec::new(); program.defs.len()];
     for (index, def) in program.defs.iter().enumerate() {
+        if !lw.lowered(def) {
+            continue;
+        }
         if let DefKind::Fn {
             body: Some(body), ..
         } = &def.kind
@@ -95,6 +118,9 @@ pub fn lower_with_defs(
         let DefKind::Fn { params, body, .. } = &def.kind else {
             continue;
         };
+        if !lw.lowered(def) {
+            continue;
+        }
         let Some(body) = body.as_deref() else {
             return Err(bug("a function has no body", format!("`{}`", def.name)));
         };
@@ -235,6 +261,8 @@ struct Lowering<'a> {
     union_of: Vec<Option<DataId>>,
     global_of: Vec<Option<GlobalId>>,
     fn_of: Vec<Option<FnId>>,
+    /// Whether the definitions that exist only for the tests are lowered too.
+    include_tests: bool,
     ty_memo: HashMap<CoreTypeId, TyId>,
     file_syms: HashMap<FileId, Sym>,
     unit_ctor: Option<CtorId>,
@@ -306,6 +334,7 @@ impl<'a> Lowering<'a> {
         Lowering {
             program,
             map,
+            include_tests: false,
             m,
             data_of: vec![None; program.defs.len()],
             wideners: HashMap::new(),
@@ -353,6 +382,12 @@ impl<'a> Lowering<'a> {
         }
     }
 
+    /// Whether a definition is lowered: every one, except those that exist only for the tests, unless
+    /// the tests are lowered too.
+    fn lowered(&self, def: &iona_core::Def) -> bool {
+        self.include_tests || !def.test_only
+    }
+
     /// Declares the module's data types, constructors, intrinsics, globals and functions, so that
     /// bodies can refer to any of them.
     fn declare_items(&mut self) -> Result<(), LowerError> {
@@ -372,6 +407,7 @@ impl<'a> Lowering<'a> {
         for (index, def) in program.defs.iter().enumerate() {
             if let DefKind::Data { .. } = def.kind
                 && (def.arity() == 0 || applied[index])
+                && self.lowered(def)
             {
                 let name = self.m.sym(&def.name);
                 let id = DataId(self.m.datas.len() as u32);
@@ -453,6 +489,9 @@ impl<'a> Lowering<'a> {
         }
         self.declare_unions(program)?;
         for (index, def) in program.defs.iter().enumerate() {
+            if !self.lowered(def) {
+                continue;
+            }
             match &def.kind {
                 DefKind::Intrinsic {
                     prim, params, ret, ..

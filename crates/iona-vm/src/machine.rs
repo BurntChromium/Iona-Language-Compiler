@@ -120,6 +120,18 @@ pub fn run_consuming<T>(
     let function = program
         .entry(entry)
         .ok_or_else(|| RunError::NoEntry(entry.to_owned()))?;
+    run_function_consuming(program, function, args, limits, consume)
+}
+
+/// As [`run_consuming`], for a function named by its index in the unit, which a caller that runs
+/// many entries looks up once rather than by name each time.
+pub fn run_function_consuming<T>(
+    program: &Program,
+    function: u32,
+    args: &[u64],
+    limits: &Limits,
+    consume: impl FnOnce(&mut Heap, &[u64]) -> T,
+) -> Result<(Run, Option<T>), RunError> {
     let params = usize::from(program.verified.unit.functions[function as usize].params);
     if args.len() != params {
         return Err(RunError::Arity {
