@@ -510,7 +510,7 @@ judgment. Not proven: calls with more than two reference arguments.
 - [ ] **17. Build: termination.** The [size-change check](iona-implementation.md#termination) per
   strongly connected component, with size contracts, and productivity of processes. Until it
   runs, totality is assumed rather than checked.
-- [ ] **17a. Build: the optimizer.** A framework and registry for passes over
+- [ ] **17a. Build: the optimizer** ([proposed design](iona-optimizer.md), awaiting approval). A framework and registry for passes over
   [MIR](iona-implementation.md#mir): each pass declares what it needs and preserves, passes are
   switched on by level and by name, and each is verified after it runs and benchmarked. Then the
   basic passes: constant folding and propagation, dead code elimination, common subexpression
@@ -518,6 +518,8 @@ judgment. Not proven: calls with more than two reference arguments.
   calls become loop headers first. A call may be removed or moved only when its effects (16) and
   termination (17) show that this is unobservable. No pass may break the constant-time or
   erasure guarantees of secret values (27).
+  - *Found by the design pass, fix before any pass:* `Int` locals get a stack slot and a drop
+    flag (1.4x to 3.5x on the benchmarks), and dumped MIR does not parse back.
   - *Design pass first: optimization hints,* something like `@hint[…]`, telling the optimizer
     what not to do (`NoOptimize`, `BlackBox`) or what to favor (`OptimizeForSpeed`,
     `OptimizeForSize`, `BranchUncommon`). The list and the syntax are to be designed.
