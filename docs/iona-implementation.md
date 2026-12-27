@@ -677,6 +677,8 @@ S ::= !τ.S | ?τ.S | ⊕{ℓ: S} | &{ℓ: S} | end | rec X.S | X   sessions, of
   zonked types.
 - Capabilities are not part of a type. They are computed once per interned type and memoized
   (architecture, *Interning*); a type parameter's capability comes from its declared bound.
+  A parameter with no bound stands for a value that may be moved and dropped, and not copied,
+  so it cannot be instantiated with a strict type.
 
 ## Type checking
 
@@ -2527,9 +2529,12 @@ compiler itself builds incrementally and each layer can be tested from its textu
 | ~~`iona-base`~~ | ~~typed ids, arenas, CSR columns, the sharded interners, SipHash, diagnostic codes, the executor~~ | ~~nothing~~ |
 | `iona-base` | typed ids, CSR columns, the limits of the back end, diagnostic codes, the source map, rendering and JSON output. It has no interner module: each crate interns its own names. | nothing |
 | ~~`iona-syntax`~~ | ~~lexer, parse tree, parser, Resolve~~ | ~~`iona-base`~~ |
-| `iona-core` | the reader (lexing, parsing, name resolution and desugaring in one pass over the source), the core arrays, exhaustiveness, the intrinsic table | `iona-base` |
+| ~~`iona-core`~~ | ~~the reader (lexing, parsing, name resolution and desugaring in one pass over the source), the core arrays, exhaustiveness, the intrinsic table~~ | ~~`iona-base`~~ |
+| `iona-syntax`, `iona-resolve`, `iona-desugar` | lexer and parser; modules and name resolution; lowering surface trees to the core | `iona-base`, then each the one before (`iona-desugar` also `iona-core`) |
+| `iona-core` | the core arrays and types, the textual core reader (parse and resolve only), and the rules every front end shares: exhaustiveness, calls, intrinsics | `iona-base` |
+| `iona-infer` | type inference, for surface and textual programs alike | `iona-base`, `iona-core` |
 | ~~`iona-check`~~ | ~~Infer (unification, rows, the trait solver), Own, Terminate, containment~~ | ~~`iona-core`~~ |
-| `iona-check` | Own (the ownership check) only. Inference, rows, the trait solver and termination are not implemented yet. | `iona-base`, `iona-core` |
+| `iona-check` | Own: use modes and the ownership check. The trait solver and termination are not implemented yet. | `iona-base`, `iona-core` |
 | ~~`iona-sir`~~ | ~~SIR, its textual form and verifier, Lower, Monomorphize~~ | ~~`iona-check`~~ |
 | `iona-sir` | SIR, its textual form and verifier, Lower, tail positions. Monomorphization is not implemented yet. | `iona-base`, `iona-core` |
 | ~~`iona-mir`~~ | ~~MIR, its textual form and verifier, Build MIR, the optimizer, Emit~~ | ~~`iona-sir`, `iona-bc`~~ |
