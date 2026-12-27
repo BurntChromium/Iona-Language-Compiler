@@ -1598,9 +1598,11 @@ impl<'a> Lowering<'a> {
                 text.push_str(&program.defs[member.index()].name);
             }
             let name = self.m.sym(&text);
-            let owned = members
-                .iter()
-                .any(|m| program.owned.get(m.index()).copied().unwrap_or(false));
+            // The union's capability is decided once, by core, over its members.
+            let owned = program
+                .types
+                .lookup(&CoreTy::Union(index))
+                .is_some_and(|ty| iona_core::is_owned_in(&program.owned_ty, ty));
             let start = self.m.ctors.len() as u32;
             for member in members {
                 let member_data = self.data_of[member.index()].ok_or_else(|| {
