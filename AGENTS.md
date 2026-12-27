@@ -37,6 +37,12 @@ A file over 3,000 lines is a soft finding: look into whether it should be split.
 is fine when that is the better design; say why.
 Record the findings, and fix them or add them to the roadmap.
 
+Some checks of "computed once" are automated (to be built with the next audit): each diagnostic
+code has a listed owning layer, with a reason where it has several; crates depend only on the
+layers they are allowed to; and a script lists the most similar declarations by name and text.
+They find only obvious duplication. Their passing does not mean the audit item passed: read for
+subtle duplication, such as a fact recomputed in different-looking code.
+
 ## Version control
 
 - Commit periodically, even if tests aren't passing yet, to avoid losing work.
