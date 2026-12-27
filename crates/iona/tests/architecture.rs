@@ -91,6 +91,7 @@ const RAISERS: &[(Code, &[(&str, &str)])] = &[
     (Code::EditThroughView, &[("iona-check", "")]),
     (Code::ReferenceEscapes, &[("iona-check", "")]),
     (Code::StoredReference, &[("iona-check", "")]),
+    (Code::OwnedSlice, &[("iona-check", "")]),
     (Code::NotDisjoint, &[("iona-check", "")]),
     (Code::NotCopyable, &[("iona-check", "")]),
     (Code::NonExhaustiveMatch, &[("iona-core", "")]),

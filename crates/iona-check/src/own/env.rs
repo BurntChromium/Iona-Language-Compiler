@@ -212,6 +212,43 @@ impl<'a> Env<'a> {
         out
     }
 
+    /// Whether a declared type holds a `Slice` that is not behind a reference: a slice views a buffer's
+    /// elements and owns nothing, so it is only borrowed. The one place that decides it, for every
+    /// declaration that names a type: a parameter, a field, an associated type or a type argument.
+    pub fn owned_slice(&self, ty: TypeId) -> bool {
+        match self.program.lang.get(Lang::Slice) {
+            Some(slice) => self.holds_owned_slice(ty, slice),
+            None => false,
+        }
+    }
+
+    fn holds_owned_slice(&self, ty: TypeId, slice: DefId) -> bool {
+        match self.ty(ty) {
+            // The referent of a reference is borrowed if it is a slice, and then only its element is
+            // a declaration to check.
+            Ty::Ref(_, inner) => match self.slice_element(inner, slice) {
+                Some(elem) => self.holds_owned_slice(elem, slice),
+                None => self.holds_owned_slice(inner, slice),
+            },
+            Ty::Apply(head, arg) => {
+                self.slice_element(ty, slice).is_some()
+                    || self.holds_owned_slice(head, slice)
+                    || self.holds_owned_slice(arg, slice)
+            }
+            _ => false,
+        }
+    }
+
+    /// The element of a `Slice` application, when `ty` is one.
+    fn slice_element(&self, ty: TypeId, slice: DefId) -> Option<TypeId> {
+        match self.ty(ty) {
+            Ty::Apply(head, elem) if matches!(self.ty(head), Ty::Data(d) if d == slice) => {
+                Some(elem)
+            }
+            _ => None,
+        }
+    }
+
     /// The element type of a buffer, when `ty` (or the referent of a reference to it) is one. The one
     /// place that reads a buffer's element, so the element a step names, the contents a write frees
     /// and the element a call's result refers to all agree.

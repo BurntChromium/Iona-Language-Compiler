@@ -224,3 +224,65 @@ fn a_slice_reference_cannot_be_rebound_as_a_value() {
         vec!["move-out-of-reference".to_owned()]
     );
 }
+
+/// The error codes a program is rejected with, by name, in the order reported.
+fn error_codes(name: &str, text: &str) -> Vec<String> {
+    let dir = std::env::temp_dir().join(format!("iona-slice-codes-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path: PathBuf = dir.join("input.iona");
+    std::fs::write(&path, text).unwrap();
+    let mut map = SourceMap::new();
+    let read = load_program(&mut map, &path).expect("the file reads");
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(
+        read.bugs.is_empty(),
+        "{name}: a compiler bug: {:?}",
+        read.bugs
+    );
+    read.diagnostics
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| d.code.name().to_string())
+        .collect()
+}
+
+#[test]
+fn an_owned_slice_is_refused_where_only_a_borrow_fits() {
+    let owned = [
+        (
+            "param",
+            format!("{IMPORT}fn f (s : Slice[Int]) -> Int = 0\nfn main () -> Int = 0\n"),
+        ),
+        (
+            "field",
+            format!("{IMPORT}type H {{ s : Slice[Int] }}\nfn main () -> Int = 0\n"),
+        ),
+        (
+            "arg",
+            format!("{IMPORT}fn f (o : Option[Slice[Int]]) -> Int = 0\nfn main () -> Int = 0\n"),
+        ),
+        (
+            "assoc",
+            format!(
+                "{IMPORT}trait Iter {{\n  type Item\n}}\ntype Counter {{ n : Int }}\n\
+                 impl Iter for Counter {{\n  type Item = Slice[Int]\n}}\nfn main () -> Int = 0\n"
+            ),
+        ),
+    ];
+    for (name, text) in owned {
+        assert_eq!(
+            error_codes(name, &text),
+            vec!["owned-slice".to_owned()],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_borrowed_slice_is_accepted_as_a_parameter() {
+    let borrowed = format!(
+        "{IMPORT}fn f (s : view Slice[Int]) -> Int = slice_len s\n\
+         fn main () -> Int = 0\n"
+    );
+    assert!(error_codes("borrowed", &borrowed).is_empty());
+}

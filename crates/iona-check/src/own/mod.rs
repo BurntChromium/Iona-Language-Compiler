@@ -10,7 +10,7 @@ mod walk;
 use std::collections::VecDeque;
 
 use iona_base::Diagnostic;
-use iona_core::{DefKind, Kind, Program};
+use iona_core::{DefId, DefKind, Kind, Program};
 
 use env::Env;
 use walk::{Contract, Residue, check_body};
@@ -57,12 +57,37 @@ pub fn termination(program: &Program) -> Vec<Diagnostic> {
 fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
     let env = Env::new(program);
     let mut diags = Vec::new();
-    for def in &program.defs {
-        if let DefKind::Ctor { fields, .. } = &def.kind {
-            for field in fields.iter() {
-                let Some(ty) = field.ty else { continue };
-                if env.ref_facts(ty).holds {
-                    diags.push(diag::stored_reference(&field.name, field.span));
+    for (index, def) in program.defs.iter().enumerate() {
+        match &def.kind {
+            DefKind::Ctor { fields, .. } => {
+                for field in fields.iter() {
+                    let Some(ty) = field.ty else { continue };
+                    if env.ref_facts(ty).holds {
+                        diags.push(diag::stored_reference(&field.name, field.span));
+                    } else if env.owned_slice(ty) {
+                        let subject = format!("the field `{}`", field.name);
+                        diags.push(diag::owned_slice(&subject, field.span));
+                    }
+                }
+            }
+            DefKind::Fn { params, .. } => {
+                for param in params.iter() {
+                    let Some(ty) = param.ty else { continue };
+                    if env.owned_slice(ty) {
+                        let subject = format!("the parameter `{}`", param.name);
+                        diags.push(diag::owned_slice(&subject, param.span));
+                    }
+                }
+            }
+            _ => {}
+        }
+        // An implementation's associated types are declarations too, so each is checked at the
+        // implementation.
+        if let Some(slots) = program.impl_assoc.get(&DefId::new(index)) {
+            for ty in slots.iter().flatten() {
+                if env.owned_slice(*ty) {
+                    let subject = "an associated type";
+                    diags.push(diag::owned_slice(subject, def.span));
                 }
             }
         }
