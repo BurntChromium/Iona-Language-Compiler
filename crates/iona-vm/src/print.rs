@@ -67,37 +67,23 @@ pub fn render(
     Ok(())
 }
 
-/// A returned value read structurally, rather than printed: the name of its constructor in its
-/// type, and its fields, each of which is an `Int`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DataValue {
-    pub ctor: String,
-    /// The constructor's tag: its position in the type, as the type declares its constructors.
-    pub tag: u64,
-    pub fields: Vec<i64>,
-}
-
-/// Reads a returned value of a data type from the first of the words a run returned, and frees the
-/// heap objects it reads, as [`render`] does. The constructor is found from the tag, and every
-/// field must be an `Int`: a result of any other shape is an error.
-pub fn read_data(
+/// A returned outcome read structurally: its constructor's tag, and each field printed as [`render`]
+/// prints it. A field whose type the printer cannot print (a reference) is `None`. The fields'
+/// heap objects are freed, as [`render`] frees them, and the outcome's own object too.
+pub fn read_outcome(
     unit: &Unit,
     heap: &mut Heap,
     words: &[u64],
     ty: DescTy,
-) -> Result<DataValue, String> {
+) -> Result<(u64, Vec<Option<String>>), String> {
     let DescTy::Data(index) = ty else {
         return Err("the result is not a data type".to_owned());
     };
     let desc = type_at(unit, index)?;
     let word = words.first().copied().unwrap_or(0);
     if !is_heap(desc) {
-        let ctor = ctor_of_tag(desc, word)?;
-        return Ok(DataValue {
-            ctor: ctor.name.clone(),
-            tag: word,
-            fields: Vec::new(),
-        });
+        ctor_of_tag(desc, word)?;
+        return Ok((word, Vec::new()));
     }
     let slot = heap
         .resolve(word)
@@ -105,16 +91,15 @@ pub fn read_data(
     let (tag, ctor, field_words) = take_object(desc, heap, slot)?;
     let mut fields = Vec::with_capacity(field_words.len());
     for (field, word) in ctor.fields.iter().zip(field_words) {
-        if field.ty != DescTy::Int {
-            return Err(format!("a field of `{}` is not an Int", ctor.name));
+        if field.ty == DescTy::Ref {
+            fields.push(None);
+            continue;
         }
-        fields.push(word as i64);
+        let mut text = String::new();
+        render(unit, heap, &[word], field.ty, &mut text)?;
+        fields.push(Some(text));
     }
-    Ok(DataValue {
-        ctor: ctor.name.clone(),
-        tag,
-        fields,
-    })
+    Ok((tag, fields))
 }
 
 /// Reads a heap object of a data type, its constructor and its fields, and frees it. The

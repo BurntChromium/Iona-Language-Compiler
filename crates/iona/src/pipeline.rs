@@ -15,7 +15,7 @@ use iona_core::{DefId, Program, Read};
 use iona_mir::build::build;
 use iona_mir::{emit, verify};
 use iona_sir::Module;
-use iona_vm::{DataValue, Limits, Outcome, Run, load, read_data, render, run_function_consuming};
+use iona_vm::{Limits, Outcome, Run, load, read_outcome, render, run_function_consuming};
 
 /// What running a program gave.
 pub enum Ran {
@@ -325,7 +325,7 @@ fn run_loaded_tests(
         };
         let (run, value) =
             run_function_consuming(loaded, function, &[], limits, |heap, words| match result {
-                Some(ty) => read_data(&loaded.verified.unit, heap, words, ty),
+                Some(ty) => read_outcome(&loaded.verified.unit, heap, words, ty),
                 None => Err("a test has no result type".to_owned()),
             })
             .map_err(|e| Failure::Bug(format!("run: {e:?}")))?;
@@ -339,7 +339,7 @@ fn run_loaded_tests(
                 if !run.leaks.is_empty() {
                     Verdict::Leaked(run.leaks.len())
                 } else {
-                    outcome_of(&value, case.compare)?
+                    outcome_of(value, case.compare)?
                 }
             }
             Outcome::Stopped(stop) => Verdict::Stopped(surface_stop_name(stop.code)),
@@ -362,21 +362,24 @@ const TRUE_TAG: u64 = 1;
 const PASS_TAG: u64 = 0;
 const FAIL_TAG: u64 = 1;
 
-/// The verdict of a test that returned, from its value: for a plain test the tag of its `Bool`, and
-/// for a comparison the tag of `Pass`, or of `Fail` over the two operands. The operands are the
-/// fields, read as integers.
-fn outcome_of(value: &DataValue, compare: bool) -> Result<Verdict, Failure> {
-    match (compare, value.tag, value.fields.as_slice()) {
+/// The verdict of a test that returned, from its outcome: for a plain test the tag of its `Bool`, and
+/// for a comparison the tag of `Pass`, or of `Fail` over the two operands, each printed when the
+/// printer can print its type.
+fn outcome_of(
+    (tag, fields): (u64, Vec<Option<String>>),
+    compare: bool,
+) -> Result<Verdict, Failure> {
+    match (compare, tag, fields.as_slice()) {
         (false, TRUE_TAG, []) => Ok(Verdict::Passed),
         (false, FALSE_TAG, []) => Ok(Verdict::Failed(None)),
         (true, PASS_TAG, []) => Ok(Verdict::Passed),
-        (true, FAIL_TAG, [left, right]) => {
-            Ok(Verdict::Failed(Some((left.to_string(), right.to_string()))))
-        }
+        (true, FAIL_TAG, [left, right]) => Ok(Verdict::Failed(match (left, right) {
+            (Some(left), Some(right)) => Some((left.clone(), right.clone())),
+            _ => None,
+        })),
         _ => Err(Failure::Bug(format!(
-            "a test returned `{}` with {} fields, which is not an outcome of its kind",
-            value.ctor,
-            value.fields.len()
+            "a test returned the tag {tag} with {} fields, which is not an outcome of its kind",
+            fields.len()
         ))),
     }
 }

@@ -208,29 +208,3 @@ pub(super) fn report_mismatch(
     }
     st.diags.push(diagnostic);
 }
-
-/// The help for a mismatch in an intrinsic's operand: the operators work on `Int` only, and the
-/// operator traits that would extend them are a later item.
-pub(super) fn operator_help(program: &Program, callee: DefId) -> Option<String> {
-    let DefKind::Intrinsic {
-        prim: Some(prim), ..
-    } = &program.defs[callee.index()].kind
-    else {
-        return None;
-    };
-    let op = match prim {
-        Primitive::Eq => "==",
-        Primitive::Lt => "<",
-        Primitive::Le => "<=",
-        Primitive::Add => "+",
-        Primitive::Sub => "-",
-        Primitive::Mul => "*",
-        Primitive::Div => "/",
-        Primitive::Rem => "%",
-        Primitive::Neg => "-",
-        _ => return None,
-    };
-    Some(format!(
-        "`{op}` is defined on `Int` only here: other types need the operator traits (roadmap item 15)"
-    ))
-}

@@ -645,7 +645,13 @@ fn receiver_head(st: &mut State, program: &Program, receiver: Var, index: usize)
                     _ => Receiver::Other("this type".to_string()),
                 };
             }
-            Some(Term::Int) => return Receiver::Other("Int".to_string()),
+            // `Int` is the head its implementations are keyed by; it has no fields and no inherent methods.
+            Some(Term::Int) => {
+                return match program.int_head {
+                    Some(head) => Receiver::Data(head, Vec::new()),
+                    None => Receiver::Other("Int".to_string()),
+                };
+            }
             Some(Term::Union(index)) => {
                 return Receiver::Other(union_name(program, index));
             }
@@ -823,7 +829,13 @@ fn trait_method_of_bounds(
 /// The type of a receiver whose data type takes arguments, applied to the receiver's arguments: `Box`
 /// at `Int` is `Box[Int]`. A receiver with the wrong number of arguments keeps the bare data type.
 fn applied_data(st: &mut State, program: &Program, data: DefId, args: &[Var]) -> Var {
-    let mut var = st.vars.with_term(Term::Data(data));
+    // The head of `Int`'s implementations is the type `Int`, not a data type.
+    let term = if program.int_head == Some(data) {
+        Term::Int
+    } else {
+        Term::Data(data)
+    };
+    let mut var = st.vars.with_term(term);
     if args.len() != program.defs[data.index()].params.len() {
         return var;
     }

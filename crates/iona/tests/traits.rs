@@ -689,3 +689,128 @@ fn polymorphic_recursion_through_a_bound_is_rejected() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("polymorphic-recursion "), "{found:?}");
 }
+
+// ----- Operators -----
+
+const EQ_POINT: &str = "impl Eq for Point {\n  fn eq (self : view Point) (other : view Point) -> Bool = self.x == other.x and self.y == other.y\n}\n";
+const ORD_POINT: &str = "impl Ord for Point {\n  fn lt (self : view Point) (other : view Point) -> Bool = self.x < other.x\n  fn le (self : view Point) (other : view Point) -> Bool = self.x <= other.x\n}\n";
+const ADD_POINT: &str = "impl Add for Point {\n  fn add (self : Point) (other : Point) -> Point = Point { x = self.x + other.x, y = self.y + other.y }\n}\n";
+
+#[test]
+fn an_operator_on_a_data_type_calls_its_implementation() {
+    assert_eq!(
+        run_value(
+            "op_eq_user",
+            &format!(
+                "{POINT}{EQ_POINT}fn main () -> Int = if (Point {{ x = 1, y = 2 }}) == (Point {{ x = 1, y = 2 }}) {{ 1 }} else {{ 0 }}\n"
+            ),
+        ),
+        "1"
+    );
+}
+
+#[test]
+fn not_equal_is_the_negation_of_the_equality_method() {
+    assert_eq!(
+        run_value(
+            "op_ne_user",
+            &format!(
+                "{POINT}{EQ_POINT}fn main () -> Int = if (Point {{ x = 1, y = 2 }}) != (Point {{ x = 1, y = 3 }}) {{ 1 }} else {{ 0 }}\n"
+            ),
+        ),
+        "1"
+    );
+}
+
+#[test]
+fn the_order_operators_call_lt_and_le_in_their_order() {
+    assert_eq!(
+        run_value(
+            "op_order_user",
+            &format!(
+                "{POINT}{ORD_POINT}fn main () -> Int = {{\n  let a = Point {{ x = 1, y = 0 }}\n  let b = Point {{ x = 2, y = 0 }}\n  \
+                 let lt = if a < b {{ 1 }} else {{ 0 }}\n  let le = if a <= b {{ 10 }} else {{ 0 }}\n  \
+                 let gt = if a > b {{ 100 }} else {{ 0 }}\n  let ge = if a >= b {{ 1000 }} else {{ 0 }}\n  \
+                 lt + le + gt + ge\n}}\n"
+            ),
+        ),
+        "11"
+    );
+}
+
+#[test]
+fn an_arithmetic_operator_on_a_data_type_calls_its_implementation() {
+    assert_eq!(
+        run_value(
+            "op_add_user",
+            &format!(
+                "{POINT}{ADD_POINT}fn main () -> Int = {{\n  let p = Point {{ x = 1, y = 2 }} + Point {{ x = 10, y = 20 }}\n  p.x * 100 + p.y\n}}\n"
+            ),
+        ),
+        "1122"
+    );
+}
+
+#[test]
+fn an_operator_on_int_runs_through_the_library() {
+    assert_eq!(
+        run_value(
+            "op_int_library",
+            "fn main () -> Int = {\n  let a = 7\n  let b = 3\n  (a + b) * (a - b) + a / b + a % b - -a\n}\n",
+        ),
+        "50"
+    );
+}
+
+#[test]
+fn a_bounded_generic_function_uses_the_operator_of_its_bound() {
+    assert_eq!(
+        run_value(
+            "op_generic",
+            &format!(
+                "{POINT}{ORD_POINT}{ADD_POINT}\
+                 fn max [T] (a : T) (b : T) -> T where T : Ord = if a < b {{ b }} else {{ a }}\n\
+                 fn sum [A] (a : A) (b : A) -> A where A : Add = a + b\n\
+                 fn main () -> Int = {{\n  let far = max (Point {{ x = 1, y = 0 }}) (Point {{ x = 5, y = 9 }})\n  \
+                 let total = sum (Point {{ x = 1, y = 1 }}) far\n  total.x * 10 + max 3 (sum 4 5)\n}}\n"
+            ),
+        ),
+        "69"
+    );
+}
+
+#[test]
+fn comparing_a_value_by_view_does_not_consume_it() {
+    assert_eq!(
+        run_value(
+            "op_by_view",
+            "type Stack {\n  | Push Int Stack\n  | Empty\n}\n\
+                 impl Eq for Stack {\n  fn eq (self : view Stack) (other : view Stack) -> Bool = match self {\n    \
+                 | Empty -> match other {\n      | Empty -> True\n      | Push _ _ -> False\n    }\n    \
+                 | Push a rest -> match other {\n      | Empty -> False\n      | Push b more -> a == b and rest == more\n    }\n  }\n}\n\
+                 fn main () -> Int = {\n  let s = Push 1 (Push 2 Empty)\n  let same = if s == (Push 1 (Push 2 Empty)) { 1 } else { 0 }\n  \
+                 let other = if s == Empty { 10 } else { 0 }\n  same + other + 100\n}\n"
+        ),
+        "101"
+    );
+}
+
+#[test]
+fn an_operator_on_a_type_without_its_trait_is_refused_at_the_operand() {
+    rejected(
+        "op_missing",
+        &format!(
+            "{POINT}fn main () -> Int = if (Point {{ x = 1, y = 2 }}) == (Point {{ x = 1, y = 2 }}) {{ 1 }} else {{ 0 }}\n"
+        ),
+        &["trait-not-implemented 5:49"],
+    );
+}
+
+#[test]
+fn a_negation_on_a_type_without_neg_is_refused() {
+    rejected(
+        "neg_missing",
+        &format!("{POINT}fn main () -> Int = (-(Point {{ x = 1, y = 2 }})).x\n"),
+        &["trait-not-implemented 5:22"],
+    );
+}

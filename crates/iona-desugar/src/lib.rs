@@ -24,9 +24,7 @@ mod types;
 use std::collections::{HashMap, HashSet};
 
 use iona_base::{Bug, Code, Diagnostic, Phase, SourceMap, Span};
-use iona_core::{
-    Body, DefId, DefKind, Lang as CoreLang, Named, Primitive, Program, SymbolId, Ty, TypeId,
-};
+use iona_core::{Body, DefId, DefKind, Lang as CoreLang, Named, Program, SymbolId, Ty, TypeId};
 use iona_resolve::{DefId as RDefId, DefKind as RKind, ModId, ModInfo, Res, Resolution};
 use iona_syntax::{NodeKind, Tree};
 
@@ -89,7 +87,6 @@ pub(crate) struct FnJob {
 /// operands. It is a type of the test runner's alone, so a run of the program never lowers it.
 #[derive(Clone, Copy)]
 pub(crate) struct Outcome {
-    pub ty: TypeId,
     pub pass: DefId,
     pub fail: DefId,
 }
@@ -125,8 +122,6 @@ pub(crate) struct Ds<'r> {
     /// The names of the functions declared in a type, a trait or an impl: a bare pipe stage with
     /// one of these names may be a method.
     pub method_names: HashSet<SymbolId>,
-    /// The intrinsic definitions the operators call, created when first used.
-    pub prims: HashMap<Primitive, DefId>,
     /// The core local of each resolver local, per module: indices are resolver local ids.
     pub locals: Vec<Vec<u32>>,
     pub fns: Vec<FnJob>,
@@ -174,7 +169,6 @@ impl<'r> Ds<'r> {
             aliases: HashMap::new(),
             tparams: HashMap::new(),
             method_names: HashSet::new(),
-            prims: HashMap::new(),
             locals,
             fns: Vec::new(),
             tests: Vec::new(),

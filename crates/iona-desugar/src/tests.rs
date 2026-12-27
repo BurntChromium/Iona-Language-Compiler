@@ -70,10 +70,12 @@ pub(crate) fn bodies(ds: &mut Ds<'_>) {
             continue;
         };
         let span = ds.span(job.decl);
+        // A comparison's result type is the outcome of its operands' type, which inference gives it.
         let ret = if job.comparison.is_some() {
-            ds.outcome(span).ty
+            ds.outcome(span);
+            None
         } else {
-            ds.k().boolean
+            Some(ds.k().boolean)
         };
         let body = test_function(ds, job.decl, block, job.comparison);
         if let DefKind::Fn {
@@ -82,7 +84,7 @@ pub(crate) fn bodies(ds: &mut Ds<'_>) {
             ..
         } = &mut ds.program.defs[job.def.index()].kind
         {
-            *slot = Some(ret);
+            *slot = ret;
             *body_slot = body.map(Box::new);
         }
     }
@@ -95,8 +97,15 @@ impl Ds<'_> {
         if let Some(outcome) = self.outcome {
             return outcome;
         }
-        let k = self.k();
+        // The outcome of a comparison is generic in the type of its operands, so that a failure
+        // can show them: `TestOutcome[T]`, with `Pass`, and `Fail` over two values of `T`.
         let data = self.new_def("TestOutcome", span, DefKind::Data { ctors: Vec::new() });
+        let param = self.symbol("T");
+        self.program.defs[data.index()].params = vec![param];
+        let operand_ty = self.program.types.intern(Ty::Param {
+            index: 0,
+            name: param,
+        });
         let pass = self.new_def(
             "Pass",
             span,
@@ -108,8 +117,8 @@ impl Ds<'_> {
             },
         );
         let operands = vec![
-            Ds::named("", Some(k.int), span),
-            Ds::named("", Some(k.int), span),
+            Ds::named("", Some(operand_ty), span),
+            Ds::named("", Some(operand_ty), span),
         ];
         let fail = self.new_def(
             "Fail",
@@ -124,11 +133,11 @@ impl Ds<'_> {
         self.program.defs[data.index()].kind = DefKind::Data {
             ctors: vec![pass, fail],
         };
-        for def in [data, pass, fail] {
-            self.program.defs[def.index()].test_only = true;
+        // The constructors are generic in the data type's parameter, as a constructor of a generic type is.
+        for def in [pass, fail] {
+            self.program.defs[def.index()].params = vec![param];
         }
-        let ty = self.program.types.intern(Ty::Data(data));
-        let outcome = Outcome { ty, pass, fail };
+        let outcome = Outcome { pass, fail };
         self.outcome = Some(outcome);
         outcome
     }

@@ -13,6 +13,7 @@ pub(crate) fn source(name: &str) -> Option<(&'static str, &'static str)> {
         "std.option" => ("std/option.iona", include_str!("../../../std/option.iona")),
         "std.result" => ("std/result.iona", include_str!("../../../std/result.iona")),
         "std.never" => ("std/never.iona", include_str!("../../../std/never.iona")),
+        "std.ops" => ("std/ops.iona", include_str!("../../../std/ops.iona")),
         _ => return None,
     })
 }

@@ -439,6 +439,13 @@ impl Mono<'_> {
                 } => {
                     let wit = self.witnesses_of(wr, source)?;
                     let callee = self.call_global(g, targs, wit, source)?;
+                    // A trait method whose implementation is an intrinsic is that intrinsic, which is not a
+                    // function a tail call may name: the call is then an ordinary one.
+                    if matches!(self.out.globals[callee.ix()].def, GlobalDef::Intrinsic(_))
+                        && let Some(tail) = func.tail.get_mut(i)
+                    {
+                        *tail = false;
+                    }
                     func.stmts[i] = Stmt::Assign {
                         dst,
                         rv: Rvalue::Call(callee, Range::default(), ops, Range::default()),
@@ -529,6 +536,11 @@ impl Mono<'_> {
                     .methods
                     .get(slot as usize)
                     .ok_or_else(|| bug("an implementation lacks a method of its trait"))?;
+                // A method without a body is the intrinsic of its name: the call is the intrinsic itself.
+                if let GlobalDef::Intrinsic(_) = src.globals[method.ix()].def {
+                    return self.global_map[method.ix()]
+                        .ok_or_else(|| bug("an intrinsic has no global"));
+                }
                 let GlobalDef::Fn(f) = src.globals[method.ix()].def else {
                     return Err(bug("an implementation's method is not a function"));
                 };

@@ -177,7 +177,9 @@ pub(crate) fn declare_impl(ds: &mut Ds<'_>, decl: usize) {
             continue;
         };
         let name_span = ds.span(name);
-        if !ds.has_child(function, NodeKind::Body) {
+        // A body-less method is an intrinsic, which only the standard library may declare: its name
+        // is the runtime's, and its signature is checked against the table like any intrinsic's.
+        if !ds.has_child(function, NodeKind::Body) && !ds.info().std {
             ds.diags.push(
                 Diagnostic::new(
                     Code::MissingBody,
@@ -255,7 +257,10 @@ pub(crate) fn impl_heads(ds: &mut Ds<'_>) {
         let Some(head_ty) = translate(ds, head_node) else {
             continue;
         };
-        let Some((head, args)) = applied_head(ds, head_ty) else {
+        if matches!(ds.program.types.get(head_ty), Ty::Int) {
+            ensure_int_head(ds, ds.span(head_node));
+        }
+        let Some((head, args)) = ds.program.applied_head(head_ty) else {
             let span = ds.span(head_node);
             ds.unsupported(
                 span,
@@ -378,22 +383,12 @@ fn head_of(ds: &Ds<'_>, decl: usize) -> Option<usize> {
     kids.get(at + 1).copied()
 }
 
-/// The data type at the head of an applied type, and its arguments in order: `Box[A]` is `Box` at `A`.
-fn applied_head(ds: &Ds<'_>, ty: TypeId) -> Option<(DefId, Vec<TypeId>)> {
-    let mut args = Vec::new();
-    let mut at = ty;
-    loop {
-        match ds.program.types.get(at) {
-            Ty::Apply(head, arg) => {
-                args.push(arg);
-                at = head;
-            }
-            Ty::Data(data) => {
-                args.reverse();
-                return Some((data, args));
-            }
-            _ => return None,
-        }
+/// Creates the head of the implementations for `Int`, once: a data definition with no constructors,
+/// which implementations are keyed by, as [`iona_core::Program::int_head`] describes.
+fn ensure_int_head(ds: &mut Ds<'_>, span: Span) {
+    if ds.program.int_head.is_none() {
+        let head = ds.new_def("Int", span, DefKind::Data { ctors: Vec::new() });
+        ds.program.int_head = Some(head);
     }
 }
 
@@ -416,7 +411,11 @@ fn head_parameters(ds: &Ds<'_>, args: &[TypeId]) -> Option<Vec<u32>> {
 /// The type an implementation is for, with its head's arguments as the implementation's parameters.
 fn head_type(ds: &mut Ds<'_>, job: DefId, head: DefId, head_params: &[u32]) -> TypeId {
     let names = ds.program.defs[job.index()].params.clone();
-    let mut ty = ds.program.types.intern(Ty::Data(head));
+    let mut ty = if ds.program.int_head == Some(head) {
+        ds.program.types.intern(Ty::Int)
+    } else {
+        ds.program.types.intern(Ty::Data(head))
+    };
     for &index in head_params {
         let name = names[index as usize];
         let arg = ds.program.types.intern(Ty::Param { index, name });
@@ -534,24 +533,13 @@ fn signature_mismatch(
     method: DefId,
     self_ty: TypeId,
 ) -> Option<Diagnostic> {
-    let (
-        DefKind::Fn {
-            params: want,
-            ret: want_ret,
-            ..
-        },
-        DefKind::Fn {
-            params: got,
-            ret: got_ret,
-            ..
-        },
-    ) = (
-        ds.program.defs[declared.index()].kind.clone(),
-        ds.program.defs[method.index()].kind.clone(),
-    )
-    else {
+    let (Some((want, want_ret)), Some((got, got_ret))) = (
+        signature_of(&ds.program.defs[declared.index()].kind),
+        signature_of(&ds.program.defs[method.index()].kind),
+    ) else {
         return None;
     };
+    let (want, got) = (want.to_vec(), got.to_vec());
     let span = ds.program.defs[method.index()].span;
     let name = ds.program.defs[method.index()].name.clone();
     let mismatch = |what: &str| {
@@ -579,6 +567,16 @@ fn signature_mismatch(
         return Some(mismatch("the result has a different type"));
     }
     None
+}
+
+/// The parameters and result of a function or an intrinsic, which both have a signature.
+fn signature_of(kind: &DefKind) -> Option<(&[iona_core::Named], Option<TypeId>)> {
+    match kind {
+        DefKind::Fn { params, ret, .. } | DefKind::Intrinsic { params, ret, .. } => {
+            Some((params, *ret))
+        }
+        _ => None,
+    }
 }
 
 /// The type with `Self`, the trait's parameter 0, replaced by `self_ty`.

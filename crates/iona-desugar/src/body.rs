@@ -10,9 +10,9 @@ use iona_base::{Code, Diagnostic, Span};
 
 use iona_core::call;
 
-use iona_core::{Body, DefId, DefKind, Kind, NO_CANDIDATE, PIPED_SEQ, Primitive, SymbolId, TypeId};
+use iona_core::{Body, DefId, DefKind, Kind, NO_CANDIDATE, PIPED_SEQ, SymbolId, TypeId};
 
-use iona_resolve::{DefId as RDefId, DefKind as RKind, LocalId as RLocal, Res};
+use iona_resolve::{DefId as RDefId, DefKind as RKind, Lang, LocalId as RLocal, Res};
 
 use iona_syntax::{NodeKind, TokenKind};
 
@@ -232,6 +232,17 @@ impl Ds<'_> {
         self.push_node(Kind::Lit, index, span, 0);
     }
 
+    /// A placeholder node, as a task, for an expression that cannot be desugared.
+    fn placeholder_task(&mut self, span: Span) -> Task {
+        let index = self.body.literals.len() as u32;
+        self.body.literals.push(0);
+        Task::Leaf {
+            kind: Kind::Lit,
+            payload: index,
+            span,
+        }
+    }
+
     /// An integer literal.
     fn literal(&mut self, value: i64, span: Span) {
         let index = self.body.literals.len() as u32;
@@ -305,41 +316,25 @@ impl Ds<'_> {
         }
     }
 
-    /// The core definition of a primitive operator, created the first time it is used.
-    fn prim(&mut self, prim: Primitive, span: Span) -> DefId {
-        if let Some(&def) = self.prims.get(&prim) {
-            return def;
+    /// The core definition of a method of an operator's trait family, the family being a lang item.
+    /// Desugar is the one place that chooses a family for an operator; the method is then a call of
+    /// the trait's method, which Infer resolves at the operands' type.
+    fn family_method(&mut self, family: Lang, method: &str) -> Option<DefId> {
+        let found = self
+            .res
+            .lang(family)
+            .and_then(|rdef| self.core_of(rdef))
+            .and_then(|trait_def| {
+                let name = self.symbol(method);
+                self.program.trait_methods.get(&(trait_def, name)).copied()
+            });
+        if found.is_none() {
+            self.bug(
+                "an operator family",
+                "the standard library marks no trait of this operator's family",
+            );
         }
-        let k = self.k();
-        let row = prim.row();
-        let params: Vec<iona_core::Named> = row
-            .params
-            .iter()
-            .enumerate()
-            .map(|(i, scalar)| {
-                let ty = match scalar {
-                    iona_core::Scalar::Int => k.int,
-                    iona_core::Scalar::Bool => k.boolean,
-                };
-                crate::Ds::named(if i == 0 { "a" } else { "b" }, Some(ty), span)
-            })
-            .collect();
-        let ret = match row.ret {
-            iona_core::Scalar::Int => k.int,
-            iona_core::Scalar::Bool => k.boolean,
-        };
-        let def = self.new_def(
-            row.name,
-            span,
-            DefKind::Intrinsic {
-                prim: Some(prim),
-                params: params.into(),
-                ret: Some(ret),
-                ret_span: span,
-            },
-        );
-        self.prims.insert(prim, def);
-        def
+        found
     }
 
     /// The tasks of `match scrutinee { True -> then, False -> otherwise }`.

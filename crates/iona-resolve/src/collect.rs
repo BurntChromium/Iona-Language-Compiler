@@ -178,28 +178,44 @@ fn record_lang(mx: &mut Mx<'_, '_>, role: Lang, def: DefId, decl: usize) {
         .children(decl)
         .into_iter()
         .any(|k| tree.kinds[k] == N::Field);
-    let shape_ok = is_type
-        && match role {
-            Lang::Bool => {
-                let names: Vec<&str> = ctors
-                    .iter()
-                    .filter_map(|&c| mx.child(c, N::Name))
-                    .map(|n| mx.text(n))
-                    .collect();
-                names == ["False", "True"] && !has_fields
-            }
-            Lang::Unit => {
-                ctors.is_empty() && !has_fields
-                    || (ctors.len() == 1
-                        && tree
-                            .children(ctors[0])
+    // An operator's family is a trait; the other roles are types of their own shape.
+    let shape_ok = match role {
+        Lang::Eq
+        | Lang::Ord
+        | Lang::Add
+        | Lang::Sub
+        | Lang::Mul
+        | Lang::Div
+        | Lang::Rem
+        | Lang::Neg => tree.kinds[decl] == N::Trait,
+        _ => {
+            is_type
+                && match role {
+                    Lang::Bool => {
+                        let names: Vec<&str> = ctors
                             .iter()
-                            .all(|&k| matches!(tree.kinds[k], N::Kw | N::Name)))
-            }
-            Lang::Option => ctor_shape(mx, &ctors, &[("Some", 1), ("None", 0)]) && !has_fields,
-            Lang::Result => ctor_shape(mx, &ctors, &[("Ok", 1), ("Err", 1)]) && !has_fields,
-            Lang::Never => ctors.is_empty() && !has_fields,
-        };
+                            .filter_map(|&c| mx.child(c, N::Name))
+                            .map(|n| mx.text(n))
+                            .collect();
+                        names == ["False", "True"] && !has_fields
+                    }
+                    Lang::Unit => {
+                        ctors.is_empty() && !has_fields
+                            || (ctors.len() == 1
+                                && tree
+                                    .children(ctors[0])
+                                    .iter()
+                                    .all(|&k| matches!(tree.kinds[k], N::Kw | N::Name)))
+                    }
+                    Lang::Option => {
+                        ctor_shape(mx, &ctors, &[("Some", 1), ("None", 0)]) && !has_fields
+                    }
+                    Lang::Result => ctor_shape(mx, &ctors, &[("Ok", 1), ("Err", 1)]) && !has_fields,
+                    Lang::Never => ctors.is_empty() && !has_fields,
+                    _ => false,
+                }
+        }
+    };
     if !shape_ok {
         mx.cx.diags.push(
             Diagnostic::new(

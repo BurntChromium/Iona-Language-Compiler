@@ -11,9 +11,7 @@
 
 use iona_base::{Code, Diagnostic, Span};
 
-use iona_core::{
-    Body, DefId, DefKind, Kind, Lang, PIPED_SEQ, Primitive, Program, SymbolId, UseMode,
-};
+use iona_core::{Body, DefId, DefKind, Kind, Lang, PIPED_SEQ, Program, SymbolId, UseMode};
 
 use crate::vars::{Term, Var};
 
@@ -489,7 +487,6 @@ fn forward(
             let Some(inst) = calls[i].as_ref() else {
                 return;
             };
-            let help = operator_help(program, callee);
             let widened = if body.kind[i] == Kind::Construct {
                 widened_ctor(st, program, expect, callee)
             } else {
@@ -516,7 +513,7 @@ fn forward(
                         param,
                         body.origin[kid],
                         Some((at, secondary_label)),
-                        help.clone(),
+                        None,
                     );
                 }
             }

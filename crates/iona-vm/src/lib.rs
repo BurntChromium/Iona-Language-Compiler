@@ -19,6 +19,6 @@ pub mod report;
 
 pub use heap::{Heap, HeapStats, Object};
 pub use machine::{RunError, run, run_consuming, run_function_consuming};
-pub use print::{DataValue, read_data, render};
+pub use print::{read_outcome, render};
 pub use program::{LoadError, Program, load};
 pub use report::{Access, Fault, Leak, Limits, Outcome, Run, Stop, TraceFrame};

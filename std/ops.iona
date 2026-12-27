@@ -1,0 +1,77 @@
+import std.bool with Bool
+
+// The operator trait families. Each trait is marked with its role, and the compiler calls its method
+// for each operator: `a == b` is `Eq.eq`, `a != b` is not `Eq.eq`, `a < b` is `Ord.lt`, `a <= b` is
+// `Ord.le`, `a > b` is not `Ord.le` and `a >= b` is not `Ord.lt`, and `a + b`, `a - b`, `a * b`,
+// `a / b`, `a % b` and `-a` are the methods of `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg`. The
+// operands of a comparison are passed by view, so comparing a value does not consume it.
+
+// Equality. A type implements it once.
+lang "eq" pub trait Eq {
+  fn eq (self : view Self) (other : view Self) -> Bool
+}
+
+// The order. `lt` and `le` are the two methods; the other comparisons are their negations.
+lang "ord" pub trait Ord {
+  fn lt (self : view Self) (other : view Self) -> Bool
+  fn le (self : view Self) (other : view Self) -> Bool
+}
+
+lang "add" pub trait Add {
+  fn add (self : Self) (other : Self) -> Self
+}
+
+lang "sub" pub trait Sub {
+  fn sub (self : Self) (other : Self) -> Self
+}
+
+lang "mul" pub trait Mul {
+  fn mul (self : Self) (other : Self) -> Self
+}
+
+lang "div" pub trait Div {
+  fn div (self : Self) (other : Self) -> Self
+}
+
+lang "rem" pub trait Rem {
+  fn rem (self : Self) (other : Self) -> Self
+}
+
+lang "neg" pub trait Neg {
+  fn neg (self : Self) -> Self
+}
+
+// The integer operators are the runtime's intrinsics, which take the operands' values: a method
+// of an implementation without a body is the intrinsic of its name.
+impl Eq for Int {
+  fn eq (self : view Int) (other : view Int) -> Bool
+}
+
+impl Ord for Int {
+  fn lt (self : view Int) (other : view Int) -> Bool
+  fn le (self : view Int) (other : view Int) -> Bool
+}
+
+impl Add for Int {
+  fn add (self : Int) (other : Int) -> Int
+}
+
+impl Sub for Int {
+  fn sub (self : Int) (other : Int) -> Int
+}
+
+impl Mul for Int {
+  fn mul (self : Int) (other : Int) -> Int
+}
+
+impl Div for Int {
+  fn div (self : Int) (other : Int) -> Int
+}
+
+impl Rem for Int {
+  fn rem (self : Int) (other : Int) -> Int
+}
+
+impl Neg for Int {
+  fn neg (self : Int) -> Int
+}

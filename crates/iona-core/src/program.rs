@@ -14,7 +14,7 @@ use iona_base::Span;
 use crate::ids::{DefId, SymbolId, TypeId};
 use crate::intrinsic::Primitive;
 use crate::lang::LangItems;
-use crate::types::{RefMode, Types};
+use crate::types::{RefMode, Ty, Types};
 
 /// What a node is. The kinds are the core's table, restricted to the forms the reader makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -697,11 +697,38 @@ pub struct Program {
     pub impls_of: HashMap<DefId, Vec<DefId>>,
     /// The methods of each trait, by the trait and the method name.
     pub trait_methods: HashMap<(DefId, SymbolId), DefId>,
+    /// The head of the implementations for `Int`, which is not a data type. It is a data definition
+    /// with no constructors, named `Int`, that no value has: an implementation is keyed by it as by a
+    /// data type, and [`Program::applied_head`] reads `Int` as it. Desugar creates it, when the first
+    /// implementation for `Int` is read.
+    pub int_head: Option<DefId>,
     /// The symbol of each name in [`Program::symbols`], so a name is interned once.
     symbol_ids: HashMap<String, SymbolId>,
 }
 
 impl Program {
+    /// The head an implementation is keyed by, and the arguments the head is applied to, in order: a
+    /// data type applied to its arguments, or `Int` (whose head is [`Program::int_head`]). The one rule
+    /// every reader of implementation heads uses.
+    pub fn applied_head(&self, ty: TypeId) -> Option<(DefId, Vec<TypeId>)> {
+        let mut args = Vec::new();
+        let mut at = ty;
+        loop {
+            match self.types.get(at) {
+                Ty::Apply(head, arg) => {
+                    args.push(arg);
+                    at = head;
+                }
+                Ty::Data(data) => {
+                    args.reverse();
+                    return Some((data, args));
+                }
+                Ty::Int if args.is_empty() => return self.int_head.map(|head| (head, args)),
+                _ => return None,
+            }
+        }
+    }
+
     /// The symbol of a selector name, interned on first use.
     pub fn symbol(&mut self, text: &str) -> SymbolId {
         if let Some(&id) = self.symbol_ids.get(text) {

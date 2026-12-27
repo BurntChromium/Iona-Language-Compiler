@@ -225,8 +225,8 @@ fn a_pipe_into_a_name_that_is_no_method_of_the_value_calls_the_function() {
     value(
         "pipe_function",
         "type Counter {\n  n : Int\n  pub fn add (self : view Self) (k : Int) -> Int = self.n + k\n}\n\
-         fn add (x : Int) (y : Int) -> Int = x * y\n\
-         fn main () -> Int = {\n  let m = 6 |> add 7\n  m + ((Counter { n = 4 }) |> add 1)\n}\n",
+         fn combine (x : Int) (y : Int) -> Int = x * y\n\
+         fn main () -> Int = {\n  let m = 6 |> combine 7\n  m + ((Counter { n = 4 }) |> add 1)\n}\n",
         "47",
     );
 }

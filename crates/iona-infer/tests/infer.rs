@@ -266,19 +266,9 @@ fn an_argument_of_the_wrong_type_points_at_the_argument_and_the_parameter() {
 }
 
 #[test]
-fn an_operator_on_bool_is_refused_with_the_operator_help() {
+fn an_operator_on_a_type_without_its_trait_is_refused_at_the_operand() {
     let c = check("fn f (b : Bool) -> Bool = b == True\nfn main () -> Int = 1\n");
-    assert!(!c.diagnostics.is_empty());
-    assert!(
-        c.diagnostics
-            .iter()
-            .all(|d| d.code.name() == "type-mismatch")
-    );
-    assert!(
-        c.diagnostics
-            .iter()
-            .any(|d| d.helps.iter().any(|h| h.contains("roadmap item 15")))
-    );
+    assert_eq!(codes(&c), vec!["trait-not-implemented 1:29".to_string()]);
 }
 
 #[test]

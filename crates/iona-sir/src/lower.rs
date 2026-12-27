@@ -451,7 +451,13 @@ impl<'a> Lowering<'a> {
                 && (def.arity() == 0 || applied[index])
                 && self.lowered(def)
             {
-                let name = self.m.sym(&def.name);
+                // The head of `Int`'s implementations is named by its own word: `Int` is a keyword of the
+                // textual form, and the head is not a data type a program can name.
+                let name = if program.int_head == Some(DefId::new(index)) {
+                    self.m.sym("int_head")
+                } else {
+                    self.m.sym(&def.name)
+                };
                 let id = DataId(self.m.datas.len() as u32);
                 let param_names = self.param_names(&def.params);
                 self.m.datas.push(Data {

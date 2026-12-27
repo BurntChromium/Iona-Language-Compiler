@@ -58,6 +58,17 @@ pub fn repr(m: &sir::Module, ty: sir::TyId) -> Ty {
     }
 }
 
+/// Whether a type is a view of an `Int`. A view is a pointer to its place like any other, except
+/// where an intrinsic takes the `Int` it views: the intrinsic reads the place's value.
+pub fn is_int_view(m: &sir::Module, ty: sir::TyId) -> bool {
+    match m.ty(ty) {
+        sir::Ty::Ref(mode, target) => {
+            mode == sir::RefMode::View && matches!(m.ty(target), sir::Ty::Int)
+        }
+        _ => false,
+    }
+}
+
 /// Whether a type is a heap object: a data type with a field in some constructor.
 pub fn is_heap(m: &sir::Module, ty: sir::TyId) -> bool {
     m.is_heap(ty)

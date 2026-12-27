@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 
 use crate::build::emit::Emit;
-use crate::build::{BuildError, Ctx, field_offset, is_heap, repr};
+use crate::build::{BuildError, Ctx, field_offset, is_heap, is_int_view, repr};
 use crate::model::{
     BinOp, BlockId, Callee, Case, Effect, FuncId, Function, Op, SlotId, Term, Ty, UnOp, ValueId,
     Width,
@@ -702,6 +702,14 @@ impl<'c, 'a> Lower<'c, 'a> {
                     }
                     sir::GlobalDef::Intrinsic(i) => {
                         let prim = self.sir().intrinsics[i as usize].prim;
+                        // A view of an `Int` parameter is read here: the intrinsic takes the `Int`.
+                        let params = self.sir().intrinsics[i as usize].params.clone();
+                        let mut vals = vals;
+                        for (val, ty) in vals.iter_mut().zip(params) {
+                            if is_int_view(self.sir(), ty) {
+                                *val = self.load(*val, 0, Ty::I64);
+                            }
+                        }
                         let out = self.e.value(Ty::I64);
                         let Some(op) = intrinsic_op(prim, &vals) else {
                             return self.err(format!(

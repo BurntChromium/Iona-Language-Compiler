@@ -1,8 +1,10 @@
-//! Operators: binary operators as calls of their trait family, and unary negation.
+//! Operators: each operator is a call of one method of its trait family, which is a lang item. The
+//! call is resolved by Infer at the operands' type, so an operator on `Int` calls the `Int`
+//! implementation, and an operator on a data type calls the data type's.
 
 use super::*;
 
-/// Binary operators: integer intrinsics, and the boolean ones as matches.
+/// Binary operators: a call of the family's method, and the boolean ones as matches.
 pub(super) fn binary(ds: &mut Ds<'_>, node: usize) {
     let kids = ds.kids(node);
     let span = ds.span(node);
@@ -53,14 +55,17 @@ pub(super) fn binary(ds: &mut Ds<'_>, node: usize) {
         | TokenKind::Star
         | TokenKind::Slash
         | TokenKind::Percent => {
-            let prim = match op {
-                TokenKind::Plus => Primitive::Add,
-                TokenKind::Minus => Primitive::Sub,
-                TokenKind::Star => Primitive::Mul,
-                TokenKind::Slash => Primitive::Div,
-                _ => Primitive::Rem,
+            let (family, method) = match op {
+                TokenKind::Plus => (Lang::Add, "add"),
+                TokenKind::Minus => (Lang::Sub, "sub"),
+                TokenKind::Star => (Lang::Mul, "mul"),
+                TokenKind::Slash => (Lang::Div, "div"),
+                _ => (Lang::Rem, "rem"),
             };
-            let target = ds.prim(prim, span);
+            let Some(target) = ds.family_method(family, method) else {
+                ds.placeholder(span);
+                return;
+            };
             ds.push_seq(vec![
                 Task::Expr(left),
                 Task::Expr(right),
@@ -96,7 +101,9 @@ pub(super) fn is_comparison(op: TokenKind) -> bool {
 }
 
 /// A comparison over two operands, each given as the tasks that produce it, in the order written.
-/// `a > b` is `not (a <= b)`, and so on: the operands keep their order, and each is evaluated once.
+/// `a != b` is `not (a == b)`, `a > b` is `not (a <= b)` and `a >= b` is `not (a < b)`: the operands
+/// keep their order, and each is evaluated once. The operands are compared by view, so comparing a
+/// linear value does not consume it.
 pub(super) fn comparison(
     ds: &mut Ds<'_>,
     op: TokenKind,
@@ -104,15 +111,17 @@ pub(super) fn comparison(
     left: Vec<Task>,
     right: Vec<Task>,
 ) -> Vec<Task> {
-    let (prim, negate) = match op {
-        TokenKind::EqEq => (Primitive::Eq, false),
-        TokenKind::NotEq => (Primitive::Eq, true),
-        TokenKind::Lt => (Primitive::Lt, false),
-        TokenKind::Le => (Primitive::Le, false),
-        TokenKind::Gt => (Primitive::Le, true),
-        _ => (Primitive::Lt, true),
+    let (family, method, negate) = match op {
+        TokenKind::EqEq => (Lang::Eq, "eq", false),
+        TokenKind::NotEq => (Lang::Eq, "eq", true),
+        TokenKind::Lt => (Lang::Ord, "lt", false),
+        TokenKind::Le => (Lang::Ord, "le", false),
+        TokenKind::Gt => (Lang::Ord, "le", true),
+        _ => (Lang::Ord, "lt", true),
     };
-    let target = ds.prim(prim, span);
+    let Some(target) = ds.family_method(family, method) else {
+        return vec![ds.placeholder_task(span)];
+    };
     let mut call = left;
     call.extend(right);
     call.push(Task::Node {
@@ -144,7 +153,10 @@ pub(super) fn neg(ds: &mut Ds<'_>, node: usize) {
         ds.literal(value, span);
         return;
     }
-    let target = ds.prim(Primitive::Neg, span);
+    let Some(target) = ds.family_method(Lang::Neg, "neg") else {
+        ds.placeholder(span);
+        return;
+    };
     ds.push_seq(vec![
         Task::Expr(operand),
         Task::Node {

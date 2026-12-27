@@ -373,7 +373,7 @@ fn solve(
             .map(|k| Evidence::Param(k as u32))
             .ok_or(missing);
     }
-    let Some((data, args)) = applied(program, ty) else {
+    let Some((data, args)) = program.applied_head(ty) else {
         return Err(missing);
     };
     let Some(&implementation) = program.impls.get(&(trait_def, data)) else {
@@ -400,26 +400,6 @@ fn solve(
         args: impl_args,
         subs,
     })
-}
-
-/// A type applied to its arguments, as its data type and the arguments in order. A type that is
-/// not a data type applied to arguments is not one.
-fn applied(program: &Program, ty: TypeId) -> Option<(DefId, Vec<TypeId>)> {
-    let mut args = Vec::new();
-    let mut at = ty;
-    loop {
-        match program.types.get(at) {
-            Ty::Apply(head, arg) => {
-                args.push(arg);
-                at = head;
-            }
-            Ty::Data(data) => {
-                args.reverse();
-                return Some((data, args));
-            }
-            _ => return None,
-        }
-    }
 }
 
 /// Whether a type contains the unknown type anywhere, so that its evidence is not yet known.

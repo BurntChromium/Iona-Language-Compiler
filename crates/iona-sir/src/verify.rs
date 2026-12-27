@@ -160,12 +160,17 @@ pub fn verify(m: &Module) -> Result<(), VerifyError> {
             Ty::Data(d) if m.datas[d.ix()].lang == Some(Lang::Bool) => Some(Scalar::Bool),
             _ => None,
         };
+        // A parameter may be a view of an `Int`, which is that `Int` (see the back end's `is_int_view`).
+        let param = |ty: TyId| match m.ty(ty) {
+            Ty::Ref(RefMode::View, target) if m.ty(target) == Ty::Int => Some(Scalar::Int),
+            _ => scalar(ty),
+        };
         let params_ok = decl.params.len() == row.params.len()
             && decl
                 .params
                 .iter()
                 .zip(row.params)
-                .all(|(&ty, &want)| scalar(ty) == Some(want));
+                .all(|(&ty, &want)| param(ty) == Some(want));
         if !params_ok || scalar(decl.ret) != Some(row.ret) {
             return Err(VerifyError {
                 code: Code::Type,

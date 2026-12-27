@@ -53,7 +53,7 @@ use iona_base::{Code, Diagnostic, Span};
 use crate::ids::TypeId;
 use crate::lang::Lang;
 use crate::program::{Named, Program};
-use crate::types::Ty;
+use crate::types::{RefMode, Ty};
 
 const INT2: &[Scalar] = &[Int, Int];
 const INT1: &[Scalar] = &[Int];
@@ -237,6 +237,14 @@ pub fn check_declaration(
         Ty::Data(d) if Some(d) == bool_def => Some(Scalar::Bool),
         _ => None,
     };
+    // A parameter may be a view of an `Int`: a view of a plain `Int` is that `Int`'s value, so the
+    // comparisons of the operator traits, which take their operands by view, are the intrinsics.
+    let param_scalar_of = |ty: TypeId| match program.types.get(ty) {
+        Ty::Ref(RefMode::View, inner) if matches!(program.types.get(inner), Ty::Int) => {
+            Some(Scalar::Int)
+        }
+        _ => scalar_of(ty),
+    };
     let Some(ret) = ret else { return Ok(None) };
     let Some(param_tys) = params.iter().map(|p| p.ty).collect::<Option<Vec<TypeId>>>() else {
         return Ok(None);
@@ -244,7 +252,7 @@ pub fn check_declaration(
     let params_ok = param_tys
         .iter()
         .zip(row.params)
-        .all(|(&ty, want)| scalar_of(ty) == Some(*want));
+        .all(|(&ty, want)| param_scalar_of(ty) == Some(*want));
     if !(params_ok && scalar_of(ret) == Some(row.ret)) {
         return Err(Box::new(
             Diagnostic::new(

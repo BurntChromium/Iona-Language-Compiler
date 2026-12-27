@@ -10,16 +10,40 @@ pub enum LangRole {
     Option,
     Result,
     Never,
+    /// The equality trait family: `==` and `!=` call its method.
+    Eq,
+    /// The order trait family: `<` and `<=` call its methods, and `>` and `>=` negate them.
+    Ord,
+    /// The addition trait family: `+`.
+    Add,
+    /// The subtraction trait family: `-`.
+    Sub,
+    /// The multiplication trait family: `*`.
+    Mul,
+    /// The division trait family: `/`.
+    Div,
+    /// The remainder trait family: `%`.
+    Rem,
+    /// The negation trait family: prefix `-`.
+    Neg,
 }
 
 impl LangRole {
     /// Every role, in declaration order.
-    pub const ALL: [LangRole; 5] = [
+    pub const ALL: [LangRole; 13] = [
         LangRole::Bool,
         LangRole::Unit,
         LangRole::Option,
         LangRole::Result,
         LangRole::Never,
+        LangRole::Eq,
+        LangRole::Ord,
+        LangRole::Add,
+        LangRole::Sub,
+        LangRole::Mul,
+        LangRole::Div,
+        LangRole::Rem,
+        LangRole::Neg,
     ];
     /// The number of roles, for tables indexed by `role as usize`.
     pub const COUNT: usize = LangRole::ALL.len();
@@ -32,6 +56,14 @@ impl LangRole {
             LangRole::Option => "option",
             LangRole::Result => "result",
             LangRole::Never => "never",
+            LangRole::Eq => "eq",
+            LangRole::Ord => "ord",
+            LangRole::Add => "add",
+            LangRole::Sub => "sub",
+            LangRole::Mul => "mul",
+            LangRole::Div => "div",
+            LangRole::Rem => "rem",
+            LangRole::Neg => "neg",
         }
     }
 
