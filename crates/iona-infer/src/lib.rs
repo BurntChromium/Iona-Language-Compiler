@@ -78,6 +78,10 @@ pub(crate) struct State {
     pub members: Vec<Member>,
     /// Each checked body's variables, by the body's index in the checking order's table.
     pub bodies: Vec<Option<BodyVars>>,
+    /// The scrutinees whose constructor pattern has been reported as the wrong type. A match checks
+    /// its scrutinee against each arm's pattern, and a desugared `if` gives both of its arms the
+    /// condition's span, so the one mistake is reported once, at that span.
+    pub reported_scrutinees: std::collections::HashSet<iona_base::Span>,
 }
 
 /// Infers the types of a desugared program, in place. Returns the diagnostics, sorted by nothing:
@@ -124,7 +128,7 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
             st.diags.extend(diagnostics);
         }
     }
-    dedupe(st.diags)
+    st.diags
 }
 
 /// Reads textual `.core` files: the reader makes the program, and inference types it. Every caller
@@ -134,23 +138,6 @@ pub fn read_textual(map: &mut SourceMap, files: &[FileId]) -> iona_core::Read {
     let mut out = iona_core::read(map, files);
     out.diagnostics.extend(infer(&mut out.program));
     out
-}
-
-/// Keeps the first of each diagnostic that has the same code, message and primary span. A
-/// mistake that several checks reach, such as a scrutinee against each arm, is reported once.
-fn dedupe(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
-    let mut seen = std::collections::HashSet::new();
-    diagnostics
-        .into_iter()
-        .filter(|d| {
-            let at = d
-                .primary
-                .as_ref()
-                .map(|l| format!("{:?}", l.span))
-                .unwrap_or_default();
-            seen.insert(format!("{}|{}|{}", d.code.name(), d.message, at))
-        })
-        .collect()
 }
 
 /// The main declaration of the entry module, which both front ends leave for this check.

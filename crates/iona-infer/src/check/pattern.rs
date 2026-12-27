@@ -70,16 +70,13 @@ pub(super) fn check_pattern(
                     _ => (None, exp),
                 };
                 let pattern_ty = st.vars.with_term(Term::Data(data));
-                expect_type(
-                    st,
-                    program,
-                    pattern_ty,
-                    base,
-                    scrutinee_at,
-                    None,
-                    false,
-                    None,
-                );
+                // The scrutinee's mismatch is reported once: a later arm of the same scrutinee
+                // unifies as the first did, and is silent.
+                if !st.vars.unify(pattern_ty, base, false)
+                    && st.reported_scrutinees.insert(scrutinee_at)
+                {
+                    report_mismatch(st, program, pattern_ty, base, scrutinee_at, None, None);
+                }
                 st.vars.unify(tv[node], exp, false);
                 // Desugaring checks the arity of a constructor it knows; a shared name is only known
                 // here, so its arity is checked here.
