@@ -350,3 +350,80 @@ fn a_name_that_no_trait_declares_is_an_unknown_name() {
         &["unknown-name 8:46"],
     );
 }
+
+// ----- Generic implementations -----
+
+const SHOW_POINT: &str = "trait Show {\n  fn show (self : view Self) -> Int\n}\n\
+                          type Point {\n  x : Int\n}\n\
+                          impl Show for Point {\n  fn show (self : view Point) -> Int = self.x\n}\n\
+                          type Box[A] {\n  | Full A\n  | Empty\n}\n\
+                          impl[A] Show for Box[A] where A : Show {\n  \
+                          fn show (self : view Box[A]) -> Int = match self {\n    \
+                          | Full x -> x.show + 100\n    | Empty -> 0\n  }\n}\n\
+                          fn none () -> Box[Point] = Empty\n";
+
+#[test]
+fn a_generic_implementation_runs_at_each_instance() {
+    assert_eq!(
+        run_value(
+            "generic_impl_run",
+            &format!(
+                "{SHOW_POINT}fn main () -> Int = (Full (Point {{ x = 3 }})).show \
+                 + (Full (Full (Point {{ x = 3 }}))).show + (none ()).show\n"
+            ),
+        ),
+        "306"
+    );
+}
+
+#[test]
+fn a_bound_on_a_generic_type_is_passed_through_its_implementation() {
+    assert_eq!(
+        run_value(
+            "generic_impl_bound",
+            &format!(
+                "{SHOW_POINT}fn sh[T] (b : view Box[T]) -> Int where T : Show = b.show\n\
+                 fn main () -> Int = sh (Full (Point {{ x = 3 }})) + sh (Full (Full (Point {{ x = 1 }})))\n"
+            ),
+        ),
+        "304"
+    );
+}
+
+#[test]
+fn a_generic_implementation_needs_the_bound_at_the_instance() {
+    rejected(
+        "generic_impl_missing",
+        "trait Show {\n  fn show (self : view Self) -> Int\n}\n\
+         type Box[A] {\n  | Full A\n  | Empty\n}\n\
+         impl[A] Show for Box[A] where A : Show {\n  fn show (self : view Box[A]) -> Int = 1\n}\n\
+         fn main () -> Int = (Full 3).show\n",
+        &["trait-not-implemented 11:30"],
+    );
+}
+
+#[test]
+fn a_bound_on_a_parameter_the_head_does_not_mention_is_refused() {
+    rejected(
+        "paterson",
+        "trait Show {\n  fn show (self : view Self) -> Int\n}\n\
+         type Box[A] {\n  | Full A\n  | Empty\n}\n\
+         impl[A, B] Show for Box[A] where B : Show {\n  fn show (self : view Box[A]) -> Int = 1\n}\n\
+         fn main () -> Int = 0\n",
+        &["paterson-condition 8:38"],
+    );
+}
+
+#[test]
+fn a_method_of_a_generic_implementation_at_a_larger_type_is_polymorphic_recursion() {
+    rejected(
+        "impl_polymorphic_recursion",
+        "trait Show {\n  fn show (self : view Self) -> Int\n}\n\
+         type Box[A] {\n  | Full A\n  | Empty\n}\n\
+         fn grow[A] (b : view Box[A]) -> Box[Box[A]] = Full Empty\n\
+         impl[A] Show for Box[A] where A : Show {\n  fn show (self : view Box[A]) -> Int = match self {\n    \
+         | Full x -> 0\n    | Empty -> (grow self).show\n  }\n}\n\
+         fn main () -> Int = 0\n",
+        &["polymorphic-recursion 12:28"],
+    );
+}

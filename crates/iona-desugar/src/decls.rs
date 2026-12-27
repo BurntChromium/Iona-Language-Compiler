@@ -82,7 +82,7 @@ pub(crate) fn name_def(ds: &Ds<'_>, decl: usize) -> Option<RDefId> {
 /// Registers the type parameters of a declaration: each one's position in its list, which is the
 /// index of [`Ty::Param`] for it. Returns their names, or `None` when one of them is of a kind
 /// other than `Type`, which is not supported yet. A declaration with no list has none.
-fn register_generics(ds: &mut Ds<'_>, decl: usize) -> Option<Vec<iona_core::SymbolId>> {
+pub(crate) fn register_generics(ds: &mut Ds<'_>, decl: usize) -> Option<Vec<iona_core::SymbolId>> {
     register_generics_after(ds, decl, &[])
 }
 
@@ -602,8 +602,13 @@ pub(crate) fn bodies(ds: &mut Ds<'_>) {
 
 /// Declares a method of an implementation, a function of the implementation's type body in effect:
 /// it is owned by the implementation, and it has no parameters of its own.
-pub(crate) fn declare_method(ds: &mut Ds<'_>, decl: usize, implementation: DefId) {
-    declare_fn(ds, decl, &[]);
+pub(crate) fn declare_method(
+    ds: &mut Ds<'_>,
+    decl: usize,
+    implementation: DefId,
+    inherited: &[iona_core::SymbolId],
+) {
+    declare_fn(ds, decl, inherited);
     if let Some(rdef) = name_def(ds, decl)
         && let Some(method) = ds.core_of(rdef)
     {

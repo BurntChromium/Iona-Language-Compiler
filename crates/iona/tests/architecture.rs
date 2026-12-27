@@ -162,6 +162,7 @@ const RAISERS: &[(Code, &[(&str, &str)])] = &[
     (Code::OrphanImpl, &[("iona-desugar", "")]),
     (Code::AmbiguousMethod, &[("iona-infer", "")]),
     (Code::TraitNotImplemented, &[("iona-infer", "")]),
+    (Code::PatersonCondition, &[("iona-desugar", "")]),
     (Code::NotSupportedYet, &[("iona-desugar", "")]),
     (Code::PolymorphicRecursion, &[("iona-infer", "")]),
     (Code::UnboundedType, &[("iona-desugar", "")]),

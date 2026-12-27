@@ -385,6 +385,12 @@ codes! {
         "method of a trait can be called only on a type that implements the trait.\n\n",
         "For example, `show_all (Point { x = 1 })` is rejected when `Point` has no `impl Show`.\n",
     );
+    PatersonCondition => "paterson-condition", Error, concat!(
+        "A bound in an implementation's `where` clause is on a type parameter that the implementation's\n",
+        "head does not mention. Each bound must be on a parameter of the head, so that the implementation\n",
+        "for a type says which evidence its bounds need, and the solver for the bounds gets smaller at each step.\n\n",
+        "For example, `impl[A, B] Show for Box[A] where B : Show` is rejected: `B` does not occur in `Box[A]`.\n",
+    );
     AmbiguousMethod => "ambiguous-method", Error, concat!(
         "A method name is declared by two traits that the type implements, so a call does not say which one\n",
         "is meant. The name of a method must be unique among the traits a type implements.\n\n",

@@ -519,16 +519,21 @@ impl Mono<'_> {
                 Ok(self.fn_global[id.ix()])
             }
             // The implementation the first witness names is chosen by the core, so this is a lookup of its
-            // method at the trait method's slot, not a selection.
+            // method at the trait method's slot, not a selection. The method is an instance of the
+            // implementation's parameters, at the types the witness gives, with the witnesses of its bounds.
             GlobalDef::Method(slot) => {
-                let Some(&Witness::Impl(implementation)) = wit.first() else {
+                let Some(Witness::Impl { index, args, subs }) = wit.into_iter().next() else {
                     return Err(bug("a trait method is called with no implementation"));
                 };
-                let method = *src.impls[implementation as usize]
+                let method = *src.impls[index as usize]
                     .methods
                     .get(slot as usize)
                     .ok_or_else(|| bug("an implementation lacks a method of its trait"))?;
-                self.call_global(method, Range::default(), Vec::new(), caller)
+                let GlobalDef::Fn(f) = src.globals[method.ix()].def else {
+                    return Err(bug("an implementation's method is not a function"));
+                };
+                let id = self.fn_instance(f, args, subs)?;
+                Ok(self.fn_global[id.ix()])
             }
             GlobalDef::Intrinsic(_) => {
                 self.global_map[g.ix()].ok_or_else(|| bug("an intrinsic has no global"))
@@ -621,15 +626,36 @@ impl Mono<'_> {
     /// takes from its bounds, and the implementations the core chose for the others.
     fn witnesses_of(&mut self, range: Range, caller: &Function) -> Result<Vec<Witness>, MonoError> {
         let mut out = Vec::with_capacity(range.count());
-        for &witness in &caller.witness_pool[range.ix()] {
-            out.push(match witness {
-                Witness::Param(k) => *self
-                    .wenv
-                    .get(k as usize)
-                    .ok_or_else(|| bug("a witness names no bound of its instance"))?,
-                Witness::Impl(i) => Witness::Impl(i),
-            });
+        for witness in &caller.witness_pool[range.ix()] {
+            out.push(self.witness_in(witness)?);
         }
         Ok(out)
+    }
+
+    /// One witness of the caller's source, in the instance in hand: a bound is the caller's own
+    /// witness, and an implementation's types and bounds are converted under the instance.
+    fn witness_in(&mut self, witness: &Witness) -> Result<Witness, MonoError> {
+        Ok(match witness {
+            Witness::Param(k) => self
+                .wenv
+                .get(*k as usize)
+                .cloned()
+                .ok_or_else(|| bug("a witness names no bound of its instance"))?,
+            Witness::Impl { index, args, subs } => {
+                let mut tys = Vec::with_capacity(args.len());
+                for &arg in args {
+                    tys.push(self.conc(arg)?);
+                }
+                let mut inner = Vec::with_capacity(subs.len());
+                for sub in subs {
+                    inner.push(self.witness_in(sub)?);
+                }
+                Witness::Impl {
+                    index: *index,
+                    args: tys,
+                    subs: inner,
+                }
+            }
+        })
     }
 }

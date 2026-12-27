@@ -1032,10 +1032,10 @@ impl<'a> Checker<'a> {
     /// implementation its first witness names, at the method's slot.
     fn call_target(&self, global: GlobalId, witnesses: Range) -> Result<GlobalId, VerifyError> {
         let pool = &self.f.witness_pool[witnesses.ix()];
-        for &witness in pool {
+        for witness in pool {
             let known = match witness {
-                Witness::Param(k) => k < self.f.witnesses,
-                Witness::Impl(i) => (i as usize) < self.m.impls.len(),
+                Witness::Param(k) => *k < self.f.witnesses,
+                Witness::Impl { index, .. } => (*index as usize) < self.m.impls.len(),
             };
             if !known {
                 return Err(self.e(Code::Type, "a witness names no bound or implementation"));
@@ -1055,7 +1055,11 @@ impl<'a> Checker<'a> {
                 "a trait method is called with no implementation",
             ));
         }
-        let Witness::Impl(implementation) = pool[0] else {
+        let Witness::Impl {
+            index: implementation,
+            ..
+        } = pool[0]
+        else {
             return Err(self.e(
                 Code::Type,
                 "a trait method is called with no implementation",

@@ -5,7 +5,7 @@
 //! body binds; the write-back then records what it bound.
 
 use iona_base::{Code, Diagnostic, Span};
-use iona_core::{DefId, Evidence, Named, Program, Ty, TypeId};
+use iona_core::{DefId, DefKind, Evidence, Named, Program, Ty, TypeId};
 use std::collections::HashMap;
 
 use crate::check::call::CallState;
@@ -281,9 +281,8 @@ enum EvidenceFailure {
 }
 
 /// The evidence a use of `callee` takes, one term per bound, at the type arguments it is used at. A
-/// bound on a data type is the implementation of its trait for the type, which is unique; a bound on
-/// a parameter of the caller is the caller's bound on the same parameter and trait. Nothing else
-/// satisfies a bound.
+/// bound on a type is solved by [`solve`]; a bound on a parameter of the caller is the caller's bound
+/// on the same parameter and trait, and nothing else satisfies a bound.
 fn bound_evidence(
     program: &Program,
     caller: DefId,
@@ -296,32 +295,93 @@ fn bound_evidence(
         let Some(&ty) = args.get(bound.param as usize) else {
             return Err(EvidenceFailure::Unknown);
         };
-        if ty == unknown {
-            return Err(EvidenceFailure::Unknown);
-        }
-        let term = match program.types.get(ty) {
-            Ty::Data(data) => program
-                .impls
-                .get(&(bound.trait_def, data))
-                .map(|&implementation| Evidence::Impl(implementation)),
-            Ty::Param { index, .. } => program.defs[caller.index()]
-                .bounds
-                .iter()
-                .position(|own| own.param == index && own.trait_def == bound.trait_def)
-                .map(|k| Evidence::Param(k as u32)),
-            _ => None,
-        };
-        match term {
-            Some(term) => terms.push(term),
-            None => {
-                return Err(EvidenceFailure::Missing {
-                    trait_def: bound.trait_def,
-                    ty,
-                });
-            }
-        }
+        terms.push(solve(program, caller, bound.trait_def, ty, unknown)?);
     }
     Ok(terms)
+}
+
+/// The evidence that `ty` implements `trait_def`, for a use in `caller`. An implementation for the
+/// type's head applies to the head's arguments, which are the implementation's parameters, and its
+/// own bounds are solved at those arguments. Each such sub-goal is a part of the goal, so the solver
+/// terminates: the head's parameters are the parts the bounds are on (desugaring checks it).
+fn solve(
+    program: &Program,
+    caller: DefId,
+    trait_def: DefId,
+    ty: TypeId,
+    unknown: TypeId,
+) -> Result<Evidence, EvidenceFailure> {
+    if mentions(program, ty, unknown) {
+        return Err(EvidenceFailure::Unknown);
+    }
+    let missing = EvidenceFailure::Missing { trait_def, ty };
+    if let Ty::Param { index, .. } = program.types.get(ty) {
+        return program.defs[caller.index()]
+            .bounds
+            .iter()
+            .position(|own| own.param == index && own.trait_def == trait_def)
+            .map(|k| Evidence::Param(k as u32))
+            .ok_or(missing);
+    }
+    let Some((data, args)) = applied(program, ty) else {
+        return Err(missing);
+    };
+    let Some(&implementation) = program.impls.get(&(trait_def, data)) else {
+        return Err(missing);
+    };
+    let DefKind::Impl { head_params, .. } = &program.defs[implementation.index()].kind else {
+        return Err(missing);
+    };
+    let mut impl_args: Vec<Option<TypeId>> =
+        vec![None; program.defs[implementation.index()].params.len()];
+    for (&index, &arg) in head_params.iter().zip(args.iter()) {
+        impl_args[index as usize] = Some(arg);
+    }
+    let Some(impl_args) = impl_args.into_iter().collect::<Option<Vec<TypeId>>>() else {
+        return Err(EvidenceFailure::Unknown);
+    };
+    let mut subs = Vec::new();
+    for bound in &program.defs[implementation.index()].bounds {
+        let sub = impl_args[bound.param as usize];
+        subs.push(solve(program, caller, bound.trait_def, sub, unknown)?);
+    }
+    Ok(Evidence::Impl {
+        implementation,
+        args: impl_args,
+        subs,
+    })
+}
+
+/// A type applied to its arguments, as its data type and the arguments in order. A type that is
+/// not a data type applied to arguments is not one.
+fn applied(program: &Program, ty: TypeId) -> Option<(DefId, Vec<TypeId>)> {
+    let mut args = Vec::new();
+    let mut at = ty;
+    loop {
+        match program.types.get(at) {
+            Ty::Apply(head, arg) => {
+                args.push(arg);
+                at = head;
+            }
+            Ty::Data(data) => {
+                args.reverse();
+                return Some((data, args));
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Whether a type contains the unknown type anywhere, so that its evidence is not yet known.
+fn mentions(program: &Program, ty: TypeId, unknown: TypeId) -> bool {
+    if ty == unknown {
+        return true;
+    }
+    match program.types.get(ty) {
+        Ty::Apply(head, arg) => mentions(program, head, unknown) || mentions(program, arg, unknown),
+        Ty::Ref(_, inner) => mentions(program, inner, unknown),
+        _ => false,
+    }
 }
 
 /// The diagnostic of a use whose type does not implement a bound's trait.

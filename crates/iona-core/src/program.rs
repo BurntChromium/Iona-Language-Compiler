@@ -137,12 +137,20 @@ pub const NO_EVIDENCE: u32 = u32::MAX;
 /// The evidence a generic use takes for one of its bounds: a bound of the enclosing function, by its
 /// index among the function's bounds, or the implementation of the bound's trait for the type it is
 /// used at. Infer chooses it once; no later pass selects one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// An implementation may have parameters of its own (`impl[A] Show for Box[A]`). Its evidence names
+/// the types its parameters take, and the evidence of each of its own bounds, so a term is a tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Evidence {
     /// Bound `k` of the function the use is in.
     Param(u32),
-    /// The implementation, a [`DefKind::Impl`] definition.
-    Impl(DefId),
+    /// An implementation, a [`DefKind::Impl`] definition, applied to `args`, one type for each of its
+    /// parameters in order, with `subs` the evidence of each of its bounds in order.
+    Impl {
+        implementation: DefId,
+        args: Vec<TypeId>,
+        subs: Vec<Evidence>,
+    },
 }
 
 /// The candidate of a [`Kind::PipeName`] that names no function: the name is only a method.
@@ -382,16 +390,9 @@ impl Body {
         }
         let at = at as usize;
         let count = self.extra[at] as usize;
+        let mut pos = at + 1;
         (0..count)
-            .map(|k| {
-                let tag = self.extra[at + 1 + 2 * k];
-                let value = self.extra[at + 2 + 2 * k];
-                if tag == 0 {
-                    Evidence::Param(value)
-                } else {
-                    Evidence::Impl(DefId::new(value as usize))
-                }
-            })
+            .map(|_| decode_evidence(&self.extra, &mut pos))
             .collect()
     }
 
@@ -410,10 +411,7 @@ impl Body {
         self.evid[node] = self.extra.len() as u32;
         self.extra.push(terms.len() as u32);
         for term in terms {
-            match *term {
-                Evidence::Param(k) => self.extra.extend([0, k]),
-                Evidence::Impl(def) => self.extra.extend([1, def.index() as u32]),
-            }
+            encode_evidence(&mut self.extra, term);
         }
     }
 
@@ -429,6 +427,53 @@ impl Body {
     /// The entries of a variable-length payload at `offset` in [`Body::extra`].
     pub fn list(&self, offset: u32) -> &[u32] {
         read_list(&self.extra, offset)
+    }
+}
+
+/// Appends one evidence term to an extra table: a tag and a value, and for an implementation its
+/// argument count and arguments, then its count of sub-terms and the sub-terms in order.
+fn encode_evidence(extra: &mut Vec<u32>, term: &Evidence) {
+    match term {
+        Evidence::Param(k) => extra.extend([0, *k]),
+        Evidence::Impl {
+            implementation,
+            args,
+            subs,
+        } => {
+            extra.extend([1, implementation.index() as u32, args.len() as u32]);
+            extra.extend(args.iter().map(|arg| arg.raw()));
+            extra.push(subs.len() as u32);
+            for sub in subs {
+                encode_evidence(extra, sub);
+            }
+        }
+    }
+}
+
+/// Reads the evidence term at `pos` in an extra table, and moves `pos` past it.
+fn decode_evidence(extra: &[u32], pos: &mut usize) -> Evidence {
+    let tag = extra[*pos];
+    let value = extra[*pos + 1];
+    *pos += 2;
+    if tag == 0 {
+        return Evidence::Param(value);
+    }
+    let arg_count = extra[*pos] as usize;
+    *pos += 1;
+    let args = extra[*pos..*pos + arg_count]
+        .iter()
+        .map(|&arg| TypeId::new(arg as usize))
+        .collect();
+    *pos += arg_count;
+    let sub_count = extra[*pos] as usize;
+    *pos += 1;
+    let subs = (0..sub_count)
+        .map(|_| decode_evidence(extra, pos))
+        .collect();
+    Evidence::Impl {
+        implementation: DefId::new(value as usize),
+        args,
+        subs,
     }
 }
 
@@ -501,12 +546,15 @@ pub enum DefKind {
     /// A trait, with its own type parameter `Self` as its only parameter. `methods` are its methods, in
     /// declaration order: each is a [`DefKind::Fn`] whose [`Def::owner`] is this trait.
     Trait { methods: Vec<DefId> },
-    /// An implementation of `trait_def` for `head`, a data type with no parameters. `methods` holds the
-    /// implementation of each method of the trait, in the trait's order; one that is not written is
-    /// `None`, which is an error reported at the implementation.
+    /// An implementation of `trait_def` for `head`, a data type applied to distinct parameters of the
+    /// implementation: `head_params` is the parameter index of each argument of the head, in order. The
+    /// implementation's parameters and bounds are its definition's [`Def::params`] and [`Def::bounds`].
+    /// `methods` holds the implementation of each method of the trait, in the trait's order; one that
+    /// is not written is `None`, which is an error reported at the implementation.
     Impl {
         trait_def: DefId,
         head: DefId,
+        head_params: Vec<u32>,
         methods: Vec<Option<DefId>>,
     },
 }

@@ -570,6 +570,7 @@ impl<'a> Lowering<'a> {
                 trait_def,
                 head,
                 methods,
+                ..
             } = &def.kind
             else {
                 continue;
@@ -652,22 +653,45 @@ impl<'a> Lowering<'a> {
     /// witnesses per call.
     fn witnesses_of(&mut self, node: usize) -> Result<Range, LowerError> {
         let evidence = self.body().evidence(node);
-        let start = self.witnesses.len() as u32;
-        for term in evidence {
-            let witness = match term {
-                Evidence::Param(k) => Witness::Param(k),
-                Evidence::Impl(implementation) => {
-                    let index = self.impl_of[implementation.index()]
-                        .ok_or_else(|| bug("evidence", "evidence names no implementation"))?;
-                    Witness::Impl(index)
-                }
-            };
-            self.witnesses.push(witness);
+        let mut witnesses = Vec::with_capacity(evidence.len());
+        for term in &evidence {
+            witnesses.push(self.witness(term)?);
         }
+        let start = self.witnesses.len() as u32;
+        self.witnesses.extend(witnesses);
         Ok(Range {
             start,
             len: self.witnesses.len() as u32 - start,
         })
+    }
+
+    /// The witness of one term of evidence, with the types its implementation takes and the witnesses
+    /// of its bounds.
+    fn witness(&mut self, term: &Evidence) -> Result<Witness, LowerError> {
+        match term {
+            Evidence::Param(k) => Ok(Witness::Param(*k)),
+            Evidence::Impl {
+                implementation,
+                args,
+                subs,
+            } => {
+                let index = self.impl_of[implementation.index()]
+                    .ok_or_else(|| bug("evidence", "evidence names no implementation"))?;
+                let mut tys = Vec::with_capacity(args.len());
+                for &arg in args {
+                    tys.push(self.ty(arg)?);
+                }
+                let mut inner = Vec::with_capacity(subs.len());
+                for sub in subs {
+                    inner.push(self.witness(sub)?);
+                }
+                Ok(Witness::Impl {
+                    index,
+                    args: tys,
+                    subs: inner,
+                })
+            }
+        }
     }
 
     fn type_args_of(&mut self, inst: u32) -> Result<Range, LowerError> {

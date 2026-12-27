@@ -144,20 +144,38 @@ pub(crate) fn declare_impl(ds: &mut Ds<'_>, decl: usize) {
     else {
         return;
     };
-    if ds.has_child(decl, NodeKind::Generics) {
-        ds.unsupported(span, "an implementation for a generic type", "15");
+    let Some(params) = crate::decls::register_generics(ds, decl) else {
         return;
-    }
+    };
     let def = ds.new_def(
         "impl",
         span,
         DefKind::Impl {
             trait_def: DefId::new(0),
             head: DefId::new(0),
+            head_params: Vec::new(),
             methods: Vec::new(),
         },
     );
+    ds.program.defs[def.index()].params = params.clone();
     ds.core[rdef.0 as usize] = Some(def);
+    // The implementation's bounds: each method has them first, before its own.
+    if let Some(where_node) = ds.child(decl, NodeKind::Where) {
+        for constraint in ds.kids(where_node) {
+            match ds.kind(constraint) {
+                NodeKind::ConstraintBound => add_bounds(ds, constraint, def),
+                _ => {
+                    let span = ds.span(constraint);
+                    ds.unsupported(
+                        span,
+                        "a constraint other than a trait bound on an implementation",
+                        "14",
+                    );
+                }
+            }
+        }
+    }
+    let bounds = ds.program.defs[def.index()].bounds.clone();
     let mut methods = Vec::new();
     for function in ds.kids(decl) {
         if ds.kind(function) != NodeKind::Fn {
@@ -177,10 +195,11 @@ pub(crate) fn declare_impl(ds: &mut Ds<'_>, decl: usize) {
             );
             continue;
         }
-        crate::decls::declare_method(ds, function, def);
+        crate::decls::declare_method(ds, function, def, &params);
         if let Some(rdef) = name_def(ds, function)
             && let Some(method) = ds.core_of(rdef)
         {
+            ds.program.defs[method.index()].bounds = bounds.clone();
             methods.push((method, name_span));
         }
     }
@@ -215,7 +234,7 @@ pub(crate) fn impl_heads(ds: &mut Ds<'_>) {
         let Some(head_ty) = translate(ds, head_node) else {
             continue;
         };
-        let Ty::Data(head) = ds.program.types.get(head_ty) else {
+        let Some((head, args)) = applied_head(ds, head_ty) else {
             let span = ds.span(head_node);
             ds.unsupported(
                 span,
@@ -225,8 +244,40 @@ pub(crate) fn impl_heads(ds: &mut Ds<'_>) {
             continue;
         };
         let impl_span = ds.span(job.decl);
-        if !ds.program.defs[head.index()].params.is_empty() {
-            ds.unsupported(impl_span, "an implementation for a generic type", "15");
+        let Some(head_params) = head_parameters(ds, &args) else {
+            let span = ds.span(head_node);
+            ds.unsupported(
+                span,
+                "an implementation for a type whose argument is not a distinct parameter of the implementation",
+                "15",
+            );
+            continue;
+        };
+        if let Some(bound) = ds.program.defs[job.def.index()]
+            .bounds
+            .iter()
+            .find(|bound| !head_params.contains(&bound.param))
+            .copied()
+        {
+            let name = ds.program.defs[job.def.index()].params[bound.param as usize];
+            let shown = ds.program.symbols[name.index()].clone();
+            let trait_name = ds.program.defs[bound.trait_def.index()].name.clone();
+            ds.diags.push(
+                Diagnostic::new(
+                    Code::PatersonCondition,
+                    format!("`{shown}` is bounded by `{trait_name}`, but the implementation's type does not mention `{shown}`"),
+                )
+                .with_primary(bound.span, "this bound"),
+            );
+            continue;
+        }
+        let params_count = ds.program.defs[job.def.index()].params.len();
+        if (0..params_count).any(|p| !head_params.contains(&(p as u32))) {
+            ds.unsupported(
+                impl_span,
+                "an implementation with a type parameter that its type does not mention",
+                "15",
+            );
             continue;
         }
         // The orphan rule: the implementation is in the module of its trait or of its type.
@@ -266,6 +317,7 @@ pub(crate) fn impl_heads(ds: &mut Ds<'_>) {
         ds.program.defs[job.def.index()].kind = DefKind::Impl {
             trait_def,
             head,
+            head_params,
             methods,
         };
         ds.impl_heads.insert(rdef, head);
@@ -300,6 +352,53 @@ fn head_of(ds: &Ds<'_>, decl: usize) -> Option<usize> {
         .iter()
         .position(|&k| ds.kind(k) == NodeKind::TraitRef)?;
     kids.get(at + 1).copied()
+}
+
+/// The data type at the head of an applied type, and its arguments in order: `Box[A]` is `Box` at `A`.
+fn applied_head(ds: &Ds<'_>, ty: TypeId) -> Option<(DefId, Vec<TypeId>)> {
+    let mut args = Vec::new();
+    let mut at = ty;
+    loop {
+        match ds.program.types.get(at) {
+            Ty::Apply(head, arg) => {
+                args.push(arg);
+                at = head;
+            }
+            Ty::Data(data) => {
+                args.reverse();
+                return Some((data, args));
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// The parameter index of each argument of an implementation's head, when each argument is a
+/// distinct parameter of the implementation.
+fn head_parameters(ds: &Ds<'_>, args: &[TypeId]) -> Option<Vec<u32>> {
+    let mut out: Vec<u32> = Vec::with_capacity(args.len());
+    for &arg in args {
+        let Ty::Param { index, .. } = ds.program.types.get(arg) else {
+            return None;
+        };
+        if out.contains(&index) {
+            return None;
+        }
+        out.push(index);
+    }
+    Some(out)
+}
+
+/// The type an implementation is for, with its head's arguments as the implementation's parameters.
+fn head_type(ds: &mut Ds<'_>, job: DefId, head: DefId, head_params: &[u32]) -> TypeId {
+    let names = ds.program.defs[job.index()].params.clone();
+    let mut ty = ds.program.types.intern(Ty::Data(head));
+    for &index in head_params {
+        let name = names[index as usize];
+        let arg = ds.program.types.intern(Ty::Param { index, name });
+        ty = ds.program.types.intern(Ty::Apply(ty, arg));
+    }
+    ty
 }
 
 /// The last name in a node's subtree, which is the one a path resolves through.
@@ -381,6 +480,7 @@ pub(crate) fn check_impls(ds: &mut Ds<'_>) {
         let DefKind::Impl {
             trait_def,
             head,
+            head_params,
             methods,
         } = ds.program.defs[job.def.index()].kind.clone()
         else {
@@ -390,7 +490,7 @@ pub(crate) fn check_impls(ds: &mut Ds<'_>) {
             DefKind::Trait { methods } => methods.clone(),
             _ => continue,
         };
-        let head_ty = ds.program.types.intern(Ty::Data(head));
+        let head_ty = head_type(ds, job.def, head, &head_params);
         for (slot, method) in methods.iter().enumerate() {
             let Some(method) = *method else { continue };
             let declared = required[slot];

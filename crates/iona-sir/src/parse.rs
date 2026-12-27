@@ -1067,13 +1067,7 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             self.expect_sym("[")?;
             loop {
-                let witness = if self.is_word("param") {
-                    self.pos += 1;
-                    Witness::Param(self.number()? as u32)
-                } else {
-                    self.expect_word("impl")?;
-                    Witness::Impl(self.number()? as u32)
-                };
+                let witness = self.witness()?;
                 st.func.witness_pool.push(witness);
                 if self.is_sym(",") {
                     self.pos += 1;
@@ -1117,6 +1111,34 @@ impl<'a> Parser<'a> {
             start,
             len: st.func.operands.len() as u32 - start,
         })
+    }
+
+    /// One witness: a bound of the caller, or an implementation with its type arguments in brackets and
+    /// the witnesses of its bounds in parentheses, each when there are any.
+    fn witness(&mut self) -> Res<Witness> {
+        if self.is_word("param") {
+            self.pos += 1;
+            return Ok(Witness::Param(self.number()? as u32));
+        }
+        self.expect_word("impl")?;
+        let index = self.number()? as u32;
+        let args = self.type_args()?.unwrap_or_default();
+        let mut subs = Vec::new();
+        if self.is_sym("(") {
+            self.pos += 1;
+            if !self.is_sym(")") {
+                loop {
+                    subs.push(self.witness()?);
+                    if self.is_sym(",") {
+                        self.pos += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            self.expect_sym(")")?;
+        }
+        Ok(Witness::Impl { index, args, subs })
     }
 
     /// The type arguments of a call or construction, in brackets when there are any, appended to the

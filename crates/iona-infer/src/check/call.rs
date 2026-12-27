@@ -8,7 +8,7 @@
 //! variable, as a field read does.
 
 use iona_base::suggest::closest;
-use iona_core::{Lang, NO_CANDIDATE, SymbolId};
+use iona_core::{DefKind, Lang, NO_CANDIDATE, Owner, SymbolId};
 
 use super::*;
 
@@ -388,6 +388,7 @@ fn choose(
         }
         (None, None, None) => (None, None),
     };
+    let trait_recv = recv_args.clone();
     let (callee, inst, is_method) = match (inherent, trait_method, st.calls[index].candidate) {
         (Some((data, method)), _, _) => {
             let inherited = program.defs[data.index()].params.len();
@@ -404,7 +405,10 @@ fn choose(
         }
         (None, Some(method), _) => {
             let self_term = self_term.expect("a trait method is found with its receiver's type");
-            let self_var = st.vars.with_term(self_term);
+            let self_var = match self_term {
+                Term::Data(data) => applied_data(st, program, data, &recv_args),
+                term => st.vars.with_term(term),
+            };
             (method, vec![self_var], true)
         }
         (None, None, Some(function)) => {
@@ -487,7 +491,39 @@ fn choose(
         }
     }
     // A callee of the caller's own recursive group is used at its parameters, as a direct call is.
-    let callee_slot = st.slot_of[callee.index()];
+    // A trait method has no body: a call of it on a type that has an implementation is a call of that
+    // implementation's method, which is what recurses. That method is used at the implementation's
+    // parameters, which the receiver's arguments give.
+    let (group_callee, group_args) = match program.defs[callee.index()].owner {
+        Some(Owner::Trait { of, slot }) => {
+            match data.and_then(|data| program.impls.get(&(of, data))) {
+                Some(&implementation) => match &program.defs[implementation.index()].kind {
+                    DefKind::Impl {
+                        methods,
+                        head_params,
+                        ..
+                    } => match methods.get(slot as usize).copied().flatten() {
+                        Some(method) if head_params.len() == trait_recv.len() => {
+                            let mut args =
+                                vec![None; program.defs[implementation.index()].params.len()];
+                            for (&p, &v) in head_params.iter().zip(trait_recv.iter()) {
+                                args[p as usize] = Some(v);
+                            }
+                            match args.into_iter().collect::<Option<Vec<Var>>>() {
+                                Some(args) => (method, args),
+                                None => (callee, inst.clone()),
+                            }
+                        }
+                        _ => (callee, inst.clone()),
+                    },
+                    _ => (callee, inst.clone()),
+                },
+                None => (callee, inst.clone()),
+            }
+        }
+        _ => (callee, inst.clone()),
+    };
+    let callee_slot = st.slot_of[group_callee.index()];
     let caller = st.calls[index].slot;
     let in_group = callee_slot != u32::MAX
         && st.component[callee_slot as usize] == st.component[caller as usize];
@@ -503,8 +539,8 @@ fn choose(
     st.calls[index].group_wait = None;
     if generic && in_group {
         st.group_uses.push(crate::GroupUse {
-            args: inst.clone(),
-            callee,
+            args: group_args,
+            callee: group_callee,
             span: name_span,
             caller_arity: st.calls[index].caller_arity,
         });
@@ -782,6 +818,19 @@ fn trait_method_of_bounds(
         found = Some(method);
     }
     Ok(found)
+}
+
+/// The type of a receiver whose data type takes arguments, applied to the receiver's arguments: `Box`
+/// at `Int` is `Box[Int]`. A receiver with the wrong number of arguments keeps the bare data type.
+fn applied_data(st: &mut State, program: &Program, data: DefId, args: &[Var]) -> Var {
+    let mut var = st.vars.with_term(Term::Data(data));
+    if args.len() != program.defs[data.index()].params.len() {
+        return var;
+    }
+    for &arg in args {
+        var = st.vars.with_term(Term::Apply(var, arg));
+    }
+    var
 }
 
 /// Reports a method name that two traits declare for one receiver.

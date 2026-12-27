@@ -197,12 +197,17 @@ pub enum GlobalDef {
 }
 
 /// The evidence of one bound of a call: the implementation of the bound's trait for the type it is
-/// on, by its index in [`Module::impls`], or the caller's witness of the same bound, by its index
-/// among the caller's bounds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// on, or the caller's witness of the same bound, by its index among the caller's bounds. An
+/// implementation is named by its index in [`Module::impls`], applied to the types its parameters
+/// take (`args`), with the witnesses of its own bounds (`subs`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Witness {
     Param(u32),
-    Impl(u32),
+    Impl {
+        index: u32,
+        args: Vec<TyId>,
+        subs: Vec<Witness>,
+    },
 }
 
 /// An implementation of a trait for a data type: its name, the data type, and the method at each

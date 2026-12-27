@@ -408,21 +408,43 @@ fn print_operands(m: &Module, func: &Function, range: Range, out: &mut String) {
 
 /// The type arguments of a call or construction, in brackets when there are any.
 /// The witnesses of a call, after its operands, when it has any.
-fn print_witnesses(func: &Function, range: Range, out: &mut String) {
+fn print_witnesses(m: &Module, func: &Function, range: Range, out: &mut String) {
     if range.count() == 0 {
         return;
     }
     out.push_str(" with [");
-    for (i, witness) in func.witness_pool[range.ix()].iter().enumerate() {
+    print_witness_list(m, &func.witness_pool[range.ix()], out);
+    out.push(']');
+}
+
+/// A list of witnesses, separated by commas.
+fn print_witness_list(m: &Module, witnesses: &[Witness], out: &mut String) {
+    for (i, witness) in witnesses.iter().enumerate() {
         if i > 0 {
             out.push_str(", ");
         }
         match witness {
             Witness::Param(k) => out.push_str(&format!("param {k}")),
-            Witness::Impl(n) => out.push_str(&format!("impl {n}")),
+            Witness::Impl { index, args, subs } => {
+                out.push_str(&format!("impl {index}"));
+                if !args.is_empty() {
+                    out.push('[');
+                    for (j, &arg) in args.iter().enumerate() {
+                        if j > 0 {
+                            out.push_str(", ");
+                        }
+                        print_ty(m, arg, out);
+                    }
+                    out.push(']');
+                }
+                if !subs.is_empty() {
+                    out.push('(');
+                    print_witness_list(m, subs, out);
+                    out.push(')');
+                }
+            }
         }
     }
-    out.push(']');
 }
 
 fn print_type_args(m: &Module, func: &Function, range: Range, out: &mut String) {
@@ -469,7 +491,7 @@ fn print_rvalue(m: &Module, func: &Function, rv: Rvalue, out: &mut String) {
             out.push_str(m.name(m.globals[global.ix()].name));
             print_type_args(m, func, targs, out);
             print_operands(m, func, args, out);
-            print_witnesses(func, witnesses, out);
+            print_witnesses(m, func, witnesses, out);
         }
     }
 }
