@@ -216,7 +216,7 @@ fn needs_temporary(tree: &Tree, cx: &Cx<'_>, node: u32, ctx: Ctx) -> bool {
     }
     match ctx {
         Ctx::Ref(_) => !is_reference(tree, node),
-        Ctx::Value(_) | Ctx::Scrut => is_ref_ty(cx, entry.ty),
+        Ctx::Value(_) | Ctx::Scrut | Ctx::Pass => is_ref_ty(cx, entry.ty),
         Ctx::Plain | Ctx::Target | Ctx::Chain | Ctx::Holds => false,
     }
 }
@@ -260,6 +260,7 @@ fn slot_ctx(tree: &Tree, cx: &Cx<'_>, node: u32, slot: usize) -> Ctx {
                 }),
             }
         }
+        Kind::Construct if construct_field_is_ref(tree, cx, node, slot) => Ctx::Pass,
         Kind::Construct => Ctx::Value(MoveWhy::Field {
             ctor: DefId::new(entry.payload as usize),
         }),
@@ -297,6 +298,31 @@ fn slot_ctx(tree: &Tree, cx: &Cx<'_>, node: u32, slot: usize) -> Ctx {
         Kind::Exit => Ctx::Value(MoveWhy::Result),
         _ => Ctx::Plain,
     }
+}
+
+/// Whether field `slot` of a constructor node has a reference type in the node's type: the field's
+/// declared type is a type parameter, and the node's type applies its data type to a reference at
+/// that parameter's position.
+fn construct_field_is_ref(tree: &Tree, cx: &Cx<'_>, node: u32, slot: usize) -> bool {
+    let entry = &tree.nodes[node as usize];
+    let DefKind::Ctor { fields, .. } = &cx.defs[entry.payload as usize].kind else {
+        return false;
+    };
+    let Some(field) = fields.get(slot).and_then(|f| f.ty) else {
+        return false;
+    };
+    let Ty::Param { index, .. } = cx.types.get(field) else {
+        return false;
+    };
+    let mut args = Vec::new();
+    let mut current = entry.ty;
+    while let Ty::Apply(head, arg) = cx.types.get(current) {
+        args.push(arg);
+        current = head;
+    }
+    args.reverse();
+    args.get(index as usize)
+        .is_some_and(|&arg| matches!(cx.types.get(arg), Ty::Ref(..)))
 }
 
 /// The type a use of a temporary bound to `value_ty` has in `ctx`: a reference of the context's

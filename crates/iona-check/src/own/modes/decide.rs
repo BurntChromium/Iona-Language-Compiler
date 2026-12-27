@@ -73,6 +73,10 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
                 let mode = value_mode(tree, cx, node);
                 set_path(tree, cx, &mut facts, node, mode, Some(why));
             }
+            (Kind::Local | Kind::Field, Ctx::Pass) => {
+                let mode = pass_mode(tree, cx, node);
+                set_path_in(tree, cx, &mut facts, node, mode, None, true);
+            }
             (Kind::Local | Kind::Field, Ctx::Ref(mode)) => {
                 let mode = match mode {
                     RefMode::View => UseMode::View,
@@ -205,6 +209,19 @@ fn place_type(tree: &Tree, cx: &Cx<'_>, node: u32) -> TypeId {
     }
 }
 
+/// The mode of a path passed on as a reference: a whole reference local is moved as itself, and any
+/// other path is used as a value.
+fn pass_mode(tree: &Tree, cx: &Cx<'_>, node: u32) -> UseMode {
+    if tree.nodes[node as usize].kind == Kind::Local {
+        let local = tree.nodes[node as usize].payload as usize;
+        let declared = tree.local_ty[local].unwrap_or(tree.nodes[node as usize].ty);
+        if matches!(cx.types.get(declared), Ty::Ref(..)) {
+            return UseMode::Move;
+        }
+    }
+    value_mode(tree, cx, node)
+}
+
 /// Sets a path's mode and the type its top node produces, and records what the use does to the
 /// root local: a move of a value that is not copyable, and an edit, are what a match reads.
 fn set_path(
@@ -215,13 +232,27 @@ fn set_path(
     mode: UseMode,
     why: Option<MoveWhy>,
 ) {
+    set_path_in(tree, cx, facts, node, mode, why, false);
+}
+
+/// [`set_path`], where `passes` says the path is a reference passed on as it is, so moving the
+/// reference itself is not a move out of it.
+fn set_path_in(
+    tree: &mut Tree,
+    cx: &mut Cx<'_>,
+    facts: &mut Facts,
+    node: u32,
+    mode: UseMode,
+    why: Option<MoveWhy>,
+    passes: bool,
+) {
     let root = tree.path_root(node);
     let local = tree.nodes[root as usize].payload as usize;
     let has_fields = tree.nodes[node as usize].kind == Kind::Field;
     let place = place_type(tree, cx, node);
     let declared = tree.local_ty[local].unwrap_or(place);
     let root_is_ref = matches!(cx.types.get(declared), Ty::Ref(..));
-    if mode == UseMode::Move && !has_fields && root_is_ref && !facts.pending[local] {
+    if mode == UseMode::Move && !has_fields && root_is_ref && !passes && !facts.pending[local] {
         // A move of a reference that names no field would move out of the reference's target.
         let subject = diag::local_subject(&tree.local_names[local], tree.local_temporary[local]);
         let span = tree.nodes[node as usize].origin;

@@ -347,6 +347,14 @@ impl Mono<'_> {
         match self.out.ty(t) {
             Ty::Int => Ok(self.core.types.intern(CoreTy::Int)),
             Ty::Data(d) => Ok(self.core_of_data[d.ix()]),
+            Ty::Ref(mode, inner) => {
+                let inner = self.core_of_out(inner)?;
+                let mode = match mode {
+                    crate::model::RefMode::View => iona_core::RefMode::View,
+                    crate::model::RefMode::Edit => iona_core::RefMode::Edit,
+                };
+                Ok(self.core.types.intern(CoreTy::Ref(mode, inner)))
+            }
             _ => Err(bug("a type argument is not a data type or Int")),
         }
     }

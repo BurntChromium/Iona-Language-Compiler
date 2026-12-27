@@ -181,17 +181,6 @@ pub fn stored_reference_sum(span: Span) -> Diagnostic {
     .with_help("return the sum from the function, or store the value it refers to")
 }
 
-/// A sum holding a reference that a call gives, or a constructor returns: the arms that match it
-/// are not checked yet.
-pub fn sum_with_reference_unsupported(span: Span) -> Diagnostic {
-    Diagnostic::new(
-        Code::NotSupportedYet,
-        "a sum that holds a reference is not supported yet (roadmap item 15a)",
-    )
-    .with_primary(span, "not supported yet")
-    .with_help("it arrives with the element reads of buffers, roadmap item 15a")
-}
-
 /// A sum holding a reference that a call gives, where it is not matched at once: it would be bound,
 /// passed on, or dropped.
 pub fn sum_bound(span: Span) -> Diagnostic {

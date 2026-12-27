@@ -1126,6 +1126,15 @@ impl<'a> Checker<'a> {
         self.check_place_use(dst)?;
         let dst_ty = self.place_ty(dst);
         let whole = (dst.path.len == 0 && !dst.deref).then_some(dst.local);
+        // A value that holds references is built in a whole local, never in a place inside another
+        // value, so no data stores it. Own decides which locals may hold one.
+        if matches!(rv, Rvalue::Construct(..)) && self.m.holds_reference(dst_ty) && whole.is_none()
+        {
+            return Err(self.e(
+                Code::Type,
+                "a sum holding a reference is built in a part of a value",
+            ));
+        }
         self.rvalue(rv, dst_ty, whole)?;
         self.require_empty(dst)?;
         let made = self.clock;

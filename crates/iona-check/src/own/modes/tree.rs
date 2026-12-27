@@ -20,6 +20,9 @@ pub(super) enum Ctx {
     Target,
     /// The base of a path: the path's top node decides the mode.
     Chain,
+    /// The value of a field whose type is a reference: the reference is passed on as it is, so a
+    /// reference local is moved as itself, not read through.
+    Pass,
     /// The value of a `let` whose binder is a plain name. The local holds what the value is, so a
     /// reference is kept as it is, at the value and at each of its tails (the arms of a match, the
     /// body of a let). A place in this context is read as a value bound by a let.

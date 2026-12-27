@@ -633,6 +633,22 @@ impl Module {
 
     /// Whether a data type has no field in any constructor, so that its values are tags.
     /// Whether a data type is the runtime's buffer, whose instances are built by the buffer operations.
+    /// Whether a type is an instance whose arguments hold a reference: a sum or record that holds
+    /// references, which only a call may return and a match may take apart.
+    pub fn holds_reference(&self, ty: TyId) -> bool {
+        match self.ty(ty) {
+            Ty::Data(d) => self.datas[d.ix()]
+                .args
+                .iter()
+                .any(|&a| self.is_reference_or_holder(a)),
+            _ => false,
+        }
+    }
+
+    fn is_reference_or_holder(&self, ty: TyId) -> bool {
+        matches!(self.ty(ty), Ty::Ref(..)) || self.holds_reference(ty)
+    }
+
     pub fn is_buffer(&self, data: DataId) -> bool {
         self.datas[data.ix()].lang == Some(Lang::Buf)
     }

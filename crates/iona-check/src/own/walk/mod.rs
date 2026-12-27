@@ -441,7 +441,6 @@ impl<'a, 'e> Walker<'a, 'e> {
             self.error(diagnostic);
             return false;
         }
-        self.error(diag::sum_with_reference_unsupported(span));
         true
     }
 
