@@ -514,6 +514,89 @@ fn shared_name(ds: &Ds<'_>, path: usize) -> Option<u32> {
     }
 }
 
+/// Where each written field of a constructor goes. `filled` holds, for each declared slot, the
+/// written field that fills it; `slot_of` holds, for each written field, the slot it names.
+pub(super) struct FieldSlots {
+    pub filled: Vec<Option<usize>>,
+    pub slot_of: Vec<Option<usize>>,
+}
+
+/// Matches the written fields of a record literal or pattern against the constructor's declared
+/// fields. `names` gives each written field's name node, `None` for a field with no name. An
+/// unknown, a repeated or a missing field is reported here, the one way for both forms; `what`
+/// names the form in the missing-field label, and `span` is the whole form.
+pub(super) fn field_slots(
+    ds: &mut Ds<'_>,
+    ctor: DefId,
+    names: &[Option<usize>],
+    what: &str,
+    span: Span,
+) -> FieldSlots {
+    let (count, index) = match &ds.program.defs[ctor.index()].kind {
+        DefKind::Ctor {
+            fields,
+            field_index,
+            ..
+        } => (fields.len(), field_index.clone()),
+        _ => (0, Default::default()),
+    };
+    let mut filled: Vec<Option<usize>> = vec![None; count];
+    let mut slot_of = Vec::with_capacity(names.len());
+    for (w, name) in names.iter().enumerate() {
+        let Some(name) = *name else {
+            slot_of.push(None);
+            continue;
+        };
+        let text = ds.text(name);
+        let at = ds.span(name);
+        let slot = ds
+            .program
+            .find_symbol(text)
+            .and_then(|symbol| index.get(&symbol))
+            .map(|&i| i as usize);
+        match slot {
+            None => {
+                ds.diags.push(
+                    Diagnostic::new(
+                        Code::UnknownName,
+                        format!("this constructor has no field named `{text}`"),
+                    )
+                    .with_primary(at, "not a field of this constructor"),
+                );
+                slot_of.push(None);
+            }
+            Some(i) if filled[i].is_some() => {
+                ds.diags.push(
+                    Diagnostic::new(
+                        Code::DuplicateName,
+                        format!("field `{text}` is named twice"),
+                    )
+                    .with_primary(at, "named again here"),
+                );
+                slot_of.push(None);
+            }
+            Some(i) => {
+                filled[i] = Some(w);
+                slot_of.push(Some(i));
+            }
+        }
+    }
+    if let Some(missing) = filled.iter().position(Option::is_none) {
+        let name = match &ds.program.defs[ctor.index()].kind {
+            DefKind::Ctor { fields, .. } => fields[missing].name.clone(),
+            _ => String::new(),
+        };
+        ds.diags.push(
+            Diagnostic::new(
+                Code::MissingField,
+                format!("the field `{name}` is not named"),
+            )
+            .with_primary(span, format!("this {what} leaves a field out")),
+        );
+    }
+    FieldSlots { filled, slot_of }
+}
+
 /// Splits a path into its head and the names read from the head's value.
 fn path_info(ds: &Ds<'_>, path: usize) -> PathInfo {
     let generic = ds.has_child(path, NodeKind::TypeArgs);

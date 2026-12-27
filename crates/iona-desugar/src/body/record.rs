@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// The name node of a written field, `name = value`.
+fn field_name(ds: &Ds<'_>, init: usize) -> Option<usize> {
+    ds.kids(init)
+        .iter()
+        .copied()
+        .find(|&k| ds.kind(k) == NodeKind::Name)
+}
+
 /// `Name { field = value, ... }`: a constructor over its fields in declared order. Values are
 /// evaluated in the order written; when that differs from the declared order, each is bound to
 /// a temporary first.
@@ -39,79 +47,17 @@ pub(super) fn record(ds: &mut Ds<'_>, node: usize) {
         ds.placeholder(span);
         return;
     };
-    let (count, index) = match &ds.program.defs[ctor.index()].kind {
-        DefKind::Ctor {
-            fields,
-            field_index,
-            ..
-        } => (fields.len(), field_index.clone()),
-        _ => (0, Default::default()),
-    };
+    let count = ds.arity_of(ctor);
     // The written fields: the declared slot each names, and the slots filled.
-    let mut slots: Vec<Option<usize>> = vec![None; count];
-    let mut written_slot: Vec<Option<usize>> = Vec::with_capacity(inits.len());
-    let mut values: Vec<usize> = Vec::with_capacity(inits.len());
-    for (w, &init) in inits.iter().enumerate() {
-        let init_kids = ds.kids(init);
-        let name = init_kids
-            .iter()
-            .copied()
-            .find(|&k| ds.kind(k) == NodeKind::Name);
-        let value = init_kids.last().copied();
-        let (Some(name), Some(value)) = (name, value) else {
-            written_slot.push(None);
-            values.push(value.unwrap_or(init));
-            continue;
-        };
-        values.push(value);
-        let text = ds.text(name);
-        match ds
-            .program
-            .find_symbol(text)
-            .and_then(|s| index.get(&s))
-            .map(|&i| i as usize)
-        {
-            None => {
-                let at = ds.span(name);
-                ds.diags.push(
-                    Diagnostic::new(
-                        Code::UnknownName,
-                        format!("this constructor has no field named `{text}`"),
-                    )
-                    .with_primary(at, "not a field of this constructor"),
-                );
-                written_slot.push(None);
-            }
-            Some(i) if slots[i].is_some() => {
-                let at = ds.span(name);
-                ds.diags.push(
-                    Diagnostic::new(
-                        Code::DuplicateName,
-                        format!("field `{text}` is given twice"),
-                    )
-                    .with_primary(at, "given again here"),
-                );
-                written_slot.push(None);
-            }
-            Some(i) => {
-                slots[i] = Some(w);
-                written_slot.push(Some(i));
-            }
-        }
-    }
-    if let Some(missing) = slots.iter().position(Option::is_none) {
-        let name = match &ds.program.defs[ctor.index()].kind {
-            DefKind::Ctor { fields, .. } => fields[missing].name.clone(),
-            _ => String::new(),
-        };
-        ds.diags.push(
-            Diagnostic::new(
-                Code::MissingField,
-                format!("the field `{name}` is not given"),
-            )
-            .with_primary(span, "this record literal leaves a field out"),
-        );
-    }
+    let names: Vec<Option<usize>> = inits.iter().map(|&init| field_name(ds, init)).collect();
+    let FieldSlots {
+        filled: slots,
+        slot_of: written_slot,
+    } = field_slots(ds, ctor, &names, "record literal", span);
+    let values: Vec<usize> = inits
+        .iter()
+        .map(|&init| ds.kids(init).last().copied().unwrap_or(init))
+        .collect();
     let in_order =
         inits.len() == count && written_slot.iter().enumerate().all(|(w, s)| *s == Some(w));
     if in_order {

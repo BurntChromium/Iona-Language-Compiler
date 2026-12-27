@@ -153,52 +153,24 @@ pub(super) fn pat_record(ds: &mut Ds<'_>, node: usize) {
         push_pvar(ds, local, span, None);
         return;
     };
-    let (count, index) = match &ds.program.defs[ctor.index()].kind {
-        DefKind::Ctor {
-            fields,
-            field_index,
-            ..
-        } => (fields.len(), field_index.clone()),
-        _ => (0, Default::default()),
-    };
-    let mut slots: Vec<Option<usize>> = vec![None; count];
+    let count = ds.arity_of(ctor);
+    let mut names: Vec<Option<usize>> = Vec::with_capacity(fields.len());
+    let mut patterns: Vec<Option<usize>> = Vec::with_capacity(fields.len());
     for &field in fields {
         let parts = ds.kids(field);
-        let (Some(&name), Some(&pattern)) = (
-            parts.iter().find(|&&k| ds.kind(k) == NodeKind::Name),
-            parts.last(),
-        ) else {
-            continue;
-        };
-        let text = ds.text(name);
-        let at = ds.span(name);
-        match ds
-            .program
-            .find_symbol(text)
-            .and_then(|s| index.get(&s))
-            .map(|&i| i as usize)
-        {
-            None => ds.diags.push(
-                Diagnostic::new(
-                    Code::UnknownName,
-                    format!("this constructor has no field named `{text}`"),
-                )
-                .with_primary(at, "not a field of this constructor"),
-            ),
-            Some(i) if slots[i].is_some() => ds.diags.push(
-                Diagnostic::new(
-                    Code::DuplicateName,
-                    format!("field `{text}` is matched twice"),
-                )
-                .with_primary(at, "matched again here"),
-            ),
-            Some(i) => slots[i] = Some(pattern),
-        }
+        let name = parts
+            .iter()
+            .copied()
+            .find(|&k| ds.kind(k) == NodeKind::Name);
+        let pattern = parts.last().copied();
+        names.push(name.filter(|_| pattern.is_some()));
+        patterns.push(pattern);
     }
+    let FieldSlots { filled, .. } = field_slots(ds, ctor, &names, "record pattern", span);
     let mut seq = Vec::with_capacity(count + 1);
-    for slot in &slots {
-        match slot {
-            Some(pattern) => seq.push(Task::Pat(*pattern, None)),
+    for slot in &filled {
+        match slot.and_then(|w| patterns[w]) {
+            Some(pattern) => seq.push(Task::Pat(pattern, None)),
             None => {
                 let local = ds.new_local("_");
                 seq.push(Task::Leaf {
@@ -208,19 +180,6 @@ pub(super) fn pat_record(ds: &mut Ds<'_>, node: usize) {
                 });
             }
         }
-    }
-    if let Some(missing) = slots.iter().position(Option::is_none) {
-        let name = match &ds.program.defs[ctor.index()].kind {
-            DefKind::Ctor { fields, .. } => fields[missing].name.clone(),
-            _ => String::new(),
-        };
-        ds.diags.push(
-            Diagnostic::new(
-                Code::MissingField,
-                format!("the field `{name}` is not matched"),
-            )
-            .with_primary(span, "this record pattern leaves a field out"),
-        );
     }
     seq.push(Task::Node {
         kind: Kind::PCtor,
