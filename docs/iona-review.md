@@ -56,3 +56,5 @@ Choices made where the docs were silent. Say if any is wrong.
   prevent the other tests from running.
 - Comparisons take `Int` only for now, so there is no value that cannot be shown.
 - The standard library has no tests yet: it has no list or `len` to write them on.
+- **For later:** if constructor tags in unions were unique across the program, widening would
+  cost nothing and need no code. It trades against separate compilation (item 19).

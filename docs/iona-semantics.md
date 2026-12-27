@@ -497,6 +497,13 @@ judgment. Not proven: calls with more than two reference arguments.
   printing helpers are written twice, and resolve and core each check the shape of a lang item,
   by different rules.
 
+- **Open from audit 5:**
+  - widening emits one function per pair of unions, so many distinct pairs cost more than
+    linear;
+  - the test runner finds tests and verdicts by name;
+  - SIR lowering works out again what inference widened;
+  - the random test harness compiles each program twice.
+
 - [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
   bounds and `where` clauses, associated types,
   [higher-kinded types and GATs](iona-implementation.md#higher-kinded-types-and-gats), trait
