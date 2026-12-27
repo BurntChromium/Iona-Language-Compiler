@@ -295,6 +295,13 @@ fn list(rng: &mut Rng, depth: u32, int: bool) -> (String, Vec<i64>) {
 fn program(seed: u64) -> (String, i64) {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut text = String::from(PRELUDE);
+    // The generic implementation's receiver is written as `Self` or as its head, by the seed.
+    if rng.below(2) == 0 {
+        text = text.replace(
+            "fn score (self : view Pack[A])",
+            "fn score (self : view Self)",
+        );
+    }
     let count = 1 + rng.below(3);
     let mut total = 0i64;
     let mut parts = Vec::new();

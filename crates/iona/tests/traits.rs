@@ -624,3 +624,68 @@ fn an_implementation_in_the_module_of_its_trait_for_another_modules_type_is_acce
     assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
     assert_eq!(found, Vec::<String>::new());
 }
+
+// ----- `Self` in an implementation is the whole head -----
+
+/// A trait with a required method returning `Self`, a default that takes `Self`, a type, and a generic
+/// implementation over a box whose `Self` is the head at its parameter, `Box[A]`. The spelled-out
+/// variant writes the head instead of `Self` everywhere in the implementation.
+const AREA_SELF: &str = "trait Area {\n  fn area (self : view Self) -> Int\n  fn grow (self : view Self) -> Self\n  \
+    fn both (self : view Self) (other : view Self) -> Int = self.area + other.area\n}\n\
+    type Sq {\n  s : Int\n}\n\
+    impl Area for Sq {\n  fn area (self : view Self) -> Int = self.s * self.s\n  \
+    fn grow (self : view Self) -> Self = Sq { s = self.s + 1 }\n}\n\
+    type Box[A] {\n  v : A\n}\n\
+    impl[A] Area for Box[A] where A : Area {\n  fn area (self : view Self) -> Int = self.v.area + 1\n  \
+    fn grow (self : view Self) -> Self = Box { v = self.v.grow }\n}\n";
+
+fn area_spelled() -> String {
+    AREA_SELF
+        .replace(
+            "impl[A] Area for Box[A] where A : Area {\n  fn area (self : view Self)",
+            "impl[A] Area for Box[A] where A : Area {\n  fn area (self : view Box[A])",
+        )
+        .replace(
+            "fn grow (self : view Self) -> Self = Box",
+            "fn grow (self : view Box[A]) -> Box[A] = Box",
+        )
+}
+
+#[test]
+fn self_in_a_generic_implementation_is_the_whole_head() {
+    let main = "fn main () -> Int = (Box { v = Box { v = Box { v = Sq { s = 3 } } } }).area \
+        + (Box { v = Sq { s = 1 } }).grow.area + (Box { v = Sq { s = 1 } }).both (Box { v = Sq { s = 2 } })\n";
+    assert_eq!(run_value("self_head", &format!("{AREA_SELF}{main}")), "24");
+    assert_eq!(
+        run_value("spelled_head", &format!("{}{main}", area_spelled())),
+        "24"
+    );
+}
+
+#[test]
+fn a_tail_loop_over_a_generic_implementation_runs_three_million_steps() {
+    assert_eq!(
+        run_value(
+            "self_tail_loop",
+            &format!(
+                "{AREA_SELF}fn spin[A] (x : view A) (n : Int) -> Int where A : Area = \
+                 if n == 0 {{ x.area }} else {{ spin x (n - 1) }}\n\
+                 fn main () -> Int = spin (Box {{ v = Box {{ v = Box {{ v = Sq {{ s = 3 }} }} }} }}) 3000000\n"
+            ),
+        ),
+        "12"
+    );
+}
+
+#[test]
+fn polymorphic_recursion_through_a_bound_is_rejected() {
+    let text = format!(
+        "{AREA_SELF}fn grow2 [T] (x : T) (n : Int) -> Int where T : Area = \
+         if n == 0 {{ x.area }} else {{ grow2 (Box {{ v = x }}) (n - 1) }}\n\
+         fn main () -> Int = grow2 (Sq {{ s = 1 }}) 3\n"
+    );
+    let (found, bugs) = errors("poly_rec_bound", &text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("polymorphic-recursion "), "{found:?}");
+}

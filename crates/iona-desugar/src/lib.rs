@@ -153,8 +153,8 @@ pub(crate) struct Ds<'r> {
     pub trait_jobs: Vec<traits::TraitJob>,
     /// The required methods of traits that have a default body.
     pub defaults: std::collections::HashSet<DefId>,
-    /// The head type of each implementation, by its resolver definition, once it is read.
-    pub impl_heads: HashMap<RDefId, DefId>,
+    /// The type `Self` means in each implementation, by its resolver definition, once it is read.
+    pub impl_heads: HashMap<RDefId, TypeId>,
 }
 
 impl<'r> Ds<'r> {

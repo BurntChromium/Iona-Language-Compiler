@@ -553,11 +553,13 @@ pub enum DefKind {
     /// is not written is `None`: a default method of the trait is used, when the trait has one, and
     /// otherwise it is an error reported at the implementation. `supers` is the evidence that the
     /// head implements each bound of a default method after its first, which is the trait's
-    /// supertraits, in the order of those bounds.
+    /// supertraits, in the order of those bounds. `self_ty` is the head applied to the implementation's
+    /// own parameters: what `Self` means in the implementation, and the type its methods are checked at.
     Impl {
         trait_def: DefId,
         head: DefId,
         head_params: Vec<u32>,
+        self_ty: TypeId,
         methods: Vec<Option<DefId>>,
         supers: Vec<Evidence>,
     },

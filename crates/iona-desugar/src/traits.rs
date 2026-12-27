@@ -153,6 +153,7 @@ pub(crate) fn declare_impl(ds: &mut Ds<'_>, decl: usize) {
     let Some(params) = crate::decls::register_generics(ds, decl) else {
         return;
     };
+    let placeholder = ds.program.types.intern(Ty::Int);
     let def = ds.new_def(
         "impl",
         span,
@@ -160,6 +161,7 @@ pub(crate) fn declare_impl(ds: &mut Ds<'_>, decl: usize) {
             trait_def: DefId::new(0),
             head: DefId::new(0),
             head_params: Vec::new(),
+            self_ty: placeholder,
             methods: Vec::new(),
             supers: Vec::new(),
         },
@@ -332,15 +334,17 @@ pub(crate) fn impl_heads(ds: &mut Ds<'_>) {
             );
             continue;
         }
+        let self_ty = head_type(ds, job.def, head, &head_params);
         let methods = match_methods(ds, job, trait_def, impl_span);
         ds.program.defs[job.def.index()].kind = DefKind::Impl {
             trait_def,
             head,
             head_params,
+            self_ty,
             methods,
             supers: Vec::new(),
         };
-        ds.impl_heads.insert(rdef, head);
+        ds.impl_heads.insert(rdef, self_ty);
         ds.program.impls.insert((trait_def, head), job.def);
         ds.program.impls_of.entry(head).or_default().push(job.def);
     }
@@ -499,8 +503,7 @@ pub(crate) fn check_impls(ds: &mut Ds<'_>) {
     for job in &jobs {
         let DefKind::Impl {
             trait_def,
-            head,
-            head_params,
+            self_ty,
             methods,
             ..
         } = ds.program.defs[job.def.index()].kind.clone()
@@ -511,7 +514,7 @@ pub(crate) fn check_impls(ds: &mut Ds<'_>) {
             DefKind::Trait { methods } => methods.clone(),
             _ => continue,
         };
-        let head_ty = head_type(ds, job.def, head, &head_params);
+        let head_ty = self_ty;
         for (slot, method) in methods.iter().enumerate() {
             let Some(method) = *method else { continue };
             let declared = required[slot];

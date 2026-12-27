@@ -35,13 +35,19 @@ const BASE: usize = 400;
 fn program(n: usize) -> HashMap<String, String> {
     let mut main = String::new();
     for k in 0..n {
+        // The generic implementation's receiver is `Self` in even units and the spelled-out head in odd ones.
+        let recv = if k % 2 == 0 {
+            "Self".to_string()
+        } else {
+            format!("W{k}[A]")
+        };
         main.push_str(&format!(
             "type D{k} {{\n  x : Int\n}}\n\
              trait T{k} {{\n  fn m{k} (self : view Self) -> Int\n  \
              fn d{k} (self : view Self) -> Int = self.m{k} + 1\n}}\n\
              impl T{k} for D{k} {{\n  fn m{k} (self : view D{k}) -> Int = self.x\n}}\n\
              type W{k}[A] {{\n  | Wrap{k} A\n}}\n\
-             impl[A] T{k} for W{k}[A] where A : T{k} {{\n  fn m{k} (self : view W{k}[A]) -> Int = match self {{\n    \
+             impl[A] T{k} for W{k}[A] where A : T{k} {{\n  fn m{k} (self : view {recv}) -> Int = match self {{\n    \
              | Wrap{k} x -> x.m{k}\n  }}\n}}\n\
              fn use{k}[A] (v : view A) -> Int where A : T{k} = v.m{k} + v.m{k} + v.d{k}\n\n"
         ));

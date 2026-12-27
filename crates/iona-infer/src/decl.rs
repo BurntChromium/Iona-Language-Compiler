@@ -311,7 +311,7 @@ pub(crate) fn impl_supers(program: &mut Program, diags: &mut Vec<Diagnostic>) {
         let DefKind::Impl {
             trait_def,
             head,
-            head_params,
+            self_ty,
             ..
         } = program.defs[index].kind.clone()
         else {
@@ -326,13 +326,7 @@ pub(crate) fn impl_supers(program: &mut Program, diags: &mut Vec<Diagnostic>) {
         };
         let mut supers = Vec::new();
         if let Some(method) = first_method {
-            let names = program.defs[index].params.clone();
-            let mut head_ty = program.types.intern(Ty::Data(head));
-            for &p in &head_params {
-                let name = names[p as usize];
-                let arg = program.types.intern(Ty::Param { index: p, name });
-                head_ty = program.types.intern(Ty::Apply(head_ty, arg));
-            }
+            let head_ty = self_ty;
             let bounds: Vec<DefId> = program.defs[method.index()]
                 .bounds
                 .iter()

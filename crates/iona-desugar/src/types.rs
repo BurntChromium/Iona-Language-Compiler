@@ -81,8 +81,9 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                                     let name = ds.symbol("Self");
                                     break ds.program.types.intern(Ty::Param { index: 0, name });
                                 }
+                                // An implementation's `Self` is its head at its own parameters, whole.
                                 RKind::Impl => match ds.impl_heads.get(&parent) {
-                                    Some(&head) => break ds.program.types.intern(Ty::Data(head)),
+                                    Some(&self_ty) => break self_ty,
                                     None => return None,
                                 },
                                 _ => {}
