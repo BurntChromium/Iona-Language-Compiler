@@ -205,6 +205,22 @@ fn methods_by_name(program: &Program) -> std::collections::HashMap<SymbolId, Vec
     for (&(_, name), &method) in &program.methods {
         named.entry(name).or_default().push(method);
     }
+    // A required method of a trait is named by its declaration, so a call of the name may be a call of it.
+    for (&(_, name), &method) in &program.trait_methods {
+        named.entry(name).or_default().push(method);
+    }
+    // An implementation's methods are the bodies a trait method call reaches, so a call of the name
+    // may call them.
+    for implementation in program.impls.values() {
+        let DefKind::Impl { methods, .. } = &program.defs[implementation.index()].kind else {
+            continue;
+        };
+        for &method in methods.iter().flatten() {
+            if let Some(name) = program.find_symbol(&program.defs[method.index()].name) {
+                named.entry(name).or_default().push(method);
+            }
+        }
+    }
     for methods in named.values_mut() {
         methods.sort_unstable();
     }

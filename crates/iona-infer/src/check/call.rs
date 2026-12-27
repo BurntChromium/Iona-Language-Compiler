@@ -20,6 +20,8 @@ pub(crate) const CALL_WAIT: u32 = 1 << 31;
 /// child is the receiver, and the rest are the arguments.
 pub(crate) struct PendingCall {
     pub slot: u32,
+    /// The definition whose body the call is in; its bounds are the evidence a bounded receiver has.
+    pub caller: DefId,
     pub node: u32,
     pub name: SymbolId,
     pub name_span: Span,
@@ -86,6 +88,8 @@ enum Receiver {
     Wait,
     Failed,
     Data(DefId, Vec<Var>),
+    /// A type parameter of the caller, by its index and name.
+    Param(u32, SymbolId),
     Other(String),
 }
 
@@ -94,6 +98,7 @@ pub(super) fn pending(
     program: &Program,
     body: &Body,
     slot: u32,
+    caller: DefId,
     node: usize,
     tv: &[Var],
     caller_arity: u32,
@@ -117,6 +122,7 @@ pub(super) fn pending(
     };
     PendingCall {
         slot,
+        caller,
         node: node as u32,
         name,
         name_span: body.origin[node],
@@ -190,7 +196,7 @@ pub(super) fn close(st: &mut State, program: &Program, index: usize) {
 /// Retries a waiting call once the variable its receiver waits on is bound.
 pub(crate) fn wake(st: &mut State, program: &Program, index: usize) {
     match st.calls[index].member_base.clone() {
-        Some((data, args)) => choose(st, program, index, Some(data), args, String::new()),
+        Some((data, args)) => choose(st, program, index, Some(data), args, String::new(), None),
         None => try_resolve(st, program, index),
     }
     check_args(st, program, index);
@@ -244,13 +250,20 @@ fn try_resolve(st: &mut State, program: &Program, index: usize) {
         return;
     }
     let receiver = st.calls[index].receiver;
-    let (data, recv_args, receiver_shown) = match receiver_head(st, program, receiver, index) {
+    let (data, recv_args, receiver_shown, param) = match receiver_head(st, program, receiver, index)
+    {
         Receiver::Wait => return,
         Receiver::Failed => return fail(st, index),
-        Receiver::Data(data, args) => (Some(data), args, String::new()),
-        Receiver::Other(shown) => (None, Vec::new(), shown),
+        Receiver::Data(data, args) => (Some(data), args, String::new(), None),
+        Receiver::Param(param, name) => (
+            None,
+            Vec::new(),
+            crate::symbol_name(program, name).to_string(),
+            Some((param, name)),
+        ),
+        Receiver::Other(shown) => (None, Vec::new(), shown, None),
     };
-    choose(st, program, index, data, recv_args, receiver_shown);
+    choose(st, program, index, data, recv_args, receiver_shown, param);
 }
 
 /// The field read `call` is, once its base type is known to be `data` applied to `args`, is a call
@@ -263,7 +276,7 @@ pub(super) fn member_call(
     args: Vec<Var>,
 ) {
     st.calls[index].member_base = Some((data, args.clone()));
-    choose(st, program, index, Some(data), args, String::new());
+    choose(st, program, index, Some(data), args, String::new(), None);
     check_args(st, program, index);
 }
 
@@ -280,6 +293,7 @@ pub(super) fn member(
     st: &mut State,
     body: &Body,
     slot: u32,
+    caller: DefId,
     node: usize,
     base: Var,
     result: Var,
@@ -290,6 +304,7 @@ pub(super) fn member(
     let index = st.calls.len() as u32;
     st.calls.push(PendingCall {
         slot,
+        caller,
         node: node as u32,
         name: SymbolId::new(body.payload[node] as usize),
         name_span: body.origin[node],
@@ -322,13 +337,49 @@ fn choose(
     data: Option<DefId>,
     recv_args: Vec<Var>,
     receiver_shown: String,
+    param: Option<(u32, SymbolId)>,
 ) {
     if !matches!(st.calls[index].state, CallState::Waiting) {
         return;
     }
-    let method = data.and_then(|data| program.methods.get(&(data, st.calls[index].name)).copied());
-    let (callee, inst, is_method) = match (method, st.calls[index].candidate, data) {
-        (Some(method), _, Some(data)) => {
+    let name = st.calls[index].name;
+    let inherent = data.and_then(|data| {
+        program
+            .methods
+            .get(&(data, name))
+            .map(|&method| (data, method))
+    });
+    // A method of a trait: of an implementation of the receiver's type, or of a bound of the caller on
+    // the receiver's type parameter. The trait method takes the receiver's type as its `Self`.
+    let (trait_method, self_term) = match (inherent, data, param) {
+        (Some(_), _, _) => (None, None),
+        (None, Some(data), _) => match trait_method_of_type(program, data, name) {
+            Ok(found) => (found, Some(Term::Data(data))),
+            Err(()) => {
+                ambiguous_method(st, program, index, &receiver_shown);
+                return fail(st, index);
+            }
+        },
+        (None, None, Some((param, param_name))) => {
+            let caller = st.calls[index].caller;
+            match trait_method_of_bounds(program, caller, param, name) {
+                Ok(found) => (
+                    found,
+                    Some(Term::Param {
+                        index: param,
+                        name: param_name,
+                    }),
+                ),
+                Err(()) => {
+                    ambiguous_method(st, program, index, &receiver_shown);
+                    return fail(st, index);
+                }
+            }
+        }
+        (None, None, None) => (None, None),
+    };
+    let (callee, inst, is_method) = match (inherent, trait_method, st.calls[index].candidate) {
+        (Some((data, method)), _, _) => {
             let inherited = program.defs[data.index()].params.len();
             let own = program.defs[method.index()]
                 .arity()
@@ -341,12 +392,17 @@ fn choose(
             inst.extend((0..own).map(|_| st.vars.new_var()));
             (method, inst, true)
         }
-        (_, Some(function), _) => {
+        (None, Some(method), _) => {
+            let self_term = self_term.expect("a trait method is found with its receiver's type");
+            let self_var = st.vars.with_term(self_term);
+            (method, vec![self_var], true)
+        }
+        (None, None, Some(function)) => {
             let arity = program.defs[function.index()].arity();
             let inst = (0..arity).map(|_| st.vars.new_var()).collect();
             (function, inst, false)
         }
-        (_, None, _) => {
+        (None, None, None) => {
             let shown = match data {
                 Some(data) => program.defs[data.index()].name.clone(),
                 None => receiver_shown.clone(),
@@ -547,9 +603,7 @@ fn receiver_head(st: &mut State, program: &Program, receiver: Var, index: usize)
             Some(Term::Union(index)) => {
                 return Receiver::Other(union_name(program, index));
             }
-            Some(Term::Param { name, .. }) => {
-                return Receiver::Other(crate::symbol_name(program, name).to_string());
-            }
+            Some(Term::Param { index: param, name }) => return Receiver::Param(param, name),
         }
     }
 }
@@ -659,4 +713,103 @@ fn associated_function(program: &Program, data: DefId, name: &str) -> bool {
             && program.defs[function.index()].name == name
             && !program.methods.values().any(|m| m == function)
     })
+}
+
+/// The method of a trait that a type has, by its name: the trait method of an implementation of the
+/// type. Two traits that the type implements with a method of the name are ambiguous.
+fn trait_method_of_type(
+    program: &Program,
+    data: DefId,
+    name: SymbolId,
+) -> Result<Option<DefId>, ()> {
+    let mut found = None;
+    for &implementation in program.impls_of.get(&data).into_iter().flatten() {
+        let DefKind::Impl { trait_def, .. } = program.defs[implementation.index()].kind else {
+            continue;
+        };
+        let Some(&method) = program.trait_methods.get(&(trait_def, name)) else {
+            continue;
+        };
+        if found.is_some_and(|first| first != method) {
+            return Err(());
+        }
+        found = Some(method);
+    }
+    Ok(found)
+}
+
+/// The method of a bound of the caller on the type parameter `param` that has the name. Two bounds
+/// that declare the name are ambiguous.
+fn trait_method_of_bounds(
+    program: &Program,
+    caller: DefId,
+    param: u32,
+    name: SymbolId,
+) -> Result<Option<DefId>, ()> {
+    let mut found = None;
+    for bound in &program.defs[caller.index()].bounds {
+        if bound.param != param {
+            continue;
+        }
+        let Some(&method) = program.trait_methods.get(&(bound.trait_def, name)) else {
+            continue;
+        };
+        if found.is_some_and(|first| first != method) {
+            return Err(());
+        }
+        found = Some(method);
+    }
+    Ok(found)
+}
+
+/// Reports a method name that two traits declare for one receiver.
+fn ambiguous_method(st: &mut State, program: &Program, index: usize, shown: &str) {
+    let call = &st.calls[index];
+    let name = program.symbols[call.name.index()].clone();
+    let span = call.name_span;
+    st.diags.push(
+        Diagnostic::new(
+            Code::AmbiguousMethod,
+            format!("`{name}` is a method of more than one trait for `{shown}`"),
+        )
+        .with_primary(span, "this method name is declared by two traits")
+        .with_help("a method name must be declared by one trait the type implements"),
+    );
+}
+
+/// The method a name is on a data type: an inherent method, or else the trait method of an
+/// implementation of the type. Used where a field read may be a call of the method.
+pub(super) fn method_named(program: &Program, data: DefId, name: SymbolId) -> Option<DefId> {
+    program
+        .methods
+        .get(&(data, name))
+        .copied()
+        .or_else(|| trait_method_of_type(program, data, name).ok().flatten())
+}
+
+/// The call of a method that a bound of the caller declares on the type parameter `param`, as a field
+/// read that names it is a call of it.
+pub(super) fn member_param(
+    st: &mut State,
+    program: &Program,
+    index: usize,
+    param: u32,
+    name: SymbolId,
+) {
+    let shown = crate::symbol_name(program, name).to_string();
+    choose(
+        st,
+        program,
+        index,
+        None,
+        Vec::new(),
+        shown,
+        Some((param, name)),
+    );
+    check_args(st, program, index);
+}
+
+/// Whether a bound of the caller on the type parameter `param` declares a method of the name.
+pub(super) fn bound_declares(program: &Program, caller: DefId, param: u32, name: SymbolId) -> bool {
+    trait_method_of_bounds(program, caller, param, name).is_ok_and(|found| found.is_some())
 }

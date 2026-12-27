@@ -88,8 +88,15 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
     for i in 0..n {
         if matches!(body.kind[i], Kind::Method | Kind::PipeName) {
             let index = st.calls.len();
-            st.calls
-                .push(call::pending(program, body, slot, i, &tv, body.param_count));
+            st.calls.push(call::pending(
+                program,
+                body,
+                slot,
+                def,
+                i,
+                &tv,
+                body.param_count,
+            ));
             call_at[i] = Some(index);
             let start = body.children(i)[0] + 1;
             resolve_at[start] = Some(index);
@@ -147,6 +154,7 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
                 st,
                 program,
                 body,
+                def,
                 slot,
                 &mut tv,
                 &mut locals,
@@ -395,6 +403,7 @@ fn forward(
     st: &mut State,
     program: &Program,
     body: &mut Body,
+    def: DefId,
     slot: u32,
     tv: &mut [Var],
     locals: &mut [Option<Var>],
@@ -441,7 +450,18 @@ fn forward(
             let call = st
                 .method_names
                 .contains(&SymbolId::new(body.payload[i] as usize))
-                .then(|| call::member(st, body, slot, i, tv[kids[0]], result, body.param_count));
+                .then(|| {
+                    call::member(
+                        st,
+                        body,
+                        slot,
+                        def,
+                        i,
+                        tv[kids[0]],
+                        result,
+                        body.param_count,
+                    )
+                });
             st.members.push(Member {
                 body: slot,
                 node: i as u32,

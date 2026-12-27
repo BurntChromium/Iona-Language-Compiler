@@ -32,12 +32,12 @@ fn default_unconstrained(st: &mut State, program: &Program, bodies: &[(DefId, Bo
         args.extend(
             vars.insts
                 .iter()
-                .flat_map(|instance| instance.args.iter().copied()),
+                .flat_map(|instance| unbounded_args(program, instance.callee, &instance.args)),
         );
     }
     for call in &st.calls {
         if let CallState::Resolved(r) = &call.state {
-            args.extend(r.inst.iter().copied());
+            args.extend(unbounded_args(program, r.callee, &r.inst));
         }
     }
     for arg in args {
@@ -192,4 +192,16 @@ fn polymorphic_recursion(st: &mut State, program: &Program) {
             }
         }
     }
+}
+
+/// The type arguments of a use that no bound constrains. A parameter with a bound is not defaulted:
+/// the bound\x27s evidence is what fixes it, so a use whose argument is still unknown asks for an
+/// annotation.
+fn unbounded_args(program: &Program, callee: DefId, args: &[crate::Var]) -> Vec<crate::Var> {
+    let bounds = &program.defs[callee.index()].bounds;
+    args.iter()
+        .enumerate()
+        .filter(|(index, _)| !bounds.iter().any(|bound| bound.param as usize == *index))
+        .map(|(_, &arg)| arg)
+        .collect()
 }

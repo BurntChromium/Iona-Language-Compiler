@@ -5,7 +5,7 @@
 //! body binds; the write-back then records what it bound.
 
 use iona_base::{Code, Diagnostic, Span};
-use iona_core::{DefId, Named, Program, Ty, TypeId};
+use iona_core::{DefId, Evidence, Named, Program, Ty, TypeId};
 use std::collections::HashMap;
 
 use crate::check::call::CallState;
@@ -219,17 +219,27 @@ pub(crate) fn write_results(
         body.widen.sort_unstable_by_key(|&(node, _)| node);
         for instance in insts {
             let mut args = Vec::with_capacity(instance.args.len());
+            let mut tys = Vec::with_capacity(instance.args.len());
             for arg in instance.args {
                 let ty = match st.vars.freeze(arg, &mut program.types, &mut memo) {
                     Frozen::Ty(ty) => ty,
                     _ => unknown,
                 };
+                tys.push(ty);
                 args.push(ty.raw());
             }
             let offset = body.extra.len() as u32;
             body.extra.push(args.len() as u32);
             body.extra.extend(args);
             body.inst[instance.node as usize] = offset;
+            match bound_evidence(program, *def, instance.callee, &tys, unknown) {
+                Ok(terms) => body.set_evidence(instance.node as usize, &terms),
+                Err(EvidenceFailure::Unknown) => {}
+                Err(EvidenceFailure::Missing { trait_def, ty }) => {
+                    st.diags
+                        .push(not_implemented(program, trait_def, ty, instance.span));
+                }
+            }
         }
         removed.sort_unstable();
         if !removed.is_empty() {
@@ -260,4 +270,79 @@ pub(crate) fn unreadable(failed: Frozen, span: Span) -> Diagnostic {
             .with_primary(span, "this type would contain itself")
             .with_help("a value cannot be built from a part that contains the whole value"),
     }
+}
+
+/// Why a use has no evidence for one of its bounds.
+enum EvidenceFailure {
+    /// The type the bound is on is not known: the use already asks for an annotation.
+    Unknown,
+    /// The type does not implement the trait, and the caller has no bound that says it does.
+    Missing { trait_def: DefId, ty: TypeId },
+}
+
+/// The evidence a use of `callee` takes, one term per bound, at the type arguments it is used at. A
+/// bound on a data type is the implementation of its trait for the type, which is unique; a bound on
+/// a parameter of the caller is the caller's bound on the same parameter and trait. Nothing else
+/// satisfies a bound.
+fn bound_evidence(
+    program: &Program,
+    caller: DefId,
+    callee: DefId,
+    args: &[TypeId],
+    unknown: TypeId,
+) -> Result<Vec<Evidence>, EvidenceFailure> {
+    let mut terms = Vec::new();
+    for bound in &program.defs[callee.index()].bounds {
+        let Some(&ty) = args.get(bound.param as usize) else {
+            return Err(EvidenceFailure::Unknown);
+        };
+        if ty == unknown {
+            return Err(EvidenceFailure::Unknown);
+        }
+        let term = match program.types.get(ty) {
+            Ty::Data(data) => program
+                .impls
+                .get(&(bound.trait_def, data))
+                .map(|&implementation| Evidence::Impl(implementation)),
+            Ty::Param { index, .. } => program.defs[caller.index()]
+                .bounds
+                .iter()
+                .position(|own| own.param == index && own.trait_def == bound.trait_def)
+                .map(|k| Evidence::Param(k as u32)),
+            _ => None,
+        };
+        match term {
+            Some(term) => terms.push(term),
+            None => {
+                return Err(EvidenceFailure::Missing {
+                    trait_def: bound.trait_def,
+                    ty,
+                });
+            }
+        }
+    }
+    Ok(terms)
+}
+
+/// The diagnostic of a use whose type does not implement a bound's trait.
+fn not_implemented(program: &Program, trait_def: DefId, ty: TypeId, span: Span) -> Diagnostic {
+    let trait_name = program.defs[trait_def.index()].name.clone();
+    let shown = program.types.show(ty, &program.defs, &program.symbols);
+    let help = match program.types.get(ty) {
+        Ty::Param { .. } => {
+            format!("add the bound `{shown} : {trait_name}` to the function's `where` clause")
+        }
+        _ => format!(
+            "write `impl {trait_name} for {shown}`, or call the function at a type that implements `{trait_name}`"
+        ),
+    };
+    Diagnostic::new(
+        Code::TraitNotImplemented,
+        format!("`{shown}` does not implement `{trait_name}`"),
+    )
+    .with_primary(
+        span,
+        format!("`{shown}` is used here, and needs `{trait_name}`"),
+    )
+    .with_help(help)
 }

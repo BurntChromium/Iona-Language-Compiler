@@ -64,7 +64,26 @@ pub(super) fn try_member(st: &mut State, program: &Program, index: usize) {
                 fail_member(st, index);
                 return;
             }
-            Some(Term::Param { name, .. }) => {
+            Some(Term::Param { index: param, name }) => {
+                if let Some(call) = st.members[index].call
+                    && let caller = st.calls[call as usize].caller
+                    && call::bound_declares(
+                        program,
+                        caller,
+                        param,
+                        iona_core::SymbolId::new(st.members[index].symbol as usize),
+                    )
+                {
+                    finish_member(st, index, None);
+                    call::member_param(
+                        st,
+                        program,
+                        call as usize,
+                        param,
+                        iona_core::SymbolId::new(st.members[index].symbol as usize),
+                    );
+                    return;
+                }
                 let span = st.members[index].span;
                 let type_name = crate::symbol_name(program, name).to_string();
                 st.diags.push(
@@ -111,9 +130,7 @@ fn read_field(st: &mut State, program: &Program, index: usize, data: DefId, args
     let name = program.symbols[symbol].clone();
     // A method with no parameter besides self is read as a call of it, as `value.name`. It is
     // decided before the fields, which a type with more than one constructor does not have.
-    if let Some(&method) = program
-        .methods
-        .get(&(data, iona_core::SymbolId::new(symbol)))
+    if let Some(method) = call::method_named(program, data, iona_core::SymbolId::new(symbol))
         && let Some(call) = st.members[index].call
         && !st.sigs[method.index()]
             .as_ref()
@@ -168,9 +185,7 @@ fn read_field(st: &mut State, program: &Program, index: usize, data: DefId, args
             finish_member(st, index, Some(field));
         }
         None => {
-            let method = program
-                .methods
-                .get(&(data, iona_core::SymbolId::new(symbol)));
+            let method = call::method_named(program, data, iona_core::SymbolId::new(symbol));
             let mut diagnostic = Diagnostic::new(
                 Code::UnknownName,
                 format!("`{type_name}` has no field named `{name}`"),
