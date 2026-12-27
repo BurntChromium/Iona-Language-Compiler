@@ -298,6 +298,9 @@ impl<'a> Env<'a> {
                 // buffer nested in an element holds its own elements, which a write can free.
                 if let Some(elem) = self.buffer_element(t) {
                     work.push(elem);
+                    // A slice of the buffer is a reference parameter that a write of the buffer
+                    // frees too, so its type is a payload of the same write.
+                    out.extend(self.slice_of(elem));
                 }
                 for &ctor in self.ctors(data) {
                     work.extend(self.field_types(t, ctor));
@@ -305,6 +308,14 @@ impl<'a> Env<'a> {
             }
         }
         out
+    }
+
+    /// The type `Slice[elem]`, when the program has interned it. A program with no such type has no
+    /// slice parameter to kill, so there is nothing to find.
+    fn slice_of(&self, elem: TypeId) -> Option<TypeId> {
+        let slice = self.program.lang.get(Lang::Slice)?;
+        let head = self.program.types.lookup(&Ty::Data(slice))?;
+        self.program.types.lookup(&Ty::Apply(head, elem))
     }
 
     /// Whether a value of `ty` can be copied. The capability of every type is decided once by the

@@ -229,6 +229,9 @@ fn program(
 ) -> String {
     let push = nesting.full();
     let ty = kind.ty();
+    if context == "param" {
+        return param_program(kind, nesting, write_kind, reference);
+    }
     if let Some(base) = reference.strip_prefix("slice:") {
         return slice_element_program(kind, nesting, context, write_kind, base);
     }
@@ -350,6 +353,91 @@ fn slice_program(kind: Kind, nesting: Nesting, context: &str, write_kind: &str) 
     format!("{IMPORT}{WRAP}{}{}{body}", nesting.head(), kind.make(push))
 }
 
+/// A cell whose reference arrives as a parameter of the callee: the caller takes the reference from
+/// the container and passes it, with the container as the edit parameter that performs the write.
+/// The callee then uses its reference parameter after the write.
+fn param_program(kind: Kind, nesting: Nesting, write_kind: &str, reference: &str) -> String {
+    let push = nesting.full();
+    let ty = kind.ty();
+    let payload = match nesting {
+        Nesting::One => "Buf[Int]",
+        Nesting::Two => "Vec[Vec[Int]]",
+    };
+    let nested = match nesting {
+        Nesting::One => "Int",
+        Nesting::Two => "Vec[Int]",
+    };
+    let elem_use = "match x { | Full i -> 1 | Nil -> 2 }";
+    let (param, use_x, produce) = match reference {
+        "element" => (
+            "E".to_string(),
+            elem_use.to_string(),
+            format!(
+                "match {} {{\n | Some v -> rd v b\n | None -> 0\n }}",
+                kind.view_at("b")
+            ),
+        ),
+        "payload" => (
+            payload.to_string(),
+            nesting.len("x"),
+            format!(
+                "match {} {{\n | Some v -> match v {{\n | Full inner -> rd inner b\n | Nil -> 1\n }}\n | None -> 0\n }}",
+                kind.view_at("b")
+            ),
+        ),
+        "nested" => (
+            nested.to_string(),
+            nesting.plus_one("x"),
+            format!(
+                "match {} {{\n | Some v -> match v {{\n | Full inner -> match {} {{\n | Some x -> rd x b\n | None -> 3\n }}\n | Nil -> 1\n }}\n | None -> 0\n }}",
+                kind.view_at("b"),
+                nesting.first("inner")
+            ),
+        ),
+        "slice" => (
+            "Slice[E]".to_string(),
+            "slice_len x".to_string(),
+            format!("let s = {}\n rd s b", kind.slice_of("b")),
+        ),
+        "slice:element" => (
+            "E".to_string(),
+            elem_use.to_string(),
+            format!(
+                "let s = {}\n match slice_at s 0 {{\n | Some v -> rd v b\n | None -> 0\n }}",
+                kind.slice_of("b")
+            ),
+        ),
+        "slice:payload" => (
+            payload.to_string(),
+            nesting.len("x"),
+            format!(
+                "let s = {}\n match slice_at s 0 {{\n | Some v -> match v {{\n | Full inner -> rd inner b\n | Nil -> 1\n }}\n | None -> 0\n }}",
+                kind.slice_of("b")
+            ),
+        ),
+        "slice:nested" => (
+            nested.to_string(),
+            nesting.plus_one("x"),
+            format!(
+                "let s = {}\n match slice_at s 0 {{\n | Some v -> match v {{\n | Full inner -> match {} {{\n | Some x -> rd x b\n | None -> 3\n }}\n | Nil -> 1\n }}\n | None -> 0\n }}",
+                kind.slice_of("b"),
+                nesting.first("inner")
+            ),
+        ),
+        _ => unreachable!("a reference of the parameter matrix"),
+    };
+    let callee = format!(
+        "fn rd (x : view {param}) (c : edit {ty}) -> Int = {{\n {}\n {use_x}\n}}\n",
+        kind.write(write_kind, "c", push)
+    );
+    let body = format!("fn main () -> Int = {{\n let b = mk ()\n {produce}\n}}\n");
+    format!(
+        "{IMPORT}{WRAP}{}{}{callee}{body}",
+        nesting.head(),
+        kind.make(push)
+    )
+}
+
 /// The outcome of a cell: the error codes it is rejected with, or that it runs.
 enum Outcome {
     Rejected(Vec<String>),
@@ -397,7 +485,7 @@ fn expected(context: &str, write_kind: &str, reference: &str) -> &'static str {
     if write_kind == "element" && matches!(reference, "element" | "slice" | "slice:element") {
         return "ran";
     }
-    if write_kind == "move" && matches!(context, "alias" | "callee") {
+    if write_kind == "move" && matches!(context, "alias" | "callee" | "param") {
         return "move-out-of-reference";
     }
     "use-after-kill"
@@ -408,7 +496,7 @@ fn failing_cells() -> Vec<String> {
     let mut failures = Vec::new();
     for kind in KINDS {
         for nesting in NESTINGS {
-            for context in ["same", "alias", "accessor", "callee"] {
+            for context in ["same", "alias", "accessor", "callee", "param"] {
                 for write_kind in ["element", "pop", "grow", "overwrite", "move"] {
                     for reference in [
                         "element",
