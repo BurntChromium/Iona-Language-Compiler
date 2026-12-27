@@ -49,7 +49,9 @@ impl<'a> Parser<'a> {
             let name = self.bump();
             self.leaf(N::Name, name);
             let mut type_args = false;
-            if self.at(K::LBracket) && !matches!(mode, PathMode::Import | PathMode::Pattern) {
+            // In an expression, a `[` after a lowercase name may be an index, which `postfix` takes.
+            let index = mode == PathMode::Expr && !is_upper && self.bracket_is_index();
+            if self.at(K::LBracket) && !index && !matches!(mode, PathMode::Import | PathMode::Pattern) {
                 self.type_args()?;
                 type_args = true;
             }

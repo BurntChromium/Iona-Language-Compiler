@@ -526,6 +526,7 @@ fn expr(ds: &mut Ds<'_>, node: usize) {
         NodeKind::Path => path_value(ds, node),
         NodeKind::App => app(ds, node),
         NodeKind::Access => access(ds, node),
+        NodeKind::Index => index(ds, node),
         NodeKind::Binary => binary(ds, node),
         NodeKind::Neg => neg(ds, node),
         NodeKind::Not => {

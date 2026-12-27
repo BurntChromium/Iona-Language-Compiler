@@ -358,6 +358,7 @@ impl Walker<'_, '_, '_> {
             | N::Pipe
             | N::Try
             | N::Access
+            | N::Index
             | N::Record
             | N::FieldInit
             | N::Speculate

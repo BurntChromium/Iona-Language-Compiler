@@ -51,3 +51,24 @@ pub(super) fn access(ds: &mut Ds<'_>, node: usize) {
         },
     ]);
 }
+
+/// `base[index]` is `base.get index`: the one place an index is read. The library's `get` decides
+/// what an index means, and it gives an `Option`, so the check is the library's, not the compiler's.
+pub(super) fn index(ds: &mut Ds<'_>, node: usize) {
+    let kids = ds.kids(node);
+    let span = ds.span(node);
+    let (Some(&base), Some(&at)) = (kids.first(), kids.get(1)) else {
+        return;
+    };
+    let symbol = ds.symbol("get");
+    ds.push_seq(vec![
+        Task::Expr(base),
+        Task::Expr(at),
+        Task::Node {
+            kind: Kind::Method,
+            payload: symbol.raw(),
+            span,
+            children: 2,
+        },
+    ]);
+}

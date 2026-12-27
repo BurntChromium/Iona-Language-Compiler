@@ -216,23 +216,57 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// An atom with its `.name` accesses. A name's dotted path is part of the `Path`.
+    /// Whether the `[` at the current token opens an index rather than type arguments. This is the
+    /// one place the choice is made, from the tokens alone: a list of type arguments has a comma at
+    /// its top level, or begins with an uppercase name or a brace (a type or an effect row), and
+    /// anything else is an index. The parser cannot tell a local from a function, so the rule
+    /// is about the bracket's contents only; `v[i]` and `v[0]` are indexes, `f[Int]` is not.
+    pub(crate) fn bracket_is_index(&self) -> bool {
+        if matches!(self.kind_at(1), K::Upper | K::LBrace) {
+            return false;
+        }
+        let mut depth = 0usize;
+        for offset in 1..self.toks.len().saturating_sub(self.pos) {
+            match self.kind_at(offset) {
+                K::LParen | K::LBracket | K::LBrace => depth += 1,
+                K::RParen | K::RBrace | K::RBracket if depth == 0 => return true,
+                K::RParen | K::RBrace | K::RBracket => depth -= 1,
+                K::Comma if depth == 0 => return false,
+                _ => {}
+            }
+        }
+        true
+    }
+
+    /// An atom with its `.name` reads and `[index]` suffixes. A name's dotted path is part of the
+    /// `Path`, so a `[` after a path's last lowercase name is taken here.
     pub(crate) fn postfix(&mut self) -> Res {
         let s = self.start();
         self.atom()?;
-        while self.at(K::Dot) {
-            self.bump();
-            if !matches!(self.kind(), K::Lower | K::Upper) {
-                return self.expected("a field or method name after `.`");
+        loop {
+            if self.at(K::Dot) {
+                self.bump();
+                if !matches!(self.kind(), K::Lower | K::Upper) {
+                    return self.expected("a field or method name after `.`");
+                }
+                let name = self.bump();
+                self.leaf(N::Name, name);
+                if self.at(K::LBracket) && !self.bracket_is_index() {
+                    self.type_args()?;
+                }
+                self.finish(N::Access, name, s);
+            } else if self.at(K::LBracket) {
+                let open = self.bump();
+                let saved = std::mem::replace(&mut self.no_brace, false);
+                let index = self.expr();
+                self.no_brace = saved;
+                index?;
+                self.expect(K::RBracket, "`]`")?;
+                self.finish(N::Index, open, s);
+            } else {
+                return Ok(());
             }
-            let name = self.bump();
-            self.leaf(N::Name, name);
-            if self.at(K::LBracket) {
-                self.type_args()?;
-            }
-            self.finish(N::Access, name, s);
         }
-        Ok(())
     }
 
     fn atom(&mut self) -> Res {

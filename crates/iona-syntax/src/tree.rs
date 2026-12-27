@@ -189,9 +189,10 @@ pub enum NodeKind {
     /// A call: callee then arguments. Token: the callee's first token. Children: the callee,
     /// then the arguments.
     App,
-    /// `base.name[targs]` on a non-name base. Token: the name. Children: the base, `Name`,
-    /// `TypeArgs`?.
+    /// `base.name`, a field or method read. Token: the name. Children: the base, `Name`.
     Access,
+    /// `base[index]`, an index into a value. Token: the `[`. Children: the base, the index.
+    Index,
     /// `Path { field = value, ... }`. Children: `Path`, `FieldInit`s.
     Record,
     /// `name = value` in a record expression or pattern. Children: `Name`, the value.
