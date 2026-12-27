@@ -118,6 +118,11 @@ pub struct MatchDrop {
 /// The candidate of a [`Kind::PipeName`] that names no function: the name is only a method.
 pub const NO_CANDIDATE: u32 = u32::MAX;
 
+/// The payload of a [`Kind::Seq`] that sequences a piped value before a callee with no parameters.
+/// Its first child is the piped value, which must be `()` to be passed on as no argument; any
+/// other value is a pipe into a function that takes none. The payload of every other sequence is 0.
+pub const PIPED_SEQ: u32 = 1;
+
 /// The scope of a [`ScopeDrop`] that is the body's: its parameters, dropped when the body ends.
 pub const FUNCTION_SCOPE: u32 = u32::MAX;
 

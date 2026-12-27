@@ -49,6 +49,9 @@ pub(super) fn decide_program(program: &mut Program) -> Vec<Diagnostic> {
                 continue;
             };
             let mut tree = tree::Tree::from_body(body, params);
+            if !tree.is_surface() {
+                continue;
+            }
             let mut cx = Cx {
                 types: &mut program.types,
                 defs,

@@ -65,7 +65,11 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
     for &node in &post {
         let entry = &tree.nodes[node as usize];
         match (entry.kind, entry.ctx) {
-            (Kind::Local | Kind::Field, Ctx::Value(why)) => {
+            (Kind::Local | Kind::Field, Ctx::Value(_) | Ctx::Holds) => {
+                let why = match entry.ctx {
+                    Ctx::Value(why) => why,
+                    _ => MoveWhy::LetValue,
+                };
                 let mode = value_mode(tree, cx, node);
                 set_path(tree, cx, &mut facts, node, mode, Some(why));
             }
@@ -186,8 +190,12 @@ fn set_path(
     let declared = tree.local_ty[local].unwrap_or(place);
     let root_is_ref = matches!(cx.types.get(declared), Ty::Ref(..));
     if mode == UseMode::Move && !has_fields && root_is_ref && !facts.pending[local] {
-        // A move of a reference that names no field would move out of the reference's target.
-        let name = tree.local_names[local].clone();
+        // A move of a reference that names no field would move out of the reference's target. A
+        // temporary is the value of an expression, which the message names as that value.
+        let name = match tree.local_names[local].as_str() {
+            "temporary" => "this value".to_string(),
+            other => other.to_string(),
+        };
         let span = tree.nodes[node as usize].origin;
         let borrow = tree.local_span[local].unwrap_or(span);
         cx.diags

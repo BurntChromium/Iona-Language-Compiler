@@ -20,6 +20,10 @@ pub(super) enum Ctx {
     Target,
     /// The base of a path: the path's top node decides the mode.
     Chain,
+    /// The value of a `let` whose binder is a plain name. The local holds what the value is, so a
+    /// reference is kept as it is, at the value and at each of its tails (the arms of a match, the
+    /// body of a let). A place in this context is read as a value bound by a let.
+    Holds,
 }
 
 /// One node of the tree.
@@ -111,6 +115,30 @@ impl Tree {
         let offset = offset as usize;
         let count = self.extra[offset] as usize;
         &self.extra[offset + 1..offset + 1 + count]
+    }
+
+    /// Whether the body is a surface body. A textual body writes the mode of every path occurrence,
+    /// so it is one whose occurrences all have a mode. A path's base and an assignment's target have
+    /// no mode in either form, and are not counted. A body with no occurrence at all is a surface
+    /// body: a reference passed to a call can still need a temporary there.
+    pub fn is_surface(&self) -> bool {
+        let mut exempt = vec![false; self.nodes.len()];
+        for node in &self.nodes {
+            if matches!(node.kind, Kind::Field | Kind::Assign)
+                && let Some(&base) = node.kids.first()
+            {
+                exempt[base as usize] = true;
+            }
+        }
+        let mut occurrences = 0usize;
+        let mut unmoded = false;
+        for (i, node) in self.nodes.iter().enumerate() {
+            if matches!(node.kind, Kind::Local | Kind::Field) && !exempt[i] {
+                occurrences += 1;
+                unmoded |= node.mode.is_none();
+            }
+        }
+        unmoded || occurrences == 0
     }
 
     /// Appends a local bound to a binder of type `ty`, and returns its id.

@@ -10,7 +10,7 @@
 //! the types of their constructor's fields.
 
 use iona_base::{Code, Diagnostic, Span};
-use iona_core::{Body, DefId, DefKind, Kind, Lang, Primitive, Program};
+use iona_core::{Body, DefId, DefKind, Kind, Lang, PIPED_SEQ, Primitive, Program};
 
 use crate::vars::{Term, Var};
 use crate::{BodyVars, Member, State, decl};
@@ -260,16 +260,20 @@ fn forward(
         }
         Kind::Seq => {
             let unit = unit_var(st, program);
-            expect_type(
-                st,
-                program,
-                tv[kids[0]],
-                unit,
-                body.origin[kids[0]],
-                None,
-                false,
-                Some("an item of a block that is not its last has type `()`".to_string()),
-            );
+            if body.payload[i] == PIPED_SEQ {
+                pipe_into_no_parameters(st, program, body, i, tv[kids[0]], unit);
+            } else {
+                expect_type(
+                    st,
+                    program,
+                    tv[kids[0]],
+                    unit,
+                    body.origin[kids[0]],
+                    None,
+                    false,
+                    Some("an item of a block that is not its last has type `()`".to_string()),
+                );
+            }
             st.vars.unify(tv[i], tv[kids[1]], false);
         }
         Kind::Arm => {
@@ -634,6 +638,43 @@ fn strip(st: &mut State, var: Var) -> Var {
         cur = inner;
     }
     cur
+}
+
+/// The check of a piped value before a callee with no parameters. The value must be `()`, which
+/// is passed on as no argument. Any other value is a pipe into a function that takes none, so the
+/// error says that the function takes no parameters and a pipe would pass it one.
+fn pipe_into_no_parameters(
+    st: &mut State,
+    program: &Program,
+    body: &Body,
+    seq: usize,
+    value: Var,
+    unit: Var,
+) {
+    if st.vars.unify(value, unit, false) {
+        return;
+    }
+    let callee_node = body.children(seq)[1];
+    let name = match body.kind[callee_node] {
+        Kind::Call | Kind::Construct => program.defs[body.payload[callee_node] as usize]
+            .name
+            .clone(),
+        _ => "the function".to_string(),
+    };
+    let got = crate::show(&mut st.vars, program, value);
+    st.diags.push(
+        Diagnostic::new(
+            Code::WrongArgumentCount,
+            format!("`{name}` takes no parameters"),
+        )
+        .with_primary(
+            body.origin[body.children(seq)[0]],
+            format!("this value of type `{got}` is piped into it"),
+        )
+        .with_help(format!(
+            "a pipe passes its value to the function as an argument, and `{name}` has none; call `{name}` on its own, and pipe only `()` into it"
+        )),
+    );
 }
 
 /// Unifies an actual type with an expected one, reporting a mismatch at the actual's node. A loose

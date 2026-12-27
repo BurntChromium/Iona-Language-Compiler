@@ -1,0 +1,9 @@
+// expect: 5
+type P { x : Int, y : Int }
+fn fst (p : view P) -> view Int = p.x
+fn pr (p : view P) -> view P = p
+fn main () -> Int = {
+  let p = P { x = 4, y = 1 }
+  let P { x = a, y = b } = pr p
+  a + b
+}

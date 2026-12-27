@@ -1,0 +1,12 @@
+// expect: 6
+type P { x : Int, y : Int }
+fn fst (p : view P) -> view Int = p.x
+fn idv (x : Int) -> Int = x
+fn sh (x : view Int) -> Int = x
+type W { | W Int Int }
+fn main () -> Int = {
+  let p = P { x = 4, y = 1 }
+  match W (fst p) 2 {
+    | W a b -> a + b
+  }
+}

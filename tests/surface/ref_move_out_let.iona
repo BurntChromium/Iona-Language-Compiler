@@ -1,0 +1,9 @@
+// expect-error: move-out-of-reference
+type Lst { | Nil | Cons Int Lst }
+fn same (l : view Lst) -> view Lst = l
+fn take (l : Lst) -> Int = 1
+fn main () -> Int = {
+  let q = Cons 3 Nil
+  let r = same q
+  take r
+}

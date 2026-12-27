@@ -8,7 +8,7 @@
 
 use iona_base::{Code, Diagnostic, Span};
 use iona_core::call;
-use iona_core::{Body, DefId, DefKind, Kind, NO_CANDIDATE, Primitive, SymbolId, TypeId};
+use iona_core::{Body, DefId, DefKind, Kind, NO_CANDIDATE, PIPED_SEQ, Primitive, SymbolId, TypeId};
 use iona_resolve::{DefId as RDefId, DefKind as RKind, LocalId as RLocal, Res};
 use iona_syntax::{NodeKind, TokenKind};
 
@@ -1084,7 +1084,7 @@ fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) -> Vec<Task> 
     if sequenced {
         seq.push(Task::Node {
             kind: Kind::Seq,
-            payload: 0,
+            payload: if value.is_some() { PIPED_SEQ } else { 0 },
             span,
             children: 2,
         });

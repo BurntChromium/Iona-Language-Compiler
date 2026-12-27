@@ -1,0 +1,11 @@
+// expect: 8
+type P { x : Int, y : Int }
+fn fst (p : view P) -> view Int = p.x
+fn idv (x : Int) -> Int = x
+fn sh (x : view Int) -> Int = x
+fn main () -> Int = {
+  let p = P { x = 4, y = 1 }
+  let a = fst p
+  let b = if fst p == 4 { fst p } else { 0 }
+  a + b
+}

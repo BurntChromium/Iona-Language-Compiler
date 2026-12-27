@@ -1,0 +1,3 @@
+// expect-error: wrong-argument-count
+fn seven () -> Int = 7
+fn main () -> Int = 1 |> seven

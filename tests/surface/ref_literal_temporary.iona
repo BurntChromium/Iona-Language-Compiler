@@ -1,0 +1,6 @@
+// expect: 8
+type P { x : Int, y : Int }
+fn fst (p : view P) -> view Int = p.x
+fn idv (x : Int) -> Int = x
+fn sh (x : view Int) -> Int = x
+fn main () -> Int = sh 4 + sh (2 + 2)
