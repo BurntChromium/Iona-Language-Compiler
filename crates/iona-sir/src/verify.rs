@@ -1295,7 +1295,12 @@ impl<'a> Checker<'a> {
                 ),
             ));
         }
-        let ends = self.block_changes(index);
+        let ends = if self.f.exit_block == Some(target) {
+            let result = self.f.result();
+            vec![(result, self.states[result.ix()].clone())]
+        } else {
+            self.block_changes(index)
+        };
         let Frame::Block(block) = &mut self.frames[index] else {
             unreachable!("the found frame is a block");
         };

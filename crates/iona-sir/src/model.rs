@@ -386,10 +386,9 @@ pub struct Function {
     /// The names of the type parameters the function declares, in order. Its types may mention them.
     pub type_names: Vec<Sym>,
     /// The labelled block that holds the body of a function with early exits, if it has any. Its
-    /// exits leave it for the exit chain that follows. A path's exit may leave a local it did not
-    /// release, such as a scrutinee that is consumed on the other paths only, so the locals an
-    /// exit delivers are joined the general way, as the paths of any block are. Not printed: a
-    /// parsed function has none, and its exits are checked the general way.
+    /// exits leave it for the exit chain that follows, which releases every owned local, so the
+    /// state an exit delivers beyond the result is never read. Not printed: a parsed function has
+    /// none, and its exits are checked the general way.
     pub exit_block: Option<RegionId>,
     /// Type arguments of calls and constructions, a run of this array per node.
     pub type_args: Vec<TyId>,

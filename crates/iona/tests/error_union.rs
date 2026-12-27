@@ -189,3 +189,17 @@ fn a_member_result_is_not_widened_without_a_question() {
         "got {errors:?}"
     );
 }
+
+#[test]
+fn a_function_with_an_early_exit_and_a_nested_match_on_a_union_runs() {
+    let text = format!(
+        "{ERRS}fn pick (n : Int) -> Result[Int, IoError | ParseError] = {{\n  let a = open n?\n  match both a {{\n    | Ok v -> Ok v\n    | Err NotFound -> Err NotFound\n    | Err e -> Ok 9\n  }}\n}}\n\
+         fn main () -> Int = match pick 3 {{\n  | Ok v -> v\n  | Err e -> 0\n}}\n"
+    );
+    assert_eq!(run_value("early_and_nested", &text), "3");
+    let text = format!(
+        "{ERRS}fn pick (n : Int) -> Result[Int, IoError | ParseError] = {{\n  let a = open n?\n  match both a {{\n    | Ok v -> Ok v\n    | Err NotFound -> Err NotFound\n    | Err e -> Ok 9\n  }}\n}}\n\
+         fn main () -> Int = match pick 0 {{\n  | Ok v -> v\n  | Err NotFound -> 1\n  | Err e -> 0\n}}\n"
+    );
+    assert_eq!(run_value("early_exit_taken", &text), "1");
+}

@@ -659,6 +659,7 @@ impl<'a> Lowering<'a> {
         self.type_args.clear();
         self.shared.clear();
         self.shared_of.clear();
+        self.exit_block = None;
         self.count_group_calls(body);
         self.marks.clear();
         self.plan_shared(body);
