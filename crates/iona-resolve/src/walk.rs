@@ -728,10 +728,18 @@ impl Walker<'_, '_, '_> {
                     self.set(head.node, res);
                     return;
                 }
-                None => {
-                    self.report_missing(head, Ns::Value, None);
-                    return;
-                }
+                // A resource's name is lowercase and lives in the type namespace: `file.read`
+                // names one of its operations.
+                None => match self.lookup_type(head.sym) {
+                    Some(def) if self.mx.cx.defs[def.0 as usize].kind == DefKind::Resource => {
+                        self.set(head.node, Res::Def(def));
+                        Cur::Type(def)
+                    }
+                    _ => {
+                        self.report_missing(head, Ns::Value, None);
+                        return;
+                    }
+                },
             }
         };
         for i in 1..=k {
@@ -774,7 +782,7 @@ impl Walker<'_, '_, '_> {
                     Some(def)
                         if matches!(
                             self.mx.cx.defs[def.0 as usize].kind,
-                            DefKind::Constructor | DefKind::Function
+                            DefKind::Constructor | DefKind::Function | DefKind::ResourceOp
                         ) =>
                     {
                         if !self.mx.visible(def) {

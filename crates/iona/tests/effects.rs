@@ -1,6 +1,6 @@
-//! Effect rows in surface programs. A row names host labels, which need resource declarations
-//! (not supported yet), so these programs use only the forms that carry no label: no annotation,
-//! `!!`, and an empty `! {}`. Each of the others is rejected with the diagnostic of its rule.
+//! Effect rows in surface programs. A row names host labels, and a resource declaration gives
+//! each of its operations the label `resource.op`: a call to the operation performs it. Each
+//! program is checked by its diagnostic codes and the lines they are reported on.
 
 use std::path::PathBuf;
 
@@ -62,4 +62,103 @@ fn a_row_alias_is_not_supported_yet() {
     );
     assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
     assert_eq!(found, ["not-supported-yet"]);
+}
+
+/// The error codes a program gets, each with the line of its primary label, and the bugs.
+fn located(name: &str, text: &str) -> (Vec<(&'static str, u32)>, Vec<&'static str>) {
+    let dir = std::env::temp_dir().join(format!("iona-effects-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a writable temporary directory");
+    let path: PathBuf = dir.join("effects.iona");
+    std::fs::write(&path, text).expect("the program is written");
+    let mut map = SourceMap::new();
+    let read = load_program(&mut map, &path).expect("the file reads");
+    let _ = std::fs::remove_dir_all(&dir);
+    let found = read
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| {
+            let label = d.primary.as_ref().expect("an error has a primary label");
+            (
+                d.code.name(),
+                map.line_col(label.span.file, label.span.start).line,
+            )
+        })
+        .collect();
+    (found, read.bugs.iter().map(|b| b.check).collect())
+}
+
+const FILE: &str = "resource file {
+  fn read (path : Int) -> Int
+  fn write (path : Int) -> Int
+}
+";
+
+#[test]
+fn a_row_covers_the_calls_of_its_operations() {
+    let text = format!(
+        "{FILE}fn load () -> Int ! {{file.read}} = file.read 1
+fn save () -> Int ! {{file.*}} = file.write 1
+fn both () -> Int ! {{file.read, file.write}} = load () + save ()
+fn main () -> Int ! {{file.*}} = both ()
+"
+    );
+    let (found, bugs) = located("covers", &text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, [], "a row that names the operations covers them");
+}
+
+#[test]
+fn a_call_outside_the_row_is_reported_at_the_call() {
+    let text = format!(
+        "{FILE}fn save () -> Int ! {{file.read}} = file.write 1
+fn main () -> Int ! {{file.*}} = save ()
+"
+    );
+    let (found, bugs) = located("outside", &text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, [("undeclared-effect", 5)]);
+}
+
+#[test]
+fn an_empty_row_performs_nothing() {
+    let text = format!(
+        "{FILE}fn main () -> Int ! {{}} = file.read 1
+"
+    );
+    let (found, bugs) = located("empty", &text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, [("undeclared-effect", 5)]);
+}
+
+#[test]
+fn an_inferred_row_carries_the_operations_it_calls() {
+    let text = format!(
+        "{FILE}fn helper () -> Int !! = file.read 1
+fn main () -> Int ! {{}} = helper ()
+"
+    );
+    let (found, bugs) = located("inferred", &text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, [("undeclared-effect", 6)]);
+}
+
+#[test]
+fn an_indexed_label_does_not_cover_an_unindexed_call() {
+    // The index of a call is a value, not a literal, so a call performs the unindexed label.
+    let text = format!(
+        "{FILE}fn main () -> Int ! {{file.read[\"x\"]}} = file.read 1
+"
+    );
+    let (found, bugs) = located("indexed", &text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, [("undeclared-effect", 5)]);
+}
+
+#[test]
+fn commute_is_not_supported_yet() {
+    let text = "resource file {\n  fn read (path : Int) -> Int\n  commute read\n}\nfn main () -> Int = 1\n";
+    let (found, bugs) = located("commute", text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, [("not-supported-yet", 3)]);
 }

@@ -38,10 +38,7 @@ pub(crate) fn declare(ds: &mut Ds<'_>) {
                 NodeKind::Alias => declare_alias(ds, decl),
                 NodeKind::Trait => crate::traits::declare_trait(ds, decl),
                 NodeKind::Impl => crate::traits::declare_impl(ds, decl),
-                NodeKind::Resource => {
-                    let span = ds.span(decl);
-                    ds.unsupported(span, "a resource", "16");
-                }
+                NodeKind::Resource => declare_resource(ds, decl),
                 NodeKind::Session => {
                     let span = ds.span(decl);
                     ds.unsupported(span, "a session", "18");
@@ -49,6 +46,60 @@ pub(crate) fn declare(ds: &mut Ds<'_>) {
                 _ => {}
             }
         }
+    }
+}
+
+/// A resource: each operation is a body-less function whose row is its own label, `resource.op`
+/// with no index. A call to it therefore performs that label, and a function that calls it must
+/// declare a label that covers it. Source may declare resources, unlike intrinsics, which only the
+/// standard library may declare. `commute` is not supported yet.
+fn declare_resource(ds: &mut Ds<'_>, decl: usize) {
+    let Some(resource) = ds.child(decl, NodeKind::Name) else {
+        return;
+    };
+    let resource = ds.symbol(ds.text(resource));
+    for op in ds.kids(decl) {
+        if ds.kind(op) == NodeKind::Commute {
+            let span = ds.span(op);
+            ds.unsupported(span, "`commute` in a resource", "16");
+            continue;
+        }
+        if ds.kind(op) != NodeKind::ResOp {
+            continue;
+        }
+        let (Some(rdef), Some(name)) = (name_def(ds, op), ds.child(op, NodeKind::Name)) else {
+            continue;
+        };
+        let text = ds.text(name).to_string();
+        let span = ds.span(name);
+        let def = ds.new_def(
+            &text,
+            span,
+            DefKind::Fn {
+                params: Vec::new().into(),
+                ret: None,
+                ret_span: span,
+                disjoint: Vec::new().into(),
+                body: None,
+            },
+        );
+        ds.core[rdef.0 as usize] = Some(def);
+        let op_symbol = ds.symbol(&text);
+        let label = ds.program.intern_atom(iona_core::Atom {
+            resource,
+            op: Some(op_symbol),
+            index: None,
+        });
+        let row = EffectRow::from_atoms(vec![label]);
+        ds.program.defs[def.index()].effects = Effects {
+            declared: Declared::Written(row.clone()),
+            row,
+        };
+        ds.fns.push(FnJob {
+            module: ds.module,
+            decl: op,
+            def,
+        });
     }
 }
 
@@ -477,7 +528,12 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
         .unwrap_or_else(|| ds.span(decl));
     let mut ret = None;
     let mut ret_span = name_span;
-    if let Some(result) = ds.child(decl, NodeKind::Result) {
+    // An operation of a resource has no `Result` node: its type is the last child, after its arrow.
+    let result = match ds.kind(decl) {
+        NodeKind::ResOp => Some(decl),
+        _ => ds.child(decl, NodeKind::Result),
+    };
+    if let Some(result) = result {
         if ds.has_child(result, NodeKind::From) {
             let span = ds.span(result);
             ds.unsupported(span, "a reference result with `from` roots", "14");
@@ -492,13 +548,16 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
     }
     // A body-less function's row is what it declares; a function with a body gets its row from
     // inference, which is the only pass that sets it.
-    let has_body = ds.has_child(decl, NodeKind::Body);
-    let declared = crate::effects::declared(ds, decl, has_body);
-    let row = match &declared {
-        Declared::Written(row) if !has_body => row.clone(),
-        _ => EffectRow::default(),
-    };
-    ds.program.defs[job.def.index()].effects = Effects { declared, row };
+    // An operation's row is its label, which `declare_resource` set; it has no signature row.
+    if ds.kind(decl) != NodeKind::ResOp {
+        let has_body = ds.has_child(decl, NodeKind::Body);
+        let declared = crate::effects::declared(ds, decl, has_body);
+        let row = match &declared {
+            Declared::Written(row) if !has_body => row.clone(),
+            _ => EffectRow::default(),
+        };
+        ds.program.defs[job.def.index()].effects = Effects { declared, row };
+    }
     let mut disjoint: Vec<Disjoint> = Vec::new();
     if let Some(where_node) = ds.child(decl, NodeKind::Where) {
         for constraint in ds.kids(where_node) {
