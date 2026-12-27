@@ -10,7 +10,7 @@ use iona_base::{Severity, SourceMap};
 use iona_vm::Limits;
 
 const IMPORT: &str = "import std.internals.buffers with Buf, buf_new, buf_push, buf_at, \
-buf_at_edit, buf_pop, buf_grow, buf_delete\n";
+buf_at_edit, buf_pop, buf_grow, buf_delete, buf_len\n";
 
 const POINT: &str = "type P { x : Int, y : Int }\n";
 
@@ -230,4 +230,169 @@ fn an_element_reference_may_not_be_bound_unmatched() {
 }}\n"
     );
     assert_eq!(codes("bound", &text), vec!["stored-reference".to_owned()]);
+}
+
+#[test]
+fn a_join_of_an_element_reference_with_an_owned_value_is_a_move_out_of_reference() {
+    // The owned arm does not make the reference arm an owned value: moving the reference is the same
+    // error it is for a reference parameter, and it is reported, not lowered.
+    let text = format!(
+        "{IMPORT}{POINT}fn main () -> Int = {{
+  let o = buf_new 2
+  let r = buf_push o (buf_new 1)
+  let y = match buf_at o 0 {{
+    | Some r -> r
+    | None -> buf_new 1
+  }}
+  let q = buf_pop o
+  buf_len y
+}}\n"
+    );
+    assert_eq!(
+        codes("join", &text),
+        vec!["move-out-of-reference".to_owned()]
+    );
+}
+
+#[test]
+fn a_join_with_a_reference_parameter_is_the_same_error() {
+    let text = format!(
+        "{IMPORT}fn pick (r : view Buf[Int]) (c : Bool) -> Int = {{
+  let y = match c {{
+    | True -> r
+    | False -> buf_new 1
+  }}
+  buf_len y
+}}
+fn main () -> Int = 0\n"
+    );
+    assert_eq!(
+        codes("param", &text),
+        vec!["move-out-of-reference".to_owned()]
+    );
+}
+
+#[test]
+fn an_accessor_forwards_its_element_reference_through_two_levels() {
+    let text = format!(
+        "{IMPORT}{POINT}fn first (b : view Buf[P]) -> Option[view P] = buf_at b 0
+fn second (b : view Buf[P]) -> Option[view P] = first b
+fn pick (b : view Buf[P]) (c : Bool) -> Option[view P] =
+  match c {{
+    | True -> second b
+    | False -> buf_at b 1
+  }}
+fn main () -> Int = {{
+  let b = buf_new 2
+  let r = buf_push b (P {{ x = 3, y = 4 }})
+  match pick b True {{
+    | Some p -> p.x
+    | None -> 0
+  }}
+}}\n"
+    );
+    assert_eq!(value("forward", &text), "3");
+}
+
+#[test]
+fn a_pop_after_a_forwarded_accessor_kills_its_reference() {
+    let text = format!(
+        "{IMPORT}{POINT}fn first (b : view Buf[P]) -> Option[view P] = buf_at b 0
+fn second (b : view Buf[P]) -> Option[view P] = first b
+fn main () -> Int = {{
+  let b = buf_new 2
+  let r = buf_push b (P {{ x = 3, y = 4 }})
+  match second b {{
+    | Some p -> {{
+        let q = buf_pop b
+        p.x
+      }}
+    | None -> 0
+  }}
+}}\n"
+    );
+    assert_eq!(
+        codes("forward_kill", &text),
+        vec!["use-after-kill".to_owned()]
+    );
+}
+
+#[test]
+fn a_forwarded_reference_to_a_local_buffer_may_not_leave_the_function() {
+    let text = format!(
+        "{IMPORT}{POINT}fn bad () -> Option[view P] = {{
+  let o = buf_new 2
+  let r = buf_push o (P {{ x = 3, y = 4 }})
+  match buf_at o 0 {{
+    | Some p -> Some(p)
+    | None -> None
+  }}
+}}
+fn main () -> Int = 0\n"
+    );
+    assert_eq!(codes("escape", &text), vec!["reference-escapes".to_owned()]);
+}
+
+#[test]
+fn a_push_kills_no_element_reference() {
+    let text = format!(
+        "{IMPORT}{POINT}fn main () -> Int = {{
+  let b = buf_new 2
+  let r = buf_push b (P {{ x = 3, y = 4 }})
+  match buf_at b 0 {{
+    | Some v -> {{
+        let s = buf_push b (P {{ x = 1, y = 1 }})
+        v.x
+      }}
+    | None -> 0
+  }}
+}}\n"
+    );
+    assert!(codes("push", &text).is_empty());
+}
+
+#[test]
+fn an_edit_read_kills_no_other_reference_to_the_element() {
+    let text = format!(
+        "{IMPORT}{POINT}fn main () -> Int = {{
+  let b = buf_new 2
+  let r = buf_push b (P {{ x = 3, y = 4 }})
+  match buf_at b 0 {{
+    | Some v -> {{
+        match buf_at_edit b 0 {{
+          | Some w -> {{
+              w.x := 9
+              v.x
+            }}
+          | None -> 0
+        }}
+      }}
+    | None -> 0
+  }}
+}}\n"
+    );
+    assert!(codes("edit_borrow", &text).is_empty());
+}
+
+#[test]
+fn a_write_to_a_field_of_an_element_keeps_a_view_of_the_element() {
+    let text = format!(
+        "{IMPORT}{POINT}fn main () -> Int = {{
+  let b = buf_new 2
+  let r = buf_push b (P {{ x = 3, y = 4 }})
+  match buf_at_edit b 0 {{
+    | Some w -> {{
+        match buf_at b 0 {{
+          | Some v -> {{
+              w.x := 9
+              v.x
+            }}
+          | None -> 0
+        }}
+      }}
+    | None -> 0
+  }}
+}}\n"
+    );
+    assert!(codes("field_write", &text).is_empty());
 }

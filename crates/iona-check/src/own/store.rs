@@ -52,7 +52,8 @@ pub struct Cause {
 }
 
 /// The constructor of a step into a buffer's element. The index is a value, so the element stands for
-/// every slot of the buffer, and a step into it is a summary.
+/// the path `[*]` of the buffer: a write to the buffer kills it, and a write inside one element does
+/// not kill a reference to the element itself.
 pub const ELEMENT: u32 = u32::MAX;
 
 /// One step into a place: a constructor and a field of it, and the field's type.
@@ -383,15 +384,21 @@ impl Store {
         if let Some(k) = later(below) {
             return Some(k);
         }
-        // Alias kills through another abstract root.
+        // Alias kills through another abstract root. The reference lies inside each type on its
+        // path, so a write of any of them under another root kills it.
         let root = n.root;
         if self.is_abstract(root) {
             for other in self.local_count..self.local_count + self.param_count {
                 if other == root || self.declared_disjoint(other, root) {
                     continue;
                 }
-                if let Some(k) = self.buckets.get(&(other, n.ty)).filter(|k| k.time > c) {
-                    return Some(*k);
+                let mut cur = node;
+                while cur != NONE {
+                    let at = &self.nodes[cur as usize];
+                    if let Some(k) = self.buckets.get(&(other, at.ty)).filter(|k| k.time > c) {
+                        return Some(*k);
+                    }
+                    cur = at.parent;
                 }
             }
         }

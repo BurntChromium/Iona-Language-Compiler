@@ -163,7 +163,13 @@ pub(super) fn intrinsic_contract(
     for (i, param) in params.iter().enumerate() {
         let Some(ty) = param.ty else { continue };
         if let Some((mode, _)) = env.deref(ty) {
-            if mode == RefMode::Edit {
+            // Only a change of the buffer's shape writes it: a pop or a grow. A push adds an element
+            // past the fill mark, and an edit reference to an element is a borrow of it.
+            let shape = !matches!(
+                prim,
+                Some(Primitive::BufPush | Primitive::BufAt | Primitive::BufAtEdit)
+            );
+            if mode == RefMode::Edit && shape {
                 contract.writes.push((i as u32, Vec::new()));
             }
             // A reference to a buffer's element refers into the buffer, one step below it.
@@ -179,7 +185,7 @@ pub(super) fn intrinsic_contract(
                         field: 0,
                         ty,
                     }],
-                    true,
+                    false,
                 )),
                 None => contract.returns.push((i as u32, Vec::new(), false)),
             }

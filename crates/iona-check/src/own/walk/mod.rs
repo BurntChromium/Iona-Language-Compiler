@@ -428,10 +428,10 @@ impl<'a, 'e> Walker<'a, 'e> {
             return true;
         }
         let span = self.body.origin[i];
-        let accepted = match self.body.kind[i] {
-            Kind::Construct => self.results[i],
-            _ => self.scrutinees[i],
-        };
+        // A sum is accepted where it is the body's result, which carries its references out, and
+        // where a match takes it apart at once.
+        let accepted =
+            self.results[i] || (self.body.kind[i] != Kind::Construct && self.scrutinees[i]);
         if !accepted {
             let diagnostic = if self.body.kind[i] == Kind::Construct {
                 diag::stored_reference_sum(span)

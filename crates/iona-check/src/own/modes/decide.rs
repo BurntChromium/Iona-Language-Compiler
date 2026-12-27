@@ -29,6 +29,10 @@ struct Facts {
     referenced: Vec<bool>,
     /// The occurrences of a pending binder that have fields, whose root's type the match sets.
     fielded: Vec<Vec<u32>>,
+    /// The moves of a reference binder that names no field, with the node of each move. Whether
+    /// such a move is an error depends on the match: a match on a place makes the binder an owned
+    /// value, and a match on any other expression keeps the binder a reference.
+    escapes: Vec<(u32, u32)>,
 }
 
 /// Decides every node's use mode and the types of the binders a match makes references.
@@ -52,6 +56,7 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
         written: vec![false; locals],
         referenced: vec![false; locals],
         fielded: vec![Vec::new(); locals],
+        escapes: Vec::new(),
     };
     // Every binder of an arm is pending until its match decides, before any of its uses is seen.
     for &node in &post {
@@ -235,6 +240,15 @@ fn set_path(
     set_path_in(tree, cx, facts, node, mode, why, false);
 }
 
+/// The diagnostic of a move of a reference that names no field, at the move.
+fn report_escape(tree: &Tree, cx: &mut Cx<'_>, local: usize, node: u32) {
+    let subject = diag::local_subject(&tree.local_names[local], tree.local_temporary[local]);
+    let span = tree.nodes[node as usize].origin;
+    let borrow = tree.local_span[local].unwrap_or(span);
+    cx.diags
+        .push(diag::move_out_of_reference(&subject, span, borrow));
+}
+
 /// [`set_path`], where `passes` says the path is a reference passed on as it is, so moving the
 /// reference itself is not a move out of it.
 fn set_path_in(
@@ -252,13 +266,13 @@ fn set_path_in(
     let place = place_type(tree, cx, node);
     let declared = tree.local_ty[local].unwrap_or(place);
     let root_is_ref = matches!(cx.types.get(declared), Ty::Ref(..));
-    if mode == UseMode::Move && !has_fields && root_is_ref && !passes && !facts.pending[local] {
+    if mode == UseMode::Move && !has_fields && root_is_ref && !passes {
         // A move of a reference that names no field would move out of the reference's target.
-        let subject = diag::local_subject(&tree.local_names[local], tree.local_temporary[local]);
-        let span = tree.nodes[node as usize].origin;
-        let borrow = tree.local_span[local].unwrap_or(span);
-        cx.diags
-            .push(diag::move_out_of_reference(&subject, span, borrow));
+        if facts.pending[local] {
+            facts.escapes.push((local as u32, node));
+        } else {
+            report_escape(tree, cx, local, node);
+        }
     }
     if facts.pending[local] {
         match mode {
@@ -319,7 +333,16 @@ fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) 
         binders.extend_from_slice(tree.list(offset));
     }
     if !is_place {
-        // A match on any other expression moves it, and its binders are owned.
+        // A match on any other expression moves it. Its binders keep the types of their fields, so a
+        // reference binder that an arm moves is a move out of a reference, as it is for a parameter.
+        let escapes = std::mem::take(&mut facts.escapes);
+        let (mine, rest): (Vec<_>, Vec<_>) = escapes
+            .into_iter()
+            .partition(|(local, _)| binders.contains(local));
+        facts.escapes = rest;
+        for (local, node) in mine {
+            report_escape(tree, cx, local as usize, node);
+        }
         return;
     }
     let moved = binders.iter().any(|&b| facts.moved[b as usize]);

@@ -106,14 +106,19 @@ fn a_call_result_holding_a_reference_is_not_discarded() {
 }
 
 #[test]
-fn a_call_result_holding_a_reference_is_not_returned_unmatched() {
+fn a_call_result_rooted_in_a_parameter_is_returned() {
     let text = format!(
         "{POINT}{PICK}fn again (p : view P) -> Option[view P] = pick(p)\nfn main () -> Int = 0\n"
     );
-    assert_eq!(
-        codes("returned", &text),
-        vec!["stored-reference".to_owned()]
+    assert!(codes("returned", &text).is_empty());
+}
+
+#[test]
+fn a_call_result_rooted_in_a_local_may_not_be_returned() {
+    let text = format!(
+        "{POINT}{PICK}fn again () -> Option[view P] = {{\n  let q = P {{ x = 1, y = 2 }}\n  pick(q)\n}}\nfn main () -> Int = 0\n"
     );
+    assert_eq!(codes("escape", &text), vec!["reference-escapes".to_owned()]);
 }
 
 #[test]
