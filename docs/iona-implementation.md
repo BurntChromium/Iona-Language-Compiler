@@ -1387,7 +1387,12 @@ One pass over each SIR instance:
 The verifier checks SSA dominance, types and block-argument counts in time near-linear in
 the function size.
 
-- **Tail calls.** A call in tail position is a tail call. Lowering writes the function's result
+- **Tail calls.** ~~A call in tail position is a tail call.~~ A call in tail position to a
+  function in the caller's own recursive group (a strongly connected component of the call
+  graph) is a tail call; only such a call can grow the stack without bound. Other calls keep the
+  normal drop order. Where several tail calls to one function need the same drops, they share
+  one block that drops and calls. Lowering decides which calls are tail calls; the verifier
+  checks them. Calls through values (closures) need their own rule when they are built. Lowering writes the function's result
   straight to `_0` when a node's value is the result (not for a reference result), so a call
   there is a direct `_0 = call` the builder can make a tail call. A release of a local that
   holds no heap value is a flag store that ends with the frame, so it does not stop the tail

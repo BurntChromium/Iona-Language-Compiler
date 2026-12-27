@@ -469,6 +469,10 @@ judgment. Not proven: calls with more than two reference arguments.
   - *First slice done:* `iona run` takes surface programs. Left from it: a piped `()` into a
     function with no parameters (`unit () |> f`) is still an arity error.
   - *Copied binders* ([Use modes](#use-modes)): not yet built.
+  - *Tail-call drops are still super-linear* in three corner cases: a recursive group whose
+    members tail-call many different functions of the group while holding many values;
+    callees with reference parameters, which drop at each call site; and the placement of the
+    shared blocks, which walks the block tree once per callee.
   - *One type checker.* The textual core reader only parses and resolves; its output is typed by
     the same pass as surface programs, since annotated code is the easy case of inference. This
     is done before generics, together with splitting the large files of the ownership, inference
