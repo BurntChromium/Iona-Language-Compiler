@@ -1076,3 +1076,17 @@ fn a_heap_associated_type_through_a_reference_is_freed_once() {
         "10"
     );
 }
+
+#[test]
+fn a_type_applied_to_many_arguments_keeps_its_fields() {
+    // Applying a type to 70 arguments nests 70 applications. Only associated-type expansions count
+    // toward the limit on following projections, so the field's type is read and the field runs.
+    let params: Vec<String> = (0..70).map(|i| format!("A{i}")).collect();
+    let args = vec!["Int"; 70].join(", ");
+    let text = format!(
+        "type Big[{}] {{\n  x : Int\n}}\ntype R {{\n  f : Big[{args}]\n}}\n\
+         fn main () -> Int = (R {{ f = Big {{ x = 4 }} }}).f.x\n",
+        params.join(", ")
+    );
+    assert_eq!(run_value("many_args", &text), "4");
+}

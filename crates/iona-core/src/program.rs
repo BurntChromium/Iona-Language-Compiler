@@ -597,8 +597,9 @@ pub enum Owner {
     Impl(DefId),
 }
 
-/// How deep a projection may be followed before a walk gives up: an associated type that names itself
-/// would otherwise never end.
+/// How many associated types a walk may expand, one inside another, before it gives up: an associated
+/// type that names itself would otherwise never end. Only expansions count: a type's own structure is
+/// finite, so a deep type is not a deep projection.
 const MAX_PROJECTION_DEPTH: usize = 64;
 
 /// The type an implementation gives an associated type, with what its head's parameters are.
@@ -795,7 +796,7 @@ impl Program {
                 name,
                 of,
             } => {
-                let of = self.normalize_at(of, depth + 1)?;
+                let of = self.normalize_at(of, depth)?;
                 let head = match self.types.get(of) {
                     Ty::Int => self.int_head,
                     _ => self.applied_head(of).map(|(head, _)| head),
@@ -822,15 +823,15 @@ impl Program {
                 self.normalize_at(value, depth + 1)
             }
             Ty::Apply(f, a) => {
-                let f2 = self.normalize_at(f, depth + 1)?;
-                let a2 = self.normalize_at(a, depth + 1)?;
+                let f2 = self.normalize_at(f, depth)?;
+                let a2 = self.normalize_at(a, depth)?;
                 if f2 == f && a2 == a {
                     return Ok(ty);
                 }
                 Ok(self.types.intern(Ty::Apply(f2, a2)))
             }
             Ty::Ref(mode, inner) => {
-                let inner2 = self.normalize_at(inner, depth + 1)?;
+                let inner2 = self.normalize_at(inner, depth)?;
                 if inner2 == inner {
                     return Ok(ty);
                 }
