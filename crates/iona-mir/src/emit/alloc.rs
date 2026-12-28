@@ -5,12 +5,10 @@
 //! `2p` and a definition writes at `2p + 1`; a block's live-in region starts at `2h + 1` and its
 //! live-out region ends at `2t + 1`.
 //!
-//! **Intervals.** Each value gets one interval `[start, end]`: its definition to the last point
-//! it is live, as a convex hull. Liveness is found the way the design allows, by a backward walk
-//! from each use through the predecessors, stopping at the definition. A block is visited once
-//! per value, so the cost is the number of (value, block) pairs where the value is live, not
-//! the product of blocks and values. Reverse postorder makes every live point lie between the
-//! definition and the maximum the walk records.
+//! **Intervals.** Each value gets one interval `[start, end]`: the convex hull of its definition,
+//! every use, and the end of any outermost loop containing a use but not the definition (via
+//! `cfg.loops.live_across_rpo`). No per-block liveness bitset is computed. Reverse postorder makes
+//! every live point lie between the definition and the maximum the hull records.
 //!
 //! **Allocation.** Linear scan over the intervals in start order, with the lowest free register
 //! first and no splitting. When no register is free, the interval that ends last is spilled,
@@ -182,17 +180,23 @@ pub fn plan(func: &Function, cfg: &Cfg) -> Plan {
     let mut window = vec![0u8; func.insts.len()];
     let mut free: BinaryHeap<Reverse<u8>> = (lo..hi).map(|r| Reverse(r as u8)).collect();
     let mut active: BTreeSet<(u32, u32)> = BTreeSet::new();
-    let mut live: BinaryHeap<Reverse<(u32, u8)>> = BinaryHeap::new();
+    let mut live: BinaryHeap<Reverse<(u32, u8, u32)>> = BinaryHeap::new();
     let mut live_count: BTreeMap<u8, u32> = BTreeMap::new();
+    let mut spilled = vec![false; nv];
     let mut next_call = 0usize;
     let mut regs_used = lo;
 
     let process_call = |next_call: &mut usize,
-                        live: &mut BinaryHeap<Reverse<(u32, u8)>>,
+                        live: &mut BinaryHeap<Reverse<(u32, u8, u32)>>,
                         live_count: &mut BTreeMap<u8, u32>,
+                        spilled: &[bool],
                         window: &mut [u8]| {
         let (pos2, index) = calls[*next_call];
-        while let Some(&Reverse((e, r))) = live.peek() {
+        while let Some(&Reverse((e, r, u))) = live.peek() {
+            if spilled[u as usize] {
+                live.pop();
+                continue;
+            }
             if e >= pos2 + 2 {
                 break;
             }
@@ -211,11 +215,16 @@ pub fn plan(func: &Function, cfg: &Cfg) -> Plan {
         *next_call += 1;
     };
 
-    let mut spilled_any = false;
     for &v in &order {
         let s = start[v as usize];
         while next_call < calls.len() && calls[next_call].0 < s {
-            process_call(&mut next_call, &mut live, &mut live_count, &mut window);
+            process_call(
+                &mut next_call,
+                &mut live,
+                &mut live_count,
+                &spilled,
+                &mut window,
+            );
         }
         while let Some(&(e, u)) = active.first() {
             if e >= s {
@@ -227,14 +236,14 @@ pub fn plan(func: &Function, cfg: &Cfg) -> Plan {
         let e = end[v as usize];
         let assign = |r: u8,
                       active: &mut BTreeSet<(u32, u32)>,
-                      live: &mut BinaryHeap<Reverse<(u32, u8)>>,
+                      live: &mut BinaryHeap<Reverse<(u32, u8, u32)>>,
                       live_count: &mut BTreeMap<u8, u32>,
                       reg_of: &mut Vec<u8>,
                       loc: &mut Vec<Loc>| {
             reg_of[v as usize] = r;
             loc[v as usize] = Loc::Reg(r);
             active.insert((e, v));
-            live.push(Reverse((e, r)));
+            live.push(Reverse((e, r, v)));
             *live_count.entry(r).or_insert(0) += 1;
         };
         if let Some(Reverse(r)) = free.pop() {
@@ -252,7 +261,14 @@ pub fn plan(func: &Function, cfg: &Cfg) -> Plan {
             active.remove(&(ce, c));
             let r = reg_of[c as usize];
             loc[c as usize] = Loc::Mem(u32::MAX);
-            spilled_any = true;
+            spilled[c as usize] = true;
+            // Drop the evicted interval's register count immediately so later calls do not stay
+            // pinned above it; its stale entry in `live` is skipped via `spilled` when popped.
+            let count = live_count.get_mut(&r).expect("a live register is counted");
+            *count -= 1;
+            if *count == 0 {
+                live_count.remove(&r);
+            }
             assign(
                 r,
                 &mut active,
@@ -263,22 +279,47 @@ pub fn plan(func: &Function, cfg: &Cfg) -> Plan {
             );
         } else {
             loc[v as usize] = Loc::Mem(u32::MAX);
-            spilled_any = true;
+            spilled[v as usize] = true;
         }
     }
     while next_call < calls.len() {
-        process_call(&mut next_call, &mut live, &mut live_count, &mut window);
+        process_call(
+            &mut next_call,
+            &mut live,
+            &mut live_count,
+            &spilled,
+            &mut window,
+        );
     }
-    let _ = spilled_any;
 
-    // Spill slots follow the function's own slots.
+    // Spill slots follow the function's own slots; expired slots are reused across non-overlapping
+    // spilled intervals in start order.
     let mut spills = 0u32;
     let slot_count = func.slots.len() as u32;
-    for l in loc.iter_mut() {
-        if let Loc::Mem(_) = l {
-            *l = Loc::Mem(slot_count + spills);
-            spills += 1;
+    let mut active_spills: BinaryHeap<Reverse<(u32, u32)>> = BinaryHeap::new();
+    let mut free_spills: Vec<u32> = Vec::new();
+    for &v in &order {
+        if !matches!(loc[v as usize], Loc::Mem(_)) {
+            continue;
         }
+        let s = start[v as usize];
+        while let Some(&Reverse((se, slot))) = active_spills.peek() {
+            if se >= s {
+                break;
+            }
+            active_spills.pop();
+            free_spills.push(slot);
+        }
+        let slot = match free_spills.pop() {
+            Some(reused) => reused,
+            None => {
+                let fresh = spills;
+                spills += 1;
+                fresh
+            }
+        };
+        loc[v as usize] = Loc::Mem(slot_count + slot);
+        active_spills.push(Reverse((end[v as usize], slot)));
     }
 
     // The frame: the pool, the scratch registers, and the widest window or return and tail
