@@ -1813,8 +1813,20 @@ impl<'c, 'a> Lower<'c, 'a> {
         }
         let ret = self.ty_of(LocalId(0));
         let loc = self.local_loc(LocalId(0))?;
-        let v = self.value_of(loc, repr(self.sir(), ret));
+        let ret_repr = repr(self.sir(), ret);
+        let v = self.value_of(loc, ret_repr);
+        let ret_inner = match self.sir().ty(ret) {
+            STy::Ref(_, inner) => inner,
+            _ => ret,
+        };
+        let is_slice_ret =
+            matches!(self.sir().ty(ret_inner), STy::Data(d) if self.sir().is_slice(d));
         let slice_slots = std::mem::take(&mut self.slice_slot_list);
+        if is_slice_ret && !slice_slots.is_empty() {
+            // Retain the returned slice header before releasing tracked call-site slots so
+            // ownership transfers safely to the caller without comparing raw pointers.
+            self.e.op0(self.block, Op::Retain(v));
+        }
         for (slot, flag, object_drop) in slice_slots {
             self.release_slice_slot(slot, flag, object_drop);
         }
