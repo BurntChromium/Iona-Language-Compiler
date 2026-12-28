@@ -111,7 +111,8 @@ the features that need both. One item is worked on at a time, in this order.
   binders are bound after it is selected, in the match's mode. A `let` with a constructor pattern
   needs a type with one constructor; any other refutable `let` pattern is a user diagnostic. A
   match whose arms do not cover every value is the diagnostic `non-exhaustive-match`, decided once
-  when the body is read; a pattern nested past 256 levels is
+  after types are known, in `Infer` ([`iona_core::exhaust`](../crates/iona-core/src/exhaust.rs));
+  a pattern nested past 256 levels is
   `match-too-complex` whether or not its match has a catch-all arm; a catch-all arm fixes only a
   check over its budget.
 - [x] **10h. Build: finish the first-order back end.** What items 10 and 10g left open.

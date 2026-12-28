@@ -2461,7 +2461,7 @@ error[use-after-kill]: `x` is used after the value it refers to was moved
 
 ## Workspace
 
-**Proposed.** The Cargo workspace takes its crates from `crates/`, split by layer so that the
+The Cargo workspace takes its crates from `crates/`, split by layer so that the
 compiler itself builds incrementally and each layer can be tested from its textual input
 ([Testing](#testing)):
 
@@ -2470,12 +2470,12 @@ compiler itself builds incrementally and each layer can be tested from its textu
 | `iona-base` | typed ids, CSR columns, the limits of the back end, diagnostic codes, the source map, rendering and JSON output. It has no interner module: each crate interns its own names. | nothing |
 | `iona-syntax`, `iona-resolve`, `iona-desugar` | lexer and parser; modules and name resolution; lowering surface trees to the core | `iona-base`, then each the one before (`iona-desugar` also `iona-core`) |
 | `iona-core` | the core arrays and types, the textual core reader (parse and resolve only), and the rules every front end shares: exhaustiveness, calls, intrinsics | `iona-base` |
-| `iona-infer` | type inference, for surface and textual programs alike | `iona-base`, `iona-core` |
-| `iona-check` | Own: use modes and the ownership check. The trait solver and termination are not implemented yet. | `iona-base`, `iona-core` |
-| `iona-sir` | SIR, its textual form and verifier, Lower, tail positions. Monomorphization is not implemented yet. | `iona-base`, `iona-core` |
-| `iona-mir` | MIR, its textual form and verifier, Build MIR, Emit. No optimizer yet. | `iona-base`, `iona-bc`, `iona-sir` (for tests only) |
+| `iona-infer` | type inference, trait solver, effect inference, and exhaustiveness checking, for surface and textual programs alike | `iona-base`, `iona-core` (dev: `iona-desugar`, `iona-resolve`) |
+| `iona-check` | Own (use modes and the ownership check) and the termination check (`terminate.rs`, switched off via `ENFORCED`) | `iona-base`, `iona-core` (dev: `iona-infer`) |
+| `iona-sir` | SIR, its textual form and verifier, Lower, tail positions, and monomorphization (`mono.rs`) | `iona-base`, `iona-core` |
+| `iona-mir` | MIR, its textual form and verifier, Build MIR, Emit. No optimizer yet. | `iona-base`, `iona-bc`, `iona-sir` (dev: `iona-vm`) |
 | `iona-bc`, `iona-vm` | the unit format and its verifier, the VM ([Crates](#crates)) | `iona-base` (`iona-bc`), `iona-bc` (`iona-vm`) |
-| `iona-bench` | the scaling cases and their generators; the bench drives the driver's own read and check | the compiler crates and `iona` |
+| `iona-bench` | the scaling cases and their generators (drives the compiler crates directly; does not depend on `iona`) | the compiler crates (not `iona`) |
 | `iona` | the command-line tool and the driver's pipeline (`pipeline`: read and check, then run) | the compiler crates |
 
 - Crates are added as their layers are built; until a layer exists, its crate does not.
