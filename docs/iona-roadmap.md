@@ -14,19 +14,17 @@ the features that need both. One item is worked on at a time, in this order.
 - [x] **P0b Core soundness, first order.** Preservation and progress for let, move,
   copy, borrow, read, assign, drop, construct and match over records and sums, with
   a store-typing invariant: every valid reference resolves at its type.
-- [x] **P0c By-reference match.** A view or edit match on a sum binds a reference to
-  the payload, scoped to its arm; a write at any prefix of the scrutinee kills it.
-- [x] **P1a Calls and callee aliasing.** A body checked against abstract, possibly
-  aliasing parameter roots is safe for every instantiation and changes caller state
-  only within its declared writes. The `call` command substitutes argument paths,
-  checks `disjoint`, and composes under nesting. A call may return a reference rooted
-  in its parameters. The core's calls are not recursive, take two references and one
-  owned value, and carry the callee body inline, so it is checked at each call site.
-- [x] **Audit & compound counterexamples.** Formalized historical audit failures
-  ([`Failures.lean`](../formalization/Iona/Audit/Failures.lean), 4 theorems) and compound
-  composition counterexamples ([`Compound.lean`](../formalization/Iona/Audit/Compound.lean),
-  10 theorems) demonstrating the soundness and modularity defects of V1 aliasable `edit` and
-  type-based alias kills.
+- [x] **P0c By-reference match (V1; superseded by V2).** A view or edit match on a sum bound a
+  reference to the payload, scoped to its arm; a write at any prefix of the scrutinee killed it.
+  Replaced by V2 exclusive borrows in [`Iona/V2/`](../formalization/Iona/V2/).
+- [x] **P1a Calls and callee aliasing (V1; superseded by V2).** Checked bodies against abstract,
+  possibly aliasing parameter roots with `disjoint` clauses, returned references rooted in
+  parameters, and inline callee bodies. Replaced by V2 exclusive `mut`/`splitMut` and
+  capability-only generics in [`Iona/V2/`](../formalization/Iona/V2/).
+- [x] **Audit & compound counterexamples (removed from tree; archived in git history).**
+  Historical V1 proofs (`Audit/Failures.lean`, 4 theorems; `Audit/Compound.lean`, 10 theorems)
+  demonstrating the soundness and modularity defects of V1 aliasable `edit` and type-based alias
+  kills. Resolved by V2 below.
 - [x] **V2 unified memory model.** Formalized and proved in
   [`Iona/V2/`](../formalization/Iona/V2/) (`Syntax`, `Heap`, `Typing`, `Eval`, `HeapLemmas`,
   `Soundness`, `Resolution`; zero `sorry`s, zero custom `axiom`s): 3-tier capability lattice
@@ -40,42 +38,31 @@ the features that need both. One item is worked on at a time, in this order.
 
 ## Next
 
-- [x] **1. Proof: joins.** After a match, a reference the arms disagree on is dead and
-  an owned entry must agree. Without this, a reference bound inside an arm makes the
-  match ill typed.
-- [x] **2. Proof: a reference with several origins.** `if c then a.x else b.y` as a
-  reference: it carries a set of paths and dies when any of them would kill it.
-- [x] **3. Proof: closures that capture references.** A function such as `map`, checked
-  once against a contract (the captured references a closure may write, and at what
-  types), is safe with every closure that meets it. A closure is its code and captured
-  references, and invoking it is a call. It cannot be stored, and the model captures at
-  most two references.
-- [x] **4. Proof: reads.** Every access of a command is on a name it mentions or at a
-  caller path its row allows, and a call's accesses are bounded by its declared reads
-  and writes without consulting its body. Results depend only on what is accessed
-  (item 5). The static independence check built on this is conservative: two calls may
-  not share any name, including a reference both only read.
-- [x] **5. Proof: commutation (P4).** Two terms whose runs are independent (neither
-  writes a path comparable with one the other reads or writes) give the same state in
-  either order. A move, consume or binding counts as a write. Disjoint write sets are
-  not enough (`order_write_then_read`). Item 4 decides independence from rows.
-  Host labels are not modelled, and calls with inline bodies conflict when they share
-  callee names.
-- [x] **6. Proof: splitting buffers (P2).** Parts that take different sides of one split
-  have disjoint indices wherever the split falls, so writes to them commute. Parts of
-  two different splits may overlap, and a resize moves parts, so it must kill them.
-  This is a model of its own: splitting is not yet a command of the core.
+- [x] **1. Proof: joins (V1; superseded by V2).** V1 arm-disagreement reference kills; replaced
+  by V2 `join_contexts` / `BelowV` joins in [`Iona/V2/`](../formalization/Iona/V2/).
+- [x] **2. Proof: a reference with several origins (V1; superseded by V2).** V1 multi-origin
+  reference sets; removed in V2 (replaced by first-class `Slice[T]` and Perceus RC).
+- [x] **3. Proof: closures that capture references (V1; superseded by V2).** V1 contract-based
+  non-storable reference captures (max two refs); replaced by V2 value-capturing first-class
+  closures (`hof_view_closure_safe` in [`Resolution.lean`](../formalization/Iona/V2/Resolution.lean)).
+- [x] **4. Proof: reads (V1; superseded by V2).** V1 row-based read/write alias model; replaced
+  by V2 exclusive `mut` and referentially transparent `view` borrows.
+- [x] **5. Proof: commutation (P4; V1, memory commutation superseded by V2).** Two independent
+  terms give the same state in either order. Memory commutation is now proved via
+  `disjoint_mut_commute` and `view_referential_transparency` in
+  [`Resolution.lean`](../formalization/Iona/V2/Resolution.lean).
+- [x] **6. Proof: splitting buffers (P2; V1, superseded by V2).** Standalone V1 split model
+  where resize killed parts; replaced by `splitMut` and CoW `cowBuf` in
+  [`Iona/V2/`](../formalization/Iona/V2/).
 - [x] **7. Design: IR forms.** The typed core, the SIR, the MIR and the bytecode are
   specified, starting from [what the proofs require them to carry](iona-ir-requirements.md),
   in the [implementation reference](iona-implementation.md), which the build stages work
   from. Its queue holds questions that no build stage before sessions depends on.
 - [x] **7a. Proof: buffers in the core (superseded by [`Iona/V2/`](../formalization/Iona/V2/)).**
-  The V1 buffer files ([`Live.lean`](../formalization/Iona/Buffer/Live.lean),
-  [`CoreSound.lean`](../formalization/Iona/Buffer/CoreSound.lean),
-  [`Owned.lean`](../formalization/Iona/Buffer/Owned.lean),
-  [`Alias.lean`](../formalization/Iona/Buffer/Alias.lean)) stay as historical artifacts. Buffers,
-  first-class CoW `Slice[T]`, disjoint `splitMut`, and ownership are now unified directly in
-  `Iona/V2/*`, and V1 alias-kill/pending-ref-sum integration is dropped.
+  The V1 buffer files (`Buffer/Live.lean`, `CoreSound.lean`, `Owned.lean`, `Alias.lean`) were
+  removed from the tree (archived in git history). Buffers, first-class CoW `Slice[T]`, disjoint
+  `splitMut`, and ownership are now unified directly in `Iona/V2/*`, and V1
+  alias-kill/pending-ref-sum integration is dropped.
 - [x] **8. Build: typed core and reference interpreter.** The core representation and
   interning of the [architecture](iona-architecture.md), a plain textual form of the
   typed core for tests (not the language's syntax), and an interpreter that runs it.
@@ -93,17 +80,15 @@ the features that need both. One item is worked on at a time, in this order.
   - [x] **10d.** SIR, its textual form and verifier, and building MIR from it.
   - [x] **10e.** Lowering the typed core to SIR. The test programs run on the VM with its
     leak check, and item 8's interpreter is deleted: one way to run programs.
-- [ ] **10f. Build: closures (speculate dropped; folded into `15b`).** `speculate` (along with VM
+- [~] **10f. Build: closures (speculate dropped; folded into `15b`).** `speculate` (along with VM
   trail-logging intrinsics and plain/logged dual-monomorphization) is dropped in favor of O(1)
   Perceus value snapshots ([design revisions](iona-design-revisions.md#dropped-features)). Under V2,
   first-class reusable closures capture non-strict values (no reference-capture alias kills),
   while one-shot closures may own what they capture; implementation completes under item `15b`.
   - *Proven:* unified value-capturing closures in [`Iona/V2/`](../formalization/Iona/V2/)
     (`hof_view_closure_safe` in [`Resolution.lean`](../formalization/Iona/V2/Resolution.lean)),
-    superseding V1 [`ViewCall.lean`](../formalization/Iona/Closure/ViewCall.lean) and
-    [`HiddenRoots.lean`](../formalization/Iona/Closure/HiddenRoots.lean).
-    [`OneShot.lean`](../formalization/Iona/Closure/OneShot.lean) stays as the model for
-    one-shot owning captures.
+    superseding removed V1 files (`Closure/ViewCall.lean`, `HiddenRoots.lean`, `OneShot.lean`,
+    archived in git history).
 - [x] **10g. Build: pattern compilation.** Nested patterns, catch-all arms and constructor or literal patterns in `let` compile without
   duplicating an arm's body. A match that is not a single switch on tags or integers is tried
   arm by arm in source order: each arm's test selects on tags and integers only, and the arm's
@@ -166,16 +151,14 @@ the features that need both. One item is worked on at a time, in this order.
   - *Generics done:* type parameters on functions and data types, without bounds, monomorphized
     on SIR ([`mono.rs`](../crates/iona-sir/src/mono.rs)). A program may have at most 20000 generic
     instances. Left: type-parameter bounds (they need syntax and item 15), explicit type arguments
-    on values, references as type arguments, and generic aliases.
+    on values, and generic aliases. (References as type arguments were dropped in V2.)
   - *Tail-call drops are still super-linear* in three corner cases: a recursive group whose
     members tail-call many different functions of the group while holding many values;
     callees with reference parameters, which drop at each call site; and the placement of the
     shared blocks, which walks the block tree once per callee
     ([`tailcall.rs`](../crates/iona-sir/src/lower/tailcall.rs)).
-  - *Lending chains:* `Own` follows a chain of reference-returning calls once per link without
-    memoizing, so a chain costs its length squared. The parser's nesting limit bounds it.
-  - *Methods and pipes done:* `x.f` calls a method that takes only `self`. `edit self` on a
-    temporary is allowed and the write is dropped with it.
+  - *Methods and pipes done:* `x.f` calls a method that takes only `self`. `mut self` (formerly
+    `edit self`) on a temporary is allowed and the write is dropped with it.
   - *`Never`* ([rules](iona-implementation.md#rules-beyond-the-grammar)): the unconstrained
     type parameter. Built ([review notes](iona-review.md)).
   - *`?` on `Result` and error unions:* built. Temporaries pending at an exit are still
@@ -187,18 +170,15 @@ the features that need both. One item is worked on at a time, in this order.
     - Widening emits one function per pair of unions, so many distinct pairs cost more than
       linear, and SIR lowering works out again what inference widened
       ([`unions.rs`](../crates/iona-sir/src/lower/unions.rs), [`iona-infer`](../crates/iona-infer/src/)).
-    - Checking a call in `Own` scans every earlier write for each argument and clones the
-      callee's contract ([`calls.rs`](../crates/iona-check/src/own/walk/calls.rs)).
-    - "This type holds a reference" is decided in both `Own` and SIR (and `Own` recomputes it at
-      each use); "a local's declared type without its reference" is worked out in several places.
     - The index-id macro and two small printing helpers are written twice; `iona-resolve` and
       `iona-core` each check the shape of a lang item, by different rules
       ([`lang.rs`](../crates/iona-base/src/lang.rs)).
     - `iona-bench` copies the driver's pipeline order
       ([`pipeline.rs`](../crates/iona/src/pipeline.rs), [`surface.rs`](../crates/iona-bench/src/surface.rs)).
-  - *Later, in the optimizer:* where a copy of a large value is only read, pass a reference
-    or share a boxed value instead. It changes no program's meaning, and is worth doing once
-    the runtime benchmarks show copies that cost something.
+    - (V1 `Own` lending-chain walk, `calls.rs` contract cloning, and "holds a reference"
+      duplication are retired/replaced by `own::v2` in `15b`.)
+  - *Later, in the optimizer:* where a retained `value` is only read, pass a zero-RC `view`/`local`
+    borrow instead (Pass 9 in [iona-optimizer.md](iona-optimizer.md)).
 - [x] **14a. Build: a test runner** for the grammar's `test` declarations and `tests` blocks
   (`iona test`). It comes early: it helps debug programs written in the language, and the
   standard library will need it.
@@ -243,16 +223,17 @@ the features that need both. One item is worked on at a time, in this order.
   - *Index syntax:* `v[i]` desugars to `v.get i`, so it gives an `Option`. A `[` after a local
     is an index; after a field, the receiver's type decides between an index and type arguments.
   - *First slice done:* owned `Buf[T]` in `std.internals.buffers`: create, push, pop, length,
-    capacity, grow, delete and drop. Left: slices, `Frozen`, `Vec`, strings, index syntax.
-  - *Second slice done:* element reads (`buf_at`, `buf_at_edit`) through references in returned
-    sums, matched at once, including forwarding accessors. References as type arguments exist
-    only there. Left: the rest of the list above but element reads.
+    capacity, grow, delete and drop. Left: slices, `Vec`, strings, index syntax.
+  - *Second slice done (V1; replaced in `15b`):* element reads (`buf_at`, `buf_at_edit`) through
+    references in returned sums, matched at once, including forwarding accessors. (Dropped in V2
+    in favor of first-class CoW `Slice[T]` and `mut`/`view` borrows.)
   - *Third slice done:* `Vec[T]` in [`std/vec.iona`](../std/vec.iona) as library code, and
-    `v[i]` for `v.get i`. Left: slices, `Frozen`, strings.
+    `v[i]` for `v.get i`. Left: slices, strings.
   - *Fourth slice done:* `Slice[T]` without split: borrow, length, element reads, swap, copy.
-    Left: split (needs tuples), `Frozen`, strings.
-  - *Fifth slice done:* `Frozen[T]`: `freeze` and `frozen_slice`. Left: `freeze` accepts an
-    element type that is not plain (the checker should reject it), split, strings.
+    Left: split (needs tuples), strings.
+  - *Fifth slice done (V1; retired in V2):* `Frozen[T]` (`freeze` and `frozen_slice`). V2 has no
+    separate `Frozen[T]` capability tier; an immutable buffer is simply a shared `Buf[T]`/`Slice[T]`
+    under Perceus RC.
   - *`Byte` done:* the primitive, one byte per buffer element, and `bytes_compare`. A literal
     is a `Byte` only where the expected type is already known. Left: conversions to and from
     `Int`, `String`, `Bytes`, string literals.
@@ -329,10 +310,9 @@ the features that need both. One item is worked on at a time, in this order.
     ([`iona-mir`](../crates/iona-mir/src/)).
   - *Found by the design pass, and fixed:* scalar locals had stack slots and drop flags, and
     dumped MIR did not parse back.
-  - *Design pass first: optimization hints,* something like `@hint[…]`, telling the optimizer
-    what not to do (`NoOptimize`, `BlackBox`) or what to favor (`OptimizeForSpeed`,
-    `OptimizeForSize`, `BranchUncommon`). The list and the syntax are to be designed
-    ([hints in detail](iona-optimizer.md#hints-in-detail)).
+  - *Optimization hints (syntax decided):* one `@hint[…]` list (`NoOptimize`, `NoInline`,
+    `Inline`, `Speed`, `Size`, `UncommonBranch` on branches) plus `hint.black_box` as an ordinary
+    call ([hints in detail](iona-optimizer.md#hints-in-detail)).
 - [ ] **18. Build: sessions and tasks,** from the literature. Session declarations, `Chan`,
   multi-channel linear `select` with timers (preserving tree-topology CP/GV deadlock freedom),
   and the session intrinsics ([Sessions and tasks](iona-implementation.md#sessions-and-tasks)),
@@ -347,7 +327,8 @@ the features that need both. One item is worked on at a time, in this order.
   borrower loses. A stopped task tree's memory is reclaimed by marking from the surviving roots
   through the layouts' pointer maps ([Stops](iona-implementation.md#stops)). The unit already
   carries the maps.
-  - *Open from reference-rule review:* task boundaries are not yet covered by the reference rules.
+  - *Open:* static `spawn`/`Chan` boundary checking (ownership transfer and non-atomic → atomic RC
+    promotion for cross-task `value` objects).
   - *Proofs:* deferred — M:N scheduling, per-worker arenas with remote-free queues, and atomic
     refcounts for cross-task `value` objects apply known runtime techniques (formalized later if
     desired). Only distinct-endpoint commutation (`P6` below) is genuinely new ground.
@@ -419,8 +400,8 @@ exists.
   and strict resource cleanup is now proven in
   [`Iona/V2/`](../formalization/Iona/V2/) (`blk_exit_forbids_escaping_borrow`,
   `blk_strict_res_no_leak` in [`Resolution.lean`](../formalization/Iona/V2/Resolution.lean)).
-  [`EarlyExit.lean`](../formalization/Iona/Exit/EarlyExit.lean) stays as the earlier reduced
-  model.
+  (The earlier reduced model `Exit/EarlyExit.lean` was removed from the tree; archived in git
+  history.)
 - [ ] **Recursion.** A function table with each body checked once, recursive calls and
   any number of parameters.
 - [x] **P3 Linear soundness.** Every strict owner is consumed exactly once, no reference
