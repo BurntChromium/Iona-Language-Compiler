@@ -520,8 +520,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 && matches!(
                     prim,
                     Primitive::BufPush | Primitive::BufPop | Primitive::BufGrow
-                )
-            {
+                ) {
                 // Perceus CoW guard: no-op when rc == 1, clones when shared.
                 let uniq = self.e.op1(block, Ty::Ptr, Op::Cow(loaded));
                 self.store(slot_ptr, 0, uniq);
@@ -1281,9 +1280,12 @@ impl<'c, 'a> Lower<'c, 'a> {
                         }
                         if prim.is_buffer() {
                             let recv_uniq = ops.first().is_some_and(|op| match *op {
-                                Operand::Move(p) | Operand::Copy(p) => {
-                                    self.f.uniq_locals.get(p.local.ix()).copied().unwrap_or(false)
-                                }
+                                Operand::Move(p) | Operand::Copy(p) => self
+                                    .f
+                                    .uniq_locals
+                                    .get(p.local.ix())
+                                    .copied()
+                                    .unwrap_or(false),
                                 Operand::Const(_) => false,
                             });
                             return self.buffer_call(i, prim, &vals, recv_uniq);

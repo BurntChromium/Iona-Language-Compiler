@@ -1,0 +1,16 @@
+// A non-zero integer wrapper for total division and remainder.
+import std.bool with Bool, True, False
+import std.option with Option, Some, None
+
+lang "non_zero_int" pub opaque type NonZeroInt {
+  value : Int
+
+  // Returns `Some` when `n` is non-zero, otherwise `None`.
+  pub fn new (n : Int) -> Option[NonZeroInt] = match n == 0 {
+    | True -> None
+    | False -> Some (NonZeroInt { value = n })
+  }
+
+  // Extracts the underlying non-zero `Int`.
+  pub fn get (self : view Self) -> Int = self.value
+}

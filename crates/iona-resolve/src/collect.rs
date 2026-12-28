@@ -218,6 +218,8 @@ fn record_lang(mx: &mut Mx<'_, '_>, role: Lang, def: DefId, decl: usize) {
                     }
                     // A string is one record: the bytes it is made of.
                     Lang::String => ctors.is_empty() && has_fields,
+                    // A non-zero int wraps one Int field.
+                    Lang::NonZeroInt => ctors.is_empty() && has_fields,
                     _ => false,
                 }
         }

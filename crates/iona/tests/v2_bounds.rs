@@ -71,3 +71,31 @@ fn main () -> Int = 0\n";
         other => panic!("expected Fn, got {other:?}"),
     }
 }
+
+#[test]
+fn nonzero_int_new_and_get_run() {
+    let src = "import std.nonzero with NonZeroInt\n\
+fn main () -> Int = {\n\
+  let a = match NonZeroInt.new 0 { | Some _ -> 100 | None -> 0 }\n\
+  let b = match NonZeroInt.new 7 { | Some x -> x.get | None -> 0 }\n\
+  a + b\n\
+}\n";
+    let dir = std::env::temp_dir().join(format!("iona-v2-nonzero-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("main.iona");
+    std::fs::write(&path, src).expect("write source");
+    let mut sources = SourceMap::new();
+    let loaded = load_program(&mut sources, &path).expect("load_program");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        !has_errors(&loaded.diagnostics),
+        "unexpected diagnostics: {:?}",
+        loaded.diagnostics
+    );
+    let ran = iona::pipeline::run_main(&loaded.program, &sources, &iona_vm::Limits::default())
+        .expect("run_main");
+    match ran {
+        iona::pipeline::Ran::Value { text, .. } => assert_eq!(text, "7"),
+        iona::pipeline::Ran::Stop { name, .. } => panic!("expected Value, stopped with {name}"),
+    }
+}

@@ -254,25 +254,29 @@ the features that need both. One item is worked on at a time, in this order.
      [iona-architecture.md](iona-architecture.md), [iona-optimizer.md](iona-optimizer.md), and
      [iona-implementation.md](iona-implementation.md) are synced to V2 with `mut` exclusive borrows
      and optional `unique`/`local` boundary qualifiers (FQ1 & FQ2 approved).
-  2. *3-tier capabilities & remove V1 alias-kill machinery:* collapse the 4-tier lattice to
-     3-tier (`plain`, `value`, `strict`), allow `Option`, `Result`, `Vec`, and `Buf` to hold
-     `strict` types, add `Strict`/`Plain`/`Send`/`Wire` bounds, and remove aliasable `edit`,
-     type-based alias kill sets, origin-cap summaries, `disjoint`/`from`, pending match-at-once
-     reference sums, and `speculate`.
-  3. *V2 `Own` pass:* scoped zero-RC `view`, exclusive path-disjoint `mut` with
-     `splitMut`, static uniqueness (`uniq`/`shared`), Perceus `retain`/`drop` insertion, and
-     value-capturing closures — closing V1 audit findings (`calls.rs` quadratic scan,
-     lending-chain quadratic walk, `Own`/SIR ref duplication, trait contract over-approximation,
-     and `std/string.iona` `slot-escape`).
-  4. *Perceus CoW runtime & first-class `Slice`:* SIR/MIR/VM refcount checks (`rc == 1` in-place,
-     `rc > 1` CoW copy on `Buf` mutations), first-class `Slice[T]`, and O(1) value snapshots.
-  5. *Core arithmetic revisions (foundation done):* in-house `BigInt` (`iona-bc/src/bigint.rs`)
-     with byte serialization, `LSB = 1` tagged `i63` helpers (`eval::*_i63`), `Heap` cold-path
-     `BigInt` storage reusing Perceus RC, dedicated `Runtime::IntAdd..IntNeg` intrinsics/VM
-     dispatch, `LangRole::NonZeroInt`, `CapBound` (`Plain`/`Strict`/`Send`/`Wire`), and optional
-     `BoundaryQual` (`Unique`/`Local`) in `own::borrow` are done. `Float` NaN comparisons return
-     `0` in `iona_bc::eval`. Left: front-end/lowering wiring for `Int*`, `NonZeroInt`, `unique`/
-     `local` syntax, capability bounds in `where`, and `split_mut` Core/SIR lowering.
+  2. *3-tier capabilities & remove V1 leftovers (mostly done):* 3-tier lattice (`plain`, `value`,
+     `strict`), `Strict`/`Plain`/`Send`/`Wire` bounds in `where` clauses (checked at instantiation
+     in `iona-infer`), `speculate` removed, `TokenKind::Edit` → `TokenKind::Mut`, and `Frozen[T]`
+     removed (`std/string.iona` migrated to Perceus-RC'd `Buf[Byte]`). Left: full removal of
+     V1 `Contract` SCC loop once `Terminate` reads call matrices directly.
+  3. *V2 `Own` pass (progress):* `Uniq` and `BoundaryQual` deduplicated into `iona-core::capability`,
+     contextual `unique`/`local` parameter qualifiers lowered into `Named::qual`, Perceus `Value`
+     types retainable via `copyable_in` (keeping `Cap::Strict` move-only and `SliceCopy` `Plain`),
+     and O(N) `local_uniq` residue column carried on `Body`. Left: `unique`/`local` call-site/escape
+     diagnostics and `split_mut` Core/SIR lowering.
+  4. *Perceus CoW runtime & first-class `Slice` (done for branchless CoW):* `Buf[T]` uses
+     O(1) `Retain` (`frozen_copy_into`), `BufDelete` uses `heap.release`, `sir::Data::strict`
+     distinguishes `Cap::Strict` from retainable `Cap::Value`, and `sir::Function::uniq_locals`
+     elides `Op::Cow` in MIR for statically unique receivers (`mut_cow_zero_copy_when_uniq`).
+     *Audit note:* `string_run::a_long_literal_and_a_long_concatenation_run` runs in ~177s in debug
+     because `string_push` passes `b` by copy instead of last-use move (triggering CoW clones).
+  5. *Core arithmetic revisions (foundation + `NonZeroInt` module done):* in-house `BigInt`
+     (`iona-bc/src/bigint.rs`) with byte serialization, `LSB = 1` tagged `i63` helpers
+     (`eval::*_i63`), `Heap` cold-path `BigInt` storage reusing Perceus RC, dedicated
+     `Runtime::IntAdd..IntNeg` intrinsics/VM dispatch, and `std/nonzero.iona` (`lang "non_zero_int"`
+     `NonZeroInt.new`/`get`). `Float` NaN comparisons return `0` in `iona_bc::eval`. Left: whole-VM
+     tagged `i63` representation cutover (literals, comparisons, indices, printing) and `NonZeroInt`
+     literal checking for `/` and `%`.
 - [ ] **17. Build: termination (demo slice).** Stratified termination
   ([design revisions](iona-design-revisions.md#totality-termination-concurrency-and-failure)):
   built-in total iteration over finite ranges and collections (`for`/`fold`/ranges, replacing

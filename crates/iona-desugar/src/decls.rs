@@ -488,7 +488,7 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<SymbolId
                     name: String::new(),
                     ty,
                     span,
-                qual: iona_core::BoundaryQual::None,
+                    qual: iona_core::BoundaryQual::None,
                 });
             }
         }
@@ -523,7 +523,7 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<SymbolId
                     name: text,
                     ty,
                     span,
-                qual: iona_core::BoundaryQual::None,
+                    qual: iona_core::BoundaryQual::None,
                 });
             }
         }

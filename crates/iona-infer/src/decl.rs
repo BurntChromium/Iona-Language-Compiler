@@ -264,7 +264,15 @@ pub(crate) fn write_results(
                         .push(not_implemented(program, trait_def, ty, instance.span));
                 }
             }
-            check_cap_bounds(program, *def, instance.callee, &tys, unknown, instance.span, &mut st.diags);
+            check_cap_bounds(
+                program,
+                *def,
+                instance.callee,
+                &tys,
+                unknown,
+                instance.span,
+                &mut st.diags,
+            );
         }
         removed.sort_unstable();
         if !removed.is_empty() {
@@ -358,9 +366,7 @@ fn check_cap_bounds(
         }
         let cap = iona_core::cap_in(&program.cap_ty, ty);
         if bound.satisfied_by_cap(cap) == Some(false) {
-            let shown = program
-                .types
-                .show(ty, &program.defs, &program.symbols);
+            let shown = program.types.show(ty, &program.defs, &program.symbols);
             let bname = bound.name();
             diags.push(
                 Diagnostic::new(

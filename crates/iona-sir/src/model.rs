@@ -980,9 +980,7 @@ impl Module {
     /// Whether a data type is a tag: all its constructors are nullary. A buffer or a frozen buffer has
     /// no constructors, but it is a heap object, never a tag.
     pub fn expected_tag(&self, data: DataId) -> bool {
-        !matches!(
-            self.datas[data.ix()].lang,
-            Some(Lang::Buf | Lang::Slice)
-        ) && self.ctors_of(data).iter().all(|c| c.fields.len == 0)
+        !matches!(self.datas[data.ix()].lang, Some(Lang::Buf | Lang::Slice))
+            && self.ctors_of(data).iter().all(|c| c.fields.len == 0)
     }
 }
