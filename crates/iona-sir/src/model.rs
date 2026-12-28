@@ -449,6 +449,9 @@ pub struct Function {
     pub witnesses: u32,
     /// Witnesses of calls, a run of this array per call.
     pub witness_pool: Vec<Witness>,
+    /// Per-local static uniqueness carried from V2 `Own` (`Body::local_uniq`). When `true`, MIR
+    /// skips the runtime `rc == 1` CoW check on `BufPush`/`BufPop`/`BufGrow`.
+    pub uniq_locals: Vec<bool>,
 }
 
 impl Function {
@@ -478,6 +481,7 @@ impl Function {
             type_args: Vec::new(),
             witnesses: 0,
             witness_pool: Vec::new(),
+            uniq_locals: Vec::new(),
         }
     }
 

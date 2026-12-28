@@ -484,6 +484,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         i: u32,
         prim: Primitive,
         vals: &[ValueId],
+        recv_uniq: bool,
     ) -> Result<ValueId, BuildError> {
         // The element was decided when the intrinsic was made, so it is read here, not worked out.
         let ret = self.sir().intrinsics[i as usize].ret;
@@ -515,10 +516,12 @@ impl<'c, 'a> Lower<'c, 'a> {
         ) {
             let slot_ptr = vals[0];
             let loaded = self.load(slot_ptr, 0, Ty::Ptr);
-            vals[0] = if matches!(
-                prim,
-                Primitive::BufPush | Primitive::BufPop | Primitive::BufGrow
-            ) {
+            vals[0] = if !recv_uniq
+                && matches!(
+                    prim,
+                    Primitive::BufPush | Primitive::BufPop | Primitive::BufGrow
+                )
+            {
                 // Perceus CoW guard: no-op when rc == 1, clones when shared.
                 let uniq = self.e.op1(block, Ty::Ptr, Op::Cow(loaded));
                 self.store(slot_ptr, 0, uniq);
@@ -1268,7 +1271,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                         // A view of an `Int` parameter is read here: the intrinsic takes the `Int`.
                         let ops: Vec<Operand> = self.f.operands_of(args).to_vec();
                         let mut vals = vals;
-                        for (k, (val, op)) in vals.iter_mut().zip(ops).enumerate() {
+                        for (k, (val, op)) in vals.iter_mut().zip(ops.iter().copied()).enumerate() {
                             // An elided view already holds the `Int` the call reads.
                             if is_intrinsic_int_view_param(self.sir(), i, k)
                                 && self.elided_view(op).is_none()
@@ -1277,7 +1280,13 @@ impl<'c, 'a> Lower<'c, 'a> {
                             }
                         }
                         if prim.is_buffer() {
-                            return self.buffer_call(i, prim, &vals);
+                            let recv_uniq = ops.first().is_some_and(|op| match *op {
+                                Operand::Move(p) | Operand::Copy(p) => {
+                                    self.f.uniq_locals.get(p.local.ix()).copied().unwrap_or(false)
+                                }
+                                Operand::Const(_) => false,
+                            });
+                            return self.buffer_call(i, prim, &vals, recv_uniq);
                         }
                         if prim == Primitive::BytesCompare {
                             return Ok(self.bytes_compare_call(&vals));

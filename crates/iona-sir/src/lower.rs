@@ -1815,6 +1815,17 @@ impl<'a> Lowering<'a> {
                 },
             });
         }
+        let mut uniq_locals = vec![false; self.locals.len()];
+        if let Some(body) = self.body {
+            for (core_idx, &sir_local) in self.local_of.iter().enumerate() {
+                if let Some(lid) = sir_local
+                    && body.local_uniq.get(core_idx) == Some(&iona_core::Uniq::Uniq)
+                    && lid.ix() < uniq_locals.len()
+                {
+                    uniq_locals[lid.ix()] = true;
+                }
+            }
+        }
         let name = self.m.sym(name);
         Function {
             name,
@@ -1834,6 +1845,7 @@ impl<'a> Lowering<'a> {
             type_args: std::mem::take(&mut self.type_args),
             witnesses: 0,
             witness_pool: std::mem::take(&mut self.witnesses),
+            uniq_locals,
         }
     }
 }
