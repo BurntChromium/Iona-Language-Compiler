@@ -239,6 +239,7 @@ pub fn extend(program: &mut Program) {
     for (t, slot) in memo.iter_mut().enumerate().take(start) {
         *slot = Some(cap_ty[t]);
     }
+    let mut visiting = vec![false; len];
     for t in start..len {
         let cap = cap_of(
             TypeId::new(t),
@@ -248,6 +249,7 @@ pub fn extend(program: &mut Program) {
             recursive,
             owners,
             &mut memo,
+            &mut visiting,
         );
         cap_ty.push(cap);
         owned_ty.push(cap.is_owned());
@@ -257,6 +259,7 @@ pub fn extend(program: &mut Program) {
 
 /// The 3-tier capability of one type, memoized in `memo`, matching `capOf` in
 /// `formalization/Iona/V2/Syntax.lean`.
+#[allow(clippy::too_many_arguments)]
 fn cap_of(
     t: TypeId,
     types: &Types,
@@ -265,21 +268,28 @@ fn cap_of(
     recursive: &[bool],
     owners: Owners,
     memo: &mut [Option<Cap>],
+    visiting: &mut [bool],
 ) -> Cap {
     if let Some(known) = memo[t.index()] {
         return known;
     }
+    if visiting[t.index()] {
+        return Cap::Value;
+    }
+    visiting[t.index()] = true;
     let cap = match types.get(t) {
         Ty::Int | Ty::Ref(..) | Ty::Unknown => Cap::Plain,
         // Unbounded type parameters and rigid projections default to `Value` (non-strict).
         Ty::Param { .. } | Ty::Proj { .. } => Cap::Value,
-        Ty::Data(d) => cap_data(d, types, defs, instances, recursive, owners, memo),
+        Ty::Data(d) => cap_data(d, types, defs, instances, recursive, owners, memo, visiting),
         // An error union's capability is the join of its members'.
         Ty::Union(index) => types
             .union_members(index)
             .iter()
             .fold(Cap::Plain, |acc, &m| {
-                acc.join(cap_data(m, types, defs, instances, recursive, owners, memo))
+                acc.join(cap_data(
+                    m, types, defs, instances, recursive, owners, memo, visiting,
+                ))
             }),
         Ty::Apply(..) => {
             let (head, args) = spine(types, t);
@@ -287,7 +297,7 @@ fn cap_of(
                 Ty::Data(d) if Some(d) == owners.buf => {
                     // `Buf[T]` is `Strict` iff `T` is `Strict`, otherwise `Value`.
                     let elem_cap = args.first().map_or(Cap::Plain, |&e| {
-                        cap_of(e, types, defs, instances, recursive, owners, memo)
+                        cap_of(e, types, defs, instances, recursive, owners, memo, visiting)
                     });
                     if elem_cap.is_strict() {
                         Cap::Strict
@@ -301,13 +311,9 @@ fn cap_of(
                     let field_join = instances.get(&t).map_or(Cap::Value, |per_ctor| {
                         per_ctor.iter().fold(Cap::Plain, |acc, fields| {
                             fields.iter().fold(acc, |acc, &ty| {
-                                if ty == t {
-                                    acc
-                                } else {
-                                    acc.join(cap_of(
-                                        ty, types, defs, instances, recursive, owners, memo,
-                                    ))
-                                }
+                                acc.join(cap_of(
+                                    ty, types, defs, instances, recursive, owners, memo, visiting,
+                                ))
                             })
                         })
                     });
@@ -316,7 +322,9 @@ fn cap_of(
                 Ty::Data(_) => match instances.get(&t) {
                     Some(per_ctor) => per_ctor.iter().fold(Cap::Plain, |acc, fields| {
                         fields.iter().fold(acc, |acc, &ty| {
-                            acc.join(cap_of(ty, types, defs, instances, recursive, owners, memo))
+                            acc.join(cap_of(
+                                ty, types, defs, instances, recursive, owners, memo, visiting,
+                            ))
                         })
                     }),
                     None => Cap::Value,
@@ -325,6 +333,7 @@ fn cap_of(
             }
         }
     };
+    visiting[t.index()] = false;
     memo[t.index()] = Some(cap);
     cap
 }
@@ -337,6 +346,7 @@ struct Owners {
 }
 
 /// The capability of a declared data type.
+#[allow(clippy::too_many_arguments)]
 fn cap_data(
     d: DefId,
     types: &Types,
@@ -345,6 +355,7 @@ fn cap_data(
     recursive: &[bool],
     owners: Owners,
     memo: &mut [Option<Cap>],
+    visiting: &mut [bool],
 ) -> Cap {
     let def = &defs[d.index()];
     match &def.kind {
@@ -354,9 +365,9 @@ fn cap_data(
             ctor_fields_of(defs, ctor)
                 .iter()
                 .fold(acc, |acc, field| match field.ty {
-                    Some(ty) => {
-                        acc.join(cap_of(ty, types, defs, instances, recursive, owners, memo))
-                    }
+                    Some(ty) => acc.join(cap_of(
+                        ty, types, defs, instances, recursive, owners, memo, visiting,
+                    )),
                     None => acc,
                 })
         }),

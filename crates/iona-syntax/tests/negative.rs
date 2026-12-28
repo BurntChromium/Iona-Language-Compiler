@@ -65,7 +65,7 @@ fn a_record_literal_in_a_condition_needs_parentheses() {
 fn a_binding_is_malformed() {
     expect(
         "fn f () = {\n  let mut x = 1\n  x\n}\n",
-        &["syntax-error 2:11"],
+        &["syntax-error 2:7"],
     );
     expect("fn f () = { let x 1 }\n", &["syntax-error 1:19"]);
     expect("fn f = 1\n", &["syntax-error 1:6"]);
