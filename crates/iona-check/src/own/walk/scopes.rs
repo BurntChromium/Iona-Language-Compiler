@@ -145,12 +145,32 @@ impl<'a, 'e> Walker<'a, 'e> {
             .iter()
             .enumerate()
             .map(|(i, e)| {
+                if i < self.body.param_count as usize {
+                    return None;
+                }
                 let ty = self.local_ty.get(i).copied().flatten()?;
                 let cap = self.env.program.cap_of(ty);
                 self.store.to_ventry(e.as_ref(), cap)
             })
             .collect();
-        let _ = super::super::v2::check_vdone(u32::MAX, &ctx);
+        match super::super::v2::check_vdone(u32::MAX, &ctx) {
+            Ok(()) => {}
+            Err(super::super::v2::V2Error::BorrowEscape { local }) => {
+                if !self
+                    .diags
+                    .iter()
+                    .any(|d| d.code == iona_base::Code::ReferenceEscapes)
+                {
+                    let name = self.shown_local(local);
+                    self.error(diag::reference_escapes(&name, root_span, root_span));
+                }
+            }
+            Err(super::super::v2::V2Error::StrictLeak { local }) => {
+                let name = self.shown_local(local);
+                self.error(diag::strict_leak(&name, root_span));
+            }
+            Err(_) => {}
+        }
     }
 }
 

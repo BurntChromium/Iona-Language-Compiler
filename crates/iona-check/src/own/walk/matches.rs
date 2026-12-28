@@ -122,10 +122,17 @@ impl<'a, 'e> Walker<'a, 'e> {
             if let Some(ty) = self.local_ty[id as usize] {
                 let cap = self.env.program.cap_of(ty);
                 let mut acc = vec![self.store.to_ventry(entries[0].as_ref(), cap)];
+                let span = self.body.origin[node];
                 for e in &entries[1..] {
                     let next = vec![self.store.to_ventry(e.as_ref(), cap)];
-                    if let Ok(outcome) = super::super::v2::join_contexts(&acc, &next) {
-                        acc = outcome.ctx;
+                    match super::super::v2::join_contexts(&acc, &next) {
+                        Ok(outcome) => acc = outcome.ctx,
+                        Err(super::super::v2::V2Error::StrictBranchMismatch { .. }) => {
+                            let name = self.shown_local(id);
+                            self.error(diag::strict_branch_mismatch(&name, span));
+                            break;
+                        }
+                        Err(_) => {}
                     }
                 }
             }

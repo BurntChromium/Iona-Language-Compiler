@@ -146,3 +146,23 @@ pub fn not_copyable_param(name: &str, param: &str, span: Span) -> Diagnostic {
     .with_primary(span, format!("{name} is copied here"))
     .with_help("a type parameter has no copy: move the value, or take it as `view` to read it")
 }
+
+/// A `Strict` value consumed on one branch of a match while left live on another.
+pub fn strict_branch_mismatch(subject: &str, span: Span) -> Diagnostic {
+    Diagnostic::new(
+        Code::UseAfterMove,
+        format!("{subject} is a strict value consumed on one branch but not another"),
+    )
+    .with_primary(span, "branches disagree on consuming this strict value")
+    .with_help("consume the strict value on every branch, or on none")
+}
+
+/// A `Strict` value left unconsumed at a block or function exit boundary.
+pub fn strict_leak(subject: &str, span: Span) -> Diagnostic {
+    Diagnostic::new(
+        Code::UseAfterMove,
+        format!("{subject} is a strict value that is not consumed before leaving scope"),
+    )
+    .with_primary(span, "strict value still live here")
+    .with_help("consume or return the strict value before exiting this scope")
+}
