@@ -7,8 +7,8 @@
 //! returns to the instruction after the `RELEASE`, and then the object's storage is freed.
 //!
 //! **Choice (not in the design).** A task's state is held in one [`Frame`] per active call, and
-//! the current instruction is the frame's `pc`. Each step copies the top frame, so there are no
-//! cached locals to keep in step with the stacks.
+//! [`Machine::execute`] caches the running frame's fields in locals, flushing `pc` back on frame
+//! transitions and halts so traces stay exact.
 
 use iona_bc::eval;
 use iona_bc::insn::Insn;
@@ -367,14 +367,6 @@ impl<'p> Machine<'p> {
         Ok(index)
     }
 
-    fn jump(&mut self, target: usize, here: usize) -> Result<(), Halt> {
-        if target <= here {
-            self.tick()?;
-        }
-        self.top()?.pc = target as u32;
-        Ok(())
-    }
-
     /// The object a counted operation or a store works on, from a pointer to its start.
     fn object_slot(&self, pointer: u64) -> Result<usize, Halt> {
         match pointer::index(pointer) {
@@ -459,20 +451,28 @@ impl<'p> Machine<'p> {
 
     /// Runs instructions until the entry frame returns, or the run halts.
     fn execute(&mut self) -> Result<Vec<u64>, Halt> {
+        let mut frame = *self
+            .frames
+            .last()
+            .ok_or_else(|| internal("no frame is running"))?;
         loop {
-            if let Some(values) = self.step()? {
-                return Ok(values);
+            match self.step(&mut frame) {
+                Ok(Some(values)) => return Ok(values),
+                Ok(None) => {}
+                Err(halt) => {
+                    if let Some(top) = self.frames.last_mut() {
+                        top.pc = frame.pc;
+                    }
+                    return Err(halt);
+                }
             }
         }
     }
 
-    /// Runs one instruction. Returns the entry point's results when it returns from the entry.
-    fn step(&mut self) -> Result<Option<Vec<u64>>, Halt> {
+    /// Runs one instruction against the cached top `frame`. Returns the entry point's results
+    /// when it returns from the entry.
+    fn step(&mut self, frame: &mut Frame) -> Result<Option<Vec<u64>>, Halt> {
         let program = self.program;
-        let frame = *self
-            .frames
-            .last()
-            .ok_or_else(|| internal("no frame is running"))?;
         let insn: Insn = *program
             .verified
             .code
@@ -480,8 +480,7 @@ impl<'p> Machine<'p> {
             .ok_or_else(|| internal("the program counter is outside the code"))?;
         let here = frame.pc as usize;
         let base = frame.base;
-        let next = frame.pc + 1;
-        self.top()?.pc = next;
+        frame.pc += 1;
         let c = insn.x as u8;
         match insn.op {
             Op::Mov => {
@@ -628,21 +627,40 @@ impl<'p> Machine<'p> {
                 if object.count == 0 {
                     // The drop function runs in a frame above this one, and returns to the
                     // instruction after this `RELEASE`.
+                    self.top()?.pc = frame.pc;
                     let regs = usize::from(self.function(frame.function)?.regs);
                     let new_base = base + regs;
                     self.enter(insn.x as u32, new_base, Some(pointer))?;
                     self.regs[new_base] = pointer;
+                    *frame = *self
+                        .frames
+                        .last()
+                        .ok_or_else(|| internal("no frame is running"))?;
                 }
             }
-            Op::Jmp => self.jump(insn.x as usize, here)?,
+            Op::Jmp => {
+                let target = insn.x as usize;
+                if target <= here {
+                    self.tick()?;
+                }
+                frame.pc = target as u32;
+            }
             Op::Jt => {
                 if self.get(base, insn.a) != 0 {
-                    self.jump(insn.x as usize, here)?;
+                    let target = insn.x as usize;
+                    if target <= here {
+                        self.tick()?;
+                    }
+                    frame.pc = target as u32;
                 }
             }
             Op::Jf => {
                 if self.get(base, insn.a) == 0 {
-                    self.jump(insn.x as usize, here)?;
+                    let target = insn.x as usize;
+                    if target <= here {
+                        self.tick()?;
+                    }
+                    frame.pc = target as u32;
                 }
             }
             Op::Switch => {
@@ -658,31 +676,63 @@ impl<'p> Machine<'p> {
                 {
                     Some(&target) => target,
                     None => table.default,
-                };
-                self.jump(target as usize, here)?;
+                } as usize;
+                if target <= here {
+                    self.tick()?;
+                }
+                frame.pc = target as u32;
             }
             Op::Call => {
                 self.tick()?;
+                self.top()?.pc = frame.pc;
                 self.enter(insn.x as u32, base + usize::from(insn.a), None)?;
+                *frame = *self
+                    .frames
+                    .last()
+                    .ok_or_else(|| internal("no frame is running"))?;
             }
             Op::CallR => {
                 let value = self.get(base, insn.b);
                 let callee = self.dynamic_target(value, None)?;
                 self.tick()?;
+                self.top()?.pc = frame.pc;
                 self.enter(callee, base + usize::from(insn.a), None)?;
+                *frame = *self
+                    .frames
+                    .last()
+                    .ok_or_else(|| internal("no frame is running"))?;
             }
             Op::Tail => {
                 self.tick()?;
+                self.top()?.pc = frame.pc;
                 self.tail(insn.x as u32, insn.a)?;
+                *frame = *self
+                    .frames
+                    .last()
+                    .ok_or_else(|| internal("no frame is running"))?;
             }
             Op::TailR => {
                 let value = self.get(base, insn.b);
                 let results = self.function(frame.function)?.results;
                 let callee = self.dynamic_target(value, Some(results))?;
                 self.tick()?;
+                self.top()?.pc = frame.pc;
                 self.tail(callee, insn.a)?;
+                *frame = *self
+                    .frames
+                    .last()
+                    .ok_or_else(|| internal("no frame is running"))?;
             }
-            Op::Ret => return self.ret(base, insn.a, insn.b),
+            Op::Ret => {
+                let result = self.ret(base, insn.a, insn.b)?;
+                if result.is_none() {
+                    *frame = *self
+                        .frames
+                        .last()
+                        .ok_or_else(|| internal("no frame is running"))?;
+                }
+                return Ok(result);
+            }
             Op::Unreachable => return Err(Fault::Unreachable.into()),
             Op::Intr => {
                 let intrinsic = program.verified.unit.intrinsics.get(insn.x as usize);
