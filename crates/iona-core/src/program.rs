@@ -96,7 +96,7 @@ pub enum UseMode {
     Move,
     Copy,
     View,
-    Edit,
+    Mut,
 }
 
 /// Why a path occurrence in a checked surface body moves its value. Decided with the use modes,
@@ -1031,7 +1031,7 @@ pub fn occurrence_result<T: Copy>(
         (true, UseMode::Move) if !has_fields => root,
         (_, UseMode::Move | UseMode::Copy) => place,
         (_, UseMode::View) => reference(RefMode::View, place),
-        (_, UseMode::Edit) => reference(RefMode::Edit, place),
+        (_, UseMode::Mut) => reference(RefMode::Mut, place),
     }
 }
 

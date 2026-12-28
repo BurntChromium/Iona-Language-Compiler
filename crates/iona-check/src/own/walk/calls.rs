@@ -23,7 +23,7 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
         let passes_edit = args
             .iter()
-            .any(|&a| matches!(self.env.deref(body.ty[a]), Some((RefMode::Edit, _))));
+            .any(|&a| matches!(self.env.deref(body.ty[a]), Some((RefMode::Mut, _))));
         if !passes_edit {
             return;
         }
@@ -302,7 +302,7 @@ pub(super) fn intrinsic_contract(
                     | Primitive::FrozenSlice
             )
         );
-        if mode == RefMode::Edit && shape {
+        if mode == RefMode::Mut && shape {
             contract.writes.push((i, Vec::new()));
         }
         let contents = Step {

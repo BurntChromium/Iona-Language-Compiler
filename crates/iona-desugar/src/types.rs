@@ -174,7 +174,7 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
             NodeKind::TyRef => {
                 let mode = match ds.token_kind(node) {
                     TokenKind::View => RefMode::View,
-                    _ => RefMode::Edit,
+                    _ => RefMode::Mut,
                 };
                 modes.push(mode);
                 node = *ds.kids(node).last()?;

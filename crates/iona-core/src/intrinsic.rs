@@ -111,7 +111,7 @@ const INT2: &[Shape] = &[Shape::Scalar(Int), Shape::Scalar(Int)];
 const INT1: &[Shape] = &[Shape::Scalar(Int)];
 const BUF_VIEW: &[Shape] = &[Shape::BufRef(RefMode::View)];
 const BUF_VIEW_INDEX: &[Shape] = &[Shape::BufRef(RefMode::View), Shape::Scalar(Int)];
-const BUF_EDIT_INDEX: &[Shape] = &[Shape::BufRef(RefMode::Edit), Shape::Scalar(Int)];
+const BUF_EDIT_INDEX: &[Shape] = &[Shape::BufRef(RefMode::Mut), Shape::Scalar(Int)];
 const SLICE_VIEW: &[Shape] = &[Shape::SliceRef(RefMode::View)];
 const BYTES_COMPARE: &[Shape] = &[
     Shape::ByteSliceRef(RefMode::View),
@@ -119,15 +119,15 @@ const BYTES_COMPARE: &[Shape] = &[
 ];
 const FROZEN_VIEW: &[Shape] = &[Shape::FrozenRef(RefMode::View)];
 const SLICE_VIEW_INDEX: &[Shape] = &[Shape::SliceRef(RefMode::View), Shape::Scalar(Int)];
-const SLICE_EDIT_INDEX: &[Shape] = &[Shape::SliceRef(RefMode::Edit), Shape::Scalar(Int)];
+const SLICE_EDIT_INDEX: &[Shape] = &[Shape::SliceRef(RefMode::Mut), Shape::Scalar(Int)];
 const SLICE_EDIT_TWO_INDEX: &[Shape] = &[
-    Shape::SliceRef(RefMode::Edit),
+    Shape::SliceRef(RefMode::Mut),
     Shape::Scalar(Int),
     Shape::Scalar(Int),
 ];
 const SLICE_COPY: &[Shape] = &[
     Shape::SliceRef(RefMode::View),
-    Shape::SliceRef(RefMode::Edit),
+    Shape::SliceRef(RefMode::Mut),
 ];
 
 /// The closed set. A name is in the set exactly when it has a row here.
@@ -153,19 +153,19 @@ pub const TABLE: &[Row] = &[
     Row {
         prim: Primitive::BufPush,
         name: "buf_push",
-        params: &[Shape::BufRef(RefMode::Edit), Shape::Elem],
+        params: &[Shape::BufRef(RefMode::Mut), Shape::Elem],
         ret: Shape::ResultElem,
     },
     Row {
         prim: Primitive::BufPop,
         name: "buf_pop",
-        params: &[Shape::BufRef(RefMode::Edit)],
+        params: &[Shape::BufRef(RefMode::Mut)],
         ret: Shape::Option,
     },
     Row {
         prim: Primitive::BufGrow,
         name: "buf_grow",
-        params: &[Shape::BufRef(RefMode::Edit), Shape::Scalar(Int)],
+        params: &[Shape::BufRef(RefMode::Mut), Shape::Scalar(Int)],
         ret: Shape::Unit,
     },
     Row {
@@ -184,7 +184,7 @@ pub const TABLE: &[Row] = &[
         prim: Primitive::BufAtEdit,
         name: "buf_at_edit",
         params: BUF_EDIT_INDEX,
-        ret: Shape::OptionRef(RefMode::Edit),
+        ret: Shape::OptionRef(RefMode::Mut),
     },
     Row {
         prim: Primitive::BufSlice,
@@ -195,8 +195,8 @@ pub const TABLE: &[Row] = &[
     Row {
         prim: Primitive::BufSliceEdit,
         name: "buf_slice_edit",
-        params: &[Shape::BufRef(RefMode::Edit)],
-        ret: Shape::SliceRef(RefMode::Edit),
+        params: &[Shape::BufRef(RefMode::Mut)],
+        ret: Shape::SliceRef(RefMode::Mut),
     },
     Row {
         prim: Primitive::SliceLen,
@@ -214,7 +214,7 @@ pub const TABLE: &[Row] = &[
         prim: Primitive::SliceAtEdit,
         name: "slice_at_edit",
         params: SLICE_EDIT_INDEX,
-        ret: Shape::OptionRef(RefMode::Edit),
+        ret: Shape::OptionRef(RefMode::Mut),
     },
     Row {
         prim: Primitive::SliceSwap,
@@ -694,19 +694,19 @@ fn shape_name(shape: Shape) -> &'static str {
         Shape::Elem => "T",
         Shape::Buf => "Buf[T]",
         Shape::SliceRef(RefMode::View) => "view Slice[T]",
-        Shape::SliceRef(RefMode::Edit) => "edit Slice[T]",
+        Shape::SliceRef(RefMode::Mut) => "edit Slice[T]",
         Shape::ByteSliceRef(RefMode::View) => "view Slice[Byte]",
-        Shape::ByteSliceRef(RefMode::Edit) => "edit Slice[Byte]",
+        Shape::ByteSliceRef(RefMode::Mut) => "edit Slice[Byte]",
         Shape::BufRef(RefMode::View) => "view Buf[T]",
-        Shape::BufRef(RefMode::Edit) => "edit Buf[T]",
+        Shape::BufRef(RefMode::Mut) => "edit Buf[T]",
         Shape::Option => "Option[T]",
         Shape::OptionRef(RefMode::View) => "Option[view T]",
-        Shape::OptionRef(RefMode::Edit) => "Option[edit T]",
+        Shape::OptionRef(RefMode::Mut) => "Option[edit T]",
         Shape::ResultElem => "Result[Unit, T]",
         Shape::ResultBuf => "Result[Unit, Buf[T]]",
         Shape::Frozen => "Frozen[T]",
         Shape::FrozenRef(RefMode::View) => "view Frozen[T]",
-        Shape::FrozenRef(RefMode::Edit) => "edit Frozen[T]",
+        Shape::FrozenRef(RefMode::Mut) => "edit Frozen[T]",
     }
 }
 

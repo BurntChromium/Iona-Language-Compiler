@@ -1127,11 +1127,11 @@ impl<'a> Lowering<'a> {
                             ty: pty,
                         }
                     }
-                    UseMode::View | UseMode::Edit => {
+                    UseMode::View | UseMode::Mut => {
                         let rmode = if mode == UseMode::View {
                             RefMode::View
                         } else {
-                            RefMode::Edit
+                            RefMode::Mut
                         };
                         let ty = self.ty(body.ty[i])?;
                         let roots = self.roots_of(i, ty)?;
@@ -1848,6 +1848,6 @@ fn whole(local: LocalId) -> Place {
 fn ref_mode(mode: CoreRef) -> RefMode {
     match mode {
         CoreRef::View => RefMode::View,
-        CoreRef::Edit => RefMode::Edit,
+        CoreRef::Mut => RefMode::Mut,
     }
 }

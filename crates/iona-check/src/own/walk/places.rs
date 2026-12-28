@@ -164,7 +164,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 }
                 self.vals.push(Val::Value);
             }
-            UseMode::View | UseMode::Edit => {
+            UseMode::View | UseMode::Mut => {
                 let now = self.store.tick();
                 let root = self.root_origin(chain.root, now);
                 let steps = self.chain_steps(chain);
@@ -172,7 +172,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 let mode = if mode == UseMode::View {
                     RefMode::View
                 } else {
-                    RefMode::Edit
+                    RefMode::Mut
                 };
                 self.vals.push(Val::Ref {
                     mode,
@@ -252,8 +252,8 @@ impl<'a, 'e> Walker<'a, 'e> {
                 self.contract.reads.extend(reads);
                 self.vals.push(Val::Value);
             }
-            UseMode::View | UseMode::Edit => {
-                if mode == UseMode::Edit && borrow_mode == RefMode::View {
+            UseMode::View | UseMode::Mut => {
+                if mode == UseMode::Mut && borrow_mode == RefMode::View {
                     let view = self.shown_local(chain.root);
                     self.error(diag::edit_through_view(&name, &view, chain.span, borrow));
                     self.store.set_local(chain.root, Entry::Dead(None));
@@ -266,7 +266,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 let new_mode = if mode == UseMode::View {
                     RefMode::View
                 } else {
-                    RefMode::Edit
+                    RefMode::Mut
                 };
                 self.vals.push(Val::Ref {
                     mode: new_mode,

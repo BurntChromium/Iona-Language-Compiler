@@ -85,7 +85,7 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
             (Kind::Local | Kind::Field, Ctx::Ref(mode)) => {
                 let mode = match mode {
                     RefMode::View => UseMode::View,
-                    RefMode::Edit => UseMode::Edit,
+                    RefMode::Mut => UseMode::Mut,
                 };
                 set_path(tree, cx, &mut facts, node, mode, None);
             }
@@ -277,7 +277,7 @@ fn set_path_in(
     if facts.pending[local] {
         match mode {
             UseMode::Move => facts.moved[local] = true,
-            UseMode::Edit => {
+            UseMode::Mut => {
                 facts.written[local] = true;
                 facts.referenced[local] = true;
             }
@@ -350,7 +350,7 @@ fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) 
     let mode = if moved {
         UseMode::Move
     } else if written {
-        UseMode::Edit
+        UseMode::Mut
     } else {
         UseMode::View
     };
@@ -360,7 +360,7 @@ fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) 
     // reference as a reference already, so the owned part is taken first.
     let reference = match mode {
         UseMode::Move => None,
-        UseMode::Edit => Some(RefMode::Edit),
+        UseMode::Mut => Some(RefMode::Mut),
         UseMode::View | UseMode::Copy => Some(RefMode::View),
     };
     for &arm in arms {

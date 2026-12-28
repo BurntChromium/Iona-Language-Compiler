@@ -390,7 +390,7 @@ impl Mono<'_> {
                 let inner = self.core_of_out(inner)?;
                 let mode = match mode {
                     crate::model::RefMode::View => iona_core::RefMode::View,
-                    crate::model::RefMode::Edit => iona_core::RefMode::Edit,
+                    crate::model::RefMode::Mut => iona_core::RefMode::Mut,
                 };
                 Ok(self.core.types.intern(CoreTy::Ref(mode, inner)))
             }

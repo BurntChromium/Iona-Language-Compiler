@@ -159,7 +159,7 @@ impl<'a> Env<'a> {
     /// The mode of the references a value of `ty` holds: edit when any of them is an edit reference.
     pub fn sum_mode(&self, ty: TypeId) -> RefMode {
         if self.ref_facts(ty).edit {
-            RefMode::Edit
+            RefMode::Mut
         } else {
             RefMode::View
         }
@@ -181,7 +181,7 @@ impl<'a> Env<'a> {
             Ty::Ref(mode, inner) => {
                 join(RefFacts {
                     holds: true,
-                    edit: mode == RefMode::Edit || self.ref_facts(inner).edit,
+                    edit: mode == RefMode::Mut || self.ref_facts(inner).edit,
                 });
             }
             Ty::Apply(head, arg) => {

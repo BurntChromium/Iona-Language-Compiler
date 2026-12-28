@@ -443,7 +443,7 @@ fn print_stmt(
             out.push_str(match mode {
                 MatchMode::Move => "move",
                 MatchMode::Ref(RefMode::View) => "view",
-                MatchMode::Ref(RefMode::Edit) => "edit",
+                MatchMode::Ref(RefMode::Mut) => "mut",
             });
             out.push_str(" {\n");
             tasks.push(Task::Text(close(depth)));
