@@ -1002,6 +1002,9 @@ impl Walker<'_, '_, '_> {
             Ns::Type => format!("cannot find type `{text}` in this scope"),
         };
         if ns == Ns::Type && self.naming_trait {
+            if matches!(text.as_str(), "Plain" | "Strict" | "Send" | "Wire") {
+                return;
+            }
             let diagnostic = Diagnostic::new(
                 Code::UnknownTrait,
                 format!("`{text}` is not a trait in scope"),

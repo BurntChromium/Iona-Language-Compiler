@@ -441,6 +441,7 @@ impl<'r> Ds<'r> {
             test_only: false,
             owner: None,
             bounds: Vec::new(),
+            cap_bounds: Vec::new(),
             effects: Default::default(),
             partial: false,
         });
@@ -538,6 +539,7 @@ impl<'r> Ds<'r> {
             name: name.to_string(),
             ty,
             span,
+            qual: iona_core::BoundaryQual::None,
         }
     }
 }

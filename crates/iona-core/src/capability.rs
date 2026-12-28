@@ -82,6 +82,27 @@ pub enum CapBound {
 }
 
 impl CapBound {
+    /// Parses a capability bound keyword (`Plain`, `Strict`, `Send`, `Wire`).
+    pub fn from_name(name: &str) -> Option<CapBound> {
+        match name {
+            "Plain" => Some(CapBound::Plain),
+            "Strict" => Some(CapBound::Strict),
+            "Send" => Some(CapBound::Send),
+            "Wire" => Some(CapBound::Wire),
+            _ => None,
+        }
+    }
+
+    /// Display name of the capability bound.
+    pub const fn name(self) -> &'static str {
+        match self {
+            CapBound::Plain => "Plain",
+            CapBound::Strict => "Strict",
+            CapBound::Send => "Send",
+            CapBound::Wire => "Wire",
+        }
+    }
+
     /// Checks whether a concrete [`Cap`] satisfies `Plain` or `Strict` bounds.
     /// (`Send` and `Wire` depend on additional type structure checked by inference/sessions.)
     pub const fn satisfied_by_cap(self, cap: Cap) -> Option<bool> {
@@ -90,6 +111,54 @@ impl CapBound {
             CapBound::Strict => Some(cap.is_strict()),
             CapBound::Send | CapBound::Wire => None,
         }
+    }
+}
+
+/// Static uniqueness of a live `Value` binding (`Uniq` in `V2/Syntax.lean`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Uniq {
+    /// Statically guaranteed `rc == 1` (`AllRcOne` in `V2/Heap.lean`).
+    Uniq,
+    /// Possibly aliased (`rc >= 1`); runtime CoW checks `rc == 1`.
+    #[default]
+    Shared,
+}
+
+impl Uniq {
+    /// Lattice meet used by `pair` (`joinUniq` in `V2/Typing.lean`) and `BelowV` joins.
+    pub const fn join(self, other: Uniq) -> Uniq {
+        match (self, other) {
+            (Uniq::Uniq, Uniq::Uniq) => Uniq::Uniq,
+            _ => Uniq::Shared,
+        }
+    }
+}
+
+/// Optional OxCaml-style boundary qualifier on parameter/return signatures (FQ1).
+/// Normal unannotated code uses `BoundaryQual::None` with seamless Perceus fallback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BoundaryQual {
+    #[default]
+    None,
+    /// Guarantees `rc == 1` on entry/exit (`unique T <: T`) for branchless in-place mutation.
+    Unique,
+    /// Guarantees non-escaping scoped borrow (`T <: local T`) with zero RC traffic.
+    Local,
+}
+
+impl BoundaryQual {
+    /// Checks whether a caller holding uniqueness `actual` satisfies a parameter's boundary.
+    pub const fn accepts_uniq(self, actual: Uniq) -> bool {
+        match self {
+            BoundaryQual::Unique => matches!(actual, Uniq::Uniq),
+            BoundaryQual::None | BoundaryQual::Local => true,
+        }
+    }
+
+    /// Checks whether a value with qualifier `self` may escape its enclosing scope (e.g. be
+    /// returned, captured by a reusable closure, or stored in a container).
+    pub const fn may_escape(self) -> bool {
+        !matches!(self, BoundaryQual::Local)
     }
 }
 

@@ -196,6 +196,13 @@ impl<'a> Parser<'a> {
             let name = self.expect(K::Lower, "a parameter name")?;
             self.leaf(N::Name, name);
             self.expect(K::Colon, "`:` after the parameter name")?;
+            if self.at(K::Lower)
+                && matches!(self.text_of(self.pos), "unique" | "local")
+                && !matches!(self.kind_at(1), K::RParen | K::Comma)
+            {
+                let q = self.bump();
+                self.leaf(N::Kw, q);
+            }
             self.type_()?;
             if self.at(K::Comma) {
                 return self.fail(

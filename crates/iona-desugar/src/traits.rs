@@ -970,6 +970,12 @@ pub(crate) fn add_bounds(ds: &mut Ds<'_>, constraint: usize, def: DefId) {
                     push_bound(ds, def, param, trait_def, name_span);
                 }
             }
+            _ if iona_core::CapBound::from_name(&text).is_some() => {
+                let bound = iona_core::CapBound::from_name(&text).expect("checked is_some");
+                ds.program.defs[def.index()]
+                    .cap_bounds
+                    .push((param, bound, name_span));
+            }
             _ => {
                 ds.diags.push(
                     Diagnostic::new(Code::UnknownTrait, format!("`{text}` is not a trait"))

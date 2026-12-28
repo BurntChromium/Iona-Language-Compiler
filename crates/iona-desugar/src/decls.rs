@@ -471,6 +471,7 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<SymbolId
                 name: "value".to_string(),
                 ty,
                 span,
+                qual: iona_core::BoundaryQual::None,
             });
             let value = ds.program.symbol("value");
             field_index.insert(value, 0);
@@ -487,6 +488,7 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<SymbolId
                     name: String::new(),
                     ty,
                     span,
+                qual: iona_core::BoundaryQual::None,
                 });
             }
         }
@@ -521,6 +523,7 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<SymbolId
                     name: text,
                     ty,
                     span,
+                qual: iona_core::BoundaryQual::None,
                 });
             }
         }
@@ -580,11 +583,17 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
             // A parameter may be an error union, as may a result.
             ds.union_here = true;
             let ty = ty_node.and_then(|t| translate(ds, t));
+            let qual = match ds.child(param, NodeKind::Kw).map(|q| ds.text(q)) {
+                Some("unique") => iona_core::BoundaryQual::Unique,
+                Some("local") => iona_core::BoundaryQual::Local,
+                _ => iona_core::BoundaryQual::None,
+            };
             params.push(Named {
                 hidden: None,
                 name: text,
                 ty,
                 span,
+                qual,
             });
         }
     }

@@ -276,6 +276,7 @@ fn new_def(ctx: &mut Ctx<'_, '_>, name: String, span: Span, kind: DefKind) -> De
         test_only: false,
         owner: None,
         bounds: Vec::new(),
+        cap_bounds: Vec::new(),
         effects: Default::default(),
         partial: false,
     });

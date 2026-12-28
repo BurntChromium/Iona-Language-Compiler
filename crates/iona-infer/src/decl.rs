@@ -264,6 +264,7 @@ pub(crate) fn write_results(
                         .push(not_implemented(program, trait_def, ty, instance.span));
                 }
             }
+            check_cap_bounds(program, *def, instance.callee, &tys, unknown, instance.span, &mut st.diags);
         }
         removed.sort_unstable();
         if !removed.is_empty() {
@@ -322,6 +323,54 @@ fn bound_evidence(
         terms.push(solve(program, caller, bound.trait_def, ty, unknown)?);
     }
     Ok(terms)
+}
+
+/// Checks capability bounds (`where T: Plain`, `Strict`, `Send`, `Wire`) at a generic call site.
+fn check_cap_bounds(
+    program: &mut Program,
+    caller: DefId,
+    callee: DefId,
+    args: &[TypeId],
+    unknown: TypeId,
+    span: Span,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let cap_bounds = program.defs[callee.index()].cap_bounds.clone();
+    if cap_bounds.is_empty() {
+        return;
+    }
+    iona_core::capability::extend(program);
+    for (param, bound, _) in cap_bounds {
+        let Some(&ty) = args.get(param as usize) else {
+            continue;
+        };
+        if ty == unknown {
+            continue;
+        }
+        if let Ty::Param { index, .. } = program.types.get(ty) {
+            let caller_has = program.defs[caller.index()]
+                .cap_bounds
+                .iter()
+                .any(|&(p, b, _)| p == index && b == bound);
+            if caller_has {
+                continue;
+            }
+        }
+        let cap = iona_core::cap_in(&program.cap_ty, ty);
+        if bound.satisfied_by_cap(cap) == Some(false) {
+            let shown = program
+                .types
+                .show(ty, &program.defs, &program.symbols);
+            let bname = bound.name();
+            diags.push(
+                Diagnostic::new(
+                    Code::TraitNotImplemented,
+                    format!("`{shown}` does not satisfy capability bound `{bname}`"),
+                )
+                .with_primary(span, format!("`{shown}` is not `{bname}`")),
+            );
+        }
+    }
 }
 
 /// The evidence each entered implementation takes for the supertraits of its trait: each bound of

@@ -47,6 +47,7 @@ pub(super) fn signature<'a>(
                         name: name.to_string(),
                         ty,
                         span: ctx.tree.span(ty_node),
+                    qual: crate::BoundaryQual::None,
                     });
                 }
                 let data = match &ctx.program.defs[ctor.index()].kind {
@@ -76,6 +77,7 @@ pub(super) fn signature<'a>(
                     name: name.to_string(),
                     ty,
                     span: ctx.tree.span(ty_node),
+                    qual: crate::BoundaryQual::None,
                 });
             }
             let ret_node = kids[3];

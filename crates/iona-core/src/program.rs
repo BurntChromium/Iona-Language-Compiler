@@ -515,6 +515,8 @@ pub struct Named {
     pub ty: Option<TypeId>,
     /// The span of the declared type, which is where a mismatch points.
     pub span: Span,
+    /// Optional OxCaml-style boundary qualifier (`unique` / `local`) on function parameters.
+    pub qual: crate::BoundaryQual,
 }
 
 #[derive(Clone, Debug)]
@@ -586,6 +588,9 @@ pub struct Def {
     /// evidence parameter of the definition is one bound, by its index here. A trait's required
     /// method is bounded by its trait at `Self`.
     pub bounds: Vec<Bound>,
+    /// Capability bounds (`where T: Plain`, `Strict`, `Send`, `Wire`) checked at instantiation.
+    /// Stored separately from [`Def::bounds`] so trait-witness indexing stays untouched.
+    pub cap_bounds: Vec<(u32, crate::CapBound, Span)>,
     /// The definition's effects: what its source declares, and the row it may perform.
     pub effects: Effects,
     /// Whether this function is marked `partial` (may diverge; excluded from host effect rows).
