@@ -1,6 +1,6 @@
-(fn bump ((a (ref edit Int))) Int
+(fn bump ((a (ref mut Int))) Int
   (let (bind u Unit) (assign a (call add (copy a) 1))
     (copy a)))
 (fn main () Int
   (let (bind n Int) 1
-    (call bump (edit n))))
+    (call bump (mut n))))

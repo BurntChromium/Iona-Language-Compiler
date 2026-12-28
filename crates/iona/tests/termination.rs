@@ -150,10 +150,10 @@ fn a_write_of_an_int_leaves_later_calls_as_they_were() {
 fn a_call_on_a_place_the_body_has_just_written_is_rejected() {
     // The tail is replaced before the call, so the argument is no longer a part of the parameter.
     let text = format!(
-        "{LIST}(fn grow ((l (ref edit List))) Unit
+        "{LIST}(fn grow ((l (ref mut List))) Unit
   (match (move l)
     ((Nil) (new Unit))
-    ((Cons (bind h (ref edit Int)) (bind t (ref edit List)))
+    ((Cons (bind h (ref mut Int)) (bind t (ref mut List)))
       (seq (assign t (new Cons 0 (new Nil))) (call grow (move t))))))
 (fn main () Int 0)
 "

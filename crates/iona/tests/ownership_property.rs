@@ -13,14 +13,14 @@ use iona_vm::Limits;
 
 const HEADER: &str = "(data Point (P (x Int) (y Int)))
 (data Opt (None) (Some (v Int)))
-(fn bump ((p (ref edit Point))) Unit (seq (assign p.x 9) (new Unit)))
-(fn setopt ((o (ref edit Opt))) Unit (seq (assign o (new None)) (new Unit)))
+(fn bump ((p (ref mut Point))) Unit (seq (assign p.x 9) (new Unit)))
+(fn setopt ((o (ref mut Opt))) Unit (seq (assign o (new None)) (new Unit)))
 (fn get ((p (ref view Point))) (ref view Int) (view p.x))
-(fn pair ((a (ref edit Int)) (b (ref view Int))) Int (disjoint a b)
+(fn pair ((a (ref mut Int)) (b (ref view Int))) Int (disjoint a b)
   (seq (assign a 1) (copy b)))
 (fn viewtwo ((a (ref view Int)) (b (ref view Int))) Int (let (bind u Int) (copy a) (copy b)))
-(fn both ((a (ref edit Point)) (b (ref edit Point))) Int (seq (assign a.x 1) (copy b.x)))
-(fn bothd ((a (ref edit Point)) (b (ref edit Point))) Int (disjoint a b)
+(fn both ((a (ref mut Point)) (b (ref mut Point))) Int (seq (assign a.x 1) (copy b.x)))
+(fn bothd ((a (ref mut Point)) (b (ref mut Point))) Int (disjoint a b)
   (seq (assign a.x 1) (copy b.x)))
 ";
 
@@ -156,7 +156,7 @@ impl Gen {
                 let (mode, kind) = if view {
                     ("view", Kind::ViewInt)
                 } else {
-                    ("edit", Kind::EditInt)
+                    ("mut", Kind::EditInt)
                 };
                 let placed = if view || self.writable_ints().contains(&place) {
                     place
@@ -184,7 +184,7 @@ impl Gen {
                     let Some(source) = self.pick(&owned) else {
                         return self.literal();
                     };
-                    let mode = if self.rng.chance(50) { "view" } else { "edit" };
+                    let mode = if self.rng.chance(50) { "view" } else { "mut" };
                     let kind = if mode == "view" {
                         Kind::ViewPoint
                     } else {
@@ -223,7 +223,7 @@ impl Gen {
                 let arm1 = if view && self.rng.chance(40) {
                     // The option is overwritten while a view of its payload is live.
                     self.features.insert("write under a live payload view");
-                    format!("(seq (call setopt (edit {opt})) (copy {name}))")
+                    format!("(seq (call setopt (mut {opt})) (copy {name}))")
                 } else {
                     let kind = if view { Kind::ViewInt } else { Kind::Int };
                     self.scope.push((name.clone(), kind));
@@ -254,7 +254,7 @@ impl Gen {
                 let Some(source) = self.pick(&self.readable_ints()) else {
                     return self.literal();
                 };
-                format!("(call pair (edit {target}) (view {source}))")
+                format!("(call pair (mut {target}) (view {source}))")
             }
             9 => {
                 let points = self.names_of(&[Kind::Point]);
@@ -271,7 +271,7 @@ impl Gen {
                 if a == b {
                     self.features.insert("same variable passed twice");
                 }
-                format!("(call {name} (edit {a}) (edit {b}))")
+                format!("(call {name} (mut {a}) (mut {b}))")
             }
             10 => {
                 // A local moved in one arm of a match, with a reference to it taken before the
@@ -328,7 +328,7 @@ impl Gen {
                     0 => {
                         self.features.insert("callee write under a live view");
                         format!(
-                            "(let (bind {r} (ref view Int)) (view {x}.x) (seq (call bump (edit {x})) (copy {r})))"
+                            "(let (bind {r} (ref view Int)) (view {x}.x) (seq (call bump (mut {x})) (copy {r})))"
                         )
                     }
                     1 => {
@@ -398,14 +398,14 @@ impl Gen {
             1 => {
                 let names = self.names_of(&[Kind::Point, Kind::EditPoint]);
                 match self.pick(&names) {
-                    Some(point) => format!("(call bump (edit {point}))"),
+                    Some(point) => format!("(call bump (mut {point}))"),
                     None => "(new Unit)".to_string(),
                 }
             }
             2 => {
                 let names = self.names_of(&[Kind::Opt]);
                 match self.pick(&names) {
-                    Some(opt) => format!("(call setopt (edit {opt}))"),
+                    Some(opt) => format!("(call setopt (mut {opt}))"),
                     None => "(new Unit)".to_string(),
                 }
             }

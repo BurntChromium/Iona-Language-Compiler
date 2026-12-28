@@ -645,8 +645,8 @@ fn match_program(seed: u64) -> (String, i64) {
          fn show (x : view Int) -> Int = x\n\
          fn peek (x : view Int) -> view Int = x\n\
          fn idv (x : Int) -> Int = x\n\
-         fn store (a : edit Int) (x : view Int) -> Int = {\n  a := x\n  a\n}\n\
-         fn stores (a : edit Int) (x : view Int) -> Int = {\n  a := peek x\n  a\n}\n",
+         fn store (a : mut Int) (x : view Int) -> Int = {\n  a := x\n  a\n}\n\
+         fn stores (a : mut Int) (x : view Int) -> Int = {\n  a := peek x\n  a\n}\n",
     );
     let count = 1 + generator.rng.below(3) as usize;
     let mut bodies: Vec<Ex> = Vec::new();

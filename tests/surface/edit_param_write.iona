@@ -1,5 +1,5 @@
 // expect: 2
-fn bump (a : edit Int) -> Int = {
+fn bump (a : mut Int) -> Int = {
   a := a + 1
   a
 }

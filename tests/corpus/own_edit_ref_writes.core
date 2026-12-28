@@ -1,5 +1,5 @@
 (data Point (P (x Int) (y Int)))
 (fn main () Int
   (let (bind p Point) (new P 1 2)
-    (let (bind r (ref edit Point)) (edit p)
+    (let (bind r (ref mut Point)) (mut p)
       (seq (assign r.x 7) (copy p.x))))) ; expect: 7

@@ -82,7 +82,7 @@ fn binder_type(mode: Mode, ty: &str) -> String {
     match mode {
         Mode::Move => ty.to_string(),
         Mode::View | Mode::RefExpr => format!("(ref view {ty})"),
-        Mode::Edit => format!("(ref edit {ty})"),
+        Mode::Edit => format!("(ref mut {ty})"),
     }
 }
 
@@ -119,7 +119,7 @@ fn case(mode: Mode, form: Form, kind: Kind, index: usize) -> Case {
     let scrut = match mode {
         Mode::Move => "(move x)".to_string(),
         Mode::View => "(view x)".to_string(),
-        Mode::Edit => "(edit x)".to_string(),
+        Mode::Edit => "(mut x)".to_string(),
         Mode::RefExpr => format!("(call {same} (view x))"),
     };
     let body = match form {

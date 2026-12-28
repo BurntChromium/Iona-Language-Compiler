@@ -517,7 +517,7 @@ pub(super) fn resolve_type(
         let shaped = kids.len() == 3 && ctx.tree.atom(kids[0]) == Some("ref");
         let mode = match kids.get(1).and_then(|&k| ctx.tree.atom(k)) {
             Some("view") if shaped => RefMode::View,
-            Some("mut" | "edit") if shaped => RefMode::Mut,
+            Some("mut") if shaped => RefMode::Mut,
             _ => {
                 ctx.diags.push(
                     Diagnostic::new(Code::SyntaxError, "expected a type").with_primary(

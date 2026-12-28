@@ -1,7 +1,7 @@
 (data Point (P (x Int) (y Int)))
-(fn bump ((p (ref edit Point))) Unit (assign p.x 9))
+(fn bump ((p (ref mut Point))) Unit (assign p.x 9))
 (fn main () Int
   (let (bind a Point) (new P 1 2)
     (let (bind r (ref view Int)) (view a.x)
-      (let (bind u Unit) (call bump (edit a))
+      (let (bind u Unit) (call bump (mut a))
         (copy r))))) ; expect: 9

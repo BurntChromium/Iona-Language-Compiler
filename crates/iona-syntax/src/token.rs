@@ -108,7 +108,7 @@ pub fn keyword(text: &str) -> Option<TokenKind> {
         "else" => TokenKind::Else,
         "speculate" => TokenKind::Speculate,
         "view" => TokenKind::View,
-        "mut" | "edit" => TokenKind::Edit,
+        "mut" => TokenKind::Edit,
         "once" => TokenKind::Once,
         "where" => TokenKind::Where,
         "for" => TokenKind::For,

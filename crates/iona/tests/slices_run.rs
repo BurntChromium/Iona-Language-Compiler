@@ -165,10 +165,10 @@ fn a_trait_method_that_pops_kills_a_slice_taken_before_the_call() {
     let text = format!(
         "{IMPORT}import std.unit with Unit\ntype Holder {{ b : Buf[Int] }}
 trait Shrink {{
-  fn shrink (self : edit Self) -> Unit
+  fn shrink (self : mut Self) -> Unit
 }}
 impl Shrink for Holder {{
-  fn shrink (self : edit Holder) -> Unit = {{
+  fn shrink (self : mut Holder) -> Unit = {{
     let q = buf_pop self.b
     ()
   }}
@@ -193,7 +193,7 @@ fn a_slice_passed_to_callees_is_read_and_changed_there() {
   let z = match slice_at s 1 {{ | Some v -> v | None -> 0 }}
   n * 100 + a * 10 + z
 }}
-fn flip (s : edit Slice[Int]) -> Bool = slice_swap s 0 1
+fn flip (s : mut Slice[Int]) -> Bool = slice_swap s 0 1
 fn main () -> Int = {{
   let b = buf_new 2
   let r1 = buf_push b 4

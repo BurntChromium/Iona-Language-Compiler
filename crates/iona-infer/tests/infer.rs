@@ -107,7 +107,7 @@ fn show(c: &Checked, ty: Ty) -> String {
         Ty::Ref(mode, inner) => {
             let word = match mode {
                 iona_core::RefMode::View => "view",
-                iona_core::RefMode::Mut => "edit",
+                iona_core::RefMode::Mut => "mut",
             };
             format!("ref {word} {}", show(c, c.program.types.get(inner)))
         }

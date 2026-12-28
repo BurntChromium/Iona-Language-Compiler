@@ -37,7 +37,7 @@ impl Mode {
     pub fn word(self) -> &'static str {
         match self {
             Mode::View => "view",
-            Mode::Edit => "edit",
+            Mode::Edit => "mut",
         }
     }
 }

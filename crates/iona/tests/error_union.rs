@@ -324,7 +324,7 @@ fn a_function_with_an_early_exit_and_a_nested_match_on_a_union_runs() {
 fn a_constructor_widens_in_every_position_that_forwards_a_union() {
     let text = "type Io {\n  | NotFound\n  | Denied Int\n}\ntype Pe {\n  | Bad Int\n  | Eof\n}\n\
 fn g (e : view (Io | Pe)) -> Int = match e {\n  | NotFound -> 1\n  | Denied k -> k\n  | Bad k -> k\n  | Eof -> 7\n}\n\
-fn h (e : edit (Io | Pe)) -> Int = match e {\n  | NotFound -> 1\n  | Denied k -> k\n  | Bad k -> k\n  | Eof -> 7\n}\n\
+fn h (e : mut (Io | Pe)) -> Int = match e {\n  | NotFound -> 1\n  | Denied k -> k\n  | Bad k -> k\n  | Eof -> 7\n}\n\
 fn pick (n : Int) -> Io | Pe = if n == 0 { NotFound } else { Bad n }\n\
 fn blk (n : Int) -> Io | Pe = {\n  let k = n + 1\n  (Denied k)\n}\n\
 fn mt (n : Int) -> Io | Pe = match n {\n  | 0 -> Eof\n  | 1 -> (Denied 2)\n  | _ -> Bad 9\n}\n\

@@ -1,11 +1,11 @@
 (data Box (B (v Int)))
-(fn bump ((r (ref edit Box))) Unit
+(fn bump ((r (ref mut Box))) Unit
   (assign r.v (call add (copy r.v) 1)))
 (fn read ((r (ref view Box))) Int
   (copy r.v))
 (fn main () Int
   (let (bind b Box) (new B 1)
-    (let (bind w (ref edit Box)) (edit b)
+    (let (bind w (ref mut Box)) (mut b)
       (seq (call bump (move w))
-        (seq (call bump (edit b))
+        (seq (call bump (mut b))
           (call read (view b))))))) ; expect: 3

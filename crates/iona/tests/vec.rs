@@ -128,7 +128,7 @@ fn an_index_is_get_and_gives_an_option() {
 fn an_index_reads_a_field_holding_a_vector() {
     let text = format!(
         "{IMPORT}type Bag {{ items : Vec[Int], tag : Int }}
-fn add (b : edit Bag) (x : Int) -> Unit = b.items.push x
+fn add (b : mut Bag) (x : Int) -> Unit = b.items.push x
 fn second (b : view Bag) -> Option[view Int] = b.items[1]
 fn main () -> Int = {{
   let b = Bag {{ items = Vec.new (), tag = 7 }}
@@ -170,7 +170,7 @@ fn a_vector_grows_past_its_first_capacities() {
   | Some e -> sum v (i + 1) (acc + e)
   | None -> acc
 }}
-fn fill (v : edit Vec[Int]) (n : Int) -> Unit = if n == 0 {{ () }} else {{
+fn fill (v : mut Vec[Int]) (n : Int) -> Unit = if n == 0 {{ () }} else {{
   let u = v.push n
   fill v (n - 1)
 }}
@@ -187,7 +187,7 @@ fn main () -> Int = {{
 #[test]
 fn a_million_pushes_keep_every_element() {
     let text = format!(
-        "{IMPORT}fn fill (v : edit Vec[Int]) (n : Int) -> Unit = if n == 0 {{ () }} else {{
+        "{IMPORT}fn fill (v : mut Vec[Int]) (n : Int) -> Unit = if n == 0 {{ () }} else {{
   let u = v.push n
   fill v (n - 1)
 }}
@@ -240,7 +240,7 @@ fn main () -> Int = {{
 #[test]
 fn a_loop_of_pushes_and_pops_leaves_no_live_object() {
     let text = format!(
-        "{IMPORT}fn spin (v : edit Vec[Int]) (n : Int) -> Int = if n == 0 {{ 0 }} else {{
+        "{IMPORT}fn spin (v : mut Vec[Int]) (n : Int) -> Int = if n == 0 {{ 0 }} else {{
   let u = v.push n
   let p = v.pop
   spin v (n - 1)
@@ -346,7 +346,7 @@ fn main () -> Int = {{
 fn an_index_of_a_vector_pushed_through_another_name_is_checked() {
     // The write goes through a parameter that may alias the vector, so the reference dies.
     let text = format!(
-        "{IMPORT}fn f (a : edit Vec[Int]) (b : view Vec[Int]) -> Int = match b[0] {{
+        "{IMPORT}fn f (a : mut Vec[Int]) (b : view Vec[Int]) -> Int = match b[0] {{
   | Some e -> {{
       let u = a.push 1
       e
@@ -361,7 +361,7 @@ fn main () -> Int = 0\n"
 #[test]
 fn a_declared_disjointness_keeps_the_reference() {
     let text = format!(
-        "{IMPORT}fn f (a : edit Vec[Int]) (b : view Vec[Int]) -> Int where disjoint a b = match b[0] {{
+        "{IMPORT}fn f (a : mut Vec[Int]) (b : view Vec[Int]) -> Int where disjoint a b = match b[0] {{
   | Some e -> {{
       let u = a.push 1
       e
@@ -391,7 +391,7 @@ fn a_reference_dies_when_a_helper_pops_the_vector_it_was_taken_from() {
     // The helper's contract says it pops the field, so the caller's reference into the field dies.
     let text = format!(
         "{IMPORT}type Bag {{ items : Vec[Int] }}
-fn drop_last (b : edit Bag) -> Unit = {{
+fn drop_last (b : mut Bag) -> Unit = {{
   let q = b.items.pop
 }}
 fn main () -> Int = {{

@@ -135,7 +135,7 @@ fn main () -> Int = {{
 fn a_long_run_of_pushes_and_pops_leaves_no_live_object() {
     // A loop of 100000 pushes and pops: the run fails with a leak unless every result is freed.
     let text = format!(
-        "{IMPORT}fn spin (b : edit Buf[Int]) (n : Int) -> Int = if n == 0 {{ 0 }} else {{
+        "{IMPORT}fn spin (b : mut Buf[Int]) (n : Int) -> Int = if n == 0 {{ 0 }} else {{
   let r = buf_push b n
   let p = buf_pop b
   spin b (n - 1)
@@ -152,7 +152,7 @@ fn main () -> Int = {{
 fn push_and_pop_cost_does_not_grow_with_the_buffer() {
     let program = |n: u32| {
         format!(
-            "{IMPORT}fn spin (b : edit Buf[Int]) (n : Int) -> Int = if n == 0 {{ 0 }} else {{
+            "{IMPORT}fn spin (b : mut Buf[Int]) (n : Int) -> Int = if n == 0 {{ 0 }} else {{
   let r = buf_push b n
   let p = buf_pop b
   spin b (n - 1)

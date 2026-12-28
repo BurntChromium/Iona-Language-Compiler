@@ -1,7 +1,7 @@
 // expect: 4
 type P { x : Int, y : Int }
 
-fn bump (p : edit P) -> Int = {
+fn bump (p : mut P) -> Int = {
   p.x := p.x + 1
   p.x
 }

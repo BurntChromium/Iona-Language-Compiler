@@ -3,7 +3,7 @@ type P { x : Int, y : Int }
 fn fst (p : view P) -> view Int = p.x
 fn idv (x : Int) -> Int = x
 fn sh (x : view Int) -> Int = x
-fn put (a : edit Int) (p : view P) -> Int = {
+fn put (a : mut Int) (p : view P) -> Int = {
   a := fst p
   a
 }
