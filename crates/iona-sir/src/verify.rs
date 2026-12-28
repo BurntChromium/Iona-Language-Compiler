@@ -178,10 +178,22 @@ impl ShapeTypes for Instances<'_> {
     }
 
     /// An instance of a generic declaration is the declared type at its arguments, which it records.
+    /// A declaration of a generic intrinsic applies its type to its parameters, so it is read as
+    /// the chain of applications it is.
     fn applied(&self, ty: TyId) -> Option<(TyId, Vec<TyId>)> {
         match self.0.ty(ty) {
             Ty::Data(d) if !self.0.datas[d.ix()].args.is_empty() => {
                 Some((ty, self.0.datas[d.ix()].args.clone()))
+            }
+            Ty::Apply(..) => {
+                let mut args = Vec::new();
+                let mut current = ty;
+                while let TyView::Apply(f, a) = self.view(current) {
+                    args.push(a);
+                    current = f;
+                }
+                args.reverse();
+                Some((current, args))
             }
             _ => None,
         }
@@ -192,11 +204,20 @@ impl ShapeTypes for Instances<'_> {
 pub fn verify(m: &Module) -> Result<(), VerifyError> {
     // Every intrinsic is one of the runtime's, with the signature the table gives it. The element
     // type of an instance is whatever it was made at, so the check binds it and does not require
-    // the declaration's parameter.
+    // the declaration's parameter. A declaration of a generic intrinsic, before it is instantiated,
+    // has its own parameter as the element, and is checked against that rigidly.
     let types = Instances(m);
     for decl in &m.intrinsics {
         let row = decl.prim.row();
-        if !Matcher::instance(&types).signature(row, &decl.params, decl.ret) {
+        let generic = decl
+            .elem
+            .is_some_and(|elem| matches!(m.ty(elem), Ty::Param { .. }));
+        let mut matcher = if generic {
+            Matcher::declaration(&types)
+        } else {
+            Matcher::instance(&types)
+        };
+        if !matcher.signature(row, &decl.params, decl.ret) {
             return Err(VerifyError {
                 code: Code::Type,
                 function: row.name.to_owned(),

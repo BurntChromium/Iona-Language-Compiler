@@ -202,6 +202,8 @@ fn desc_ty(m: &sir::Module, ty: sir::TyId) -> DescTy {
         sir::Ty::Ref(..) => DescTy::Ref,
         // A byte is a word of 8 bits: it is printed as the integer it holds.
         sir::Ty::Data(d) if m.is_byte_data(d) => DescTy::Int,
+        // A string is printed as its text, not as the record that holds its bytes.
+        sir::Ty::Data(d) if m.is_string_data(d) => DescTy::Str,
         sir::Ty::Data(d) => DescTy::Data(d.0),
         sir::Ty::Param { .. } | sir::Ty::Proj { .. } | sir::Ty::Apply(..) => {
             unreachable!("the back end sees no type parameter: build checks the module first")

@@ -177,6 +177,18 @@ impl Loader<'_> {
         } else {
             self.find("std.prelude", true)
         };
+        // A string literal is built from the standard library's string module, which only a module
+        // with a string in it loads: that module imports the buffers, which a program without
+        // strings does not need.
+        if !std
+            && self.modules[index]
+                .parsed
+                .tree
+                .kinds
+                .contains(&NodeKind::Str)
+        {
+            self.find("std.string", true);
+        }
         let module = &mut self.modules[index];
         module.imports = edges;
         module.implicit = implicit;

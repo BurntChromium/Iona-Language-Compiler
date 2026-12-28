@@ -8,6 +8,7 @@
 use iona_bc::unit::{CtorDesc, DescTy, TAG_OFFSET, TypeDesc, Unit, field_offset};
 
 use crate::heap::Heap;
+use crate::machine::BUFFER_HEADER_BYTES;
 
 /// One step of the walk: a value still to print, or text to print as it is.
 enum Item<'u> {
@@ -26,8 +27,14 @@ pub fn render(
     ty: DescTy,
     out: &mut String,
 ) -> Result<(), String> {
+    let first = words.first().copied().unwrap_or(0);
+    if ty == DescTy::Str {
+        // A string at the top is printed as its text, without quotes.
+        out.push_str(&string_at(heap, first)?);
+        return Ok(());
+    }
     let mut stack: Vec<Item<'_>> = Vec::new();
-    stack.push(Item::Value(words.first().copied().unwrap_or(0), ty));
+    stack.push(Item::Value(first, ty));
     while let Some(item) = stack.pop() {
         match item {
             Item::Text(text) => out.push_str(text),
@@ -35,6 +42,7 @@ pub fn render(
             Item::Value(word, ty) => match ty {
                 DescTy::Int => out.push_str(&(word as i64).to_string()),
                 DescTy::Ref => out.push_str("&?"),
+                DescTy::Str => out.push_str(&format!("{:?}", string_at(heap, word)?)),
                 DescTy::Data(index) => {
                     let desc = type_at(unit, index)?;
                     if !is_heap(desc) {
@@ -121,6 +129,40 @@ fn take_object<'u>(
     };
     heap.free(slot);
     Ok((tag, ctor, field_words))
+}
+
+/// The text of a string value. A string is a record of one field, the bytes record, which holds the
+/// frozen buffer's pointer, the start and the length. The buffer's elements are its bytes from the
+/// header on, and the objects read are freed, as the other values the printer reads are.
+fn string_at(heap: &mut Heap, word: u64) -> Result<String, String> {
+    let [bytes_word] = take_fields(heap, word)?;
+    let [data, start, len] = take_fields(heap, bytes_word)?;
+    let (start, len) = (start as i64 as usize, len as i64 as usize);
+    let slot = heap
+        .resolve(data)
+        .ok_or_else(|| "a string's buffer is dangling".to_owned())?;
+    let from = BUFFER_HEADER_BYTES as usize + start;
+    let text = heap
+        .object(slot)
+        .bytes
+        .get(from..from + len)
+        .ok_or_else(|| "a string is longer than its buffer".to_owned())?
+        .to_vec();
+    heap.free(slot);
+    Ok(String::from_utf8_lossy(&text).into_owned())
+}
+
+/// Reads the fields of a heap object, which holds `N` of them, and frees the object.
+fn take_fields<const N: usize>(heap: &mut Heap, pointer: u64) -> Result<[u64; N], String> {
+    let slot = heap
+        .resolve(pointer)
+        .ok_or_else(|| "a string's record is dangling".to_owned())?;
+    let mut fields = [0u64; N];
+    for (k, field) in fields.iter_mut().enumerate() {
+        *field = read_word(&heap.object(slot).bytes, field_offset(k))?;
+    }
+    heap.free(slot);
+    Ok(fields)
 }
 
 /// The type a `Data` index names.

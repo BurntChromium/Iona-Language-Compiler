@@ -163,10 +163,9 @@ fn a_lambda_is_not_supported_yet() {
 }
 
 #[test]
-fn a_string_is_not_supported_yet() {
+fn a_string_literal_desugars_to_the_library_calls() {
     let text = "fn f () -> Int = {\n  \"hi\"\n  1\n}\n";
-    let found = diagnostics(text);
-    assert!(found[0].starts_with("not-supported-yet "), "{found:?}");
+    assert_eq!(diagnostics(text), Vec::<String>::new());
 }
 
 #[test]

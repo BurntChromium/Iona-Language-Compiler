@@ -109,6 +109,7 @@ fn desc_ty_name(unit: &Unit, ty: DescTy) -> &str {
     match ty {
         DescTy::Int => DescTy::INT_WORD,
         DescTy::Ref => DescTy::REF_WORD,
+        DescTy::Str => DescTy::STR_WORD,
         DescTy::Data(index) => unit
             .types
             .get(index as usize)

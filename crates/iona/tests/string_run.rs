@@ -71,7 +71,12 @@ fn byte_at_reads_the_byte_in_range_and_none_past_the_end() {
     let (d, p) = check_and_run("byte_at", &format!("{IMPORT}{text}"));
     assert_eq!(p.as_deref(), Some("(Some 98)"), "{d}");
     let text = "fn main () -> Option[Byte] = {\n  let s = \"abc\"\n  s.byte_at 3\n}\n";
-    assert_eq!(check_and_run("byte_past", &format!("{IMPORT}{text}")).1.as_deref(), Some("None"));
+    assert_eq!(
+        check_and_run("byte_past", &format!("{IMPORT}{text}"))
+            .1
+            .as_deref(),
+        Some("None")
+    );
 }
 
 #[test]
@@ -86,7 +91,10 @@ fn concat_joins_the_bytes_of_both_strings() {
     let text = "fn main () -> Option[Byte] = {\n  let a = \"ab\"\n  let s = a.concat \"é\"\n  s.byte_at 2\n}\n";
     let (d, p) = check_and_run("concat", &format!("{IMPORT}{text}"));
     assert_eq!(p.as_deref(), Some("(Some 195)"), "{d}");
-    assert_eq!(int_of("concat_len", "  let s = \"ab\".concat \"é\"\n  s.len"), "4");
+    assert_eq!(
+        int_of("concat_len", "  let s = \"ab\".concat \"é\"\n  s.len"),
+        "4"
+    );
 }
 
 #[test]
@@ -97,7 +105,7 @@ fn a_copy_of_a_string_shares_its_bytes() {
 
 #[test]
 fn a_string_result_of_main_prints_as_the_string() {
-    let text = "fn main () -> String = \"héllo\"\n";
+    let text = "import std.string with String\nfn main () -> String = \"héllo\"\n";
     let (diagnostics, printed) = check_and_run("print", text);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     assert_eq!(printed.as_deref(), Some("héllo"));
@@ -109,4 +117,16 @@ fn a_string_diagnostic_does_not_name_the_frozen_buffer() {
     let (diagnostics, _) = check_and_run("diagnostic", text);
     assert!(!diagnostics.is_empty(), "a string is not an Int");
     assert!(!diagnostics.contains("Frozen"), "{diagnostics}");
+}
+
+#[test]
+fn a_long_literal_and_a_long_concatenation_run() {
+    let long = "x".repeat(30000);
+    let text = format!(
+        "{IMPORT}fn main () -> Int = {{\n  let a = \"{long}\"\n  let b = a.concat a\n  b.len\n}}\n"
+    );
+    assert_eq!(
+        check_and_run("long", &text),
+        (String::new(), Some("60000".to_string()))
+    );
 }

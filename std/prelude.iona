@@ -5,4 +5,3 @@ pub import std.option with Option, Some, None
 pub import std.result with Result, Ok, Err
 pub import std.never with Never
 pub import std.ops with Eq, Ord, Add, Sub, Mul, Div, Rem, Neg
-pub import std.string with String

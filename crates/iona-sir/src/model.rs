@@ -732,6 +732,12 @@ impl Module {
         self.datas[data.ix()].lang == Some(Lang::Byte)
     }
 
+    /// Whether a data type is the string: its value is a record of the bytes it is made of, which the
+    /// printer reads as text.
+    pub fn is_string_data(&self, data: DataId) -> bool {
+        self.datas[data.ix()].lang == Some(Lang::String)
+    }
+
     /// Whether a data type is a frozen buffer: the buffer's object, shared through a count.
     pub fn is_frozen(&self, data: DataId) -> bool {
         self.datas[data.ix()].lang == Some(Lang::Frozen)

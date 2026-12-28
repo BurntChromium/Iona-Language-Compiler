@@ -201,6 +201,10 @@ fn check_lang_shapes(program: &Program, diags: &mut Vec<Diagnostic>) -> bool {
             Lang::Never | Lang::Buf | Lang::Slice | Lang::Frozen | Lang::Byte => {
                 (0, "no constructors")
             }
+            Lang::String => (
+                1,
+                "exactly one record constructor, with the bytes it is made of",
+            ),
             Lang::Option => (
                 2,
                 "exactly two constructors, `Some` with one field, then `None`",
@@ -211,7 +215,7 @@ fn check_lang_shapes(program: &Program, diags: &mut Vec<Diagnostic>) -> bool {
             ),
         };
         // A result's constructors carry the value and the error; the other roles have no fields.
-        let fieldless = matches!(lang, Lang::Result | Lang::Option)
+        let fieldless = matches!(lang, Lang::Result | Lang::Option | Lang::String)
             || ctors.iter().all(|ctor| {
                 matches!(
                     &program.defs[ctor.index()].kind,

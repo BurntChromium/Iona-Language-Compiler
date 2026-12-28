@@ -832,7 +832,7 @@ const BUFFER_LAYOUT: u32 = u32::MAX;
 const BUFFER_HEADER: u64 = 3;
 
 /// The bytes of a buffer's header: its elements start here.
-const BUFFER_HEADER_BYTES: u64 = BUFFER_HEADER * 8;
+pub(crate) const BUFFER_HEADER_BYTES: u64 = BUFFER_HEADER * 8;
 
 impl<'p> Machine<'p> {
     /// Runs a runtime intrinsic of the buffers, reading its arguments from `R[A]` on and writing its

@@ -149,6 +149,8 @@ pub enum DescTy {
     /// The index of the data type in [`Unit::types`].
     Data(u32),
     Ref,
+    /// A string: a value of the string type, which the printer prints as its text.
+    Str,
 }
 
 impl DescTy {
@@ -156,6 +158,8 @@ impl DescTy {
     pub const INT_WORD: &'static str = "int";
     /// The word that names the reference type in the textual forms.
     pub const REF_WORD: &'static str = "ref";
+    /// The word that names the string type in the textual forms.
+    pub const STR_WORD: &'static str = "str";
 
     /// The scalar or reference type a word names, if it is one of the two keywords. A data type
     /// is named by its declaration, not by a keyword.
@@ -163,6 +167,7 @@ impl DescTy {
         match word {
             Self::INT_WORD => Some(DescTy::Int),
             Self::REF_WORD => Some(DescTy::Ref),
+            Self::STR_WORD => Some(DescTy::Str),
             _ => None,
         }
     }
