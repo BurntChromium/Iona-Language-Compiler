@@ -247,7 +247,7 @@ fn error_codes(name: &str, text: &str) -> Vec<String> {
 }
 
 #[test]
-fn an_owned_slice_is_refused_where_only_a_borrow_fits() {
+fn first_class_slice_is_accepted_in_declarations() {
     let owned = [
         (
             "param",
@@ -270,10 +270,10 @@ fn an_owned_slice_is_refused_where_only_a_borrow_fits() {
         ),
     ];
     for (name, text) in owned {
-        assert_eq!(
-            error_codes(name, &text),
-            vec!["owned-slice".to_owned()],
-            "{name}"
+        assert!(
+            error_codes(name, &text).is_empty(),
+            "{name}: {:?}",
+            error_codes(name, &text)
         );
     }
 }

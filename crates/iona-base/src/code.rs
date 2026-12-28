@@ -141,12 +141,6 @@ codes! {
         "For example, `(data Holder (H (r (ref view Box))))` is rejected. Store the value, or pass ",
         "the reference to the function that needs it.\n",
     );
-    OwnedSlice => "owned-slice", Error, concat!(
-        "A slice is owned where it must be borrowed. A `Slice[T]` views the elements of a buffer, ",
-        "and owns nothing, so it is only ever a reference to one. A parameter, a field, an ",
-        "associated type or a type argument cannot hold a `Slice[T]` that is not behind a reference.\n\n",
-        "For example, `(fn f (s Slice[Int]) -> Int)` is rejected. Write `view Slice[Int]` instead.\n",
-    );
     NotDisjoint => "not-disjoint", Error, concat!(
         "Two arguments may refer to overlapping places, but the function declares its parameters ",
         "disjoint. A function that declares `disjoint` relies on its two reference parameters ",

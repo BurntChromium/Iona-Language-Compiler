@@ -140,16 +140,6 @@ pub fn stored_reference(field: &str, span: Span) -> Diagnostic {
     .with_help("store the value itself, and pass references to the functions that need them")
 }
 
-/// A slice that is owned where it must be borrowed: `subject` names the declaration that holds it.
-pub fn owned_slice(subject: &str, span: Span) -> Diagnostic {
-    Diagnostic::new(
-        Code::OwnedSlice,
-        format!("{subject} holds an owned slice, but a slice can only be borrowed"),
-    )
-    .with_primary(span, "an owned slice is declared here")
-    .with_help("take the slice by reference: `view Slice[T]` or `edit Slice[T]`")
-}
-
 /// Two arguments the callee requires to be disjoint may overlap.
 pub fn not_disjoint(callee: &str, first: Span, second: Span) -> Diagnostic {
     Diagnostic::new(
