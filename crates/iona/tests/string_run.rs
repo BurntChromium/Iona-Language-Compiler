@@ -224,3 +224,57 @@ fn main () -> L = mk ()\n";
         "(Cons <frozen> (Cons <frozen> Nil))"
     );
 }
+
+/// Each test below imports the string type and reads its operators' results as `Int` digits.
+const STRING_IMPORT: &str = "import std.string with String\n";
+
+#[test]
+fn equality_operators_compare_string_bytes() {
+    let body = "  let a = \"abc\"\n  let b = \"abc\"\n  let c = \"abd\"\n  let eq = match a == b { | True -> 1 | False -> 0 }\n  let ne = match a != c { | True -> 10 | False -> 0 }\n  let miss = match a == c { | True -> 100 | False -> 0 }\n  eq + ne + miss";
+    let text = format!("{STRING_IMPORT}{IMPORT}fn main () -> Int = {{\n{body}\n}}\n");
+    let (d, p) = check_and_run("eq_ops", &text);
+    assert_eq!(p.as_deref(), Some("11"), "{d}");
+}
+
+#[test]
+fn order_operators_follow_compare() {
+    // "ab" < "abc" (a prefix is less), "abc" < "abd", and equal strings are <= and >= each other.
+    let body = "  let ab = \"ab\"\n  let abc = \"abc\"\n  let abd = \"abd\"\n  let lt = match ab < abc { | True -> 1 | False -> 0 }\n  let le = match abc <= abc { | True -> 10 | False -> 0 }\n  let gt = match abd > abc { | True -> 100 | False -> 0 }\n  let ge = match abc >= abc { | True -> 1000 | False -> 0 }\n  let nlt = match abd < abc { | True -> 10000 | False -> 0 }\n  lt + le + gt + ge + nlt";
+    let text = format!("{STRING_IMPORT}{IMPORT}fn main () -> Int = {{\n{body}\n}}\n");
+    let (d, p) = check_and_run("ord_ops", &text);
+    assert_eq!(p.as_deref(), Some("1111"), "{d}");
+}
+
+#[test]
+fn a_non_ascii_string_orders_by_its_bytes() {
+    // "é" is 195, 169 in UTF-8, which is above "z" (122) as a byte.
+    let body = "  let e = \"é\"\n  let z = \"z\"\n  match e > z { | True -> 1 | False -> 0 }";
+    let text = format!("{STRING_IMPORT}{IMPORT}fn main () -> Int = {{\n{body}\n}}\n");
+    let (d, p) = check_and_run("ord_utf8", &text);
+    assert_eq!(p.as_deref(), Some("1"), "{d}");
+}
+
+#[test]
+fn operands_are_usable_after_a_comparison() {
+    let body = "  let a = \"xy\"\n  let b = \"xy\"\n  let same = match a == b { | True -> 1 | False -> 0 }\n  let order = match a < \"xz\" { | True -> 1 | False -> 0 }\n  same * 10 + order * 100 + a.len * 1000 + b.len";
+    let text = format!("{STRING_IMPORT}{IMPORT}fn main () -> Int = {{\n{body}\n}}\n");
+    let (d, p) = check_and_run("reuse", &text);
+    assert_eq!(p.as_deref(), Some("2112"), "{d}");
+}
+
+#[test]
+fn a_generic_eq_and_ord_bound_runs_at_string() {
+    let text = format!(
+        "{STRING_IMPORT}{IMPORT}\
+         fn same[T] (a : view T) (b : view T) -> Bool where T : Eq = a == b\n\
+         fn below[T] (a : view T) (b : view T) -> Bool where T : Ord = a < b\n\
+         fn main () -> Int = {{\n\
+           let a = \"hi\"\n  let b = \"hi\"\n  let c = \"ho\"\n\
+           let s = match same a b {{ | True -> 1 | False -> 0 }}\n\
+           let t = match below a c {{ | True -> 10 | False -> 0 }}\n\
+           s + t + a.len * 100 + c.len * 1000\n\
+         }}\n"
+    );
+    let (d, p) = check_and_run("generic_bound", &text);
+    assert_eq!(p.as_deref(), Some("2211"), "{d}");
+}
