@@ -48,11 +48,13 @@ pub enum LangRole {
     Rem,
     /// The negation trait family: prefix `-`.
     Neg,
+    /// Non-zero `Int` wrapper for total division and remainder (`/` and `%`).
+    NonZeroInt,
 }
 
 impl LangRole {
     /// Every role, in declaration order.
-    pub const ALL: [LangRole; 21] = [
+    pub const ALL: [LangRole; 22] = [
         LangRole::Bool,
         LangRole::Unit,
         LangRole::Option,
@@ -74,6 +76,7 @@ impl LangRole {
         LangRole::Div,
         LangRole::Rem,
         LangRole::Neg,
+        LangRole::NonZeroInt,
     ];
     /// The number of roles, for tables indexed by `role as usize`.
     pub const COUNT: usize = LangRole::ALL.len();
@@ -91,6 +94,7 @@ impl LangRole {
                 | LangRole::StringNew
                 | LangRole::StringPush
                 | LangRole::StringFinish
+                | LangRole::NonZeroInt
         )
     }
 
@@ -118,6 +122,7 @@ impl LangRole {
             LangRole::Div => "div",
             LangRole::Rem => "rem",
             LangRole::Neg => "neg",
+            LangRole::NonZeroInt => "non_zero_int",
         }
     }
 

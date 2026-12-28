@@ -214,6 +214,30 @@ impl BigInt {
         let r = from_parts(self.neg, r_mag);
         Some((q, r))
     }
+
+    /// Encodes the integer as `[sign: u8 (0 = non-neg, 1 = neg), little-endian u64 limbs...]`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(1 + self.limbs.len() * 8);
+        out.push(u8::from(self.neg));
+        for &limb in &self.limbs {
+            out.extend_from_slice(&limb.to_le_bytes());
+        }
+        out
+    }
+
+    /// Decodes a `BigInt` encoded by [`BigInt::to_bytes`].
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let (&sign, rest) = bytes.split_first()?;
+        let (chunks, rem) = rest.as_chunks::<8>();
+        if sign > 1 || !rem.is_empty() {
+            return None;
+        }
+        let mut limbs = Vec::with_capacity(chunks.len());
+        for &chunk in chunks {
+            limbs.push(u64::from_le_bytes(chunk));
+        }
+        Some(from_parts(sign == 1, limbs))
+    }
 }
 
 impl Ord for BigInt {
@@ -437,5 +461,23 @@ mod tests {
         assert_eq!(BigInt::from_decimal("-0"), Some(BigInt::zero()));
         assert_eq!(BigInt::from_decimal(""), None);
         assert_eq!(BigInt::from_decimal("12a"), None);
+    }
+
+    #[test]
+    fn bytes_roundtrip() {
+        for s in [
+            "0",
+            "1",
+            "-1",
+            "21267647932558653966460912964485513216",
+            "-99999999999999999999999999999999",
+        ] {
+            let b = BigInt::from_decimal(s).unwrap();
+            let enc = b.to_bytes();
+            assert_eq!(BigInt::from_bytes(&enc), Some(b));
+        }
+        assert_eq!(BigInt::from_bytes(&[]), None);
+        assert_eq!(BigInt::from_bytes(&[2]), None);
+        assert_eq!(BigInt::from_bytes(&[0, 1, 2]), None);
     }
 }

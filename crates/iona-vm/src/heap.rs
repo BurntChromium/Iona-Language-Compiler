@@ -314,6 +314,53 @@ impl Heap {
         self.stats
     }
 
+    /// Reserved layout id for heap-allocated cold-path `BigInt` values (`LSB = 0` pointer).
+    pub const BIGINT_LAYOUT: u32 = u32::MAX;
+
+    /// Allocates a `BigInt` object on the heap (`rc == 1`, `LSB = 0` pointer).
+    pub fn alloc_bigint(&mut self, value: &iona_bc::bigint::BigInt) -> Result<u64, Refused> {
+        let bytes = value.to_bytes();
+        let len = u32::try_from(bytes.len()).map_err(|_| Refused::Bytes {
+            limit: self.byte_limit,
+        })?;
+        let ptr = self.alloc(Self::BIGINT_LAYOUT, len)?;
+        let slot = self.resolve(ptr).expect("freshly allocated BigInt is live");
+        self.slots[slot].object.bytes = bytes;
+        debug_assert_eq!(ptr & 1, 0);
+        Ok(ptr)
+    }
+
+    /// Reads a `BigInt` from a heap pointer (`LSB = 0`). Returns `None` if stale or not a `BigInt`.
+    pub fn read_bigint(&self, ptr: u64) -> Option<iona_bc::bigint::BigInt> {
+        if (ptr & 1) == 1 {
+            return None;
+        }
+        let slot = self.resolve(ptr)?;
+        let obj = &self.slots[slot].object;
+        if obj.layout != Self::BIGINT_LAYOUT {
+            return None;
+        }
+        iona_bc::bigint::BigInt::from_bytes(&obj.bytes)
+    }
+
+    /// Decodes a tagged `Int` word (`LSB = 1` unboxed `i63`, `LSB = 0` heap `BigInt` pointer).
+    pub fn decode_int(&self, word: u64) -> Option<iona_bc::bigint::BigInt> {
+        if let Some(n) = iona_bc::eval::untag_i63(word) {
+            Some(iona_bc::bigint::BigInt::from_i64(n))
+        } else {
+            self.read_bigint(word)
+        }
+    }
+
+    /// Encodes a `BigInt` as a tagged `i63` when it fits, otherwise allocates it on the heap.
+    pub fn encode_int(&mut self, value: &iona_bc::bigint::BigInt) -> Result<u64, Refused> {
+        if let Some(n) = value.to_i63() {
+            Ok(iona_bc::eval::tag_i63(n).expect("to_i63 fits in i63"))
+        } else {
+            self.alloc_bigint(value)
+        }
+    }
+
     /// The objects still live, in index order, with their layouts' names.
     pub fn live(&self, layouts: &[Layout]) -> Vec<Leak> {
         let mut leaks = Vec::new();
@@ -327,9 +374,13 @@ impl Heap {
                 continue;
             }
             let object = &slot.object;
-            let name = layouts
-                .get(object.layout as usize)
-                .map_or_else(String::new, |layout| layout.name.clone());
+            let name = if object.layout == Self::BIGINT_LAYOUT {
+                "BigInt".to_owned()
+            } else {
+                layouts
+                    .get(object.layout as usize)
+                    .map_or_else(String::new, |layout| layout.name.clone())
+            };
             leaks.push(Leak {
                 index: index as u32,
                 layout: name,
@@ -523,5 +574,31 @@ mod tests {
         heap.free(slot);
         assert_eq!(heap.stats().peak_objects, 2);
         assert_eq!(heap.live_objects, 0);
+    }
+
+    #[test]
+    fn bigint_encode_decode_and_rc() {
+        let mut heap = Heap::new(1024, 16);
+        let small = iona_bc::bigint::BigInt::from_i64(42);
+        let w_small = heap.encode_int(&small).unwrap();
+        assert!(iona_bc::eval::is_tagged_int(w_small));
+        assert_eq!(heap.live(&[]).len(), 0);
+        assert_eq!(heap.decode_int(w_small), Some(small));
+
+        let big = iona_bc::bigint::BigInt::from_i64(iona_bc::bigint::I63_MAX)
+            .add(&iona_bc::bigint::BigInt::from_i64(1));
+        let w_big = heap.encode_int(&big).unwrap();
+        assert!(!iona_bc::eval::is_tagged_int(w_big));
+        assert_eq!(heap.decode_int(w_big), Some(big));
+        let live = heap.live(&[]);
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].layout, "BigInt");
+
+        let slot = heap.resolve(w_big).unwrap();
+        assert!(heap.retain(slot));
+        assert_eq!(heap.release(slot), Some(false));
+        assert_eq!(heap.release(slot), Some(true));
+        heap.free(slot);
+        assert_eq!(heap.live(&[]).len(), 0);
     }
 }
