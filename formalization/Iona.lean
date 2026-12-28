@@ -75,3 +75,9 @@ import Iona.Exit.EarlyExit
 
 import Iona.Audit.Failures
 import Iona.Audit.Compound
+
+import Iona.V2.Syntax
+import Iona.V2.Heap
+import Iona.V2.Typing
+import Iona.V2.Eval
+import Iona.V2.HeapLemmas
