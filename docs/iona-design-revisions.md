@@ -1,9 +1,10 @@
 # Iona language design revisions
 
-Tracks accepted design changes from the critical review before merging them into
-[iona-semantics.md](iona-semantics.md), [iona-implementation.md](iona-implementation.md), and
-[iona-roadmap.md](iona-roadmap.md). Until memory semantics is settled, those documents remain
-unchanged.
+Tracks accepted design changes from the critical review and the proven V2 memory model.
+[iona-roadmap.md](iona-roadmap.md) has been cut over to these decisions;
+[iona-semantics.md](iona-semantics.md), [iona-ir-requirements.md](iona-ir-requirements.md), and
+[iona-implementation.md](iona-implementation.md) will be updated once the remaining two UX choices
+below are confirmed.
 
 ## Guiding goals
 
@@ -114,13 +115,38 @@ Details to finalize during the merge into [iona-semantics.md](iona-semantics.md)
 - Decouple GAT projection bounds (`where S.Item : Eq`) from strict Paterson conditions so
   iterator adapters are not blocked.
 
-## Open: memory system scope
+## Accepted: V2 memory model (proven in Lean)
 
-Under active discussion; the current 4-tier capability and aliasable `edit` rules in
-[iona-semantics.md](iona-semantics.md) remain intact until this is settled. Three questions frame
-the decision:
+- **V1 counterexamples formalized:**
+  - [`formalization/Iona/Audit/Failures.lean`](../formalization/Iona/Audit/Failures.lean) (4
+    theorems): `nested_buffer_shallow_kill_dangles`, `nested_buffer_elem_kill_dangles`,
+    `slice_no_slice_kill_dangles`, and `whole_elem_write_kills_inner_ref`.
+  - [`formalization/Iona/Audit/Compound.lean`](../formalization/Iona/Audit/Compound.lean) (10
+    theorems): `generic_structural_kill_dangles`, `generic_sound_kill_kills_all`,
+    `opaque_rep_change_breaks_caller`, `hof_hidden_capture_dangles`,
+    `hof_type_blind_kill_rejects_unrelated`, `exit_without_ref_kill_dangles`,
+    `trait_disjoint_mismatch_dangles`, `trait_empty_contract_dangles`,
+    `alias_edit_mutates_live_view`, and `alias_edit_breaks_commutation`.
+- **Unified V2 memory model** in [`formalization/Iona/V2/`](../formalization/Iona/V2/) (`Syntax`,
+  `Heap`, `Typing`, `Eval`, `HeapLemmas`, `Soundness`, `Resolution`; zero `sorry`s, zero custom
+  `axiom`s, 0 errors, 0 warnings):
+  - 3-tier capability lattice (`plain`, `value`, `strict`), replacing the V1 4-tier split.
+  - Perceus reference counting with CoW buffers (branchless in-place fast path when `rc = 1`,
+    proven by `mut_cow_zero_copy_when_uniq`) and first-class `Slice[T]`.
+  - Scoped zero-RC `view` borrows and exclusive path-disjoint `mut`/`edit` borrows with `splitMut`
+    (no aliasable `edit`, no type-based alias kill sets, no `disjoint`/`from`, no second-class
+    stored references or pending match-at-once ref sums).
+  - Strict linear resources (`res`) enforced by `strict_linear_no_leak` and `blk`/`exit` early
+    exit (`blk_exit_forbids_escaping_borrow`, `blk_strict_res_no_leak`).
+  - Capability-only generics and `opaque` types (`hasVCmd_subst`, `hasVCmd_no_alias_kill`) and
+    first-class closures capturing non-strict values.
+  - Unified soundness (`veval_sound`) and concrete resolution of all 4 audit failures and all 10
+    compound failures in [`Resolution.lean`](../formalization/Iona/V2/Resolution.lean).
 
-1. How much does linear/uniqueness typing + Perceus buy over vanilla Perceus?
-2. How much does advanced borrow checking and inference (group borrowing, GhostCell, second-class
-   references) buy over (1)?
-3. How much can be inferred without (many) user annotations?
+### Remaining UX choices before syncing full spec/implementation docs
+
+1. **Optional OxCaml-style `unique`/`local` boundary annotations:** normal code stays
+   unannotated with seamless Perceus fallback (`unique <: shared`, `global <: local`); decide
+   whether performance-critical library APIs expose opt-in `unique`/`local` qualifiers.
+2. **Surface keyword for exclusive mutable borrows:** keep `edit` or shift to `mut` once `view`
+   is omitted from normal value parameter signatures.
