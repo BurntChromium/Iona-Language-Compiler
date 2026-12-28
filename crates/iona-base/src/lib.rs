@@ -2,6 +2,18 @@
 //! and JSON renderings.
 //!
 //! The crate has no dependencies and no `unsafe` code.
+//!
+//! ```
+//! use iona_base::{Code, Diagnostic, Options, SourceMap, Span, has_errors, render};
+//!
+//! let mut map = SourceMap::default();
+//! let file = map.add("example.iona", "fn main() = 1\n").unwrap();
+//! let diag = Diagnostic::new(Code::TypeMismatch, "expected Int")
+//!     .with_primary(Span { file, start: 12, end: 13 }, "here");
+//! assert!(has_errors(&[diag.clone()]));
+//! let text = render(&diag, &map, &Options { color: false });
+//! assert!(text.contains("expected Int"));
+//! ```
 
 #![deny(unsafe_code)]
 

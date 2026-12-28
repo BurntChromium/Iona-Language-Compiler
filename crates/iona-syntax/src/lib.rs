@@ -6,6 +6,19 @@
 //! types and ownership are later passes.
 //!
 //! The crate has no dependencies beyond `iona-base` and no `unsafe` code.
+//!
+//! ```
+//! use iona_base::SourceMap;
+//! use iona_syntax::{lex, parse};
+//!
+//! let mut map = SourceMap::default();
+//! let source = "fn main() -> Int = 42\n";
+//! let file = map.add("main.iona", source).unwrap();
+//! let lexed = lex(file, source);
+//! assert!(lexed.diagnostics.is_empty());
+//! let parsed = parse(file, source);
+//! assert!(parsed.diagnostics.is_empty());
+//! ```
 
 #![deny(unsafe_code)]
 

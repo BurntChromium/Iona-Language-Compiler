@@ -6,6 +6,17 @@
 //! explicit stacks, so the depth of the input does not reach the Rust stack. Constructor patterns
 //! are the one structure still walked recursively, and the reader bounds their depth by
 //! `iona_base::limits::MAX_PATTERN_DEPTH` before any walk.
+//!
+//! ```
+//! use iona_base::{SourceMap, has_errors};
+//! use iona_core::read;
+//!
+//! let mut map = SourceMap::default();
+//! let file = map.add("main.core", "(fn main () Int 42)\n").unwrap();
+//! let out = read(&mut map, &[file]);
+//! assert!(!has_errors(&out.diagnostics));
+//! assert!(out.bugs.is_empty());
+//! ```
 
 #![forbid(unsafe_code)]
 

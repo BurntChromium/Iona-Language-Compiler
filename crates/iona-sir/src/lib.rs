@@ -11,6 +11,16 @@
 //! recursive), references, calls, matches, assignment, drops and releases. Generics, evidence,
 //! closures, speculation, effect rows beyond the empty row, buffers and host operations are not
 //! in the textual form, and a program that uses them is a parse error.
+//!
+//! ```
+//! use iona_sir::{parse, print, verify};
+//!
+//! let source = "fn main() -> Int !{} {\n  _0 = 42;\n}\n";
+//! let module = parse(source).unwrap();
+//! verify(&module).unwrap();
+//! let printed = print(&module);
+//! assert_eq!(parse(&printed).map(|m| print(&m)).unwrap(), printed);
+//! ```
 
 #![forbid(unsafe_code)]
 

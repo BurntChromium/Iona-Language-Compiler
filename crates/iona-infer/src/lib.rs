@@ -22,6 +22,17 @@
 //! Infer decides no use mode and no ownership. A reference is typed as a reference, and where a
 //! value meets a reference, the comparison looks through the reference on both sides and leaves
 //! the mode to Own.
+//!
+//! ```
+//! use iona_base::{SourceMap, has_errors};
+//! use iona_infer::read_textual;
+//!
+//! let mut map = SourceMap::default();
+//! let file = map.add("main.core", "(fn main () Int 42)\n").unwrap();
+//! let out = read_textual(&mut map, &[file]);
+//! assert!(!has_errors(&out.diagnostics));
+//! assert!(out.bugs.is_empty());
+//! ```
 
 #![forbid(unsafe_code)]
 

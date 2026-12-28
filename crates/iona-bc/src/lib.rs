@@ -5,6 +5,17 @@
 //! convert between units and the line-based assembly that tests are written in.
 //!
 //! This crate has no dependencies, and it contains no `unsafe` code.
+//!
+//! ```
+//! use iona_bc::{asm, decode, encode, verify};
+//!
+//! let unit = asm::assemble(
+//!     "entry main main\nfn main(a, b) -> 1 regs 3\n  add r2, a, b\n  ret r2, 1\nend\n",
+//! ).unwrap();
+//! let bytes = encode(&unit);
+//! let decoded = decode(&bytes).unwrap();
+//! verify(decoded).unwrap();
+//! ```
 
 #![forbid(unsafe_code)]
 

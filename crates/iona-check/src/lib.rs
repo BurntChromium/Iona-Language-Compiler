@@ -15,6 +15,19 @@
 //! decides are written back to each body as residue for the back end to carry out, and nothing
 //! else is kept. It does not check termination: a function that does not terminate is not an
 //! ownership error.
+//!
+//! ```
+//! use iona_base::{SourceMap, has_errors};
+//! use iona_check::check;
+//! use iona_infer::read_textual;
+//!
+//! let mut map = SourceMap::default();
+//! let file = map.add("main.core", "(fn main () Int 42)\n").unwrap();
+//! let mut out = read_textual(&mut map, &[file]);
+//! assert!(!has_errors(&out.diagnostics));
+//! let diags = check(&mut out.program);
+//! assert!(!has_errors(&diags));
+//! ```
 
 #![forbid(unsafe_code)]
 
