@@ -118,6 +118,7 @@ fn desc_ty_name(module: &Module, ty: DescTy) -> String {
         DescTy::Int => iona_bc::unit::DescTy::INT_WORD.to_owned(),
         DescTy::Ref => iona_bc::unit::DescTy::REF_WORD.to_owned(),
         DescTy::Str => iona_bc::unit::DescTy::STR_WORD.to_owned(),
+        DescTy::Frozen => iona_bc::unit::DescTy::FROZEN_WORD.to_owned(),
         DescTy::Data(id) => quoted(module, module.types[id as usize].name).into_owned(),
     }
 }

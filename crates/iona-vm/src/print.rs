@@ -1,25 +1,30 @@
 //! Printing a returned value from the unit's type descriptors.
 //!
 //! The printer reads only the unit: its type table, and the result type of the entry point. A
-//! value is printed from its word and the heap objects it names, which the printer frees, so a
-//! printed result is not a leak. The walk keeps its own stack, so a deep structure cannot overflow
-//! the Rust stack, and each value costs one table lookup, so the walk is linear in the value.
+//! value is printed from its word and the heap objects it names. Heap objects are counted: a
+//! reference that the printer owns is one count, and it is released as the object is read. An
+//! object whose last count goes is freed, and its own references pass to the printer, so they are
+//! released in turn. A reference that is only read (because the object it sits in is still alive)
+//! is not released. Every object's owned reads equal its count, so no object outlives the print. The
+//! walk keeps its own stack, so a deep structure cannot overflow the Rust stack, and each value costs
+//! one table lookup, so the walk is linear in the printed output.
 
 use iona_bc::unit::{CtorDesc, DescTy, TAG_OFFSET, TypeDesc, Unit, field_offset};
 
 use crate::heap::Heap;
 use crate::machine::BUFFER_HEADER_BYTES;
 
-/// One step of the walk: a value still to print, or text to print as it is.
+/// One step of the walk: a value still to print, with whether the printer owns its reference, or text
+/// to print as it is.
 enum Item<'u> {
-    Value(u64, DescTy),
+    Value(u64, DescTy, bool),
     Name(&'u str),
     Text(&'static str),
 }
 
-/// Prints a value of type `ty` from the first of the words a run returned, and frees the heap
-/// objects it reads. A heap object whose tag names no constructor of its type is a bug, and so
-/// is a type the unit does not have.
+/// Prints a value of type `ty` from the first of the words a run returned, releasing the references
+/// it owns. A heap object whose tag names no constructor of its type is a bug, and so is a type the
+/// unit does not have.
 pub fn render(
     unit: &Unit,
     heap: &mut Heap,
@@ -30,19 +35,35 @@ pub fn render(
     let first = words.first().copied().unwrap_or(0);
     if ty == DescTy::Str {
         // A string at the top is printed as its text, without quotes.
-        out.push_str(&string_at(heap, first)?);
+        out.push_str(&string_at(heap, first, true)?);
         return Ok(());
     }
-    let mut stack: Vec<Item<'_>> = Vec::new();
-    stack.push(Item::Value(first, ty));
+    render_value(unit, heap, first, ty, true, out)
+}
+
+/// Prints one value, owning its reference when `owned` is set. The walk is a stack of values and
+/// text, so nesting costs no Rust stack.
+fn render_value(
+    unit: &Unit,
+    heap: &mut Heap,
+    word: u64,
+    ty: DescTy,
+    owned: bool,
+    out: &mut String,
+) -> Result<(), String> {
+    let mut stack: Vec<Item<'_>> = vec![Item::Value(word, ty, owned)];
     while let Some(item) = stack.pop() {
         match item {
             Item::Text(text) => out.push_str(text),
             Item::Name(name) => out.push_str(name),
-            Item::Value(word, ty) => match ty {
+            Item::Value(word, ty, owned) => match ty {
                 DescTy::Int => out.push_str(&(word as i64).to_string()),
                 DescTy::Ref => out.push_str("&?"),
-                DescTy::Str => out.push_str(&format!("{:?}", string_at(heap, word)?)),
+                DescTy::Str => out.push_str(&format!("{:?}", string_at(heap, word, owned)?)),
+                DescTy::Frozen => {
+                    release_frozen(heap, word, owned)?;
+                    out.push_str("<frozen>");
+                }
                 DescTy::Data(index) => {
                     let desc = type_at(unit, index)?;
                     if !is_heap(desc) {
@@ -50,11 +71,11 @@ pub fn render(
                         out.push_str(&ctor_of_tag(desc, word)?.name);
                         continue;
                     }
-                    let Some(slot) = heap.resolve(word) else {
-                        out.push_str("<dangling>");
-                        continue;
-                    };
-                    let (_, ctor, field_words) = take_object(desc, heap, slot)?;
+                    let slot = heap
+                        .resolve(word)
+                        .ok_or_else(|| "a value is dangling".to_owned())?;
+                    let (_, ctor, field_words, children_owned) =
+                        take_object(desc, heap, slot, owned)?;
                     if field_words.is_empty() {
                         out.push_str(&ctor.name);
                         continue;
@@ -63,7 +84,7 @@ pub fn render(
                     // comes before its value.
                     stack.push(Item::Text(")"));
                     for (k, &field_word) in field_words.iter().enumerate().rev() {
-                        stack.push(Item::Value(field_word, ctor.fields[k].ty));
+                        stack.push(Item::Value(field_word, ctor.fields[k].ty, children_owned));
                         stack.push(Item::Text(" "));
                     }
                     stack.push(Item::Name(&ctor.name));
@@ -76,8 +97,8 @@ pub fn render(
 }
 
 /// A returned outcome read structurally: its constructor's tag, and each field printed as [`render`]
-/// prints it. A field whose type the printer cannot print (a reference) is `None`. The fields'
-/// heap objects are freed, as [`render`] frees them, and the outcome's own object too.
+/// prints it. A field whose type the printer cannot print (a reference) is `None`. The outcome's
+/// references are released as [`render`] releases them.
 pub fn read_outcome(
     unit: &Unit,
     heap: &mut Heap,
@@ -96,7 +117,7 @@ pub fn read_outcome(
     let slot = heap
         .resolve(word)
         .ok_or_else(|| "the result is a dangling value".to_owned())?;
-    let (tag, ctor, field_words) = take_object(desc, heap, slot)?;
+    let (tag, ctor, field_words, children_owned) = take_object(desc, heap, slot, true)?;
     let mut fields = Vec::with_capacity(field_words.len());
     for (field, word) in ctor.fields.iter().zip(field_words) {
         if field.ty == DescTy::Ref {
@@ -104,19 +125,41 @@ pub fn read_outcome(
             continue;
         }
         let mut text = String::new();
-        render(unit, heap, &[word], field.ty, &mut text)?;
+        render_value(unit, heap, word, field.ty, children_owned, &mut text)?;
         fields.push(Some(text));
     }
     Ok((tag, fields))
 }
 
-/// Reads a heap object of a data type, its constructor and its fields, and frees it. The
-/// constructor comes from the object's tag, which is checked against the type.
+/// The one rule of the printer's references. A reference the printer owns is one count of its
+/// object: the count goes down, and the object is freed when it reaches zero. Returns whether the
+/// object was freed, which passes the object's own references to the printer. A reference the
+/// printer does not own leaves the count alone and passes nothing on.
+fn release(heap: &mut Heap, slot: usize, owned: bool) -> Result<bool, String> {
+    if !owned {
+        return Ok(false);
+    }
+    let object = heap.object_mut(slot);
+    if object.count == 0 {
+        return Err("an object is released more times than it is counted".to_owned());
+    }
+    object.count -= 1;
+    if object.count == 0 {
+        heap.free(slot);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Reads a heap object of a data type, its constructor and its fields, then releases the reference
+/// to it. The constructor comes from the object's tag, which is checked against the type. Returns
+/// whether the object was freed, so that its fields' references are owned by the caller.
 fn take_object<'u>(
     desc: &'u TypeDesc,
     heap: &mut Heap,
     slot: usize,
-) -> Result<(u64, &'u CtorDesc, Vec<u64>), String> {
+    owned: bool,
+) -> Result<(u64, &'u CtorDesc, Vec<u64>, bool), String> {
     let (tag, ctor, field_words) = {
         let bytes = &heap.object(slot).bytes;
         let tag = read_word(bytes, TAG_OFFSET)?;
@@ -127,16 +170,25 @@ fn take_object<'u>(
         }
         (tag, ctor, field_words)
     };
-    heap.free(slot);
-    Ok((tag, ctor, field_words))
+    let freed = release(heap, slot, owned)?;
+    Ok((tag, ctor, field_words, freed))
+}
+
+/// Releases one reference to a frozen buffer, which has no references of its own.
+fn release_frozen(heap: &mut Heap, pointer: u64, owned: bool) -> Result<(), String> {
+    let slot = heap
+        .resolve(pointer)
+        .ok_or_else(|| "a frozen buffer is dangling".to_owned())?;
+    release(heap, slot, owned)?;
+    Ok(())
 }
 
 /// The text of a string value. A string is a record of one field, the bytes record, which holds the
 /// frozen buffer's pointer, the start and the length. The buffer's elements are its bytes from the
-/// header on, and the objects read are freed, as the other values the printer reads are.
-fn string_at(heap: &mut Heap, word: u64) -> Result<String, String> {
-    let [bytes_word] = take_fields(heap, word)?;
-    let [data, start, len] = take_fields(heap, bytes_word)?;
+/// header on. Each reference on the way is released as [`release`] releases it.
+fn string_at(heap: &mut Heap, word: u64, owned: bool) -> Result<String, String> {
+    let ([bytes_word], string_freed) = take_fields::<1>(heap, word, owned)?;
+    let ([data, start, len], bytes_freed) = take_fields::<3>(heap, bytes_word, string_freed)?;
     let (start, len) = (start as i64 as usize, len as i64 as usize);
     let slot = heap
         .resolve(data)
@@ -148,12 +200,17 @@ fn string_at(heap: &mut Heap, word: u64) -> Result<String, String> {
         .get(from..from + len)
         .ok_or_else(|| "a string is longer than its buffer".to_owned())?
         .to_vec();
-    heap.free(slot);
+    release(heap, slot, bytes_freed)?;
     Ok(String::from_utf8_lossy(&text).into_owned())
 }
 
-/// Reads the fields of a heap object, which holds `N` of them, and frees the object.
-fn take_fields<const N: usize>(heap: &mut Heap, pointer: u64) -> Result<[u64; N], String> {
+/// Reads the fields of a heap object, which holds `N` of them, then releases the reference to it.
+/// Returns the fields and whether the object was freed.
+fn take_fields<const N: usize>(
+    heap: &mut Heap,
+    pointer: u64,
+    owned: bool,
+) -> Result<([u64; N], bool), String> {
     let slot = heap
         .resolve(pointer)
         .ok_or_else(|| "a string's record is dangling".to_owned())?;
@@ -161,8 +218,8 @@ fn take_fields<const N: usize>(heap: &mut Heap, pointer: u64) -> Result<[u64; N]
     for (k, field) in fields.iter_mut().enumerate() {
         *field = read_word(&heap.object(slot).bytes, field_offset(k))?;
     }
-    heap.free(slot);
-    Ok(fields)
+    let freed = release(heap, slot, owned)?;
+    Ok((fields, freed))
 }
 
 /// The type a `Data` index names.

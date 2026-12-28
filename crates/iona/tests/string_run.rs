@@ -172,3 +172,55 @@ fn a_recursive_type_holding_strings_runs() {
     let (d, p) = check_and_run("list", text);
     assert_eq!(p.as_deref(), Some("5"), "{d}");
 }
+
+/// Prints a program's `main`, which must check, run and leave no object alive.
+fn printed(name: &str, text: &str) -> String {
+    let (diagnostics, value) = check_and_run(name, text);
+    assert!(diagnostics.is_empty(), "{name} checks: {diagnostics}");
+    value.expect("the program runs")
+}
+
+#[test]
+fn a_string_shared_twice_in_a_result_prints_both_times() {
+    let text = "import std.string with String\ntype P { | P String String }\nfn dup (s : String) -> P = P s s\nfn main () -> P = dup \"a\"\n";
+    assert_eq!(printed("dup", text), "(P \"a\" \"a\")");
+}
+
+#[test]
+fn a_string_shared_many_times_prints_every_time() {
+    let text = "import std.string with String\ntype M { | M String String String String }\nfn four (s : String) -> M = M s s s s\nfn main () -> M = four \"ab\"\n";
+    assert_eq!(printed("four", text), "(M \"ab\" \"ab\" \"ab\" \"ab\")");
+}
+
+#[test]
+fn a_string_shared_inside_a_recursive_type_prints_every_time() {
+    let text = "import std.string with String\ntype L { | Nil | Cons String L }\nfn twice (s : String) -> L = Cons s (Cons s Nil)\nfn main () -> L = twice \"x\"\n";
+    assert_eq!(printed("list", text), "(Cons \"x\" (Cons \"x\" Nil))");
+}
+
+#[test]
+fn a_shared_frozen_buffer_in_a_result_is_released_once_per_reference() {
+    let text = "import std.internals.buffers with Buf, Frozen, buf_new, buf_push, freeze\n\
+type R { | R Frozen[Int] Frozen[Int] }\n\
+fn mk () -> R = {\n  let b = buf_new 2\n  let r = buf_push b 5\n  let f = freeze b\n  R f f\n}\n\
+fn main () -> R = mk ()\n";
+    assert_eq!(printed("frozen", text), "(R <frozen> <frozen>)");
+}
+
+#[test]
+fn a_string_copied_at_the_top_is_printed_and_released() {
+    let text = "import std.string with String\nfn main () -> String = {\n  let s = \"ab\"\n  let u = s\n  s.concat u\n}\n";
+    assert_eq!(printed("top", text), "abab");
+}
+
+#[test]
+fn a_shared_frozen_buffer_nested_in_a_recursive_type_is_released_once_per_reference() {
+    let text = "import std.internals.buffers with Buf, Frozen, buf_new, buf_push, freeze\n\
+type L { | Nil | Cons Frozen[Int] L }\n\
+fn mk () -> L = {\n  let b = buf_new 1\n  let r = buf_push b 9\n  let f = freeze b\n  Cons f (Cons f Nil)\n}\n\
+fn main () -> L = mk ()\n";
+    assert_eq!(
+        printed("frozen_list", text),
+        "(Cons <frozen> (Cons <frozen> Nil))"
+    );
+}
