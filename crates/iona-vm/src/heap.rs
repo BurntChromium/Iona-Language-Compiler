@@ -1,15 +1,16 @@
 //! The heap: objects named by generation-tagged pointers, with reference counts and checked access.
 //!
-//! The handle table has one entry per index. An entry holds the slab slot of the object that
-//! has the index (or `FREED`), and the index's generation. Allocation takes the index at the
-//! front of a FIFO queue of freed indices, and only when that queue is empty does the table
-//! grow. So the table is as large as the peak number of live objects, not the number of
-//! allocations. Freeing bumps the entry's generation. A pointer made before the free carries the
-//! old generation, so it is detected as stale, until the generation wraps after 256 frees of the
-//! index.
+//! Each handle index maps directly to one slot holding the object (when live), its `live` flag,
+//! and its generation. Allocation takes the index at the front of a FIFO queue of freed indices,
+//! and only when that queue is empty does the slot vector grow. So the table is as large as the
+//! peak number of live objects, not the number of allocations. Freeing bumps the slot's
+//! generation. A pointer made before the free carries the old generation, so it is detected as
+//! stale, until the generation wraps after 256 frees of the index.
 //!
-//! Objects larger than the offset field can name, and more live objects than the index field
-//! can name, are refused: the run stops with the resource's limit.
+//! Freed payload buffers in common small/medium size classes are recycled in per-class free lists
+//! (capped to avoid hoarding memory) so allocation/free churn avoids repeated system allocator
+//! calls. Objects larger than the offset field can name, and more live objects than the index
+//! field can name, are refused: the run stops with the resource's limit.
 
 use std::collections::VecDeque;
 
@@ -18,8 +19,22 @@ use iona_bc::unit::Layout;
 use crate::pointer::{self, FIRST_HEAP_INDEX, OFFSET_MAX};
 use crate::report::Leak;
 
-/// The slab slot of a freed index.
-const FREED: u32 = u32::MAX;
+/// Size classes for recycled payload buffers (bytes).
+const BUCKET_SIZES: [usize; 7] = [16, 32, 64, 128, 256, 512, 1024];
+
+/// Maximum number of recycled buffers retained per size class.
+const BUCKET_CAP: usize = 256;
+
+/// Returns the bucket index for an allocation of `size` bytes, or `None` if it is larger than the
+/// largest recycled size class.
+fn bucket_for_alloc(size: usize) -> Option<usize> {
+    BUCKET_SIZES.iter().position(|&cap| size <= cap)
+}
+
+/// Returns the bucket index matching a freed buffer's exact capacity, if any.
+fn bucket_for_cap(cap: usize) -> Option<usize> {
+    BUCKET_SIZES.iter().position(|&size| cap == size)
+}
 
 /// Why an allocation was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +50,7 @@ pub enum Refused {
 /// The outcome of looking up a pointer's index and generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lookup {
-    /// A live object, by slab slot.
+    /// A live object, by slot index.
     Live(usize),
     /// The index names an object that is freed, or the generation is stale.
     Dead,
@@ -43,18 +58,31 @@ pub enum Lookup {
     Unknown,
 }
 
-#[derive(Clone, Copy)]
-struct Entry {
-    slot: u32,
-    generation: u8,
-}
-
 /// A heap object.
 pub struct Object {
-    pub index: u32,
     pub layout: u32,
     pub count: u32,
     pub bytes: Vec<u8>,
+}
+
+struct Slot {
+    live: bool,
+    generation: u8,
+    object: Object,
+}
+
+impl Slot {
+    fn empty() -> Slot {
+        Slot {
+            live: false,
+            generation: 0,
+            object: Object {
+                layout: 0,
+                count: 0,
+                bytes: Vec::new(),
+            },
+        }
+    }
 }
 
 /// The counters of a heap over one run. They are kept as the heap works, a few integer operations
@@ -73,11 +101,12 @@ pub struct HeapStats {
 
 /// The heap of one run.
 pub struct Heap {
-    table: Vec<Entry>,
+    /// Handle table and object storage merged into one vector, indexed directly by handle index.
+    slots: Vec<Slot>,
     /// Freed indices, reused first in, first out.
     free: VecDeque<u32>,
-    slab: Vec<Object>,
-    free_slots: Vec<u32>,
+    /// Recycled payload buffers, grouped by [`BUCKET_SIZES`].
+    free_bufs: [Vec<Vec<u8>>; BUCKET_SIZES.len()],
     live_bytes: u64,
     live_objects: usize,
     byte_limit: u64,
@@ -88,17 +117,14 @@ pub struct Heap {
 impl Heap {
     /// An empty heap whose live objects may total `byte_limit` bytes, and number `object_limit`.
     pub fn new(byte_limit: u64, object_limit: usize) -> Heap {
+        let mut slots = Vec::with_capacity(FIRST_HEAP_INDEX as usize);
+        for _ in 0..FIRST_HEAP_INDEX {
+            slots.push(Slot::empty());
+        }
         Heap {
-            table: vec![
-                Entry {
-                    slot: FREED,
-                    generation: 0,
-                };
-                FIRST_HEAP_INDEX as usize
-            ],
+            slots,
             free: VecDeque::new(),
-            slab: Vec::new(),
-            free_slots: Vec::new(),
+            free_bufs: std::array::from_fn(|_| Vec::new()),
             live_bytes: 0,
             live_objects: 0,
             byte_limit,
@@ -123,38 +149,38 @@ impl Heap {
         let index = match self.free.pop_front() {
             Some(index) => index,
             None => {
-                let objects = self.table.len() - FIRST_HEAP_INDEX as usize;
-                if objects >= self.object_limit || self.table.len() > pointer::INDEX_MAX as usize {
+                let objects = self.slots.len() - FIRST_HEAP_INDEX as usize;
+                if objects >= self.object_limit || self.slots.len() > pointer::INDEX_MAX as usize {
                     return Err(Refused::Objects {
                         limit: self.object_limit,
                     });
                 }
-                self.table.push(Entry {
-                    slot: FREED,
-                    generation: 0,
-                });
-                (self.table.len() - 1) as u32
+                self.slots.push(Slot::empty());
+                (self.slots.len() - 1) as u32
             }
         };
-        let object = Object {
-            index,
-            layout,
-            count: 1,
-            bytes: vec![0; size as usize],
+        let len = size as usize;
+        let bytes = match bucket_for_alloc(len) {
+            Some(bucket) => match self.free_bufs[bucket].pop() {
+                Some(mut buf) => {
+                    buf.clear();
+                    buf.resize(len, 0);
+                    buf
+                }
+                None => {
+                    let mut buf = Vec::with_capacity(BUCKET_SIZES[bucket]);
+                    buf.resize(len, 0);
+                    buf
+                }
+            },
+            None => vec![0; len],
         };
-        let slot = match self.free_slots.pop() {
-            Some(slot) => {
-                self.slab[slot as usize] = object;
-                slot
-            }
-            None => {
-                self.slab.push(object);
-                (self.slab.len() - 1) as u32
-            }
-        };
-        let entry = &mut self.table[index as usize];
-        entry.slot = slot;
-        let generation = entry.generation;
+        let slot = &mut self.slots[index as usize];
+        slot.live = true;
+        slot.object.layout = layout;
+        slot.object.count = 1;
+        slot.object.bytes = bytes;
+        let generation = slot.generation;
         self.live_bytes += u64::from(size);
         self.live_objects += 1;
         self.stats.allocations += 1;
@@ -167,14 +193,14 @@ impl Heap {
     /// Resizes a live object's bytes to `size`, zeroing the new ones, and keeps the byte counters
     /// true to it. A size above the byte limit, in all live bytes, is refused and nothing changes.
     pub fn resize(&mut self, slot: usize, size: u32) -> Result<(), Refused> {
-        let old = self.slab[slot].bytes.len() as u64;
+        let old = self.slots[slot].object.bytes.len() as u64;
         let new = u64::from(size);
         if new > old && self.live_bytes + (new - old) > self.byte_limit {
             return Err(Refused::Bytes {
                 limit: self.byte_limit,
             });
         }
-        self.slab[slot].bytes.resize(size as usize, 0);
+        self.slots[slot].object.bytes.resize(size as usize, 0);
         self.live_bytes = self.live_bytes - old + new;
         self.stats.allocated_bytes += new.saturating_sub(old);
         self.stats.peak_bytes = self.stats.peak_bytes.max(self.live_bytes);
@@ -186,16 +212,14 @@ impl Heap {
         if index < FIRST_HEAP_INDEX {
             return Lookup::Unknown;
         }
-        match self.table.get(index as usize) {
+        match self.slots.get(index as usize) {
             None => Lookup::Unknown,
-            Some(entry) if entry.slot != FREED && entry.generation == generation => {
-                Lookup::Live(entry.slot as usize)
-            }
+            Some(slot) if slot.live && slot.generation == generation => Lookup::Live(index as usize),
             Some(_) => Lookup::Dead,
         }
     }
 
-    /// The slab slot of the live object a pointer names, or `None` for a pointer that is not live.
+    /// The slot index of the live object a pointer names, or `None` for a pointer that is not live.
     pub fn resolve(&self, pointer: u64) -> Option<usize> {
         match self.lookup(pointer::index(pointer), pointer::generation(pointer)) {
             Lookup::Live(slot) => Some(slot),
@@ -203,31 +227,34 @@ impl Heap {
         }
     }
 
-    /// The object in a slab slot.
+    /// The object in a slot.
     pub fn object(&self, slot: usize) -> &Object {
-        &self.slab[slot]
+        &self.slots[slot].object
     }
 
-    /// The object in a slab slot, mutably.
+    /// The object in a slot, mutably.
     pub fn object_mut(&mut self, slot: usize) -> &mut Object {
-        &mut self.slab[slot]
+        &mut self.slots[slot].object
     }
 
     /// Frees a live object's storage. Its index is freed and its generation bumped, so pointers
-    /// made for the object become stale.
+    /// made for the object become stale. Small/medium payload buffers are returned to size-class
+    /// free lists for reuse.
     pub fn free(&mut self, slot: usize) {
-        let object = &mut self.slab[slot];
-        let index = object.index;
-        let size = object.bytes.len() as u64;
-        object.bytes = Vec::new();
-        object.count = 0;
-        let entry = &mut self.table[index as usize];
-        entry.slot = FREED;
+        let entry = &mut self.slots[slot];
+        let bytes = std::mem::take(&mut entry.object.bytes);
+        let size = bytes.len() as u64;
+        entry.live = false;
+        entry.object.count = 0;
         entry.generation = entry.generation.wrapping_add(1);
-        self.free.push_back(index);
+        if let Some(bucket) = bucket_for_cap(bytes.capacity())
+            && self.free_bufs[bucket].len() < BUCKET_CAP
+        {
+            self.free_bufs[bucket].push(bytes);
+        }
+        self.free.push_back(slot as u32);
         self.live_bytes -= size;
         self.live_objects -= 1;
-        self.free_slots.push(slot as u32);
     }
 
     /// The counters of the heap so far.
@@ -238,16 +265,16 @@ impl Heap {
     /// The objects still live, in index order, with their layouts' names.
     pub fn live(&self, layouts: &[Layout]) -> Vec<Leak> {
         let mut leaks = Vec::new();
-        for (index, entry) in self
-            .table
+        for (index, slot) in self
+            .slots
             .iter()
             .enumerate()
             .skip(FIRST_HEAP_INDEX as usize)
         {
-            if entry.slot == FREED {
+            if !slot.live {
                 continue;
             }
-            let object = &self.slab[entry.slot as usize];
+            let object = &slot.object;
             let name = layouts
                 .get(object.layout as usize)
                 .map_or_else(String::new, |layout| layout.name.clone());
