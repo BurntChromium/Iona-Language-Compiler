@@ -518,7 +518,19 @@ impl<'c, 'a> Lower<'c, 'a> {
                 | Primitive::BufSliceEdit
                 | Primitive::FrozenSlice
         ) {
-            vals[0] = self.load(vals[0], 0, Ty::Ptr);
+            let slot_ptr = vals[0];
+            let loaded = self.load(slot_ptr, 0, Ty::Ptr);
+            vals[0] = if matches!(
+                prim,
+                Primitive::BufPush | Primitive::BufPop | Primitive::BufGrow
+            ) {
+                // Perceus CoW guard: no-op when rc == 1, clones when shared.
+                let uniq = self.e.op1(block, Ty::Ptr, Op::Cow(loaded));
+                self.store(slot_ptr, 0, uniq);
+                uniq
+            } else {
+                loaded
+            };
         }
         let vals = &vals[..];
         match prim {
