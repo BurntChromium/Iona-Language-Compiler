@@ -470,6 +470,10 @@ impl<'a> Checker<'a> {
                 Ok(())
             }
             Op::Free(x) | Op::Retain(x) => self.expect_ty(x, Ty::Ptr, span),
+            Op::Cow(x) => {
+                self.expect_ty(x, Ty::Ptr, span)?;
+                one_result(Ty::Ptr)
+            }
             Op::Release { value, drop } => {
                 self.expect_ty(value, Ty::Ptr, span)?;
                 let sig = &self.sigs[drop.ix()];

@@ -210,7 +210,15 @@ fn instruction_text(
     let x = insn.x;
     let label = |offset: i64| format!("L{offset}");
     let text = match insn.op {
-        Op::Mov | Op::Neg | Op::Not | Op::FNeg | Op::I2F | Op::F2I | Op::CallR | Op::TailR => {
+        Op::Mov
+        | Op::Neg
+        | Op::Not
+        | Op::FNeg
+        | Op::I2F
+        | Op::F2I
+        | Op::CallR
+        | Op::TailR
+        | Op::Cow => {
             format!("{name} {a}, {b}")
         }
         Op::Free | Op::Retain => format!("{name} {a}"),

@@ -493,7 +493,15 @@ impl Reader {
             span: None,
         };
         match op {
-            Op::Mov | Op::Neg | Op::Not | Op::FNeg | Op::I2F | Op::F2I | Op::CallR | Op::TailR => {
+            Op::Mov
+            | Op::Neg
+            | Op::Not
+            | Op::FNeg
+            | Op::I2F
+            | Op::F2I
+            | Op::CallR
+            | Op::TailR
+            | Op::Cow => {
                 item.a = self.register(index, c)?;
                 c.expect(",")?;
                 item.b = self.register(index, c)?;

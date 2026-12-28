@@ -617,6 +617,23 @@ impl<'p> Machine<'p> {
                     return Err(Fault::CountOverflow.into());
                 }
             }
+            Op::Cow => {
+                let pointer = self.get(base, insn.b);
+                let slot = self.counted(pointer)?;
+                let unique = match self.heap.cow_clone(slot) {
+                    Ok(ptr) => ptr,
+                    Err(Refused::Bytes { limit }) => {
+                        return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
+                    }
+                    Err(Refused::Size { limit }) => {
+                        return Err(stop(StopCode::HeapExhausted, "object bytes", limit));
+                    }
+                    Err(Refused::Objects { limit }) => {
+                        return Err(stop(StopCode::HeapExhausted, "objects", limit as u64));
+                    }
+                };
+                self.set(base, insn.a, unique);
+            }
             Op::Release => {
                 let pointer = self.get(base, insn.a);
                 let slot = self.counted(pointer)?;

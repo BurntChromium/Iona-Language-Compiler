@@ -1287,6 +1287,7 @@ impl<'a> Parser<'a> {
             "alloc" => Ok((Op::Alloc(self.layout_name()?), Some(Ty::Ptr))),
             "free" => Ok((Op::Free(self.value_use(ctx)?), None)),
             "retain" => Ok((Op::Retain(self.value_use(ctx)?), None)),
+            "cow" => Ok((Op::Cow(self.value_use(ctx)?), Some(Ty::Ptr))),
             "release" => {
                 let value = self.value_use(ctx)?;
                 self.expect_punct(b',')?;

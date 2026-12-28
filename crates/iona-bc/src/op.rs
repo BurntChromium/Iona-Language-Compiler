@@ -186,6 +186,7 @@ opcodes! {
     Free = "free", Abc, Reg, Unused, Unused;
     Retain = "retain", Abc, Reg, Unused, Unused;
     Release = "release", Abx, Reg, Unused, Func;
+    Cow = "cow", Abc, Reg, Reg, Unused;
     Jmp = "jmp", Sj, Unused, Unused, Jump;
     Jt = "jt", Abx, Reg, Unused, Jump;
     Jf = "jf", Abx, Reg, Unused, Jump;

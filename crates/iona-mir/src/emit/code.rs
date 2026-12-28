@@ -577,6 +577,12 @@ impl<'a> Selector<'a> {
                 let rx = self.operand(x, self.scratch(0));
                 self.push(BcOp::Retain, rx, 0, 0);
             }
+            Op::Cow(x) => {
+                let rx = self.operand(x, self.scratch(0));
+                let rd = self.dest(res[0]);
+                self.push(BcOp::Cow, rd, rx, 0);
+                self.finish(res[0], rd);
+            }
             Op::Release { value, drop } => {
                 let rv = self.operand(value, self.scratch(0));
                 self.push(BcOp::Release, rv, 0, i64::from(drop.0));
