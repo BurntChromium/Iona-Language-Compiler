@@ -20,6 +20,54 @@ use crate::ids::{DefId, TypeId};
 use crate::program::{DefKind, Program};
 use crate::types::{Ty, Types};
 
+/// The 3-tier capability lattice from `formalization/Iona/V2/Syntax.lean`:
+/// - `Plain`: copy by bits, trivial drop (zero RC traffic).
+/// - `Value`: Perceus-managed (O(1) retain, eager drop, CoW when shared, in-place when unique).
+/// - `Strict`: linear (no copy, no implicit drop; must be consumed by its protocol/close op).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Cap {
+    #[default]
+    Plain,
+    Value,
+    Strict,
+}
+
+impl Cap {
+    /// Lattice join: `Strict` dominates `Value`, which dominates `Plain`.
+    pub const fn join(self, other: Cap) -> Cap {
+        match (self, other) {
+            (Cap::Strict, _) | (_, Cap::Strict) => Cap::Strict,
+            (Cap::Value, _) | (_, Cap::Value) => Cap::Value,
+            (Cap::Plain, Cap::Plain) => Cap::Plain,
+        }
+    }
+
+    /// Ordering `Plain <= Value <= Strict`.
+    pub const fn le(self, other: Cap) -> bool {
+        matches!(
+            (self, other),
+            (Cap::Plain, _) | (Cap::Value, Cap::Value | Cap::Strict) | (Cap::Strict, Cap::Strict)
+        )
+    }
+
+    pub const fn is_plain(self) -> bool {
+        matches!(self, Cap::Plain)
+    }
+
+    pub const fn is_value(self) -> bool {
+        matches!(self, Cap::Value)
+    }
+
+    pub const fn is_strict(self) -> bool {
+        matches!(self, Cap::Strict)
+    }
+
+    /// Whether a value of this capability requires ownership management (not `Plain`).
+    pub const fn is_owned(self) -> bool {
+        !self.is_plain()
+    }
+}
+
 /// Decides the capability of every interned type and the recursive group of every definition in
 /// `program`, and stores them there. Returns the data types that instantiate without bound: one
 /// that applies itself to a type that is not one of its own parameters, as in
@@ -92,6 +140,7 @@ pub fn compute(program: &mut Program) -> Vec<DefId> {
     program.recursive = recursive;
     program.nested = is_nested;
     program.instances.clear();
+    program.cap_ty.clear();
     program.owned_ty.clear();
     program.computed = 0;
     // Each data type's own type, interned so that its capability is in the table, by definition.
@@ -99,15 +148,18 @@ pub fn compute(program: &mut Program) -> Vec<DefId> {
         program.types.intern(Ty::Data(DefId::new(d)));
     }
     extend(program);
-    program.owned = (0..n)
+    program.cap = (0..n)
         .map(|d| {
-            is_data[d]
-                && program
-                    .types
-                    .lookup(&Ty::Data(DefId::new(d)))
-                    .is_some_and(|t| program.owned_ty[t.index()])
+            if !is_data[d] {
+                return Cap::Plain;
+            }
+            program
+                .types
+                .lookup(&Ty::Data(DefId::new(d)))
+                .map_or(Cap::Plain, |t| program.cap_ty[t.index()])
         })
         .collect();
+    program.owned = program.cap.iter().map(|c| c.is_owned()).collect();
     program.group = group_of.into_iter().map(DefId::new).collect();
     nested
 }
@@ -128,6 +180,7 @@ pub fn extend(program: &mut Program) {
     let Program {
         types,
         defs,
+        cap_ty,
         owned_ty,
         instances,
         recursive,
@@ -182,12 +235,12 @@ pub fn extend(program: &mut Program) {
 
     // The capabilities of the new types. A type decided before keeps its answer.
     let len = types.len();
-    let mut memo: Vec<Option<bool>> = vec![None; len];
+    let mut memo: Vec<Option<Cap>> = vec![None; len];
     for (t, slot) in memo.iter_mut().enumerate().take(start) {
-        *slot = Some(owned_ty[t]);
+        *slot = Some(cap_ty[t]);
     }
     for t in start..len {
-        let owned = owned_of(
+        let cap = cap_of(
             TypeId::new(t),
             types,
             defs,
@@ -196,96 +249,113 @@ pub fn extend(program: &mut Program) {
             owners,
             &mut memo,
         );
-        owned_ty.push(owned);
+        cap_ty.push(cap);
+        owned_ty.push(cap.is_owned());
     }
     *computed = len;
 }
 
-/// The capability of one type, memoized in `memo`. A recursive data type is owned; any other
-/// data type is owned when one of its fields, with the arguments substituted, is. The recursion
-/// follows the declaration graph, which is acyclic below a recursive type, so it terminates.
-fn owned_of(
+/// The 3-tier capability of one type, memoized in `memo`, matching `capOf` in
+/// `formalization/Iona/V2/Syntax.lean`.
+fn cap_of(
     t: TypeId,
     types: &Types,
     defs: &[crate::program::Def],
     instances: &HashMap<TypeId, Box<[Box<[TypeId]>]>>,
     recursive: &[bool],
     owners: Owners,
-    memo: &mut [Option<bool>],
-) -> bool {
+    memo: &mut [Option<Cap>],
+) -> Cap {
     if let Some(known) = memo[t.index()] {
         return known;
     }
-    let owned = match types.get(t) {
-        Ty::Int | Ty::Ref(..) | Ty::Unknown => false,
-        // A projection is rigid while its type is a parameter, and no more is known of it, so it is
-        // owned, as a parameter is.
-        Ty::Param { .. } | Ty::Proj { .. } => true,
-        Ty::Data(d) => owned_data(d, types, defs, instances, recursive, owners, memo),
-        // An error union is owned when one of its members is: its capability is the meet of theirs,
-        // and a value of a member is plain only when that member is.
-        Ty::Union(index) => types
-            .union_members(index)
-            .iter()
-            .any(|&m| owned_data(m, types, defs, instances, recursive, owners, memo)),
+    let cap = match types.get(t) {
+        Ty::Int | Ty::Ref(..) | Ty::Unknown => Cap::Plain,
+        // Unbounded type parameters and rigid projections default to `Value` (non-strict).
+        Ty::Param { .. } | Ty::Proj { .. } => Cap::Value,
+        Ty::Data(d) => cap_data(d, types, defs, instances, recursive, owners, memo),
+        // An error union's capability is the join of its members'.
+        Ty::Union(index) => types.union_members(index).iter().fold(Cap::Plain, |acc, &m| {
+            acc.join(cap_data(m, types, defs, instances, recursive, owners, memo))
+        }),
         Ty::Apply(..) => {
-            let (head, _) = spine(types, t);
+            let (head, args) = spine(types, t);
             match types.get(head) {
-                Ty::Data(d) if recursive[d.index()] || owners.always(d) => true,
+                Ty::Data(d) if Some(d) == owners.buf => {
+                    // `Buf[T]` is `Strict` iff `T` is `Strict`, otherwise `Value`.
+                    let elem_cap = args.first().map_or(Cap::Plain, |&e| {
+                        cap_of(e, types, defs, instances, recursive, owners, memo)
+                    });
+                    if elem_cap.is_strict() {
+                        Cap::Strict
+                    } else {
+                        Cap::Value
+                    }
+                }
+                Ty::Data(d) if Some(d) == owners.slice => Cap::Value,
+                Ty::Data(d) if recursive[d.index()] => {
+                    // Recursive ADTs are `Value`, or `Strict` if any field is `Strict`.
+                    let field_join = instances.get(&t).map_or(Cap::Value, |per_ctor| {
+                        per_ctor.iter().fold(Cap::Plain, |acc, fields| {
+                            fields.iter().fold(acc, |acc, &ty| {
+                                if ty == t {
+                                    acc
+                                } else {
+                                    acc.join(cap_of(
+                                        ty, types, defs, instances, recursive, owners, memo,
+                                    ))
+                                }
+                            })
+                        })
+                    });
+                    Cap::Value.join(field_join)
+                }
                 Ty::Data(_) => match instances.get(&t) {
-                    Some(per_ctor) => per_ctor.iter().any(|fields| {
-                        fields.iter().any(|&ty| {
-                            owned_of(ty, types, defs, instances, recursive, owners, memo)
+                    Some(per_ctor) => per_ctor.iter().fold(Cap::Plain, |acc, fields| {
+                        fields.iter().fold(acc, |acc, &ty| {
+                            acc.join(cap_of(ty, types, defs, instances, recursive, owners, memo))
                         })
                     }),
-                    None => true,
+                    None => Cap::Value,
                 },
-                _ => false,
+                _ => Cap::Plain,
             }
         }
     };
-    memo[t.index()] = Some(owned);
-    owned
+    memo[t.index()] = Some(cap);
+    cap
 }
 
-/// The data types that are owned whatever their constructors: the buffer, and the slice, which has
-/// no constructors and is only ever behind a reference.
+/// The data types that are never `Plain`: the buffer (`Value`/`Strict`) and the first-class slice (`Value`).
 #[derive(Clone, Copy)]
 struct Owners {
     buf: Option<DefId>,
     slice: Option<DefId>,
 }
 
-impl Owners {
-    fn always(self, d: DefId) -> bool {
-        Some(d) == self.buf || Some(d) == self.slice
-    }
-}
-
-/// Whether a declared data type is owned: a recursive or parameterized one always is, and any
-/// other is when one of its constructors has an owned field.
-fn owned_data(
+/// The capability of a declared data type.
+fn cap_data(
     d: DefId,
     types: &Types,
     defs: &[crate::program::Def],
     instances: &HashMap<TypeId, Box<[Box<[TypeId]>]>>,
     recursive: &[bool],
     owners: Owners,
-    memo: &mut [Option<bool>],
-) -> bool {
+    memo: &mut [Option<Cap>],
+) -> Cap {
     let def = &defs[d.index()];
     match &def.kind {
-        // A parameterized type that is named bare is not a type, and is kept owned.
-        _ if def.arity() > 0 || recursive[d.index()] => true,
-        DefKind::Data { ctors } => ctors.iter().any(|&ctor| {
+        // A parameterized type named bare or a recursive type is at least `Value`.
+        _ if def.arity() > 0 || recursive[d.index()] => Cap::Value,
+        DefKind::Data { ctors } => ctors.iter().fold(Cap::Plain, |acc, &ctor| {
             ctor_fields_of(defs, ctor)
                 .iter()
-                .any(|field| match field.ty {
-                    Some(ty) => owned_of(ty, types, defs, instances, recursive, owners, memo),
-                    None => false,
+                .fold(acc, |acc, field| match field.ty {
+                    Some(ty) => acc.join(cap_of(ty, types, defs, instances, recursive, owners, memo)),
+                    None => acc,
                 })
         }),
-        _ => false,
+        _ => Cap::Plain,
     }
 }
 
@@ -470,5 +540,25 @@ mod tests {
         assert_ne!(group[0], group[3]);
         assert_eq!(group[2], 2);
         assert_eq!(group[3], 3);
+    }
+
+    #[test]
+    fn cap_lattice_laws() {
+        use super::Cap;
+        let all = [Cap::Plain, Cap::Value, Cap::Strict];
+        for &a in &all {
+            for &b in &all {
+                assert_eq!(a.join(b), b.join(a));
+                assert!(a.le(a.join(b)));
+                assert!(b.le(a.join(b)));
+                for &c in &all {
+                    assert_eq!(a.join(b).join(c), a.join(b.join(c)));
+                }
+            }
+        }
+        assert!(!Cap::Plain.is_owned());
+        assert!(Cap::Value.is_owned());
+        assert!(Cap::Strict.is_owned());
+        assert!(Cap::Strict.is_strict());
     }
 }

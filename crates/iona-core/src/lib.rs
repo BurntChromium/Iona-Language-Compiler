@@ -32,6 +32,7 @@ mod reader;
 mod sexp;
 mod types;
 
+pub use capability::Cap;
 pub use effects::{Atom, AtomId, Declared, EffectRow, Effects, covers_atom};
 pub use ids::{DefId, LocalId, NodeId, SymbolId, TypeId};
 pub use intrinsic::{
@@ -42,8 +43,8 @@ pub use lang::{Lang, LangItems};
 pub use program::{
     AssocValue, Body, Bound, Def, DefKind, Disjoint, Evidence, FUNCTION_SCOPE, Form, Hidden, Kind,
     MatchDrop, MoveWhy, NO_CANDIDATE, NO_EVIDENCE, NO_INST, Named, NodeRoots, Owner, PIPED_SEQ,
-    Program, RefRoots, ScopeDrop, TestCase, Unnormalized, UseMode, copyable_in, is_owned_in,
-    occurrence_result, push_list, read_list,
+    Program, RefRoots, ScopeDrop, TestCase, Unnormalized, UseMode, cap_in, copyable_in,
+    is_owned_in, occurrence_result, push_list, read_list,
 };
 pub use reader::{Read, read};
 pub use types::{RefMode, Ty, Types};
