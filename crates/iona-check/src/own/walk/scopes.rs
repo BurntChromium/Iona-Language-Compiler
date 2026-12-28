@@ -62,7 +62,7 @@ impl<'a, 'e> Walker<'a, 'e> {
         else {
             return;
         };
-        let owned: Vec<u32> = bound
+        let owned: std::collections::HashSet<u32> = bound
             .into_iter()
             .filter(|id| self.local_ty[*id as usize].is_some_and(|ty| self.env.deref(ty).is_none()))
             .collect();

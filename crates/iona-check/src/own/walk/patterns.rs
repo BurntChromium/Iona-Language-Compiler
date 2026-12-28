@@ -43,7 +43,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                         },
                         Val::Error => Entry::Dead(None),
                     };
-                    self.store.bind_local(local, entry);
+                    self.store.set_local(local, entry);
                 }
                 Kind::PCtor => {
                     let ctor = DefId::new(self.body.payload[n] as usize);

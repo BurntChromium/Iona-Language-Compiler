@@ -339,6 +339,7 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
     // then the shared loops of each group of more than one type (two functions).
     let n = src.fns.len() as u32;
     let mut next = n;
+    let mut elem_drop_fn: HashMap<sir::TyId, FuncId> = HashMap::new();
     for (d, _) in src.datas.iter().enumerate() {
         if src.is_tag_type(sir::DataId(d as u32)) {
             continue;
@@ -353,14 +354,36 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         });
         next += 3;
         if src.is_buffer(data_id) || src.is_frozen(data_id) {
-            cx.glue[d].as_mut().expect("just set").object_drop = Some(FuncId(next));
+            let id = FuncId(next);
             next += 1;
-        } else if src.is_slice(data_id) {
-            cx.glue[d].as_mut().expect("just set").object_drop = Some(FuncId(next));
-            next += 1;
-            cx.glue[d].as_mut().expect("just set").buf_object_drop = Some(FuncId(next));
-            next += 1;
+            cx.glue[d].as_mut().expect("just set").object_drop = Some(id);
+            if let Some(elem) = src.data_element(data_id) {
+                elem_drop_fn.entry(elem).or_insert(id);
+            }
         }
+    }
+    for (d, _) in src.datas.iter().enumerate() {
+        let data_id = sir::DataId(d as u32);
+        if !src.is_slice(data_id) || src.is_tag_type(data_id) {
+            continue;
+        }
+        let object_drop = FuncId(next);
+        next += 1;
+        let elem = src.data_element(data_id);
+        let buf_object_drop = match elem.and_then(|e| elem_drop_fn.get(&e).copied()) {
+            Some(existing) => existing,
+            None => {
+                let id = FuncId(next);
+                next += 1;
+                if let Some(e) = elem {
+                    elem_drop_fn.insert(e, id);
+                }
+                id
+            }
+        };
+        let g = cx.glue[d].as_mut().expect("slice glue initialized");
+        g.object_drop = Some(object_drop);
+        g.buf_object_drop = Some(buf_object_drop);
     }
     for g in 0..src.datas.len() {
         if cx.members[g].len() > 1 {
@@ -392,13 +415,16 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
             bodies[g.copy_into.0 as usize] = Some(glue::unreachable_copy(&mut cx, &cname));
         } else if src.is_slice(data) {
             // A slice header is heap-allocated and reference-counted: dropping it releases its
-            // backing buffer, and copying it retains the header.
+            // backing buffer (reusing Buf[T]/Frozen[T]'s element drop when present), and copying
+            // it retains the header.
             let object_drop = g.object_drop.expect("slice has object_drop");
             let buf_object_drop = g.buf_object_drop.expect("slice has buf_object_drop");
             let oname = glue::glue_name(&cx, data, "object_drop");
-            let bname = glue::glue_name(&cx, data, "buf_object_drop");
-            bodies[buf_object_drop.0 as usize] =
-                Some(glue::frozen_object_drop(&mut cx, data, &bname));
+            if bodies[buf_object_drop.0 as usize].is_none() {
+                let bname = glue::glue_name(&cx, data, "buf_object_drop");
+                bodies[buf_object_drop.0 as usize] =
+                    Some(glue::frozen_object_drop(&mut cx, data, &bname));
+            }
             bodies[object_drop.0 as usize] =
                 Some(glue::slice_object_drop(&mut cx, buf_object_drop, &oname));
             bodies[g.drop.0 as usize] = Some(glue::frozen_drop(&mut cx, object_drop, &tname));

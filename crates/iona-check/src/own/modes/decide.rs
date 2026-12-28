@@ -335,10 +335,11 @@ fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) 
     if !is_place {
         // A match on any other expression moves it. Its binders keep the types of their fields, so a
         // reference binder that an arm moves is a move out of a reference, as it is for a parameter.
+        let binder_set: std::collections::HashSet<u32> = binders.iter().copied().collect();
         let escapes = std::mem::take(&mut facts.escapes);
         let (mine, rest): (Vec<_>, Vec<_>) = escapes
             .into_iter()
-            .partition(|(local, _)| binders.contains(local));
+            .partition(|(local, _)| binder_set.contains(local));
         facts.escapes = rest;
         for (local, node) in mine {
             report_escape(tree, cx, local as usize, node);

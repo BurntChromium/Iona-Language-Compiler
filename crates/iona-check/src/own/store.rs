@@ -510,17 +510,6 @@ impl Store {
         }
     }
 
-    /// Binds a pattern's or a `let`'s local. Logged like any change while a match is open: the local
-    /// may end inside an arm, and the rollback that closes the arm must find it unbound again, not
-    /// bound to the entry it had when it ended.
-    pub fn bind_local(&mut self, id: u32, entry: Entry) {
-        self.note_owned(id, &entry);
-        let old = self.locals[id as usize].replace(entry);
-        if self.logging {
-            self.undo.push(Undo::Local { id, old });
-        }
-    }
-
     pub fn set_logging(&mut self, logging: bool) {
         self.logging = logging;
         self.borrows.logging = logging;

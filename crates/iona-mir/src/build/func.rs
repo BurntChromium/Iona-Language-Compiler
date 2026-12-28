@@ -614,7 +614,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                     word,
                 );
                 // Ok(()) when the flag is set; otherwise Err with the element given back.
-                let (ok_ctor, err_ctor) = self.result_ctors(ret)?;
+                let (ok_ctor, err_ctor) = self.two_ctors(ret, "Result")?;
                 let unit = self.e.op1(
                     block,
                     Ty::I64,
@@ -638,7 +638,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                     vals,
                     word,
                 );
-                let (some, none) = self.option_ctors(ret)?;
+                let (some, none) = self.two_ctors(ret, "Option")?;
                 self.branch_join(
                     outs[0],
                     |s, b| s.alloc_ctor(b, some, &[outs[1]]),
@@ -655,7 +655,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                     vals,
                     word,
                 );
-                let (some, none) = self.option_ctors(ret)?;
+                let (some, none) = self.two_ctors(ret, "Option")?;
                 self.branch_join(
                     outs[0],
                     |s, b| s.alloc_ctor(b, some, &[outs[1]]),
@@ -734,7 +734,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                         b: inside,
                     },
                 );
-                let (some, none) = self.option_ctors(ret)?;
+                let (some, none) = self.two_ctors(ret, "Option")?;
                 self.branch_join(
                     found,
                     |s, b| s.alloc_ctor(b, some, &[outs[1]]),
@@ -775,7 +775,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                     vals,
                     word,
                 );
-                let (ok_ctor, err_ctor) = self.result_ctors(ret)?;
+                let (ok_ctor, err_ctor) = self.two_ctors(ret, "Result")?;
                 let unit = self.e.op1(
                     block,
                     Ty::I64,
@@ -870,16 +870,6 @@ impl<'c, 'a> Lower<'c, 'a> {
             );
         }
         Ok(n)
-    }
-
-    /// The `Some` and `None` constructors of an `Option` instance.
-    fn option_ctors(&self, ty: sir::TyId) -> Result<(sir::CtorId, sir::CtorId), BuildError> {
-        self.two_ctors(ty, "Option")
-    }
-
-    /// The `Ok` and `Err` constructors of a `Result` instance: its constructors are in declaration order.
-    fn result_ctors(&self, ty: sir::TyId) -> Result<(sir::CtorId, sir::CtorId), BuildError> {
-        self.two_ctors(ty, "Result")
     }
 
     /// The two constructors of a data instance, in declaration order.
@@ -1442,14 +1432,14 @@ impl<'c, 'a> Lower<'c, 'a> {
         Ok(())
     }
 
-    /// A release: if the flag is set, the local's value is dropped and the flag cleared. Only a
-    /// local with heap parts has a flag (`plan` decides it), so a release of any other local has
-    /// nothing to do.
-    fn release(&mut self, l: LocalId) -> Result<(), BuildError> {
-        let Some((slot, Some(flag))) = self.slot_of(l) else {
-            return Ok(());
-        };
-        let ty = self.ty_of(l);
+    /// Releases a flagged slot: if `flag` is set, clears it, loads the pointer from `slot`, and
+    /// calls `emit_drop`. Shared by owned local releases and tracked slice header releases.
+    fn release_if_flagged(
+        &mut self,
+        slot: SlotId,
+        flag: SlotId,
+        emit_drop: impl FnOnce(&mut Self, ValueId) -> Result<(), BuildError>,
+    ) -> Result<(), BuildError> {
         let fa = self.slot_addr(flag);
         let set = self.load(fa, 0, Ty::I64);
         let rel = self.e.block();
@@ -1471,44 +1461,35 @@ impl<'c, 'a> Lower<'c, 'a> {
         let fa = self.slot_addr(flag);
         let zero = self.const_i64(0);
         self.store(fa, 0, zero);
-        self.drop_value(ty, v)?;
+        emit_drop(self, v)?;
         self.e.jump(self.block, cont, &[]);
         self.block = cont;
         Ok(())
     }
 
+    /// A release: if the flag is set, the local's value is dropped and the flag cleared. Only a
+    /// local with heap parts has a flag (`plan` decides it), so a release of any other local has
+    /// nothing to do.
+    fn release(&mut self, l: LocalId) -> Result<(), BuildError> {
+        let Some((slot, Some(flag))) = self.slot_of(l) else {
+            return Ok(());
+        };
+        let ty = self.ty_of(l);
+        self.release_if_flagged(slot, flag, |s, v| s.drop_value(ty, v))
+    }
+
     /// Releases a tracked heap-allocated slice header if its flag is set, then clears the flag.
     fn release_slice_slot(&mut self, slot: SlotId, flag: SlotId, object_drop: FuncId) {
-        let fa = self.slot_addr(flag);
-        let set = self.load(fa, 0, Ty::I64);
-        let rel = self.e.block();
-        let cont = self.e.block();
-        let then = self.e.target(rel, &[]);
-        let otherwise = self.e.target(cont, &[]);
-        let at = self.block;
-        self.e.term(
-            at,
-            Term::Branch {
-                cond: set,
-                then,
-                otherwise,
-            },
-        );
-        self.block = rel;
-        let sa = self.slot_addr(slot);
-        let p = self.load(sa, 0, Ty::Ptr);
-        let fa = self.slot_addr(flag);
-        let zero = self.const_i64(0);
-        self.store(fa, 0, zero);
-        self.e.op0(
-            self.block,
-            Op::Release {
-                value: p,
-                drop: object_drop,
-            },
-        );
-        self.e.jump(self.block, cont, &[]);
-        self.block = cont;
+        let _ = self.release_if_flagged(slot, flag, |s, p| {
+            s.e.op0(
+                s.block,
+                Op::Release {
+                    value: p,
+                    drop: object_drop,
+                },
+            );
+            Ok(())
+        });
     }
 
     /// A match: a switch on the tag, one block per arm, and a join that takes the destinations.
