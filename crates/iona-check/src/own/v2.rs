@@ -1,7 +1,6 @@
 //! V2 ownership primitives mirroring `formalization/Iona/V2/Syntax.lean` and `V2/Typing.lean`.
 //!
-//! Replaces V1's origin-set trie, timestamp kills, `ORIGIN_CAP`, and type-based alias kill
-//! buckets with a per-root borrow-count path trie:
+//! Tracks active borrows in a per-root borrow-count path trie:
 //! - Every conflict check (`has_mut_conflict`, `has_any_borrow_conflict`) runs in `O(path depth)`.
 //! - Every borrow add/remove/split runs in `O(path depth)` with undo-log rollback for branches.
 //! - Uniqueness (`Uniq::Uniq` / `Uniq::Shared`) tracks whether a `Value` binding is statically

@@ -9,10 +9,9 @@ import std.result with Result, Ok, Err
 
 lang "buf" pub type Buf[T] {}
 
-// A range of a buffer's full slots. It appears only behind a reference, never owned, stored or bound
-// past the reference rules; a reference to it is a view of a part of the buffer's contents, and every
-// operation that frees or moves the buffer kills it. Its mode-polymorphic operations are written as
-// a view and an edit, like `buf_at` and `buf_at_edit`.
+// A range of a buffer's full slots, retaining the backing buffer while alive. It is an owned
+// value: moving or dropping it releases the header and decrements the buffer's reference count,
+// and CoW mutations on the buffer leave existing slices valid.
 lang "slice" pub type Slice[T] {}
 
 // An immutable buffer of plain elements, shared through a count: copying it shares the buffer, and

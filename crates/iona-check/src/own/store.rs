@@ -1,6 +1,5 @@
 //! The state of one body's ownership check, built directly on V2 `VPath` / `VStep` / `VEntry`.
 //!
-//! Replaces V1's `Origin` set trie, `Event` log, `ORIGIN_CAP`, and summary node merging:
 //! - Active local borrows live in `super::v2::BorrowTrie` (`O(depth)` conflict checks and rollback).
 //! - Kills (moves, drops, writes) are tracked in a per-root `VStep` trie storing the latest
 //!   `Cause` for `use-after-kill` diagnostics (`O(depth)` insert and query, undo-log rollback).
@@ -115,7 +114,7 @@ pub fn extend_path(path: &VPath, steps: &[VStep]) -> VPath {
     }
 }
 
-/// Deduplicates a list of `RefPath`s in canonical order without V1 `ORIGIN_CAP` summarization.
+/// Deduplicates a list of `RefPath`s in canonical order.
 pub fn dedup_paths(mut paths: Vec<RefPath>) -> Rc<[RefPath]> {
     paths.sort();
     paths.dedup();
