@@ -339,6 +339,38 @@ freed cell, must skip logged instances, or an abort will not undo it.
 | 8 | Merge calls; then remove and hoist them | 16; then 17 |
 | 9 | `Cold`, `Speed`, `Size` | 4; most useful with native code |
 
+### Later memory passes
+
+These build on the same ownership and capability facts, mostly in MIR (except TRMC, which is
+better on SIR while constructors are still explicit). They pair with the existing
+[per-worker arenas](iona-implementation.md#heap).
+
+- **Unconditional reuse and drop-to-reuse fusion (MIR).** Extends Perceus
+  (Reinking et al., PLDI 2021) and FP² (Lorenzen et al., ICFP 2023): because owned values
+  without `Frozen` are statically unique, a `free` followed by a same-size allocation reuses the
+  storage unconditionally (no `rc == 1` branch or fallback allocation). Inside loops, fuse
+  `free` + `alloc` into in-place overwrite (and reset `Buf`/`Vec` length instead of dropping and
+  reallocating). Skips `speculate`-logged instances (see *Reuse and speculation* above).
+- **Tail recursion modulo context / TRMC (SIR).** Generalizes tail-recursion-modulo-cons using
+  data structures with holes (Leijen & Lorenzen, POPL 2023 / JFP 2024), turning `map`, `filter`,
+  and tree builders into constant-stack loops that pair directly with unconditional reuse.
+- **Scratch bump arenas and cold-point free draining (MIR + runtime).** For pure memory-only
+  drops (no strict fields, no host effects), deallocation timing is unobservable — unlike Rust's
+  arbitrary `Drop`. Short-lived, non-escaping loop or task-turn temporaries can use a
+  worker-local scratch bump arena reset in O(1) at a cold point (Tofte & Talpin, I&C 1997;
+  request-private isolation as in Iso, Qiu & Blackburn, PLDI 2025, without Iso's write barrier
+  since `spawn`/`Chan` sendability is static). Remaining pure `free`s in hot loops can sink to
+  a cold block or a small deferred free buffer drained outside the loop, avoiding MLKit-style
+  region bloat for long-lived values (complemented by ASAP-style exact `free`s; Proust,
+  Cambridge TR-908, 2017).
+- **Non-atomic → atomic RC promotion for `Frozen[T]` (MIR + runtime).** Following Lean 4's
+  thread-partitioned RC (*Counting Immutable Beans*, Ullrich & de Moura, IFL 2019), a `Frozen`
+  value uses non-atomic reference counts while worker-local and promotes to atomic RC only when
+  it crosses a static `spawn`/`Chan` boundary.
+- **Stack-tag / heap-shape verification (future native back end).** Linear-logic stack tags and
+  heap-shape contracts (Jia et al., LICS 2005; Jia & Walker, GPCE 2006) are a natural fit for
+  certifying slot promotion (pass 1) and in-place reuse in typed assembly.
+
 ## Hints in detail
 
 | Hint | Attaches to | Meaning | Reliable? |

@@ -371,8 +371,10 @@ the features that need both. One item is worked on at a time, in this order.
   ([back ends](iona-architecture.md#back-ends)).
 - Advanced optimization: peephole passes, the passes of LLVM and GCC that benchmarks justify,
   profile-guided and link-time optimization.
-- Better memory and code generation: precise reference counting (Perceus or similar), automatic
-  arenas, optimized register allocation, better heap layouts.
+- Better memory and code generation ([later memory passes](iona-optimizer.md#later-memory-passes)):
+  unconditional owned reuse (Perceus/FP² without runtime uniqueness checks), TRMC, loop/task
+  scratch bump arenas and cold-point free draining, non-atomic → atomic RC promotion for
+  `Frozen[T]`, optimized register allocation, better heap layouts.
 - The [REPL](iona-implementation.md#repl).
 - Running a program across a network
   ([remote peers](iona-implementation.md#remote-peers)).
