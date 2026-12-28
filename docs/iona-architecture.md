@@ -52,34 +52,36 @@ Each rule answers a failure of the IsoRev compiler.
 | Resolve | parse tree, dependency interfaces | resolved tree | names to ids, module graph, imports | names, imports |
 | Desugar | resolved tree | core | type-independent sugar (`?`, `if`, `and`/`or`, pipes into functions, `let` patterns); origins | names, fields, duplicates and arity it has to know to desugar |
 | Infer | core | typed core | types, generic instantiation, trait evidence, effect rows, match exhaustiveness | types, dispatch, exhaustiveness |
-| Own | typed core | owned core | use modes, references and paths, invalidation, drops, path effects, parameter contracts, size relations of recursive calls | ownership |
-| Terminate | call matrices of an SCC | (check) | recursion terminates and corecursion is productive | termination |
-| Effects | owned core, declarations | (check) | inferred rows contained in declared rows | effects |
-| Lower | owned core | SIR | regions, explicit ownership actions and drops, session operations | none |
-| Monomorphize | SIR | SIR instances | instances by type arguments, concrete copy and drop | none |
-| Build MIR | SIR instance | MIR | SSA values, blocks, layouts | none |
+| Own | typed core | owned core | use modes, static uniqueness (`uniq`/`shared`), scoped `view`/exclusive `mut` borrows, Perceus retains/drops, boundary `unique`/`local` checks, size relations | ownership |
+| Terminate | call matrices of an SCC | (check) | stratified termination (`for`/`fold`, structural recursion, `partial fn`) and session productivity | termination |
+| Effects | owned core, declarations | (check) | inferred host rows contained in declared rows | effects |
+| Lower | owned core | SIR | regions, explicit ownership actions (`retain`, `drop`, `end_borrow`, `split_mut`), session operations | none |
+| Monomorphize | SIR | SIR instances | instances by type arguments, concrete capability expansion | none |
+| Build MIR | SIR instance | MIR | SSA values, blocks, layouts, Perceus RC/CoW ops | none |
 | Optimize | MIR | MIR | rewrites, inlining, reference-count and reuse decisions | none |
 | Emit | MIR | bytecode or native | instruction selection, registers, packaging | none |
 
 Notes on the boundaries:
 
-- **Dispatch needs types.** A method call, a pipe into a method, or an operator cannot be
+- **Dispatch needs types.** A method call, a pipe into a method (`.method`), or an operator cannot be
   desugared before its receiver's type is known, so Desugar leaves those nodes and Infer replaces each
   with a direct call to the implementation it chose. The typed core has no sugar.
 - **Infer and Own are separate passes with separate owners.** Ownership depends on
   capabilities, which depend on types that unification may not have fixed until
   inference finishes, so Own runs on the finished typed core. Infer never decides a
-  mode; Own never decides a type. Own is the judgment of the specification, so the
-  Lean model and this pass state the same rules.
+  mode; Own never decides a type. Own implements `HasVCmd` from
+  [`formalization/Iona/V2/Typing.lean`](../formalization/Iona/V2/Typing.lean), so the Lean model
+  and this pass state the same rules.
 - **Ownership is checked on structured code, not a control-flow graph.** Rust checks
-  borrows on its MIR because loops and early exits make flow sensitivity hard on a
-  tree. Iona's core has no loops (iteration is recursion) and its control flow is
-  structured, so a syntax-directed judgment with joins at branches is exact. Tail
-  calls become loops only in MIR, after ownership is settled.
-- **SIR carries, MIR consumes.** SIR states each ownership action (move, copy,
-  borrow, write, drop, and each reference's roots) explicitly; a copy or drop at a counted type
-  becomes a retain or release in MIR, and its verifier checks them, as
-  Swift's ownership SSA does. Nothing after SIR reasons about source ownership.
+  borrows on its MIR because arbitrary loops and gotos make flow sensitivity hard on a
+  tree. Iona's core has no arbitrary loops (iteration is `for`/`fold` or recursion) and its control
+  flow is structured (`match`, `blk`/`exit`), so a syntax-directed judgment with joins at branches
+  is exact. Tail calls become loops only in MIR, after ownership is settled.
+- **SIR carries, MIR consumes.** SIR states each ownership action (move, retain, borrow,
+  `end_borrow`, `split_mut`, write, drop, uniqueness tag) explicitly; a retain or drop at a `value`
+  type becomes Perceus RC/CoW (`rc == 1` in-place when statically `uniq`) in MIR, and its verifier
+  checks lexical borrow scoping and `VDone` at block exits, as Swift's ownership SSA does. Nothing
+  after SIR reasons about source ownership.
 
 ## Analysis order
 
@@ -111,16 +113,10 @@ Per program, after every module:
    definition id and type arguments.
 2. Build MIR per instance, optimize and emit, in parallel.
 
-**Recursive SCCs.** Inference generalizes over the whole SCC, as in Hindley–Milner.
-Ownership summaries of a recursive SCC (contracts and path effects) form a finite
-lattice: the paths are relative to parameters and bounded by type depth, with `[*]`
-at recursion points. They are computed by a worklist over the SCC alone. A function
-is re-analyzed only when a summary it reads grows, and summaries only grow, so each
-function is re-entered at most once per growth step.
-
-That worklist is the one re-entry path in the front end, and the compile-time budget
-test guards it. A component whose output feeds back into the worklist must not
-re-run anything outside the SCC.
+**Per-function ownership checking.** Under V2, there is no recursive-SCC path-effect alias
+contract fixed point: `Own` runs in one linear walk per function using declared/inferred parameter
+modes and optional boundary `mut`, `unique`, and `local` qualifiers. Only `Infer` (for unannotated
+mutually recursive inference groups) and `Terminate` (for recursive SCCs) run per SCC.
 
 ## Representation
 
@@ -161,29 +157,29 @@ Desugar builds the core into a fresh array, appending nodes as it goes; it never
 edits the parse tree. The core is in postorder with children in evaluation order, so
 a forward scan visits nodes in the order the program runs them. Each core node records
 its origin (a parse node). Infer adds columns for the type and the dispatch
-decision of each node. Own adds a column for each occurrence's use mode, and side
-arrays of the drops attached to each node and of each reference's root locals; reference
-paths, origins and kills are Own's working state and are not kept. Each phase
-writes its columns in one linear walk; earlier columns are read only, never
-rewritten.
+decision of each node. Own adds columns for each occurrence's use mode (`move`,
+`retain`, `borrow_view`, `borrow_mut`) and static uniqueness (`uniq`, `shared`), plus
+side arrays of attached drops and lexical `end_borrow`s; the per-root borrow-count
+trie is Own's working state and is not kept. Each phase writes its columns in one
+linear walk; earlier columns are read only, never rewritten.
 
 ### Interning
 
 Symbols, types and paths are interned into tables shared by the whole compilation,
 so equality is an integer comparison and per-type facts (capability, layout, copy and
-drop, overlap with another type) are memoized in arrays indexed by type id.
-Inference uses metavariables in a union-find structure local to the SCC; generalized,
-zonked types are interned when the SCC is published. The tables are concurrent
-(sharded hash tables behind append-only arenas, as rustc's type context does), so
-parallel SCCs and modules intern without coordination beyond the shard lock.
+drop) are memoized in arrays indexed by type id. Inference uses metavariables in a
+union-find structure local to the SCC; generalized, zonked types are interned when
+the SCC is published. The tables are concurrent (sharded hash tables behind
+append-only arenas, as rustc's type context does), so parallel SCCs and modules
+intern without coordination beyond the shard lock.
 
 ### SIR: regions over flat operations
 
-A function is a tree of regions (blocks, match arms, speculation),
-in the spirit of MLIR. The region tree is itself flat: each region is a range of
-operations plus a parent index. The nesting is what makes a scope end, a reference's
-lifetime and a speculation's trail local. Operations carry explicit types, effects
-and ownership actions.
+A function is a tree of regions (blocks, match arms), in the spirit of MLIR. The
+region tree is itself flat: each region is a range of operations plus a parent index.
+The nesting makes scope ends, lexical borrow lifetimes, and `VDone` early exits
+local. Operations carry explicit types, host effect rows, uniqueness tags, and
+ownership actions.
 
 ### MIR: SSA with entity arrays
 
@@ -212,21 +208,23 @@ place or rebuild them, never walking pointer graphs.
 
 ## Computing the ownership judgment efficiently
 
-The facts the Lean model proves are computed in one walk of the typed core per
-function. Γ is an array with an undo log, so a join costs what the branches changed;
-references are registered in a trie of origins per root, and an event kills them by
-setting a time on a trie node rather than visiting them; a reference keeps at most eight
-origins. Calls apply the callee's contract at the argument's origins, and scope end scans
-only the scope's locals. The exact algorithm and its costs are in the
+The facts [`formalization/Iona/V2/Typing.lean`](../formalization/Iona/V2/Typing.lean) proves are
+computed in one linear walk of the typed core per function. `Γ` is an array indexed by `LocalId`
+with an undo log for branch joins (`BelowV`). Active borrows live in a **per-root borrow-count path
+trie** keyed by field steps and `splitL id`/`splitR id`, storing `view_count`, `mut_count`,
+`subtree_views`, and `subtree_muts`. Both conflict checks (`HasMutConflict`, `HasAnyBorrowConflict`)
+and borrow add/remove cost `O(path depth)`, so the whole pass is strictly `O(N)` with no origin
+sets, no kill timestamps, no type buckets, and no origin cap. The exact algorithm is in the
 [implementation reference](iona-implementation.md#ownership-checking).
 
 ### Keeping the implementation and the proofs the same rules
 
-- Own's code has one case per rule of the judgment, named after the Lean
+- Own's code has one case per `HasVCmd` rule of
+  [`formalization/Iona/V2/Typing.lean`](../formalization/Iona/V2/Typing.lean), named after the Lean
   constructor.
-- Proposed: a decision procedure written in Lean and proven equivalent to the typing
-  relation, compiled as an oracle. Generated programs are checked differentially
-  against the compiler, as IsoRev's engine oracle checked its VM.
+- Proposed: a decision procedure written in Lean and proven equivalent to `HasVCmd`, compiled as an
+  oracle. Generated programs are checked differentially against the compiler, as IsoRev's engine
+  oracle checked its VM.
 
 ## Optimization
 
@@ -247,15 +245,17 @@ Cranelift's ISLE), global value numbering, dead-code elimination, inlining drive
 size, and loop-invariant code motion for tail-call loops. The ownership-specific
 passes are:
 
-- **Reference-count elision** for counted values: borrow inference skips a retain and
-  release pair when a use only reads, as in Perceus (Koka, Lean).
-- **Reuse.** A consumed owned value whose memory fits a new allocation is updated in
-  place. Linearity guarantees uniqueness statically, so this needs no run-time check,
-  unlike Perceus.
+- **Reference-count elision** for `value` types: inferred zero-RC `view`/`local` borrowing skips
+  `retain` and `release` pairs whenever a use only reads, as in Perceus (Koka, Lean).
+- **Reuse and branchless CoW.** A consumed `value` whose memory fits a new allocation is updated in
+  place. When `Own` proved `Uniq.uniq` (or a `unique` boundary guarantees it), both reuse and `Buf`
+  CoW mutation skip the `rc == 1` branch unconditionally (`mut_cow_zero_copy_when_uniq`); `shared`
+  values fall back to a runtime `rc == 1` check.
 - **Escape analysis** (as in Go) places allocations that do not outlive their frame
   on the stack.
-- **Parallel scheduling** of subterms whose effect rows commute, licensed by the
-  commutation theorem, with a granularity threshold.
+- **Parallel scheduling** of subterms that commute (disjoint `view`, exclusive `mut`, `split_mut`,
+  and declared host `commute` rules), licensed by `V2/Resolution.lean`, with a granularity
+  threshold.
 
 Passes are a closed enumeration in a catalog. A valid pass that measures poorly is
 disabled there with its measurement recorded, not deleted.

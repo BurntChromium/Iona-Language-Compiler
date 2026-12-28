@@ -221,16 +221,18 @@ processed callees first, so the inliner sees optimized callees, as the task grap
 | Allocates, frees, returns a new object | Build MIR, per recursive group | MIR call class | Not built |
 | Termination | Terminate (17) | Nothing: every accepted function terminates | Assumed |
 | What a reference may point to | Own | SIR roots, then the MIR alias class | Roots reach SIR; every MIR class is empty **(V)** |
-| Uniqueness | Own | An owned root is its own alias class | As above |
+| Uniqueness | Own | Static `uniq` vs `shared` tag (`V2/Syntax.lean` `Uniq`) | As above |
 | Constants | The simplify pass | Rewritten into the code | Not built |
 | Operator results | `iona_bc::eval` | Called by the folder, never restated | Built, for the VM **(V)** |
 | Hints | The parser, checked in Resolve | Columns on core, SIR and MIR | Not built |
 
 Three gaps in MIR to close first:
 
-1. **Alias classes are names with no stated relation between them.** Give each function a list of its
-   disjoint parameter pairs. An owned local is disjoint from everything else, and an unknown root
-   aliases everything.
+1. **Alias classes are names with no stated relation between them.** Under V2, distinct owned roots,
+   exclusive `mut` borrows, and `split_mut` halves are automatically disjoint
+   (`disjoint_mut_commute`, `splitMut_disjoint_safe` in
+   [`V2/Resolution.lean`](../formalization/Iona/V2/Resolution.lean)); no `disjoint` signature
+   clauses are needed.
 2. **`pure / reads / writes / host` cannot say "allocates" or "consumes".** Take a function that
    builds a list from an `Int`. It touches no caller path, so it looks pure, yet merging two calls
    would give one list two owners. The class needs *allocates*, *consumes* and *opaque* (for
@@ -240,18 +242,19 @@ Three gaps in MIR to close first:
 Until a class is known it must be the most conservative one. Today that is `writes(heap)` **(V)**;
 once host operations exist, it must be `host`.
 
-### What linear types make easier than in LLVM
+### What V2 linear and exclusive types make easier than in LLVM
 
-- **No undefined behavior.** Division by zero, shifts and overflow are defined **(V)**, so scalar
-  arithmetic can be moved anywhere. LLVM must prove a divisor is nonzero first.
+- **No undefined behavior.** Tagged arbitrary-precision `Int` never overflows, division requires
+  `NonZeroInt`, and fixed-width shifts/conversions are defined, so scalar arithmetic can be moved
+  freely.
 - **Lifetimes are explicit.** Two owned roots never overlap, and there is one place where each dies.
   LLVM has to infer both.
-- **Calls are described.** Rows and contracts say what a call touches, nothing unwinds, and everything
-  terminates.
-
-What is **not** easier: edit references are not exclusive, so two reference parameters may be the
-same place unless declared `disjoint`. I confirmed this with one record passed as both `edit` and
-`view` **(V)**. Rust's `noalias` assumption would be wrong here.
+- **Exclusive `mut` and referentially transparent `view`.** Unlike V1's aliasable `edit`, V2 `mut`
+  borrows are genuinely exclusive and path-disjoint (`mut_excludes_inner_borrow`,
+  `view_referential_transparency`, `disjoint_mut_commute`), so Rust-style `noalias` holds for `mut`
+  and `view` reads cannot be altered by aliasing mutations.
+- **Calls are described.** Host rows and parameter modes (`mut`, `unique`, `local`) state what a
+  call touches, nothing unwinds, and total functions terminate.
 
 ## The passes
 
@@ -264,16 +267,15 @@ same place unless declared `disjoint`. I confirmed this with one record passed a
 | 3 | Dead code | Now; calls after 16 and 17 | Linear |
 | 4 | Self tail call to loop | Now | Linear |
 | 5 | Inlining | Now | Linear: callee size and total growth are capped |
-| 6 | Last copy to move (SIR) | Now | Linear in uses and roots (at most 8 per reference) |
+| 6 | Last retain to move (SIR) | Now | Linear in uses |
 | 7 | Common subexpressions | Scalars now; loads after alias classes; calls after 16 | Expected linear, one hash lookup each |
 | 8 | Loop-invariant motion | Scalars now; loads after alias classes; calls after 16 and 17 | Near linear, using the loop tree |
-| 9 | Read-only copy to reference (SIR) | After alias classes | Linear per recursive group |
+| 9 | Read-only retain to borrow (SIR) | After alias classes | Linear per recursive group |
 
 What can go wrong in each, in Iona specifically:
 
-**1. Slot promotion.** Only for slots whose address is used by nothing but loads and stores. Inside
-`speculate`, an abort restores slot memory but not promoted values. The planned log call takes the
-slot's address **(V)**, so those slots are excluded automatically. That must stay true.
+**1. Slot promotion.** Only for slots whose address is used by nothing but loads and stores.
+(`speculate` trail logging is dropped in V2.)
 
 **2. Simplify.**
 - Fold through `iona_bc::eval` only.
@@ -294,18 +296,15 @@ hand-written `list` this saved a further 14% beyond removing slots. **(V)**
 **5. Inlining.** It keeps every effect, so it needs no facts about them.
 - Never inline within a recursive group.
 - A callee's `tail` becomes a call plus a return, unless the call site is itself a tail call.
-- Check the 256-register frame rule first. The front end guarantees it only for source functions.
-  **(V)**
-- Rename the callee's alias classes to those of the arguments.
-- Inline only a logged instance into logged code.
+- Inline only when total frame register count stays within 256.
 - Record "inlined at" on spans, so a stop still names the right source line.
 
-**6. Last copy to move.** Today a record of two `Int`s passed at its last use is copied, then the
-original is dropped **(V)**. "Last use" must include uses of references rooted in the value.
+**6. Last retain to move.** If a `value` is retained and then the original is immediately dropped
+without intervening borrows, turn the retain + drop into a move.
 
-**7. Common subexpressions.** Never merge anything that returns an owned value. The first version
-forgets all loads at a join, which keeps it linear. Merging calls needs 16 but not 17: if the first
-call returned, the second would too.
+**7. Common subexpressions.** Never merge anything that returns a `value` or `strict` allocation
+without preserving its owner count. The first version forgets all loads at a join, which keeps it
+linear. Merging calls needs 16 but not 17: if the first call returned, the second would too.
 
 **8. Loop-invariant motion.** Hoist a load only if every path through the loop performs it. Reading a
 `Cons` field from a `Nil` is out of bounds, because each constructor has its own size **(V)**. Hoist a
@@ -313,16 +312,13 @@ call under the same condition: even one that terminates may be slow. Never hoist
 call past a host effect. `ptr.add` is not freely movable, because the VM faults when the offset
 leaves its range **(V)**.
 
-**9. Read-only copy to reference.** The callee gets a version that takes a reference, and the caller
-drops the value afterwards. That drop would follow the call, so never do this at a tail call. It also
-keeps the value alive longer, so measure peak memory. Sharing a boxed value instead would need
-reference counting for it, so leave that until the counted types exist.
+**9. Read-only retain to borrow.** Where a callee only reads a `value` parameter, pass a zero-RC
+scoped `view` (`local`) borrow and drop the owner after the call instead of retaining/releasing.
+Never do this at a tail call (the drop would follow the call). It keeps the value alive longer, so
+measure peak memory.
 
 **Sessions.** Every session operation is ordered with respect to the others and to host effects. A
 sent value belongs to the peer, so no load of it may move below the send.
-
-**Reuse and speculation.** Any later pass that adds a store to an existing object, such as reusing a
-freed cell, must skip logged instances, or an abort will not undo it.
 
 ### Build order
 
@@ -333,9 +329,9 @@ freed cell, must skip logged instances, or an abort will not undo it.
 | 2 | Slot promotion, simplify, dead code | 1 |
 | 3 | Self tail calls to loops | 2 |
 | 4 | Inlining, with `Inline`, `NoInline`, `NoOptimize`, `black_box` | 2 |
-| 5 | Last copy to move | 1 |
+| 5 | Last retain to move | 1 |
 | 6 | Scalar common subexpressions and loop-invariant motion | 2, 3 |
-| 7 | Alias classes from Own; loads in 6; read-only copies | Own's residue |
+| 7 | Alias classes from Own; loads in 6; read-only borrows | Own's residue |
 | 8 | Merge calls; then remove and hoist them | 16; then 17 |
 | 9 | `Cold`, `Speed`, `Size` | 4; most useful with native code |
 
@@ -346,16 +342,17 @@ better on SIR while constructors are still explicit). They pair with the existin
 [per-worker arenas](iona-implementation.md#heap).
 
 - **Unconditional reuse and drop-to-reuse fusion (MIR).** Extends Perceus
-  (Reinking et al., PLDI 2021) and FP² (Lorenzen et al., ICFP 2023): because owned values
-  without `Frozen` are statically unique, a `free` followed by a same-size allocation reuses the
-  storage unconditionally (no `rc == 1` branch or fallback allocation). Inside loops, fuse
-  `free` + `alloc` into in-place overwrite (and reset `Buf`/`Vec` length instead of dropping and
-  reallocating). Skips `speculate`-logged instances (see *Reuse and speculation* above).
+  (Reinking et al., PLDI 2021) and FP² (Lorenzen et al., ICFP 2023): when `Own` proves `Uniq.uniq`
+  (or a `unique` boundary guarantees it), a `release`/`free` followed by a same-size allocation
+  reuses the storage unconditionally (no `rc == 1` branch or fallback allocation); `shared` values
+  use the `rc == 1` fast path (`mut_cow_zero_copy_when_uniq`). Inside loops, fuse `release` +
+  `alloc` into in-place overwrite (and reset `Buf`/`Vec` length instead of dropping and
+  reallocating).
 - **Tail recursion modulo context / TRMC (SIR).** Generalizes tail-recursion-modulo-cons using
   data structures with holes (Leijen & Lorenzen, POPL 2023 / JFP 2024), turning `map`, `filter`,
   and tree builders into constant-stack loops that pair directly with unconditional reuse.
 - **Scratch bump arenas and cold-point free draining (MIR + runtime).** For pure memory-only
-  drops (no strict fields, no host effects), deallocation timing is unobservable — unlike Rust's
+  drops (no `strict` fields, no host effects), deallocation timing is unobservable — unlike Rust's
   arbitrary `Drop`. Short-lived, non-escaping loop or task-turn temporaries can use a
   worker-local scratch bump arena reset in O(1) at a cold point (Tofte & Talpin, I&C 1997;
   request-private isolation as in Iso, Qiu & Blackburn, PLDI 2025, without Iso's write barrier
@@ -363,10 +360,10 @@ better on SIR while constructors are still explicit). They pair with the existin
   a cold block or a small deferred free buffer drained outside the loop, avoiding MLKit-style
   region bloat for long-lived values (complemented by ASAP-style exact `free`s; Proust,
   Cambridge TR-908, 2017).
-- **Non-atomic → atomic RC promotion for `Frozen[T]` (MIR + runtime).** Following Lean 4's
-  thread-partitioned RC (*Counting Immutable Beans*, Ullrich & de Moura, IFL 2019), a `Frozen`
-  value uses non-atomic reference counts while worker-local and promotes to atomic RC only when
-  it crosses a static `spawn`/`Chan` boundary.
+- **Non-atomic → atomic RC promotion for cross-task `value` objects (MIR + runtime).** Following
+  Lean 4's thread-partitioned RC (*Counting Immutable Beans*, Ullrich & de Moura, IFL 2019), a
+  `value` object uses non-atomic reference counts while worker-local and promotes to atomic RC only
+  when it crosses a static `spawn`/`Chan` boundary.
 - **Stack-tag / heap-shape verification (future native back end).** Linear-logic stack tags and
   heap-shape contracts (Jia et al., LICS 2005; Jia & Walker, GPCE 2006) are a natural fit for
   certifying slot promotion (pass 1) and in-place reuse in typed assembly.
@@ -430,13 +427,12 @@ These hold for bytecode and for native code.
 
 1. The same value, and the same host effects in the same order. A stop may only come later
    (decision 1).
-2. Every owned value is consumed exactly once. Nothing is freed twice, leaked or used after its free.
+2. Every `strict` value is consumed exactly once, and every `value` has balanced retains/releases. Nothing is freed twice, leaked or used after its free.
 3. A tail call stays constant-space.
 4. Session operations keep their order.
-5. An aborted speculation restores everything written or consumed inside it.
-6. A stop reports a source location in the code that caused it.
-7. `NoInline`, `NoOptimize` and `black_box` do what they say at every level.
-8. **Secrets:**
+5. A stop reports a source location in the code that caused it.
+6. `NoInline`, `NoOptimize` and `black_box` do what they say at every level.
+7. **Secrets:**
    - **Wiping is part of the free.** The layout carries a `wipe` flag, and freeing such an object
      clears it. There is no separate store that a pass could call dead.
    - **Comparison is one opaque intrinsic.** It is never expanded, folded or given an early exit, and
@@ -482,8 +478,8 @@ Problems found in the spec or compiler while writing this. All **(V)**; nothing 
    ([facts](#facts-and-who-computes-them)).
 5. **"Every operator is total" is not true of `ptr.add`**, which the VM can fault on. A comment in
    `machine.rs` already says this departs from the design.
-6. **The copy rule is too narrow.** The specification has the optimizer turn a last copy into a move
-   only for counted types. A plain record is a heap object today, so its copies allocate too.
+6. **The copy rule is too narrow.** Under V2, `plain` records copy by bits and `value` records use
+   O(1) retain; turning a last retain into a move applies to all `value` types.
 7. **Dumped MIR does not parse.** Generated names such as `List[Int].Nil` and `P.drop` are rejected by
    MIR's own reader, so a real program's MIR cannot become a test.
 8. **"Operands of an instruction" is written twice,** in `verify.rs` and `emit/alloc.rs`. Every pass
