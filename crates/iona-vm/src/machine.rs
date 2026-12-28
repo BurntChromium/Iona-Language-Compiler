@@ -296,11 +296,11 @@ impl<'p> Machine<'p> {
         let params = usize::from(function.params);
         let regs = usize::from(function.regs);
         self.reserve_registers(base, regs)?;
-        for register in &mut self.regs[base + params..base + regs] {
-            *register = 0;
-        }
+        self.regs[base + params..base + regs].fill(0);
         let slot_base = self.slots.len();
-        self.reserve_slots(code.slot_bytes as usize)?;
+        if code.slot_bytes != 0 {
+            self.reserve_slots(code.slot_bytes as usize)?;
+        }
         let serial = self.next_serial();
         self.frames.push(Frame {
             function: callee,
@@ -336,11 +336,13 @@ impl<'p> Machine<'p> {
             self.regs[base + i] = self.regs[from + i];
         }
         self.reserve_registers(base, regs)?;
-        for register in &mut self.regs[base + params..base + regs] {
-            *register = 0;
+        self.regs[base + params..base + regs].fill(0);
+        if self.slots.len() != frame.slot_base {
+            self.slots.truncate(frame.slot_base);
         }
-        self.slots.truncate(frame.slot_base);
-        self.reserve_slots(code.slot_bytes as usize)?;
+        if code.slot_bytes != 0 {
+            self.reserve_slots(code.slot_bytes as usize)?;
+        }
         let serial = self.next_serial();
         let top = self.top()?;
         top.function = callee;
