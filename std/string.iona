@@ -24,9 +24,12 @@ lang "string" pub opaque type String {
   pub fn len (self : view Self) -> Int = self.bytes.len
 
   // The byte at an index below the length, if there is one.
-  pub fn byte_at (self : view Self) (i : Int) -> Option[Byte] = match slice_at (frozen_slice self.bytes.data) (self.bytes.start + i) {
-    | Some v -> Some v
-    | None -> None
+  pub fn byte_at (self : view Self) (i : Int) -> Option[Byte] = {
+    let s = frozen_slice self.bytes.data
+    match slice_at s (self.bytes.start + i) {
+      | Some v -> Some v
+      | None -> None
+    }
   }
 
   // Orders two strings by their bytes in order, then by their lengths. The result is negative, zero or

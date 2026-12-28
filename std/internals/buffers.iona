@@ -50,10 +50,9 @@ pub fn buf_grow[T] (b : mut Buf[T]) (capacity : Int) -> Unit
 // Frees an empty buffer. A buffer with elements in it is given back.
 pub fn buf_delete[T] (b : Buf[T]) -> Result[Unit, Buf[T]]
 
-// A slice of every full slot of the buffer, viewed or edited. It is killed by a pop, grow, delete or
-// overwrite of the buffer, and by a move of it; a push leaves it valid.
-pub fn buf_slice[T] (b : view Buf[T]) -> view Slice[T]
-pub fn buf_slice_edit[T] (b : mut Buf[T]) -> mut Slice[T]
+// A slice of every full slot of the buffer, retaining the backing buffer while alive.
+pub fn buf_slice[T] (b : view Buf[T]) -> Slice[T]
+pub fn buf_slice_edit[T] (b : mut Buf[T]) -> Slice[T]
 
 // Compares the bytes of two slices of bytes, in order, as unsigned values, and then their lengths. The
 // result is negative, zero or positive as the first slice is less than, equal to or greater than the
@@ -78,6 +77,5 @@ pub fn slice_copy[T] (src : view Slice[T]) (dst : mut Slice[T]) -> Bool
 // buffer's elements.
 pub fn freeze[T] (b : Buf[T]) -> Frozen[T]
 
-// A slice of every element of a frozen buffer. It is killed when the frozen buffer's last copy is
-// dropped, and a view of the frozen buffer cannot outlive that copy.
-pub fn frozen_slice[T] (f : view Frozen[T]) -> view Slice[T]
+// A slice of every element of a frozen buffer, retaining the buffer while alive.
+pub fn frozen_slice[T] (f : view Frozen[T]) -> Slice[T]

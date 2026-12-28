@@ -79,6 +79,8 @@ pub enum Shape {
     ResultElem,
     /// `Result[Unit, Buf[T]]`: the buffer given back when a delete fails.
     ResultBuf,
+    /// `Slice[T]` owned by value.
+    Slice,
     /// `ref[m] Slice[T]` for the mode of the reference: a view of a range of a buffer's slots.
     SliceRef(RefMode),
     /// `ref[m] Slice[Byte]` for the mode of the reference: a view of a range of a buffer of bytes.
@@ -190,13 +192,13 @@ pub const TABLE: &[Row] = &[
         prim: Primitive::BufSlice,
         name: "buf_slice",
         params: &[Shape::BufRef(RefMode::View)],
-        ret: Shape::SliceRef(RefMode::View),
+        ret: Shape::Slice,
     },
     Row {
         prim: Primitive::BufSliceEdit,
         name: "buf_slice_edit",
         params: &[Shape::BufRef(RefMode::Mut)],
-        ret: Shape::SliceRef(RefMode::Mut),
+        ret: Shape::Slice,
     },
     Row {
         prim: Primitive::SliceLen,
@@ -244,7 +246,7 @@ pub const TABLE: &[Row] = &[
         prim: Primitive::FrozenSlice,
         name: "frozen_slice",
         params: FROZEN_VIEW,
-        ret: Shape::SliceRef(RefMode::View),
+        ret: Shape::Slice,
     },
     Row {
         prim: Primitive::Add,
@@ -519,6 +521,7 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
             },
             Shape::ResultElem => self.result_of(ty, Shape::Unit, Shape::Elem),
             Shape::ResultBuf => self.result_of(ty, Shape::Unit, Shape::Buf),
+            Shape::Slice => self.slice_of_elem(ty),
             Shape::SliceRef(mode) => match types.view(ty) {
                 TyView::Ref(m, inner) => m == mode && self.slice_of_elem(inner),
                 _ => false,
@@ -693,6 +696,7 @@ fn shape_name(shape: Shape) -> &'static str {
         Shape::Unit => "Unit",
         Shape::Elem => "T",
         Shape::Buf => "Buf[T]",
+        Shape::Slice => "Slice[T]",
         Shape::SliceRef(RefMode::View) => "view Slice[T]",
         Shape::SliceRef(RefMode::Mut) => "edit Slice[T]",
         Shape::ByteSliceRef(RefMode::View) => "view Slice[Byte]",

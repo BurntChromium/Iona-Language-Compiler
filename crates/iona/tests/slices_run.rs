@@ -158,10 +158,10 @@ fn a_slice_copy_of_owned_elements_is_rejected() {
     assert_eq!(rejected("copy", &text), vec!["not-copyable".to_owned()]);
 }
 
-/// A trait method that pops the buffer it is given, reached through the method's own implementation:
-/// a slice of the buffer taken before the call must not be read after it.
+/// A trait method that pops the buffer it is given does not invalidate an owned slice taken before
+/// the call: the slice retains the backing buffer and CoW isolates the pop.
 #[test]
-fn a_trait_method_that_pops_kills_a_slice_taken_before_the_call() {
+fn a_trait_method_that_pops_preserves_an_owned_slice_taken_before_the_call() {
     let text = format!(
         "{IMPORT}import std.unit with Unit\ntype Holder {{ b : Buf[Int] }}
 trait Shrink {{
@@ -181,7 +181,7 @@ fn main () -> Int = {{
   slice_len s
 }}\n"
     );
-    assert_eq!(rejected("trait", &text), vec!["use-after-kill".to_owned()]);
+    assert_eq!(value("trait", &text), "1");
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn main () -> Int = {{
 }
 
 #[test]
-fn a_slice_reference_cannot_be_rebound_as_a_value() {
+fn an_owned_slice_can_be_rebound_and_moved() {
     let text = format!(
         "{IMPORT}fn main () -> Int = {{
   let b = buf_new 1
@@ -218,11 +218,7 @@ fn a_slice_reference_cannot_be_rebound_as_a_value() {
   slice_len c
 }}\n"
     );
-    // A slice has no value to copy, so binding one moves it out of its reference, as for a buffer.
-    assert_eq!(
-        rejected("rebind", &text),
-        vec!["move-out-of-reference".to_owned()]
-    );
+    assert_eq!(value("rebind", &text), "1");
 }
 
 /// The error codes a program is rejected with, by name, in the order reported.
