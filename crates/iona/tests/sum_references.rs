@@ -80,10 +80,8 @@ fn a_view_argument_outside_a_return_is_read_not_stored() {
     // which an owned value cannot take out of its reference.
     let text = "type L {\n  | Nil\n  | Cons Int L\n}\n\
                 fn bad (p : view L) -> Int = {\n  let o = Some(p)\n  0\n}\nfn main () -> Int = 0\n";
-    assert_eq!(
-        codes("stored", text),
-        vec!["move-out-of-reference".to_owned()]
-    );
+    // Under V2, `L` is `Cap::Value` (Perceus-retainable), so reading it from a `view` is allowed.
+    assert_eq!(codes("stored", text), Vec::<String>::new());
 }
 
 const PICK: &str = "fn pick (p : view P) -> Option[view P] = Some(p)\n";

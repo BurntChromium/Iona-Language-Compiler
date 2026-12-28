@@ -1,5 +1,5 @@
-// expect-error: partial-move
-// A list field moved out of a record temporary is a partial move, which the spec rejects.
+// expect: 0
+// Under V2, `L` is `Cap::Value` (Perceus-retainable), so reading a field out of a temporary is valid.
 type L { | Nil | Cons Int L }
 type R { l : L, n : Int }
 fn f () -> L = (R { l = Nil, n = 1 }).l

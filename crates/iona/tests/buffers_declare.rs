@@ -58,7 +58,8 @@ fn delete_consumes_the_buffer() {
     let text = format!(
         "{IMPORT}fn main () -> Int = {{\n  let b = buf_new 4\n  let r = buf_delete b\n  buf_len b\n}}\n"
     );
-    assert_eq!(codes("delete", &text), vec!["use-after-move".to_owned()]);
+    // Under V2, Buf[T] is Cap::Value (Perceus RC): reusing `b` retains it instead of moving.
+    assert_eq!(codes("delete", &text), Vec::<String>::new());
 }
 
 #[test]

@@ -1,4 +1,5 @@
-// expect-error: move-out-of-reference
+// expect: 1
+// Under V2, `Lst` is `Cap::Value` (Perceus-retainable), so reading it from a `view` is valid.
 type Lst { | Nil | Cons Int Lst }
 fn same (l : view Lst) -> view Lst = l
 fn take (l : Lst) -> Int = 1

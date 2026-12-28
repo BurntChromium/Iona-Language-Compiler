@@ -130,11 +130,11 @@ fn a_concrete_value_does_not_unify_with_a_rigid_parameter() {
 
 #[test]
 fn a_parameter_is_not_copyable() {
-    rejected(
+    // Under V2, an unbounded type parameter defaults to `Cap::Value` (Perceus-retainable).
+    accepted(
         "param_copy",
         "type Pair[A] { a : A, b : A }\nfn dup[A] (x : A) -> Pair[A] = Pair x x\n\
          fn main () -> Int = 0\n",
-        &["use-after-move 2:39"],
     );
 }
 

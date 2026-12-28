@@ -1,4 +1,5 @@
-// expect-error: use-after-move
+// expect: 10
+// Under V2, `List` is `Cap::Value` (Perceus-retainable), so both calls to `first` succeed.
 type List { | Nil | Cons Int List }
 
 fn first (l : List) -> Int = match l {

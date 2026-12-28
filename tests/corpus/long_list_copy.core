@@ -1,5 +1,5 @@
-; A list is recursive, so it is owned and has no copy: copying a 100,000-element list is the
-; not-copyable error at the copy. (Before recursive types were owned, this program copied the list.)
+; expect: 10000100000
+; Under V2, a recursive `List` is `Cap::Value` (Perceus-retainable), so copying it is valid.
 (data List (Nil) (Cons (head Int) (tail List)))
 (fn build ((n Int)) List
   (match (call eq (copy n) 0)
@@ -11,4 +11,4 @@
     ((Nil) 0)))
 (fn main () Int
   (let (bind l List) (call build 100000)
-    (call add (call sum (copy l)) (call sum (move l)))))  ; expect-error: not-copyable
+    (call add (call sum (copy l)) (call sum (move l)))))
