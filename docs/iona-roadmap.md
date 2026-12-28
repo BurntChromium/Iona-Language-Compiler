@@ -151,13 +151,10 @@ the features that need both. One item is worked on at a time, in this order.
   ([Type checking](iona-implementation.md#type-checking)): bidirectional, with kinds, distinct
   types and aliases, generic functions over types without bounds, method and pipe lookup,
   [error unions](iona-semantics.md#types-and-paths) and their widening. `Own` then infers each use's mode from its
-  position and binds temporaries for references ([Use modes](iona-semantics.md#use-modes)), where the test form
-  wrote modes. From here, surface programs run end to end. With real programs to measure, check
-  how often `Own` rejects a safe program through its two summaries: the origin cap (past eight
-  roots, a write to any local kills every live reference) and recursion points (a write through a
-  reference summarized there ends that reference too). Either one is made more precise if it
-  rejects programs people write ([The origin cap](iona-implementation.md#the-origin-cap),
-  [Recursive types in the trie](iona-implementation.md#recursive-types-in-the-trie)).
+  position and binds temporaries for references ([Use modes](iona-semantics.md#use-modes-borrows-and-uniqueness)), where the test form
+  wrote modes. From here, surface programs run end to end. (V1's origin cap and trie recursion
+  summaries were later superseded by V2's per-root borrow-count path trie in item `15b`; see
+  [Ownership checking](iona-implementation.md#ownership-checking).)
   - *`Int` operators* (`+ - * / %` and the comparisons) are built in here, so that programs can
     be written before traits exist. Item 15's operator trait families replace them.
   - *Benchmarks.* End-to-end compiler benchmarks over surface programs (source to result, and
@@ -269,16 +266,17 @@ the features that need both. One item is worked on at a time, in this order.
 - [ ] **15b. Cutover: V2 memory model and accepted language revisions.** Cuts the compiler and
   specification over to the proven [`Iona/V2/`](../formalization/Iona/V2/) model and the accepted
   revisions in [iona-design-revisions.md](iona-design-revisions.md).
-  1. *Spec & IR sync:* update [iona-semantics.md](iona-semantics.md),
-     [iona-ir-requirements.md](iona-ir-requirements.md), and
-     [iona-implementation.md](iona-implementation.md) once the `edit` vs `mut` keyword and
-     optional `unique`/`local` boundary syntax are confirmed.
+  1. *Spec & IR sync (done):* [iona-semantics.md](iona-semantics.md),
+     [iona-ir-requirements.md](iona-ir-requirements.md),
+     [iona-architecture.md](iona-architecture.md), [iona-optimizer.md](iona-optimizer.md), and
+     [iona-implementation.md](iona-implementation.md) are synced to V2 with `mut` exclusive borrows
+     and optional `unique`/`local` boundary qualifiers (FQ1 & FQ2 approved).
   2. *3-tier capabilities & remove V1 alias-kill machinery:* collapse the 4-tier lattice to
      3-tier (`plain`, `value`, `strict`), allow `Option`, `Result`, `Vec`, and `Buf` to hold
      `strict` types, add `Strict`/`Plain`/`Send`/`Wire` bounds, and remove aliasable `edit`,
      type-based alias kill sets, origin-cap summaries, `disjoint`/`from`, pending match-at-once
      reference sums, and `speculate`.
-  3. *V2 `Own` pass:* scoped zero-RC `view`, exclusive path-disjoint `mut`/`edit` with
+  3. *V2 `Own` pass:* scoped zero-RC `view`, exclusive path-disjoint `mut` with
      `splitMut`, static uniqueness (`uniq`/`shared`), Perceus `retain`/`drop` insertion, and
      value-capturing closures — closing V1 audit findings (`calls.rs` quadratic scan,
      lending-chain quadratic walk, `Own`/SIR ref duplication, trait contract over-approximation,

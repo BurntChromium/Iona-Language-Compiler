@@ -1,10 +1,10 @@
 # Iona language design revisions
 
 Tracks accepted design changes from the critical review and the proven V2 memory model.
-[iona-roadmap.md](iona-roadmap.md) has been cut over to these decisions;
-[iona-semantics.md](iona-semantics.md), [iona-ir-requirements.md](iona-ir-requirements.md), and
-[iona-implementation.md](iona-implementation.md) will be updated once the remaining two UX choices
-below are confirmed.
+[iona-semantics.md](iona-semantics.md), [iona-ir-requirements.md](iona-ir-requirements.md),
+[iona-architecture.md](iona-architecture.md), [iona-optimizer.md](iona-optimizer.md),
+[iona-implementation.md](iona-implementation.md), and [iona-roadmap.md](iona-roadmap.md) are now
+synced to these decisions.
 
 ## Guiding goals
 
@@ -143,10 +143,12 @@ Details to finalize during the merge into [iona-semantics.md](iona-semantics.md)
   - Unified soundness (`veval_sound`) and concrete resolution of all 4 audit failures and all 10
     compound failures in [`Resolution.lean`](../formalization/Iona/V2/Resolution.lean).
 
-### Remaining UX choices before syncing full spec/implementation docs
+### Accepted UX choices (FQ1 & FQ2)
 
-1. **Optional OxCaml-style `unique`/`local` boundary annotations:** normal code stays
-   unannotated with seamless Perceus fallback (`unique <: shared`, `global <: local`); decide
-   whether performance-critical library APIs expose opt-in `unique`/`local` qualifiers.
-2. **Surface keyword for exclusive mutable borrows:** keep `edit` or shift to `mut` once `view`
-   is omitted from normal value parameter signatures.
+1. **Optional OxCaml-style `unique`/`local` boundary annotations (FQ1 approved):** normal code
+   stays unannotated with seamless Perceus fallback (`unique T <: T`, `T <: local T`);
+   performance-critical library APIs may opt in to `unique` (guaranteed `rc == 1` for branchless
+   in-place mutation/reuse) and `local` (guaranteed non-escaping zero-RC scoped `view` borrow).
+2. **`mut` keyword for exclusive mutable borrows (FQ2 approved):** `view` is omitted from normal
+   parameter signatures, and writable parameters use `mut` (`(self : mut Self)`), reflecting that
+   they are genuinely exclusive and path-disjoint rather than V1's aliasable `edit`.
