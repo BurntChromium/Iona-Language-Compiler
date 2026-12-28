@@ -1006,7 +1006,9 @@ impl<'p> Machine<'p> {
                 let fill = self.buf_word(pointer, 0)?;
                 if fill == 0 {
                     let slot = self.buf_object(pointer)?;
-                    self.heap.free(slot);
+                    if self.heap.release(slot) == Some(true) {
+                        self.heap.free(slot);
+                    }
                     self.set(base, a, 1);
                 } else {
                     self.set(base, a, 0);

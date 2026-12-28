@@ -211,6 +211,7 @@ impl Mono<'_> {
         for (d, data) in self.out.datas.iter_mut().enumerate() {
             let core = self.core_of_data[d];
             data.owned = self.core.cap_ty[core.index()].is_owned();
+            data.strict = self.core.cap_ty[core.index()].is_strict();
         }
         Ok((
             std::mem::take(&mut self.out),
@@ -366,6 +367,7 @@ impl Mono<'_> {
         self.out.datas.push(Data {
             name,
             owned: false,
+            strict: false,
             group: id,
             tag: false,
             ctors: Range {

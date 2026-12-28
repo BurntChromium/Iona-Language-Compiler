@@ -419,7 +419,7 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
             let oname = glue::glue_name(&cx, data, "object_drop");
             bodies[object_drop.0 as usize] = Some(glue::frozen_object_drop(&mut cx, data, &oname));
             bodies[g.drop.0 as usize] = Some(glue::frozen_drop(&mut cx, object_drop, &tname));
-            bodies[g.copy_into.0 as usize] = Some(glue::unreachable_copy(&mut cx, &cname));
+            bodies[g.copy_into.0 as usize] = Some(glue::frozen_copy_into(&mut cx, &cname));
         } else if src.is_slice(data) {
             // A slice header is heap-allocated and reference-counted: dropping it releases its
             // backing buffer (reusing Buf[T]/Frozen[T]'s element drop when present), and copying

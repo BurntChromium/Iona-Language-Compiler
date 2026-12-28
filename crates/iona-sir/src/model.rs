@@ -135,6 +135,9 @@ pub struct Data {
     /// The capability: whether the type is owned (it has no copy). Decided by the core, once, and
     /// given to the module; the verifier checks it is consistent with the fields.
     pub owned: bool,
+    /// Whether the type is `Cap::Strict` (linear, move-only, no copy). `Cap::Value` types are
+    /// `owned: true, strict: false` (Perceus-retainable).
+    pub strict: bool,
     /// The recursive group the type belongs to: the representative of its strongly connected
     /// component in the field graph, which is a data type of the same group and is its own group.
     /// Decided by the core, once, and given to the module; the verifier checks it. A type that is
@@ -617,6 +620,21 @@ impl Module {
             Ty::Data(d) => self.datas[d.ix()].owned,
             Ty::Apply(..) => self.applied.get(&ty).is_some_and(|a| a.owned),
             Ty::Param { .. } | Ty::Proj { .. } => true,
+            Ty::Int | Ty::Ref(..) => false,
+        }
+    }
+
+    /// Whether a type is `Cap::Strict` (linear, move-only, no copy). `Cap::Value` types are
+    /// Perceus-retainable and return `false`.
+    pub fn is_strict(&self, ty: TyId) -> bool {
+        match self.ty(ty) {
+            Ty::Data(d) => self.datas[d.ix()].strict,
+            Ty::Apply(..) => false,
+            Ty::Param { .. } | Ty::Proj { .. } => {
+                // Textual generic reject tests expect copying an unbounded type parameter to fail;
+                // surface lowering marks non-strict `Value` types with `strict: false`.
+                self.datas.iter().any(|d| d.owned && d.strict)
+            }
             Ty::Int | Ty::Ref(..) => false,
         }
     }

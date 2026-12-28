@@ -476,6 +476,7 @@ impl<'a> Lowering<'a> {
                 self.m.datas.push(Data {
                     name,
                     owned: program.cap.get(index).is_some_and(|c| c.is_owned()),
+                    strict: program.cap.get(index).is_some_and(|c| c.is_strict()),
                     group: id,
                     tag: false,
                     ctors: Range { start: 0, len: 0 },

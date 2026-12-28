@@ -223,6 +223,9 @@ pub struct Body {
     /// which the source does not name. Empty until that pass has run: a local past its end is not
     /// a temporary. See [`Body::is_temporary`].
     pub local_temporary: Vec<bool>,
+    /// Own's residue: static uniqueness (`Uniq` vs `Shared`) of each local, decided by V2 `Own`
+    /// and carried to SIR/MIR so `uniq` buffers skip the runtime `rc == 1` CoW check.
+    pub local_uniq: Vec<crate::Uniq>,
     /// Own's residue: the locals each match releases, sorted by match.
     pub drops: Vec<MatchDrop>,
     /// Own's residue: the locals each scope drops, sorted by scope, then by local in decreasing
@@ -987,10 +990,10 @@ pub fn cap_in(cap_ty: &[crate::Cap], ty: crate::TypeId) -> crate::Cap {
     cap_ty.get(ty.index()).copied().unwrap_or(crate::Cap::Plain)
 }
 
-/// Whether a value of a type can be copied: every type whose capability is `Plain`. The one
-/// definition of copyability, for a caller that holds the capability table apart from the program.
+/// Whether a value of a type can be copied/retained: every non-`Strict` type (`Plain` copies by
+/// bits; `Value` retains its Perceus RC). Only `Strict` linear resources are move-only.
 pub fn copyable_in(cap_ty: &[crate::Cap], ty: crate::TypeId) -> bool {
-    cap_in(cap_ty, ty).is_plain()
+    !cap_in(cap_ty, ty).is_strict()
 }
 
 /// The type a path occurrence produces, from its mode. This is the one rule, shared by inference,

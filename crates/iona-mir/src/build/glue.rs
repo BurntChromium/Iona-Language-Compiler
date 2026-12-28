@@ -373,6 +373,7 @@ pub fn slice_object_drop(cx: &mut Ctx<'_>, buf_object_drop: FuncId, name: &str) 
 }
 
 /// The copy of a buffer, which is never reached: an owned value is moved, not copied.
+#[allow(dead_code)]
 pub fn unreachable_copy(cx: &mut Ctx<'_>, name: &str) -> Function {
     let name = cx.sym(name);
     let mut e = Emit::new(name, Vec::new());

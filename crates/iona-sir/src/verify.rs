@@ -860,11 +860,11 @@ impl<'a> Checker<'a> {
                 if !self.m.is_instance(ty, expected, targs) {
                     return Err(self.e(Code::Type, "a copied place has the wrong type"));
                 }
-                if self.m.is_owned(ty) {
+                if self.m.is_strict(ty) {
                     return Err(self.e(
                         Code::CopyOwned,
                         format!(
-                            "`{}` is owned, and an owned value has no copy",
+                            "`{}` is strict/move-only, and has no copy",
                             self.local_name(place.local)
                         ),
                     ));

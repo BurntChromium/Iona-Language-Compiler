@@ -33,6 +33,7 @@ pub struct Residue {
     pub drops: Vec<MatchDrop>,
     pub scope_drops: Vec<ScopeDrop>,
     pub exit_locals: Vec<u32>,
+    pub local_uniq: Vec<iona_core::Uniq>,
     pub node_roots: Vec<NodeRoots>,
     pub returns: Vec<u32>,
     pub assigns_full: Vec<u32>,
@@ -273,6 +274,7 @@ pub fn check_body(
     let mut scope_drops = walker.scope_drops;
     scope_drops.sort_unstable_by_key(|d| (d.scope, std::cmp::Reverse(d.local)));
     let exit_locals = walker.store.owned_locals();
+    let local_uniq = compute_local_uniq(env, params, body);
     let mut node_roots = walker.node_roots;
     node_roots.sort_unstable_by_key(|r| r.node);
     let mut assigns_full = walker.assigns_full;
@@ -289,6 +291,7 @@ pub fn check_body(
         drops,
         scope_drops,
         exit_locals,
+        local_uniq,
         node_roots,
         returns,
         assigns_full,
@@ -296,6 +299,86 @@ pub fn check_body(
         method_calls: walker.method_calls,
     };
     (walker.contract, walker.diags, residue)
+}
+
+/// Computes static uniqueness (`Uniq` vs `Shared`) for every local in one linear pass.
+///
+/// A local is statically `Uniq` (allowing branchless in-place CoW mutation in MIR) only when:
+/// - It is initialized by a fresh value (e.g. `buf_new`, constructor, literal) or a `unique` param;
+/// - It is never copied (`UseMode::Copy`), never sliced (a `Slice` retains the backing buffer),
+///   and never assigned from a `Shared` local.
+fn compute_local_uniq(env: &Env<'_>, params: &[Named], body: &Body) -> Vec<iona_core::Uniq> {
+    use iona_core::{BoundaryQual, Uniq};
+    let n = body.local_count as usize;
+    let mut uniq = vec![Uniq::Uniq; n];
+    // Parameters start Shared unless explicitly annotated `unique`.
+    for (i, p) in params.iter().enumerate() {
+        if i < n && p.qual != BoundaryQual::Unique {
+            uniq[i] = Uniq::Shared;
+        }
+    }
+    // Single pass: mark copied, sliced, or shared-initialized locals as Shared.
+    for i in 0..body.len() {
+        match body.kind[i] {
+            Kind::Local => {
+                let l = body.payload[i] as usize;
+                if l < n && body.mode[i] == Some(UseMode::Copy) {
+                    uniq[l] = Uniq::Shared;
+                }
+            }
+            Kind::Call => {
+                let def_index = body.payload[i] as usize;
+                if let Some(DefKind::Intrinsic {
+                    prim: Some(Primitive::BufSlice | Primitive::BufSliceEdit),
+                    ..
+                }) = env.program.defs.get(def_index).map(|d| &d.kind)
+                {
+                    let args = body.children(i);
+                    if let Some(&arg) = args.first()
+                        && body.kind[arg] == Kind::Local
+                    {
+                        let l = body.payload[arg] as usize;
+                        if l < n {
+                            uniq[l] = Uniq::Shared;
+                        }
+                    }
+                }
+            }
+            Kind::Let => {
+                let kids = body.children(i);
+                if kids.len() == 4 {
+                    let (val, pat) = (kids[1], kids[2]);
+                    if body.kind[pat] == Kind::PVar {
+                        let dst = body.payload[pat] as usize;
+                        if dst < n {
+                            let val_shared = match body.kind[val] {
+                                Kind::Local => {
+                                    let src = body.payload[val] as usize;
+                                    src >= n || uniq[src] == Uniq::Shared
+                                }
+                                Kind::Field => true,
+                                _ => false,
+                            };
+                            if val_shared {
+                                uniq[dst] = Uniq::Shared;
+                            }
+                        }
+                    }
+                }
+            }
+            Kind::Arm => {
+                // Match binders conservatively start Shared unless proven unique.
+                let offset = body.payload[i];
+                for &local in body.list(offset) {
+                    if (local as usize) < n {
+                        uniq[local as usize] = Uniq::Shared;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    uniq
 }
 
 impl<'a, 'e> Walker<'a, 'e> {

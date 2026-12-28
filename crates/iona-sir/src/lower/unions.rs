@@ -258,6 +258,7 @@ impl<'a> Lowering<'a> {
             self.m.datas.push(Data {
                 name,
                 owned,
+                strict: false,
                 group: id,
                 tag: false,
                 ctors: Range {

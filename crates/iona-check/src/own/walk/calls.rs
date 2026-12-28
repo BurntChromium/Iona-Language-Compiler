@@ -127,7 +127,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                     .and_then(|&t| self.env.buffer_element(body.ty[t]));
                 // Copying a slice copies its elements' words, which is only a copy of plain values.
                 if *prim == Some(Primitive::SliceCopy)
-                    && elem.is_some_and(|e| !self.env.copyable(e))
+                    && elem.is_some_and(|e| !iona_core::cap_in(&self.env.program.cap_ty, e).is_plain())
                 {
                     self.error(diag::not_copyable("the elements of this slice", call_span));
                     self.vals.push(Val::Error);

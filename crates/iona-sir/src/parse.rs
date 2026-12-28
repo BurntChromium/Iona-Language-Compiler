@@ -308,6 +308,7 @@ impl<'a> Parser<'a> {
         self.m.datas.push(Data {
             name: sym,
             owned: false,
+            strict: false,
             group: id,
             tag: false,
             ctors: Range::default(),
@@ -574,6 +575,7 @@ impl<'a> Parser<'a> {
         self.params.clear();
         let data = &mut self.m.datas[id.ix()];
         data.owned = declared_owned;
+        data.strict = declared_owned;
         data.group = declared_group.unwrap_or(id);
         data.lang = lang;
         data.param_names = param_names;
