@@ -287,6 +287,9 @@ pub fn check_body(
         .collect::<std::collections::BTreeSet<u32>>()
         .into_iter()
         .collect();
+    if report {
+        check_boundary_quals(env, params, body, &local_uniq, &returns, &mut walker.diags);
+    }
     let residue = Residue {
         drops,
         scope_drops,
@@ -301,6 +304,85 @@ pub fn check_body(
     (walker.contract, walker.diags, residue)
 }
 
+/// Checks optional OxCaml-style `unique`/`local` boundary qualifiers (FQ1) in one linear pass.
+fn check_boundary_quals(
+    env: &Env<'_>,
+    params: &[Named],
+    body: &Body,
+    local_uniq: &[iona_core::Uniq],
+    returns: &[u32],
+    diags: &mut Vec<Diagnostic>,
+) {
+    // 1. A `local` parameter may not escape via the returned reference roots or direct return.
+    let mut escaped = vec![false; params.len()];
+    for &p in returns {
+        if (p as usize) < escaped.len() {
+            escaped[p as usize] = true;
+        }
+    }
+    if body.len() > 0 && body.kind[body.len() - 1] == Kind::Local {
+        let l = body.payload[body.len() - 1] as usize;
+        if l < escaped.len() {
+            escaped[l] = true;
+        }
+    }
+    for (p, &does_escape) in escaped.iter().enumerate() {
+        if does_escape && !params[p].qual.may_escape() {
+            diags.push(diag::local_escapes(&params[p].name, params[p].span));
+        }
+    }
+    // 2. A call argument passed to a `unique` parameter must be statically `Uniq`.
+    for i in 0..body.len() {
+        if body.kind[i] != Kind::Call {
+            continue;
+        }
+        let callee_idx = body.payload[i] as usize;
+        let Some(DefKind::Fn {
+            params: callee_params,
+            ..
+        }) = env.program.defs.get(callee_idx).map(|d| &d.kind)
+        else {
+            continue;
+        };
+        let args = body.children(i);
+        for (arg_node, cp) in args.into_iter().zip(callee_params.iter()) {
+            if cp.qual != iona_core::BoundaryQual::Unique {
+                continue;
+            }
+            let actual = match body.kind[arg_node] {
+                Kind::Local => {
+                    let l = body.payload[arg_node] as usize;
+                    local_uniq
+                        .get(l)
+                        .copied()
+                        .unwrap_or(iona_core::Uniq::Shared)
+                }
+                Kind::Field => iona_core::Uniq::Shared,
+                _ => iona_core::Uniq::Uniq,
+            };
+            if !cp.qual.accepts_uniq(actual) {
+                let subject = match body.kind[arg_node] {
+                    Kind::Local => {
+                        let l = body.payload[arg_node] as usize;
+                        let name = body
+                            .local_names
+                            .get(l)
+                            .map(String::as_str)
+                            .unwrap_or("value");
+                        diag::local_subject(name, body.is_temporary(l))
+                    }
+                    _ => "this value".to_string(),
+                };
+                diags.push(diag::unique_required(
+                    &subject,
+                    &cp.name,
+                    body.origin[arg_node],
+                ));
+            }
+        }
+    }
+}
+
 /// Computes static uniqueness (`Uniq` vs `Shared`) for every local in one linear pass.
 ///
 /// A local is statically `Uniq` (allowing branchless in-place CoW mutation in MIR) only when:
@@ -310,6 +392,15 @@ pub fn check_body(
 fn compute_local_uniq(env: &Env<'_>, params: &[Named], body: &Body) -> Vec<iona_core::Uniq> {
     use iona_core::{BoundaryQual, Uniq};
     let n = body.local_count as usize;
+    let mut uses = vec![0u32; n];
+    for i in 0..body.len() {
+        if body.kind[i] == Kind::Local {
+            let l = body.payload[i] as usize;
+            if l < n && body.mode[i].is_some() {
+                uses[l] += 1;
+            }
+        }
+    }
     let mut uniq = vec![Uniq::Uniq; n];
     // Parameters start Shared unless explicitly annotated `unique`.
     for (i, p) in params.iter().enumerate() {
@@ -317,12 +408,12 @@ fn compute_local_uniq(env: &Env<'_>, params: &[Named], body: &Body) -> Vec<iona_
             uniq[i] = Uniq::Shared;
         }
     }
-    // Single pass: mark copied, sliced, or shared-initialized locals as Shared.
+    // Single pass: mark copied (when used > 1 time), sliced, or shared-initialized locals as Shared.
     for i in 0..body.len() {
         match body.kind[i] {
             Kind::Local => {
                 let l = body.payload[i] as usize;
-                if l < n && body.mode[i] == Some(UseMode::Copy) {
+                if l < n && body.mode[i] == Some(UseMode::Copy) && uses[l] > 1 {
                     uniq[l] = Uniq::Shared;
                 }
             }

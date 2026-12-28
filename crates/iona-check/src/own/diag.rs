@@ -118,6 +118,26 @@ pub fn reference_escapes(subject: &str, span: Span, borrow: Span) -> Diagnostic 
     .with_help("return a reference to a parameter, or a value rather than a reference")
 }
 
+/// A shared (possibly aliased) value passed to a parameter annotated `unique`.
+pub fn unique_required(subject: &str, param: &str, span: Span) -> Diagnostic {
+    Diagnostic::new(
+        Code::NotCopyable,
+        format!("{subject} may be shared, but parameter `{param}` requires a `unique` value"),
+    )
+    .with_primary(span, "expected a uniquely owned value here")
+    .with_help("pass a freshly created value, a `unique` parameter, or avoid copying/slicing it before this call")
+}
+
+/// A `local` parameter returned from a function, escaping its scope.
+pub fn local_escapes(param: &str, span: Span) -> Diagnostic {
+    Diagnostic::new(
+        Code::ReferenceEscapes,
+        format!("`{param}` is declared `local` and may not escape this function"),
+    )
+    .with_primary(span, "declared `local` here")
+    .with_help("remove `local` from the parameter or return an owned value instead")
+}
+
 /// A value that cannot be copied is copied.
 pub fn not_copyable(name: &str, span: Span) -> Diagnostic {
     Diagnostic::new(Code::NotCopyable, format!("{name} cannot be copied"))

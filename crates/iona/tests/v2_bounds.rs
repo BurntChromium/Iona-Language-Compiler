@@ -99,3 +99,39 @@ fn main () -> Int = {\n\
         iona::pipeline::Ran::Stop { name, .. } => panic!("expected Value, stopped with {name}"),
     }
 }
+
+#[test]
+fn unique_param_accepts_fresh_and_rejects_shared() {
+    let ok_src = "import std.internals.buffers with Buf, buf_new, buf_len\n\
+fn consume (b : unique Buf[Int]) -> Int = buf_len b\n\
+fn main () -> Int = {\n\
+  let b = buf_new 4\n\
+  consume b\n\
+}\n";
+    let (_, ok_diags) = check_surface("uniq_ok.iona", ok_src);
+    assert!(
+        !has_errors(&ok_diags),
+        "expected fresh buf to satisfy unique, got: {ok_diags:?}"
+    );
+
+    let err_src = "import std.internals.buffers with Buf, buf_len\n\
+fn consume (b : unique Buf[Int]) -> Int = buf_len b\n\
+fn forward (b : Buf[Int]) -> Int = consume b\n\
+fn main () -> Int = 0\n";
+    let (_, err_diags) = check_surface("uniq_err.iona", err_src);
+    assert!(
+        err_diags.iter().any(|d| d.code == Code::NotCopyable),
+        "expected NotCopyable for shared arg to unique param, got: {err_diags:?}"
+    );
+}
+
+#[test]
+fn local_param_may_not_escape_via_return() {
+    let err_src = "fn id (x : local view Int) -> view Int = x\n\
+fn main () -> Int = 0\n";
+    let (_, err_diags) = check_surface("local_esc.iona", err_src);
+    assert!(
+        err_diags.iter().any(|d| d.code == Code::ReferenceEscapes),
+        "expected ReferenceEscapes for returning local param, got: {err_diags:?}"
+    );
+}
