@@ -300,21 +300,15 @@ impl<'a, 'e> Walker<'a, 'e> {
     /// a parameter.
     pub(super) fn write_targets(&mut self, targets: &[Origin], span: Span, now: u32) {
         for &target in targets {
-            let payloads = if target.node == ANY {
-                None
-            } else if self.store.is_abstract(self.store.root_of(target.node)) {
+            if target.node != ANY && self.store.is_abstract(self.store.root_of(target.node)) {
                 let param = self.store.root_of(target.node) - self.body.local_count;
                 let steps = self.store.steps_of(target.node);
                 self.contract.writes.push((param, steps));
-                Some(self.env.payloads(self.store.ty_of(target.node)))
-            } else {
-                None
-            };
+            }
             self.store.apply(Event::Write {
                 node: target.node,
                 time: now,
                 span,
-                payloads,
             });
         }
     }

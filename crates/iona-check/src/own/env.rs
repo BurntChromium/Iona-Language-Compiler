@@ -3,8 +3,7 @@
 //! interned type, so each is computed once however many writes and copies mention it.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::collections::HashMap;
 
 use super::store::{CONTENTS, ELEMENT, Step};
 use iona_core::{DefId, DefKind, Lang, Named, Program, RefMode, Ty, TypeId};
@@ -19,7 +18,6 @@ pub struct RefFacts {
 
 pub struct Env<'a> {
     pub program: &'a Program,
-    payloads: RefCell<HashMap<TypeId, Rc<[TypeId]>>>,
     ref_facts: RefCell<HashMap<TypeId, RefFacts>>,
     /// The implementations of each trait method, by the method's definition. A call to a trait
     /// method runs one of them, which one is decided only when the call is instantiated, so its
@@ -58,7 +56,6 @@ impl<'a> Env<'a> {
         }
         Env {
             program,
-            payloads: RefCell::new(HashMap::new()),
             ref_facts: RefCell::new(HashMap::new()),
             implementations,
             implements,
@@ -257,88 +254,6 @@ impl<'a> Env<'a> {
             DefKind::Ctor { fields, .. } => fields,
             _ => &[],
         }
-    }
-
-    /// The types a write of `tau` can change the variant of: every type reached from a payload of
-    /// a sum that `tau` contains through products, at any depth. A reference of one of these
-    /// types, under another root, may dangle after a write of `tau`
-    /// (`Ty.inPayloadB` in the Lean model).
-    pub fn payloads(&self, tau: TypeId) -> Rc<[TypeId]> {
-        if let Some(found) = self.payloads.borrow().get(&tau) {
-            return Rc::clone(found);
-        }
-        let found: Rc<[TypeId]> = self.compute_payloads(tau).into();
-        self.payloads.borrow_mut().insert(tau, Rc::clone(&found));
-        found
-    }
-
-    fn compute_payloads(&self, tau: TypeId) -> Vec<TypeId> {
-        // The sums reached from `tau` through single-constructor data (products), `tau` included.
-        // Each type is read at its own arguments, so a field of an applied type is its instance.
-        let mut sums = Vec::new();
-        // The element of a buffer that tau reaches: a write of a buffer can change its elements.
-        let mut elements = Vec::new();
-        let mut seen = HashSet::new();
-        let mut work = vec![tau];
-        while let Some(t) = work.pop() {
-            if !seen.insert(t) {
-                continue;
-            }
-            let Some(data) = self.data_of(t) else {
-                continue;
-            };
-            // A buffer is itself a payload of a write that reaches it: its contents, and so every slice
-            // of it, die with it. Its element follows in the closure below.
-            if self.buffer_element(t).is_some() {
-                elements.push(t);
-            }
-            let ctors = self.ctors(data);
-            match ctors {
-                [only] => work.extend(self.field_types(t, *only)),
-                [_, _, ..] => sums.push(t),
-                [] => {}
-            }
-        }
-        // Everything reached from a sum's payload, at any depth. The payload types themselves
-        // are included, so a reference to a whole payload dies too.
-        let mut out = Vec::new();
-        let mut seen = HashSet::new();
-        let mut work = elements;
-        for sum in sums {
-            if let Some(data) = self.data_of(sum) {
-                for &ctor in self.ctors(data) {
-                    work.extend(self.field_types(sum, ctor));
-                }
-            }
-        }
-        while let Some(t) = work.pop() {
-            if !seen.insert(t) {
-                continue;
-            }
-            out.push(t);
-            if let Some(data) = self.data_of(t) {
-                // The contents of a buffer are its elements, and every type inside them: a
-                // buffer nested in an element holds its own elements, which a write can free.
-                if let Some(elem) = self.buffer_element(t) {
-                    work.push(elem);
-                    // A slice of the buffer is a reference parameter that a write of the buffer
-                    // frees too, so its type is a payload of the same write.
-                    out.extend(self.slice_of(elem));
-                }
-                for &ctor in self.ctors(data) {
-                    work.extend(self.field_types(t, ctor));
-                }
-            }
-        }
-        out
-    }
-
-    /// The type `Slice[elem]`, when the program has interned it. A program with no such type has no
-    /// slice parameter to kill, so there is nothing to find.
-    fn slice_of(&self, elem: TypeId) -> Option<TypeId> {
-        let slice = self.program.lang.get(Lang::Slice)?;
-        let head = self.program.types.lookup(&Ty::Data(slice))?;
-        self.program.types.lookup(&Ty::Apply(head, elem))
     }
 
     /// Whether a value of `ty` can be copied. The capability of every type is decided once by the

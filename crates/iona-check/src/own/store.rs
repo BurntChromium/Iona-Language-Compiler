@@ -98,8 +98,6 @@ pub enum Event {
         node: u32,
         time: u32,
         span: Span,
-        /// The written type's payload types, for the alias kill. Present only for abstract roots.
-        payloads: Option<Rc<[TypeId]>>,
     },
 }
 
@@ -224,11 +222,6 @@ impl Store {
             any_desc: None,
         });
         index
-    }
-
-    /// The type of the place a node names.
-    pub fn ty_of(&self, node: u32) -> TypeId {
-        self.nodes[node as usize].ty
     }
 
     pub fn root_of(&self, node: u32) -> u32 {
@@ -419,12 +412,7 @@ impl Store {
                 self.set_slot(node, Slot::ConsumeHere, cause);
                 self.mark_ancestors(node, cause, true);
             }
-            Event::Write {
-                node,
-                time,
-                span,
-                payloads: _,
-            } => {
+            Event::Write { node, time, span } => {
                 let cause = Cause {
                     time,
                     span,

@@ -152,24 +152,14 @@ impl<'a, 'e> Walker<'a, 'e> {
         // Kill slots are maxima, so an event repeated on one target with one payload set adds
         // nothing once the latest of them is applied. Coalescing keeps a nest of matches from
         // copying every inner kill to every level above it.
-        let mut latest: std::collections::HashMap<(u32, u8, usize), Event> =
+        let mut latest: std::collections::HashMap<(u32, u8, u8), Event> =
             std::collections::HashMap::new();
         for event in live.iter().flat_map(|a| a.events.iter()) {
             let (key, time) = match event {
                 Event::Consume {
                     node, time, kind, ..
-                } => ((*node, 0u8, *kind as usize), *time),
-                Event::Write {
-                    node,
-                    time,
-                    payloads,
-                    ..
-                } => {
-                    let tag = payloads
-                        .as_ref()
-                        .map_or(0, |p| Rc::as_ptr(p) as *const u8 as usize);
-                    ((*node, 1u8, tag), *time)
-                }
+                } => ((*node, 0u8, *kind as u8), *time),
+                Event::Write { node, time, .. } => ((*node, 1u8, 0u8), *time),
             };
             let keep = match latest.get(&key) {
                 Some(old) => event_time(old) < time,
