@@ -59,16 +59,13 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
     let env = Env::new(program);
     let mut diags = Vec::new();
     for def in &program.defs {
-        match &def.kind {
-            DefKind::Ctor { fields, .. } => {
-                for field in fields.iter() {
-                    let Some(ty) = field.ty else { continue };
-                    if env.ref_facts(ty).holds {
-                        diags.push(diag::stored_reference(&field.name, field.span));
-                    }
+        if let DefKind::Ctor { fields, .. } = &def.kind {
+            for field in fields.iter() {
+                let Some(ty) = field.ty else { continue };
+                if env.ref_facts(ty).holds {
+                    diags.push(diag::stored_reference(&field.name, field.span));
                 }
             }
-            _ => {}
         }
     }
 
