@@ -111,7 +111,133 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
     // them.
     let post = tree.postorder();
     settle_types(tree, cx, &post);
+    if let Some(&root) = post.last() {
+        promote_last_use_copies(tree, cx, root);
+    }
     true
+}
+
+/// Promotes the last use of a whole `Cap::Value` local from `UseMode::Copy` to `UseMode::Move`.
+///
+/// This is the core Perceus last-use optimization: when a `Value` (e.g. `Buf`, `String`, `Vec`) is
+/// never used again on any path after a `Copy` site, moving it avoids an unnecessary `Retain`/`Drop`
+/// pair and keeps `rc == 1` so subsequent CoW mutations stay in-place instead of cloning.
+fn promote_last_use_copies(tree: &mut Tree, cx: &Cx<'_>, root: u32) {
+    enum Step {
+        Visit(u32),
+        /// Save liveness snapshot and begin arm `next` of `arms`.
+        MatchArms {
+            scrut: Option<u32>,
+            arms: Vec<u32>,
+            next: usize,
+            after: Vec<bool>,
+            joined: Vec<bool>,
+        },
+        /// Merge current `live` into `joined`, then move to the next arm or scrutinee.
+        MergeArm {
+            scrut: Option<u32>,
+            arms: Vec<u32>,
+            next: usize,
+            after: Vec<bool>,
+            joined: Vec<bool>,
+        },
+    }
+    let mut live = vec![false; tree.local_count as usize];
+    let mut stack = vec![Step::Visit(root)];
+    while let Some(step) = stack.pop() {
+        match step {
+            Step::Visit(node) => match tree.nodes[node as usize].kind {
+                Kind::Local => {
+                    let l = tree.nodes[node as usize].payload as usize;
+                    if l < live.len() {
+                        if tree.nodes[node as usize].mode == Some(UseMode::Copy)
+                            && !live[l]
+                            && is_value_owned_local(tree, cx, l)
+                        {
+                            tree.nodes[node as usize].mode = Some(UseMode::Move);
+                        }
+                        live[l] = true;
+                    }
+                }
+                Kind::Field => {
+                    let r = tree.path_root(node);
+                    let l = tree.nodes[r as usize].payload as usize;
+                    if l < live.len() {
+                        live[l] = true;
+                    }
+                }
+                Kind::Match => {
+                    let kids = tree.nodes[node as usize].kids.clone();
+                    let scrut = kids.first().copied();
+                    let arms = kids[1..].to_vec();
+                    let after = live.clone();
+                    let joined = vec![false; live.len()];
+                    stack.push(Step::MatchArms {
+                        scrut,
+                        arms,
+                        next: 0,
+                        after,
+                        joined,
+                    });
+                }
+                _ => {
+                    let kids = &tree.nodes[node as usize].kids;
+                    for &kid in kids.iter() {
+                        stack.push(Step::Visit(kid));
+                    }
+                }
+            },
+            Step::MatchArms {
+                scrut,
+                arms,
+                next,
+                after,
+                joined,
+            } => {
+                if let Some(&arm) = arms.get(next) {
+                    live.copy_from_slice(&after);
+                    stack.push(Step::MergeArm {
+                        scrut,
+                        arms,
+                        next: next + 1,
+                        after,
+                        joined,
+                    });
+                    stack.push(Step::Visit(arm));
+                } else {
+                    live.copy_from_slice(&joined);
+                    if let Some(s) = scrut {
+                        stack.push(Step::Visit(s));
+                    }
+                }
+            }
+            Step::MergeArm {
+                scrut,
+                arms,
+                next,
+                after,
+                mut joined,
+            } => {
+                for (j, a) in joined.iter_mut().zip(live.iter()) {
+                    *j |= *a;
+                }
+                stack.push(Step::MatchArms {
+                    scrut,
+                    arms,
+                    next,
+                    after,
+                    joined,
+                });
+            }
+        }
+    }
+}
+
+fn is_value_owned_local(tree: &Tree, cx: &Cx<'_>, local: usize) -> bool {
+    let Some(ty) = tree.local_ty.get(local).copied().flatten() else {
+        return false;
+    };
+    !matches!(cx.types.get(ty), Ty::Ref(..)) && iona_core::cap_in(cx.owned, ty).is_value()
 }
 
 /// Settles the types of the nodes that take their type from a child, bottom-up. The types inference
