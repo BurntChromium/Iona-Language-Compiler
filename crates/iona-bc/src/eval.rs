@@ -106,6 +106,92 @@ fn from_float(value: f64) -> u64 {
     value.to_bits()
 }
 
+// ---------------------------------------------------------------------------
+// Tagged 63-bit signed `Int` fast path (LSB = 1 -> unboxed i63, LSB = 0 -> BigInt ptr)
+// ---------------------------------------------------------------------------
+
+use crate::bigint::{I63_MAX, I63_MIN};
+
+/// Returns `true` when `word` holds an unboxed signed 63-bit integer (LSB = 1).
+#[inline]
+pub fn is_tagged_int(word: u64) -> bool {
+    (word & 1) == 1
+}
+
+/// Encodes a signed 63-bit integer (`[I63_MIN, I63_MAX]`) as a tagged word, or `None` if out of
+/// range.
+#[inline]
+pub fn tag_i63(value: i64) -> Option<u64> {
+    if (I63_MIN..=I63_MAX).contains(&value) {
+        Some(((value as u64) << 1) | 1)
+    } else {
+        None
+    }
+}
+
+/// Decodes a tagged word back to a sign-extended `i64` in `[I63_MIN, I63_MAX]`.
+/// Returns `None` if `word` is not a tagged integer (LSB = 0).
+#[inline]
+pub fn untag_i63(word: u64) -> Option<i64> {
+    is_tagged_int(word).then_some((word as i64) >> 1)
+}
+
+/// Fast-path tagged `Int` addition: returns `Some(tagged_sum)` when both operands are unboxed and
+/// the exact result fits in `[I63_MIN, I63_MAX]`.
+#[inline]
+pub fn add_i63(x: u64, y: u64) -> Option<u64> {
+    let a = untag_i63(x)?;
+    let b = untag_i63(y)?;
+    a.checked_add(b).and_then(tag_i63)
+}
+
+/// Fast-path tagged `Int` subtraction.
+#[inline]
+pub fn sub_i63(x: u64, y: u64) -> Option<u64> {
+    let a = untag_i63(x)?;
+    let b = untag_i63(y)?;
+    a.checked_sub(b).and_then(tag_i63)
+}
+
+/// Fast-path tagged `Int` multiplication.
+#[inline]
+pub fn mul_i63(x: u64, y: u64) -> Option<u64> {
+    let a = untag_i63(x)?;
+    let b = untag_i63(y)?;
+    a.checked_mul(b).and_then(tag_i63)
+}
+
+/// Fast-path tagged `Int` negation.
+#[inline]
+pub fn neg_i63(x: u64) -> Option<u64> {
+    let a = untag_i63(x)?;
+    a.checked_neg().and_then(tag_i63)
+}
+
+/// Fast-path tagged `Int` truncating division. Returns `None` if either operand is not tagged,
+/// `y == 0`, or the result overflows `i63` (`I63_MIN / -1`).
+#[inline]
+pub fn div_i63(x: u64, y: u64) -> Option<u64> {
+    let a = untag_i63(x)?;
+    let b = untag_i63(y)?;
+    if b == 0 {
+        return None;
+    }
+    a.checked_div(b).and_then(tag_i63)
+}
+
+/// Fast-path tagged `Int` truncating remainder. Returns `None` if either operand is not tagged or
+/// `y == 0`.
+#[inline]
+pub fn rem_i63(x: u64, y: u64) -> Option<u64> {
+    let a = untag_i63(x)?;
+    let b = untag_i63(y)?;
+    if b == 0 {
+        return None;
+    }
+    a.checked_rem(b).and_then(tag_i63)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,5 +262,58 @@ mod tests {
         assert_eq!(unary(Op::Neg, i64::MIN as u64), i64::MIN as u64);
         assert_eq!(unary(Op::Not, 0), u64::MAX);
         assert_eq!(add_immediate(i64::MAX as u64, 1), i64::MIN as u64);
+    }
+
+    #[test]
+    fn tagged_i63_roundtrip_and_overflow_fallback() {
+        for v in [
+            I63_MIN,
+            I63_MIN + 1,
+            -42,
+            -1,
+            0,
+            1,
+            42,
+            I63_MAX - 1,
+            I63_MAX,
+        ] {
+            let t = tag_i63(v).unwrap();
+            assert!(is_tagged_int(t));
+            assert_eq!(untag_i63(t), Some(v));
+        }
+        assert!(!is_tagged_int(0));
+        assert_eq!(untag_i63(0), None);
+        assert_eq!(tag_i63(I63_MAX + 1), None);
+        assert_eq!(tag_i63(I63_MIN - 1), None);
+
+        let one = tag_i63(1).unwrap();
+        let neg_one = tag_i63(-1).unwrap();
+        let max = tag_i63(I63_MAX).unwrap();
+        let min = tag_i63(I63_MIN).unwrap();
+        assert_eq!(add_i63(max, one), None);
+        assert_eq!(sub_i63(min, one), None);
+        assert_eq!(neg_i63(min), None);
+        assert_eq!(div_i63(min, neg_one), None);
+        assert_eq!(div_i63(one, tag_i63(0).unwrap()), None);
+        assert_eq!(
+            add_i63(tag_i63(20).unwrap(), tag_i63(22).unwrap()),
+            tag_i63(42)
+        );
+        assert_eq!(
+            mul_i63(tag_i63(-6).unwrap(), tag_i63(7).unwrap()),
+            tag_i63(-42)
+        );
+    }
+
+    #[test]
+    fn float_nan_comparisons_are_false() {
+        let nan = f64::NAN.to_bits();
+        let one = 1.0f64.to_bits();
+        assert_eq!(binary(Op::FEq, nan, nan), 0);
+        assert_eq!(binary(Op::FEq, nan, one), 0);
+        assert_eq!(binary(Op::FLt, nan, one), 0);
+        assert_eq!(binary(Op::FLt, one, nan), 0);
+        assert_eq!(binary(Op::FLe, nan, one), 0);
+        assert_eq!(binary(Op::FLe, one, nan), 0);
     }
 }

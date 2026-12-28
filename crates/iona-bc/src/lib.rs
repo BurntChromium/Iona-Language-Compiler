@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 pub mod asm;
+pub mod bigint;
 pub mod codec;
 pub mod disasm;
 pub mod eval;

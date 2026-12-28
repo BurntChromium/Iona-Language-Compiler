@@ -135,7 +135,7 @@ pub fn select(
     }
 }
 
-fn bin_opcode(op: BinOp) -> BcOp {
+pub(crate) fn bin_opcode(op: BinOp) -> BcOp {
     match op {
         BinOp::Add => BcOp::Add,
         BinOp::Sub => BcOp::Sub,

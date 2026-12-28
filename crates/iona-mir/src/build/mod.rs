@@ -84,6 +84,15 @@ pub fn is_int_view(m: &sir::Module, ty: sir::TyId) -> bool {
     }
 }
 
+/// Whether argument `arg` of intrinsic `id` is a view of an `Int` that is read at the call.
+/// Shared by `plan` and call lowering so the rule is decided in one place.
+pub(crate) fn is_intrinsic_int_view_param(m: &sir::Module, id: u32, arg: usize) -> bool {
+    m.intrinsics[id as usize]
+        .params
+        .get(arg)
+        .is_some_and(|&ty| is_int_view(m, ty))
+}
+
 /// Whether a type is a heap object: a data type with a field in some constructor.
 pub fn is_heap(m: &sir::Module, ty: sir::TyId) -> bool {
     m.is_heap(ty)

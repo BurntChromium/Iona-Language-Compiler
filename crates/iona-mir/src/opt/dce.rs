@@ -1,0 +1,193 @@
+//! Linear dead-code elimination for pure MIR instructions.
+//!
+//! Only side-effect-free, non-faulting instructions (`Const`, `FuncAddr`, `Bin`, `Ovf`, `Un`,
+//! `SlotAddr`) are removed when none of their results are used. `PtrAdd`, memory ops, RC ops,
+//! calls, and intrinsics are preserved.
+
+use crate::model::{Function, Inst, Op, Range, Term, ValueId};
+
+/// Eliminates unused pure instructions in linear time using a reverse block/instruction walk.
+pub fn run(func: &mut Function) -> bool {
+    let mut used = vec![false; func.values.len()];
+
+    // Mark all terminator operand uses first.
+    for block in &func.blocks {
+        match block.term {
+            Term::Jump(t) => mark_list(&mut used, &func.lists, t.args),
+            Term::Branch {
+                cond,
+                then,
+                otherwise,
+            } => {
+                used[cond.ix()] = true;
+                mark_list(&mut used, &func.lists, then.args);
+                mark_list(&mut used, &func.lists, otherwise.args);
+            }
+            Term::Switch {
+                sel,
+                cases,
+                default,
+            } => {
+                used[sel.ix()] = true;
+                for case in &func.cases[cases.ix()] {
+                    mark_list(&mut used, &func.lists, case.target.args);
+                }
+                mark_list(&mut used, &func.lists, default.args);
+            }
+            Term::Return(args) | Term::Tail { args, .. } => mark_list(&mut used, &func.lists, args),
+            Term::Unreachable => {}
+        }
+    }
+
+    // Walk blocks and instructions backwards so chains of dead pure instructions die in one pass.
+    // Keep instructions in a new packed array per block.
+    let mut keep = vec![true; func.insts.len()];
+    let mut removed = false;
+
+    for block_idx in (0..func.blocks.len()).rev() {
+        let range = func.blocks[block_idx].insts.ix();
+        for inst_idx in range.rev() {
+            let inst = func.insts[inst_idx];
+            if is_pure_removable(&inst.op) && !any_used(&used, &func.lists, inst.results) {
+                keep[inst_idx] = false;
+                removed = true;
+            } else {
+                mark_op_uses(&mut used, &func.lists, &inst.op);
+            }
+        }
+    }
+
+    if !removed {
+        return false;
+    }
+
+    // Rebuild packed `insts` array preserving each block's slice range.
+    let mut new_insts: Vec<Inst> = Vec::with_capacity(func.insts.len());
+    for block_idx in 0..func.blocks.len() {
+        let start = new_insts.len() as u32;
+        let range = func.blocks[block_idx].insts.ix();
+        for inst_idx in range {
+            if keep[inst_idx] {
+                new_insts.push(func.insts[inst_idx]);
+            }
+        }
+        let len = new_insts.len() as u32 - start;
+        func.blocks[block_idx].insts = Range { start, len };
+    }
+    func.insts = new_insts;
+    compact_values(func);
+    true
+}
+
+/// Compacts `func.values` to only defined values (block params + surviving instruction results)
+/// and remaps every `ValueId` reference in O(N) time.
+fn compact_values(func: &mut Function) {
+    let mut defined = vec![false; func.values.len()];
+    for block in &func.blocks {
+        for &p in &func.lists[block.params.ix()] {
+            defined[p.ix()] = true;
+        }
+    }
+    for inst in &func.insts {
+        for &r in &func.lists[inst.results.ix()] {
+            defined[r.ix()] = true;
+        }
+    }
+    if defined.iter().all(|&d| d) {
+        return;
+    }
+
+    let mut remap = vec![ValueId(u32::MAX); func.values.len()];
+    let mut new_values = Vec::with_capacity(func.values.len());
+    for (old_idx, def) in func.values.drain(..).enumerate() {
+        if defined[old_idx] {
+            remap[old_idx] = ValueId(new_values.len() as u32);
+            new_values.push(def);
+        }
+    }
+    func.values = new_values;
+
+    for v in &mut func.lists {
+        if defined[v.ix()] {
+            *v = remap[v.ix()];
+        }
+    }
+    for inst in &mut func.insts {
+        remap_op(&mut inst.op, &remap);
+    }
+    for block in &mut func.blocks {
+        match &mut block.term {
+            Term::Branch { cond, .. } => *cond = remap[cond.ix()],
+            Term::Switch { sel, .. } => *sel = remap[sel.ix()],
+            Term::Jump(_) | Term::Return(_) | Term::Tail { .. } | Term::Unreachable => {}
+        }
+    }
+}
+
+fn remap_op(op: &mut Op, remap: &[ValueId]) {
+    match op {
+        Op::Const { .. } | Op::FuncAddr(_) | Op::SlotAddr(_) | Op::Alloc(_) => {}
+        Op::Bin { a, b, .. } | Op::Ovf { a, b, .. } => {
+            *a = remap[a.ix()];
+            *b = remap[b.ix()];
+        }
+        Op::Un { a, .. } => *a = remap[a.ix()],
+        Op::PtrAdd { p, n } => {
+            *p = remap[p.ix()];
+            *n = remap[n.ix()];
+        }
+        Op::Load { base, .. } => *base = remap[base.ix()],
+        Op::Store { base, value, .. } => {
+            *base = remap[base.ix()];
+            *value = remap[value.ix()];
+        }
+        Op::Free(v) | Op::Retain(v) | Op::Cow(v) => *v = remap[v.ix()],
+        Op::Release { value, .. } => *value = remap[value.ix()],
+        Op::Call { .. } | Op::Intrinsic { .. } => {}
+    }
+}
+
+fn is_pure_removable(op: &Op) -> bool {
+    matches!(
+        op,
+        Op::Const { .. }
+            | Op::FuncAddr(_)
+            | Op::Bin { .. }
+            | Op::Ovf { .. }
+            | Op::Un { .. }
+            | Op::SlotAddr(_)
+    )
+}
+
+fn any_used(used: &[bool], lists: &[ValueId], range: Range) -> bool {
+    lists[range.ix()].iter().any(|v| used[v.ix()])
+}
+
+fn mark_list(used: &mut [bool], lists: &[ValueId], range: Range) {
+    for v in &lists[range.ix()] {
+        used[v.ix()] = true;
+    }
+}
+
+fn mark_op_uses(used: &mut [bool], lists: &[ValueId], op: &Op) {
+    match *op {
+        Op::Const { .. } | Op::FuncAddr(_) | Op::SlotAddr(_) | Op::Alloc(_) => {}
+        Op::Bin { a, b, .. } | Op::Ovf { a, b, .. } => {
+            used[a.ix()] = true;
+            used[b.ix()] = true;
+        }
+        Op::Un { a, .. } => used[a.ix()] = true,
+        Op::PtrAdd { p, n } => {
+            used[p.ix()] = true;
+            used[n.ix()] = true;
+        }
+        Op::Load { base, .. } => used[base.ix()] = true,
+        Op::Store { base, value, .. } => {
+            used[base.ix()] = true;
+            used[value.ix()] = true;
+        }
+        Op::Free(v) | Op::Retain(v) | Op::Cow(v) => used[v.ix()] = true,
+        Op::Release { value, .. } => used[value.ix()] = true,
+        Op::Call { args, .. } | Op::Intrinsic { args, .. } => mark_list(used, lists, args),
+    }
+}

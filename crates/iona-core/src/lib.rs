@@ -33,7 +33,7 @@ mod sexp;
 mod types;
 
 pub use capability::Cap;
-pub use effects::{Atom, AtomId, Declared, EffectRow, Effects, covers_atom};
+pub use effects::{Atom, AtomId, CoveredSet, Declared, EffectRow, Effects, covers_atom};
 pub use ids::{DefId, LocalId, NodeId, SymbolId, TypeId};
 pub use intrinsic::{
     Matcher, Primitive, Row, Scalar, Shape, ShapeTypes, TABLE as INTRINSICS, TyView,

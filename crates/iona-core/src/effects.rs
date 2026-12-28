@@ -8,6 +8,8 @@
 //! Covering is decided here and nowhere else: [`Atom::covered_by`] says when one label allows
 //! another, and [`EffectRow::covers`] says when a declared row allows an atom.
 
+use std::collections::HashSet;
+
 use crate::ids::SymbolId;
 
 /// One host label. `op` is absent for `resource.*`, and `index` is absent when the label is not
@@ -85,6 +87,60 @@ impl EffectRow {
     /// Whether some atom of `declared` allows the atom `id`, which is interned in `atoms`.
     pub fn covers(&self, atoms: &[Atom], id: AtomId) -> bool {
         covers_atom(&self.0, atoms, id)
+    }
+}
+
+/// Indexed view of a declared row for O(1) amortized [`CoveredSet::covers`] queries.
+///
+/// Matches [`Atom::covered_by`] identically: an atom `a` is covered when either
+/// - its exact `AtomId` is present,
+/// - `(a.resource, op)` is present with no index restriction, or
+/// - `a.resource.*` is present with no op/index restriction.
+#[derive(Clone, Debug, Default)]
+pub struct CoveredSet {
+    exact: HashSet<AtomId>,
+    any_index: HashSet<(SymbolId, SymbolId)>,
+    any_op: HashSet<SymbolId>,
+}
+
+impl CoveredSet {
+    /// Builds an index from a declared row's atoms in O(|row|) time.
+    pub fn from_row(row: &[AtomId], atoms: &[Atom]) -> Self {
+        let mut set = CoveredSet {
+            exact: HashSet::with_capacity(row.len()),
+            any_index: HashSet::new(),
+            any_op: HashSet::new(),
+        };
+        for &id in row {
+            let atom = &atoms[id.index()];
+            match (atom.op, &atom.index) {
+                (None, None) => {
+                    set.any_op.insert(atom.resource);
+                }
+                (Some(op), None) => {
+                    set.any_index.insert((atom.resource, op));
+                }
+                _ => {
+                    set.exact.insert(id);
+                }
+            }
+        }
+        set
+    }
+
+    /// Whether some atom in the indexed row allows `id`.
+    #[inline]
+    pub fn covers(&self, atoms: &[Atom], id: AtomId) -> bool {
+        let atom = &atoms[id.index()];
+        if self.any_op.contains(&atom.resource) {
+            return true;
+        }
+        if let Some(op) = atom.op
+            && self.any_index.contains(&(atom.resource, op))
+        {
+            return true;
+        }
+        self.exact.contains(&id)
     }
 }
 

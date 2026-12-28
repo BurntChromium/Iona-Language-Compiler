@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 
 use iona_base::{Code, Diagnostic, Span};
 use iona_core::{
-    AtomId, Body, Declared, DefId, DefKind, EffectRow, Kind, Owner, Program, covers_atom,
+    AtomId, Body, CoveredSet, Declared, DefId, DefKind, EffectRow, Kind, Owner, Program,
 };
 
 /// Computes the row of every body and checks the declared ones. `order` lists the bodies with
@@ -176,15 +176,18 @@ fn check_members(
     for &k in members {
         let (def, body) = &bodies[k];
         let definition = &program.defs[def.index()];
-        let own: Option<&[AtomId]> = match &definition.effects.declared {
-            Declared::Written(declared) => Some(declared.atoms()),
-            Declared::Empty => Some(no_effects.atoms()),
+        let own_set: Option<CoveredSet> = match &definition.effects.declared {
+            Declared::Written(declared) => {
+                Some(CoveredSet::from_row(declared.atoms(), &program.atoms))
+            }
+            Declared::Empty => Some(CoveredSet::from_row(no_effects.atoms(), &program.atoms)),
             Declared::Inferred => None,
         };
-        let trait_row = implements
+        let trait_set: Option<CoveredSet> = implements
             .get(def)
-            .and_then(|&trait_method| contract(program, trait_method));
-        if own.is_none() && trait_row.is_none() {
+            .and_then(|&trait_method| contract(program, trait_method))
+            .map(|row| CoveredSet::from_row(row, &program.atoms));
+        if own_set.is_none() && trait_set.is_none() {
             continue;
         }
         let mut reported: HashSet<AtomId> = HashSet::new();
@@ -193,9 +196,12 @@ fn check_members(
                 continue;
             };
             for &atom in brought(program, scope, callee) {
-                let outside_own = own.is_some_and(|row| !covers_atom(row, &program.atoms, atom));
-                let outside_trait =
-                    trait_row.is_some_and(|row| !covers_atom(row, &program.atoms, atom));
+                let outside_own = own_set
+                    .as_ref()
+                    .is_some_and(|set| !set.covers(&program.atoms, atom));
+                let outside_trait = trait_set
+                    .as_ref()
+                    .is_some_and(|set| !set.covers(&program.atoms, atom));
                 if !(outside_own || outside_trait) || !reported.insert(atom) {
                     continue;
                 }

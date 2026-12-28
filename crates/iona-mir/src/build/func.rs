@@ -16,7 +16,8 @@ use std::collections::HashMap;
 
 use crate::build::emit::Emit;
 use crate::build::{
-    BuildError, Ctx, SLICE_BUFFER, SLICE_LEN, SLICE_START, field_offset, is_heap, is_int_view, repr,
+    BuildError, Ctx, SLICE_BUFFER, SLICE_LEN, SLICE_START, field_offset, is_heap,
+    is_intrinsic_int_view_param, repr,
 };
 use crate::layout::TAG_OFFSET;
 use crate::model::{
@@ -304,17 +305,14 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
                         }
                     }
                     Rvalue::Call(global, _, args, _) => {
-                        let params = match sir.globals[global.ix()].def {
-                            sir::GlobalDef::Intrinsic(i) => {
-                                Some(&sir.intrinsics[i as usize].params)
-                            }
+                        let intrinsic = match sir.globals[global.ix()].def {
+                            sir::GlobalDef::Intrinsic(i) => Some(i),
                             _ => None,
                         };
                         for (k, &op) in f.operands_of(args).iter().enumerate() {
                             count_use(&mut uses, op);
-                            let view_int = params.is_some_and(|params| {
-                                params.get(k).is_some_and(|&ty| is_int_view(sir, ty))
-                            });
+                            let view_int =
+                                intrinsic.is_some_and(|i| is_intrinsic_int_view_param(sir, i, k));
                             if let Operand::Copy(p) | Operand::Move(p) = op
                                 && view_int
                                 && p.path.len == 0
@@ -1273,12 +1271,13 @@ impl<'c, 'a> Lower<'c, 'a> {
                     sir::GlobalDef::Intrinsic(i) => {
                         let prim = self.sir().intrinsics[i as usize].prim;
                         // A view of an `Int` parameter is read here: the intrinsic takes the `Int`.
-                        let params = self.sir().intrinsics[i as usize].params.clone();
                         let ops: Vec<Operand> = self.f.operands_of(args).to_vec();
                         let mut vals = vals;
-                        for ((val, ty), op) in vals.iter_mut().zip(params).zip(ops) {
+                        for (k, (val, op)) in vals.iter_mut().zip(ops).enumerate() {
                             // An elided view already holds the `Int` the call reads.
-                            if is_int_view(self.sir(), ty) && self.elided_view(op).is_none() {
+                            if is_intrinsic_int_view_param(self.sir(), i, k)
+                                && self.elided_view(op).is_none()
+                            {
                                 *val = self.load(*val, 0, Ty::I64);
                             }
                         }

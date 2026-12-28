@@ -35,6 +35,7 @@ pub mod emit;
 pub mod layout;
 pub mod loops;
 pub mod model;
+pub mod opt;
 pub mod parse;
 pub mod print;
 pub mod verify;
