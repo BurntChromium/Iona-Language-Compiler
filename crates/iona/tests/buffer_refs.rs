@@ -204,23 +204,7 @@ fn main () -> Int = 0\n"
 }
 
 #[test]
-fn a_declared_disjointness_keeps_the_reference() {
-    let text = format!(
-        "{IMPORT}{POINT}fn f (a : mut Buf[P]) (b : view Buf[P]) -> Int where disjoint a b =
-  match buf_at b 0 {{
-    | Some v -> {{
-        let q = buf_pop a
-        v.x
-      }}
-    | None -> 0
-  }}
-fn main () -> Int = 0\n"
-    );
-    assert!(codes("disjoint", &text).is_empty());
-}
-
-#[test]
-fn an_element_reference_may_not_be_bound_unmatched() {
+fn an_element_reference_may_be_bound_in_v2() {
     let text = format!(
         "{IMPORT}{POINT}fn main () -> Int = {{
   let b = buf_new 2
@@ -229,7 +213,7 @@ fn an_element_reference_may_not_be_bound_unmatched() {
   0
 }}\n"
     );
-    assert_eq!(codes("bound", &text), vec!["stored-reference".to_owned()]);
+    assert!(codes("bound", &text).is_empty());
 }
 
 #[test]

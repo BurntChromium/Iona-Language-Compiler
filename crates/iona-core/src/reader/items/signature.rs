@@ -82,12 +82,10 @@ pub(super) fn signature<'a>(
             let ret = resolve_type(ctx, names, ret_node)?;
             let ret_span = ctx.tree.span(ret_node);
             ctx.program.defs[item.def.index()].kind = if is_fn {
-                let disjoint = read_disjoint(ctx, &params, &kids[4..kids.len() - 1]);
                 DefKind::Fn {
                     params: params.into(),
                     ret,
                     ret_span,
-                    disjoint: disjoint.into(),
                     body: None,
                 }
             } else {
@@ -124,65 +122,6 @@ pub(super) fn intrinsic_primitive(
             None
         }
     }
-}
-
-/// Reads the `(disjoint a b)` clauses of a function. Each names two reference parameters; a
-/// clause that names anything else is reported and dropped, so the function is still read.
-pub(super) fn read_disjoint(
-    ctx: &mut Ctx<'_, '_>,
-    params: &[Named],
-    clauses: &[u32],
-) -> Vec<Disjoint> {
-    let mut out = Vec::new();
-    for &clause in clauses {
-        let parts = ctx.tree.children(clause);
-        let shaped = ctx.tree.nodes[clause as usize].is_list
-            && parts.len() == 3
-            && ctx.tree.atom(parts[0]) == Some("disjoint");
-        if !shaped {
-            ctx.diags.push(
-                Diagnostic::new(Code::SyntaxError, "expected a `(disjoint a b)` clause")
-                    .with_primary(
-                        ctx.tree.span(clause),
-                        "a function's `disjoint` clauses come after its result type",
-                    ),
-            );
-            continue;
-        }
-        let first = disjoint_param(ctx, params, parts[1]);
-        let second = disjoint_param(ctx, params, parts[2]);
-        if let (Some(first), Some(second)) = (first, second) {
-            out.push(Disjoint {
-                first,
-                second,
-                span: ctx.tree.span(clause),
-            });
-        }
-    }
-    out
-}
-
-/// The index of a parameter named in a `disjoint` clause, which must be a reference.
-pub(super) fn disjoint_param(ctx: &mut Ctx<'_, '_>, params: &[Named], node: u32) -> Option<u32> {
-    let name = ctx.tree.atom(node)?;
-    let index = params.iter().position(|p| p.name == name)?;
-    let ty = params[index].ty?;
-    let is_ref = matches!(ctx.program.types.get(ty), Ty::Ref(..));
-    if is_ref {
-        return Some(index as u32);
-    }
-    ctx.diags.push(
-        Diagnostic::new(
-            Code::TypeMismatch,
-            format!("`{name}` is not a reference parameter"),
-        )
-        .with_primary(
-            ctx.tree.span(node),
-            "`disjoint` names reference parameters only",
-        )
-        .with_help("declare the parameter with `(ref view T)` or `(ref edit T)`"),
-    );
-    None
 }
 
 /// What a declaration is, without borrowing the program while it is resolved.

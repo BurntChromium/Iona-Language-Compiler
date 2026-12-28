@@ -231,24 +231,11 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// `-> type [from LOWER, ...]`.
+    /// `-> type`.
     fn result(&mut self) -> Res {
         let s = self.start();
         let arrow = self.expect(K::Arrow, "`->`")?;
         self.type_()?;
-        if self.word("from") {
-            let from = self.start();
-            let t = self.bump();
-            self.leaf(N::Kw, t);
-            loop {
-                let name = self.expect(K::Lower, "a parameter name after `from`")?;
-                self.leaf(N::Name, name);
-                if self.eat(K::Comma).is_none() {
-                    break;
-                }
-            }
-            self.finish(N::From, t, from);
-        }
         self.finish(N::Result, arrow, s);
         Ok(())
     }
@@ -330,16 +317,6 @@ impl<'a> Parser<'a> {
 
     fn constraint(&mut self) -> Res {
         let s = self.start();
-        if self.word("disjoint") {
-            let t = self.bump();
-            self.leaf(N::Kw, t);
-            for _ in 0..2 {
-                let name = self.expect(K::Lower, "a parameter name")?;
-                self.leaf(N::Name, name);
-            }
-            self.finish(N::Disjoint, t, s);
-            return Ok(());
-        }
         self.type_()?;
         match self.kind() {
             K::Colon => {

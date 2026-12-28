@@ -16,11 +16,11 @@ const HEADER: &str = "(data Point (P (x Int) (y Int)))
 (fn bump ((p (ref mut Point))) Unit (seq (assign p.x 9) (new Unit)))
 (fn setopt ((o (ref mut Opt))) Unit (seq (assign o (new None)) (new Unit)))
 (fn get ((p (ref view Point))) (ref view Int) (view p.x))
-(fn pair ((a (ref mut Int)) (b (ref view Int))) Int (disjoint a b)
+(fn pair ((a (ref mut Int)) (b (ref view Int))) Int
   (seq (assign a 1) (copy b)))
 (fn viewtwo ((a (ref view Int)) (b (ref view Int))) Int (let (bind u Int) (copy a) (copy b)))
 (fn both ((a (ref mut Point)) (b (ref mut Point))) Int (seq (assign a.x 1) (copy b.x)))
-(fn bothd ((a (ref mut Point)) (b (ref mut Point))) Int (disjoint a b)
+(fn bothd ((a (ref mut Point)) (b (ref mut Point))) Int
   (seq (assign a.x 1) (copy b.x)))
 ";
 

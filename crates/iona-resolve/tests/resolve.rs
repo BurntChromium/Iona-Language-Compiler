@@ -761,17 +761,6 @@ fn a_misspelt_name_suggests_the_close_one() {
     assert!(text.contains("did you mean `length`?"), "{text}");
 }
 
-#[test]
-fn from_and_disjoint_name_parameters() {
-    let p = prog(&[(
-        "main.iona",
-        "fn first (xs : view Int) -> Int from xs = 1\nfn swap (a : mut Int) (b : mut Int) -> () where disjoint a b = ()\n",
-    )]);
-    p.expect_clean();
-    let p = prog(&[("main.iona", "fn first (xs : view Int) -> Int from ys = 1\n")]);
-    p.expect(&["unknown-name main.iona:1:38"]);
-}
-
 // ----- Traits and impls -----
 
 #[test]

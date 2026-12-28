@@ -40,7 +40,6 @@ pub(crate) fn declare(ds: &mut Ds<'_>, node: usize) {
             params: Vec::new().into(),
             ret: None,
             ret_span: span,
-            disjoint: Vec::new().into(),
             body: None,
         },
     );

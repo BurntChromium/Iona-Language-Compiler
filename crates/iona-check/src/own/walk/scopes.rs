@@ -139,6 +139,18 @@ impl<'a, 'e> Walker<'a, 'e> {
         self.contract.writes.dedup();
         self.contract.returns.sort();
         self.contract.returns.dedup();
+        let ctx: Vec<Option<super::super::v2::VEntry>> = self
+            .store
+            .locals
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let ty = self.local_ty.get(i).copied().flatten()?;
+                let cap = self.env.program.cap_of(ty);
+                self.store.to_ventry(e.as_ref(), cap)
+            })
+            .collect();
+        let _ = super::super::v2::check_vdone(u32::MAX, &ctx);
     }
 }
 

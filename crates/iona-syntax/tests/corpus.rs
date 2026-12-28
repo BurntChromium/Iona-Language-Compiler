@@ -32,13 +32,12 @@ fn imports() {
 fn functions_with_every_clause() {
     assert_clean("fn f () -> Int = 1\n");
     assert_clean("pub fn f (x : Int) (y : view Money) -> Int !{io.read, net.*} = x\n");
-    assert_clean("fn first[A] (xs : view List[A]) -> A from xs where A: Eq = xs.head\n");
+    assert_clean("fn first[A] (xs : view List[A]) -> A where A: Eq = xs.head\n");
     assert_clean(
         "fn g[A: Type -> Type, B: (Type -> Type) -> Type] (x : A) -> B[A] where A == A, B: Show + Eq = x\n",
     );
     assert_clean("fn h (f : fn (view A) -> B !!) -> () = ()\n");
     assert_clean("fn k (f : once mut fn () -> Int) -> Int = f ()\n");
-    assert_clean("fn disjoint_pair (a : mut Box) (b : mut Box) -> () where disjoint a b = ()\n");
     assert_clean("fn intrinsic (x : Int) -> Int\n");
     assert_clean("fn eff () -> Int !! = 1\n");
     assert_clean("fn rows (x : Int) -> Int ! Caps = 1\n");

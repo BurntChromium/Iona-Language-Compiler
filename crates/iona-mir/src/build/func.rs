@@ -93,7 +93,6 @@ struct Plan {
     views: Vec<Option<Place>>,
 }
 
-
 /// The operation an intrinsic primitive lowers to, or `None` when the argument count is not the
 /// primitive's. This is the one place that decides what each intrinsic computes; the reader has
 /// already checked the names and signatures, and every later layer carries the primitive.

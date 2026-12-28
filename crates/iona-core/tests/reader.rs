@@ -161,33 +161,6 @@ fn an_unknown_function_with_arguments_is_reported_once() {
 }
 
 #[test]
-fn a_disjoint_clause_between_reference_parameters_is_read() {
-    let out = assert_clean(
-        "(data Box (B (v Int)))\n\
-         (fn both ((a (ref mut Box)) (b (ref mut Box))) Int (disjoint a b) 0)\n\
-         (fn main () Int 0)",
-    );
-    let def = out.program.defs.iter().find(|d| d.name == "both").unwrap();
-    match &def.kind {
-        iona_core::DefKind::Fn { disjoint, body, .. } => {
-            assert_eq!(disjoint.len(), 1);
-            assert_eq!((disjoint[0].first, disjoint[0].second), (0, 1));
-            assert!(body.is_some(), "the body is read after the clause");
-        }
-        _ => panic!("both is a function"),
-    }
-}
-
-#[test]
-fn a_disjoint_clause_naming_a_value_parameter_is_reported() {
-    let out = read_text(
-        "(fn both ((a (ref mut Int)) (n Int)) Int (disjoint a n) 0)\n\
-         (fn main () Int 0)",
-    );
-    assert_eq!(codes(&out), ["type-mismatch"]);
-}
-
-#[test]
 fn a_pattern_nested_too_deep_to_check_asks_for_a_catch_all() {
     let depth = 1000;
     let mut pat = String::new();

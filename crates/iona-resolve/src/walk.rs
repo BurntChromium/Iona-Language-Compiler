@@ -276,8 +276,7 @@ impl Walker<'_, '_, '_> {
             }
             N::GParam => self.gparam(node),
             N::Param => self.param(node),
-            N::From => self.local_names(node),
-            N::Disjoint => self.local_names(node),
+
             N::Row => {
                 for k in tree.children(node) {
                     match tree.kinds[k] {
@@ -501,23 +500,6 @@ impl Walker<'_, '_, '_> {
         }
         if let Some(&ty) = kids.iter().find(|&&k| tree.kinds[k] != N::Name) {
             self.tasks.push(Task::Visit(ty, Role::Type));
-        }
-    }
-
-    /// Names that must be parameters of the function being declared: the roots of a `from`, and
-    /// the operands of `disjoint`.
-    fn local_names(&mut self, node: usize) {
-        let info = self.mx.info;
-        let tree = &info.parsed.tree;
-        for k in tree.children(node) {
-            if tree.kinds[k] != N::Name {
-                continue;
-            }
-            let seg = self.seg(k);
-            match self.lookup_local(seg.sym) {
-                Some(local) => self.set(k, Res::Local(local)),
-                None => self.report_missing(seg, Ns::Value, None),
-            }
         }
     }
 

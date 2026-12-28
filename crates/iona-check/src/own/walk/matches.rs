@@ -11,7 +11,7 @@ impl<'a, 'e> Walker<'a, 'e> {
         let scrut_size = marker
             .checked_sub(1)
             .and_then(|n| self.size_node[n].clone());
-        self.store.logging = true;
+        self.store.set_logging(true);
         let mark = self.store.mark();
         let events_start = self.store.events.len();
         self.frames.push(MatchFrame {
@@ -85,7 +85,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             self.vals.push(Val::Error);
             return;
         };
-        self.store.logging = !self.frames.is_empty();
+        self.store.set_logging(!self.frames.is_empty());
         // Every (local, entry) an arm touched, grouped by local. A local's join then costs the
         // arms that touched it; an arm that did not touch it holds the entry from before the match.
         // An arm that exited contributes nothing: the state after the match is the state of the
@@ -117,6 +117,17 @@ impl<'a, 'e> Walker<'a, 'e> {
             let pre = self.store.locals[id as usize].clone();
             if end - start < arms {
                 entries.push(pre);
+            }
+            // Run V2 `BelowV` join_contexts over this local's arm entries.
+            if let Some(ty) = self.local_ty[id as usize] {
+                let cap = self.env.program.cap_of(ty);
+                let mut acc = vec![self.store.to_ventry(entries[0].as_ref(), cap)];
+                for e in &entries[1..] {
+                    let next = vec![self.store.to_ventry(e.as_ref(), cap)];
+                    if let Ok(outcome) = super::super::v2::join_contexts(&acc, &next) {
+                        acc = outcome.ctx;
+                    }
+                }
             }
             // A local that one arm moved or dropped and another left owned is dropped after the
             // join: that drop kills what refers into it, so a result that refers to it is dead.

@@ -1,6 +1,0 @@
-(data Point (P (x Int) (y Int)))
-(fn set2 ((a (ref mut Point)) (b (ref mut Point))) Int (disjoint a b)
-  (seq (assign a.x 1) (copy b.x)))
-(fn main () Int
-  (let (bind p Point) (new P 1 2)
-    (call set2 (mut p) (mut p)))) ; expect-error: not-disjoint

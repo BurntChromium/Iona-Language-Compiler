@@ -7,9 +7,7 @@
 use std::collections::HashMap;
 
 use iona_base::{Code, Diagnostic, Span};
-use iona_core::{
-    Declared, DefId, DefKind, Disjoint, EffectRow, Effects, Named, SymbolId, Unnormalized,
-};
+use iona_core::{Declared, DefId, DefKind, EffectRow, Effects, Named, SymbolId, Unnormalized};
 use iona_resolve::{DefId as RDefId, ModId, Res};
 use iona_syntax::NodeKind;
 
@@ -81,7 +79,6 @@ fn declare_resource(ds: &mut Ds<'_>, decl: usize) {
                 params: Vec::new().into(),
                 ret: None,
                 ret_span: span,
-                disjoint: Vec::new().into(),
                 body: None,
             },
         );
@@ -360,7 +357,6 @@ fn declare_fn(ds: &mut Ds<'_>, decl: usize, inherited: &[iona_core::SymbolId]) {
             params: Vec::new().into(),
             ret: None,
             ret_span: span,
-            disjoint: Vec::new().into(),
             body: None,
         }
     } else {
@@ -554,16 +550,14 @@ fn type_child(ds: &Ds<'_>, node: usize) -> Option<usize> {
                 | NodeKind::Member
                 | NodeKind::Field
                 | NodeKind::Generics
-                | NodeKind::From
         )
     })
 }
 
-/// Writes the signature of one function: its parameters, its result and its `disjoint` clauses.
+/// Writes the signature of one function: its parameters and its result.
 fn signature(ds: &mut Ds<'_>, job: &FnJob) {
     let decl = job.decl;
     let mut params: Vec<Named> = Vec::new();
-    let mut param_locals = Vec::new();
     // The bounds are read first: a projection `S.Item` in a parameter or result is resolved through them.
     if let Some(where_node) = ds.child(decl, NodeKind::Where) {
         for constraint in ds.kids(where_node) {
@@ -586,9 +580,6 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
             // A parameter may be an error union, as may a result.
             ds.union_here = true;
             let ty = ty_node.and_then(|t| translate(ds, t));
-            if let Res::Local(local) = ds.res_of(name) {
-                param_locals.push(local);
-            }
             params.push(Named {
                 hidden: None,
                 name: text,
@@ -608,18 +599,14 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
         NodeKind::ResOp => Some(decl),
         _ => ds.child(decl, NodeKind::Result),
     };
-    if let Some(result) = result {
-        if ds.has_child(result, NodeKind::From) {
-            let span = ds.span(result);
-            ds.unsupported(span, "a reference result with `from` roots", "14");
-        }
-        if let Some(ty_node) = type_child(ds, result) {
-            ret_span = ds.span(ty_node);
-            ds.union_here = true;
-            ds.ret_sum = true;
-            ret = translate(ds, ty_node);
-            ds.ret_sum = false;
-        }
+    if let Some(result) = result
+        && let Some(ty_node) = type_child(ds, result)
+    {
+        ret_span = ds.span(ty_node);
+        ds.union_here = true;
+        ds.ret_sum = true;
+        ret = translate(ds, ty_node);
+        ds.ret_sum = false;
     }
     // A body-less function's row is what it declares; a function with a body gets its row from
     // inference, which is the only pass that sets it.
@@ -643,29 +630,9 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
         };
         ds.program.defs[job.def.index()].effects = Effects { declared, row };
     }
-    let mut disjoint: Vec<Disjoint> = Vec::new();
     if let Some(where_node) = ds.child(decl, NodeKind::Where) {
         for constraint in ds.kids(where_node) {
             match ds.kind(constraint) {
-                NodeKind::Disjoint => {
-                    let names: Vec<usize> = ds
-                        .kids(constraint)
-                        .into_iter()
-                        .filter(|&k| ds.kind(k) == NodeKind::Name)
-                        .collect();
-                    let [first_node, second_node] = names[..] else {
-                        continue;
-                    };
-                    let first = param_index(ds, &param_locals, first_node);
-                    let second = param_index(ds, &param_locals, second_node);
-                    if let (Some(first), Some(second)) = (first, second) {
-                        disjoint.push(Disjoint {
-                            first,
-                            second,
-                            span: ds.span(constraint),
-                        });
-                    }
-                }
                 NodeKind::ConstraintBound => {}
                 _ => {
                     let span = ds.span(constraint);
@@ -700,7 +667,6 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
             params: Vec::new().into(),
             ret: None,
             ret_span: name_span,
-            disjoint: Vec::new().into(),
             body: None,
         },
     ) {
@@ -708,7 +674,6 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
             params: params.into(),
             ret,
             ret_span,
-            disjoint: disjoint.into(),
             body: None,
         },
         DefKind::Intrinsic { .. } => DefKind::Intrinsic {
@@ -720,17 +685,6 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
         other => other,
     };
     ds.program.defs[def.index()].kind = kind;
-}
-
-/// The position among the parameters of the local a name in a `disjoint` clause refers to.
-fn param_index(ds: &Ds<'_>, param_locals: &[iona_resolve::LocalId], name: usize) -> Option<u32> {
-    let Res::Local(local) = ds.res_of(name) else {
-        return None;
-    };
-    param_locals
-        .iter()
-        .position(|&l| l == local)
-        .map(|i| i as u32)
 }
 
 /// Pass 3: desugars the body of every function that has one.

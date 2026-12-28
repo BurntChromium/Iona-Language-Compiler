@@ -68,10 +68,8 @@ pub enum NodeKind {
     GParam,
     /// `kind -> kind`, right associative. Token: the arrow. Children: the two kinds.
     KindArrow,
-    /// `-> type [from LOWER, ...]`. Children: the type, `From`?.
+    /// `-> type`. Children: the type.
     Result,
-    /// `from` and the names. Children: `Kw` (from), `Name`s.
-    From,
     /// `!` or `!!`. Token: the bang. Children: `Row`? (absent for `!!`).
     Effects,
     /// A row: `{ entry, ... }` (children: `RowOp`, `RowAll`, or `Path` for an UPPER entry) or a
@@ -81,15 +79,12 @@ pub enum NodeKind {
     RowOp,
     /// `resource.*`. Children: `Name` (resource).
     RowAll,
-    /// `where constraint, ...`. Children: constraints (`ConstraintBound`, `ConstraintEq`,
-    /// `Disjoint`).
+    /// `where constraint, ...`. Children: constraints (`ConstraintBound`, `ConstraintEq`).
     Where,
     /// `type : bound + bound`. Children: the type, then `Path`s (bounds).
     ConstraintBound,
     /// `type == type`. Children: the two types.
     ConstraintEq,
-    /// `disjoint a b`. Children: `Kw` (disjoint), `Name`, `Name`.
-    Disjoint,
     /// `= expr`. Children: the expression.
     Body,
     /// `derives bound, ...`. Children: `Kw` (derives), `Path`s.

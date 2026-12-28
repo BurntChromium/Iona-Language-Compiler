@@ -359,21 +359,6 @@ fn main () -> Int = 0\n"
 }
 
 #[test]
-fn a_declared_disjointness_keeps_the_reference() {
-    let text = format!(
-        "{IMPORT}fn f (a : mut Vec[Int]) (b : view Vec[Int]) -> Int where disjoint a b = match b[0] {{
-  | Some e -> {{
-      let u = a.push 1
-      e
-    }}
-  | None -> 0
-}}
-fn main () -> Int = 0\n"
-    );
-    assert!(codes("disjoint", &text).is_empty());
-}
-
-#[test]
 fn a_program_that_uses_an_index_without_a_vector_is_an_error() {
     let text = format!("{IMPORT}fn main () -> Int = {{\n  let n = 3\n  n[0]\n}}\n");
     assert!(!codes("no_vector", &text).is_empty());

@@ -135,19 +135,6 @@ codes! {
         "For example, a function that declares a local `n` and returns `(view n)` returns a reference ",
         "to a value that is dropped when the function returns.\n",
     );
-    StoredReference => "stored-reference", Error, concat!(
-        "A data declaration has a field whose type is a reference. References are second class: ",
-        "they can be passed to functions and returned, but they cannot be kept in data.\n\n",
-        "For example, `(data Holder (H (r (ref view Box))))` is rejected. Store the value, or pass ",
-        "the reference to the function that needs it.\n",
-    );
-    NotDisjoint => "not-disjoint", Error, concat!(
-        "Two arguments may refer to overlapping places, but the function declares its parameters ",
-        "disjoint. A function that declares `disjoint` relies on its two reference parameters ",
-        "never naming the same place, so the call must pass places that do not overlap.\n\n",
-        "For example, `(call swap (edit p.a) (edit p.a))` passes the same field twice to a function ",
-        "declared `(disjoint a b)`.\n",
-    );
     NotCopyable => "not-copyable", Error, concat!(
         "A value of a type with no copy is copied. Copying needs every part of a value to be ",
         "copyable, and a type with a part that can only be moved cannot be copied.\n\n",

@@ -147,8 +147,8 @@ pub struct Store {
     pub local_count: u32,
     /// Kills of any place, for origins that stand for everything.
     any: Option<Cause>,
-    /// Pairs of abstract roots this body declares disjoint, smaller id first.
-    disjoint: std::collections::HashSet<(u32, u32)>,
+    /// V2 per-root borrow-count path trie (`O(depth)` conflict checks and undo-log rollback).
+    pub borrows: super::v2::BorrowTrie,
     pub locals: Vec<Option<Entry>>,
     /// The locals that were ever bound to an owned value, on any path. An early exit may hold any
     /// of them, so Own's residue lists them once for the whole body.
@@ -161,14 +161,14 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn new(local_count: u32, disjoint: Vec<(u32, u32)>) -> Self {
+    pub fn new(local_count: u32) -> Self {
         Store {
             nodes: Vec::new(),
             children: HashMap::new(),
             roots: HashMap::new(),
             local_count,
             any: None,
-            disjoint: disjoint.into_iter().collect(),
+            borrows: super::v2::BorrowTrie::new(),
             locals: vec![None; local_count as usize],
             owned_ever: vec![false; local_count as usize],
             undo: Vec::new(),
@@ -191,12 +191,6 @@ impl Store {
     /// The abstract root of parameter `param`.
     pub fn param_root(&self, param: u32) -> u32 {
         self.local_count + param
-    }
-
-    /// Whether two abstract roots are declared disjoint.
-    pub fn declared_disjoint(&self, a: u32, b: u32) -> bool {
-        let pair = (a.min(b), a.max(b));
-        self.disjoint.contains(&pair)
     }
 
     /// The root node of `root`, created on first use with the type of the whole root.
@@ -239,16 +233,6 @@ impl Store {
 
     pub fn root_of(&self, node: u32) -> u32 {
         self.nodes[node as usize].root
-    }
-
-    /// Whether `a` is `b` or one of its ancestors.
-    pub fn is_ancestor_or_self(&self, a: u32, b: u32) -> bool {
-        let depth_a = self.nodes[a as usize].depth;
-        let mut cur = b;
-        while cur != NONE && self.nodes[cur as usize].depth > depth_a {
-            cur = self.nodes[cur as usize].parent;
-        }
-        cur == a
     }
 
     /// The steps from the root to `node`, in order.
@@ -415,19 +399,6 @@ impl Store {
         None
     }
 
-    /// Whether two origins may name overlapping places. Different locals never overlap; two
-    /// abstract roots overlap unless this body declares them disjoint.
-    pub fn overlap(&self, a: Origin, b: Origin) -> bool {
-        if a.node == ANY || b.node == ANY {
-            return true;
-        }
-        let (ra, rb) = (self.root_of(a.node), self.root_of(b.node));
-        if ra != rb {
-            return self.is_abstract(ra) && self.is_abstract(rb) && !self.declared_disjoint(ra, rb);
-        }
-        self.is_ancestor_or_self(a.node, b.node) || self.is_ancestor_or_self(b.node, a.node)
-    }
-
     /// Applies a kill. It is recorded for a later re-application when a match is open.
     pub fn apply(&mut self, event: Event) {
         if self.logging {
@@ -550,13 +521,18 @@ impl Store {
         }
     }
 
-    pub fn mark(&self) -> usize {
-        self.undo.len()
+    pub fn set_logging(&mut self, logging: bool) {
+        self.logging = logging;
+        self.borrows.logging = logging;
+    }
+
+    pub fn mark(&self) -> (usize, usize) {
+        (self.undo.len(), self.borrows.mark())
     }
 
     /// The locals whose entries changed since `mark`, each once.
-    pub fn touched_since(&self, mark: usize) -> Vec<u32> {
-        let mut out: Vec<u32> = self.undo[mark..]
+    pub fn touched_since(&self, mark: (usize, usize)) -> Vec<u32> {
+        let mut out: Vec<u32> = self.undo[mark.0..]
             .iter()
             .filter_map(|u| match u {
                 Undo::Local { id, .. } => Some(*id),
@@ -569,8 +545,9 @@ impl Store {
     }
 
     /// Undoes every change recorded since `mark`.
-    pub fn rollback(&mut self, mark: usize) {
-        while self.undo.len() > mark {
+    pub fn rollback(&mut self, mark: (usize, usize)) {
+        self.borrows.rollback(mark.1);
+        while self.undo.len() > mark.0 {
             match self.undo.pop().expect("the log is longer than the mark") {
                 Undo::Slot { node, slot, old } => {
                     let n = &mut self.nodes[node as usize];
@@ -585,6 +562,43 @@ impl Store {
                 Undo::Any(old) => self.any = old,
                 Undo::Local { id, old } => self.locals[id as usize] = old,
             }
+        }
+    }
+
+    /// Projects a local's entry into V2 `VEntry` form for `join_contexts` / `check_vdone`.
+    pub fn to_ventry(
+        &self,
+        entry: Option<&Entry>,
+        cap: iona_core::Cap,
+    ) -> Option<super::v2::VEntry> {
+        match entry? {
+            Entry::Owned => Some(super::v2::VEntry::Val {
+                uniq: super::v2::Uniq::Shared,
+                cap,
+            }),
+            Entry::Ref { mode, origins, .. } => {
+                let (root, steps) = origins.first().map_or((0, Vec::new()), |o| {
+                    if o.node == ANY {
+                        (0, Vec::new())
+                    } else {
+                        let r = self.root_of(o.node);
+                        let s = self
+                            .steps_of(o.node)
+                            .into_iter()
+                            .map(|st| super::v2::VStep::Field {
+                                ctor: st.ctor,
+                                field: st.field,
+                            })
+                            .collect();
+                        (r, s)
+                    }
+                });
+                Some(match mode {
+                    RefMode::View => super::v2::VEntry::View { root, steps },
+                    RefMode::Mut => super::v2::VEntry::Mut { root, steps },
+                })
+            }
+            Entry::Dead(_) => Some(super::v2::VEntry::Gone),
         }
     }
 

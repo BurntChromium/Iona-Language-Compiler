@@ -58,16 +58,6 @@ pub fn termination(program: &Program) -> Vec<Diagnostic> {
 fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
     let env = Env::new(program);
     let mut diags = Vec::new();
-    for def in &program.defs {
-        if let DefKind::Ctor { fields, .. } = &def.kind {
-            for field in fields.iter() {
-                let Some(ty) = field.ty else { continue };
-                if env.ref_facts(ty).holds {
-                    diags.push(diag::stored_reference(&field.name, field.span));
-                }
-            }
-        }
-    }
 
     let n = program.defs.len();
     let has_body =
@@ -222,7 +212,6 @@ fn check_function(
 ) -> Checked {
     let DefKind::Fn {
         params,
-        disjoint,
         body: Some(body),
         ..
     } = &program.defs[index].kind
@@ -233,8 +222,7 @@ fn check_function(
             residue: Residue::default(),
         };
     };
-    let (contract, diags, residue) =
-        check_body(env, params, disjoint, body, contracts, scc, report);
+    let (contract, diags, residue) = check_body(env, params, body, contracts, scc, report);
     Checked {
         contract,
         diags,

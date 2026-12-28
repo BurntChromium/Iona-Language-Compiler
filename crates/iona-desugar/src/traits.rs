@@ -155,7 +155,6 @@ fn declare_required(
             params: Vec::new().into(),
             ret: None,
             ret_span: span,
-            disjoint: Vec::new().into(),
             body: None,
         },
     );

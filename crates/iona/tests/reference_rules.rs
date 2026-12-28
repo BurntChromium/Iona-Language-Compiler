@@ -84,23 +84,6 @@ fn main () -> Int = {{\n  let a = buf_new 2\n  let s = buf_push a (P {{ x = 3, y
     assert!(codes.is_empty(), "got {codes:?}");
 }
 
-/// Callee aliasing at a trait call: the method may run any implementation, and this one declares
-/// `disjoint a b` while the trait does not. The caller must satisfy it, so passing one buffer for
-/// both arguments is rejected; a read of `v` after the pop would reach freed memory.
-#[test]
-fn a_trait_call_checks_the_disjointness_each_implementation_declares() {
-    let text = format!(
-        "{IMPORT}type P {{ x : Int, y : Int }}\ntype W {{ k : Int }}\n\
-trait T {{\n  fn m (self : view Self) (a : mut Buf[P]) (b : view Buf[P]) -> Int\n}}\n\
-impl T for W {{\n  fn m (self : view W) (a : mut Buf[P]) (b : view Buf[P]) -> Int where disjoint a b =\n\
-    match buf_at b 0 {{\n      | Some v -> {{\n          let q = buf_pop a\n          v.x\n        }}\n      | None -> 0\n    }}\n}}\n\
-fn main () -> Int = {{\n  let w = W {{ k = 1 }}\n  let buf = buf_new 2\n  let r = buf_push buf (P {{ x = 3, y = 4 }})\n  \
-w.m buf buf\n}}\n"
-    );
-    let codes = codes("trait_extra_disjoint", &text);
-    assert!(codes.iter().any(|c| c == "not-disjoint"), "got {codes:?}");
-}
-
 /// Joins: a reference an arm returns is judged by the kills of its own arm. The other arm writes
 /// `a`, which kills a reference into `a` made in the first arm, if the first arm's reference were
 /// judged by the other arm's kills. The first arm never runs that write, so the program is valid and
@@ -206,23 +189,6 @@ fn main () -> Int = 0\n"
     );
     let codes = codes("mutual_contract", &text);
     assert!(codes.is_empty(), "got {codes:?}");
-}
-
-/// Callee aliasing at a call: the arguments are references that come from accessor calls. Two
-/// accessors of different fields are disjoint, so the call is accepted; the same field twice is not.
-#[test]
-fn a_disjointness_check_sees_references_returned_by_accessors() {
-    let head = "type P { x : Int, y : Int }\ntype W { l : P, r : P }\n\
-fn lft (w : mut W) -> mut P = w.l\n\
-fn rgt (w : mut W) -> mut P = w.r\n\
-fn two (a : mut P) (b : mut P) -> Int where disjoint a b = {\n  a.x := 1\n  b.x\n}\n";
-    let good =
-        format!("{head}fn ok (w : mut W) -> Int = two (lft w) (rgt w)\nfn main () -> Int = 0\n");
-    let bad =
-        format!("{head}fn bad (w : mut W) -> Int = two (lft w) (lft w)\nfn main () -> Int = 0\n");
-    assert!(codes("accessor_disjoint_ok", &good).is_empty());
-    let codes = codes("accessor_disjoint_bad", &bad);
-    assert!(codes.iter().any(|c| c == "not-disjoint"), "got {codes:?}");
 }
 
 /// The error codes of a textual program's ownership diagnostics.

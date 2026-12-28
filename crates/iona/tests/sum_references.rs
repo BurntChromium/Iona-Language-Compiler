@@ -89,11 +89,11 @@ fn a_view_argument_outside_a_return_is_read_not_stored() {
 const PICK: &str = "fn pick (p : view P) -> Option[view P] = Some(p)\n";
 
 #[test]
-fn a_call_result_holding_a_reference_is_not_bound() {
+fn a_call_result_holding_a_reference_is_allowed_in_v2() {
     let text = format!(
         "{POINT}{PICK}fn main () -> Int = {{\n  let q = P {{ x = 1, y = 2 }}\n  let o = pick(q)\n  0\n}}\n"
     );
-    assert_eq!(codes("bound", &text), vec!["stored-reference".to_owned()]);
+    assert!(codes("bound", &text).is_empty());
 }
 
 #[test]

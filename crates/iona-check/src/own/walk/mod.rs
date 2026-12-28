@@ -11,8 +11,8 @@ use std::rc::Rc;
 
 use iona_base::{Diagnostic, Span};
 use iona_core::{
-    Body, DefId, DefKind, Disjoint, FUNCTION_SCOPE, Kind, MatchDrop, MoveWhy, Named, NodeRoots,
-    Primitive, RefMode, RefRoots, ScopeDrop, Ty, TypeId, UseMode,
+    Body, DefId, DefKind, FUNCTION_SCOPE, Kind, MatchDrop, MoveWhy, Named, NodeRoots, Primitive,
+    RefMode, RefRoots, ScopeDrop, Ty, TypeId, UseMode,
 };
 
 use super::diag;
@@ -25,7 +25,6 @@ mod matches;
 mod patterns;
 mod places;
 mod scopes;
-mod sums;
 
 /// What the check leaves for the layers after it: Own's residue of one body.
 #[derive(Debug, Default)]
@@ -183,7 +182,7 @@ struct MatchFrame {
     scrut: Val,
     /// The origin of the scrutinee, which each arm's pattern binds from.
     scrut_size: Option<SizeOrigin>,
-    mark: usize,
+    mark: (usize, usize),
     events_start: usize,
     arms: Vec<ArmOutcome>,
 }
@@ -230,10 +229,6 @@ pub struct Walker<'a, 'e> {
     calls: Vec<(usize, Matrix)>,
     /// The trait methods with implementations that the body calls, one entry per call.
     method_calls: Vec<usize>,
-    /// Whether each node's value is the body's result; see [`sums::result_nodes`].
-    results: Vec<bool>,
-    /// Whether each node is a match's scrutinee; see [`sums::scrutinees`].
-    scrutinees: Vec<bool>,
     frames: Vec<MatchFrame>,
     /// Whether the path being checked has left by an early exit since its arm began. Such a path
     /// ends there: its arm contributes nothing to the state after its match.
@@ -256,13 +251,12 @@ pub(super) struct MoveReason {
 pub fn check_body(
     env: &Env<'_>,
     params: &[Named],
-    disjoint: &[Disjoint],
     body: &Body,
     contracts: &[Contract],
     scc: &[bool],
     report: bool,
 ) -> (Contract, Vec<Diagnostic>, Residue) {
-    let mut walker = Walker::new(env, params, disjoint, body, contracts, scc, report);
+    let mut walker = Walker::new(env, params, body, contracts, scc, report);
     walker.run();
     let mut drops = walker.drops;
     drops.sort_unstable_by_key(|d| (d.matched, d.local));
@@ -298,26 +292,17 @@ impl<'a, 'e> Walker<'a, 'e> {
     fn new(
         env: &'e Env<'a>,
         params: &'a [Named],
-        disjoint: &[Disjoint],
         body: &'a Body,
         contracts: &'e [Contract],
         scc: &'e [bool],
         report: bool,
     ) -> Self {
         let local_count = body.local_count;
-        let pairs = disjoint
-            .iter()
-            .map(|d| {
-                let a = local_count + d.first;
-                let b = local_count + d.second;
-                (a.min(b), a.max(b))
-            })
-            .collect();
         let mut walker = Walker {
             env,
             body,
             params,
-            store: Store::new(local_count, pairs),
+            store: Store::new(local_count),
             roles: roles(body),
             local_ty: vec![None; local_count as usize],
             contracts,
@@ -342,8 +327,6 @@ impl<'a, 'e> Walker<'a, 'e> {
             scope_drops: Vec::new(),
             node_roots: Vec::new(),
             assigns_full: Vec::new(),
-            results: sums::result_nodes(body),
-            scrutinees: sums::scrutinees(body),
             frames: Vec::new(),
             exited: false,
             vals: Vec::new(),
@@ -566,28 +549,8 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
     }
 
-    /// Checks a node whose value is a sum holding references, which may be used only where the
-    /// references are bound at once: a constructor as the body's result, a call as a match's
-    /// scrutinee. Returns whether the node may stand. An accepted sum is reported as not lowered
-    /// yet, until the back end builds it.
-    fn sum_guard(&mut self, i: usize) -> bool {
-        if !self.env.holds_reference(self.body.ty[i]) {
-            return true;
-        }
-        let span = self.body.origin[i];
-        // A sum is accepted where it is the body's result, which carries its references out, and
-        // where a match takes it apart at once.
-        let accepted =
-            self.results[i] || (self.body.kind[i] != Kind::Construct && self.scrutinees[i]);
-        if !accepted {
-            let diagnostic = if self.body.kind[i] == Kind::Construct {
-                diag::stored_reference_sum(span)
-            } else {
-                diag::sum_bound(span)
-            };
-            self.error(diagnostic);
-            return false;
-        }
+    /// V2 allows first-class references in sums/records (no `stored-reference` restriction).
+    fn sum_guard(&mut self, _i: usize) -> bool {
         true
     }
 

@@ -497,16 +497,6 @@ pub fn read_list(extra: &[u32], offset: u32) -> &[u32] {
     &extra[offset + 1..offset + 1 + count]
 }
 
-/// A declared `(disjoint a b)` of a function: the indices of two of its reference parameters,
-/// which callers must pass places that do not overlap.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Disjoint {
-    pub first: u32,
-    pub second: u32,
-    /// The span of the declaration, which a diagnostic points at.
-    pub span: Span,
-}
-
 /// Where a field is hidden by its type's `opaque`: the module that declares the type, by its index,
 /// and the module's name, which the diagnostic states.
 #[derive(Clone, Debug)]
@@ -549,12 +539,10 @@ pub enum DefKind {
     },
     /// A function. `body` is absent only when its body had an error, in which case the
     /// program is not run, or when it is a trait's required method, which has no body of its own.
-    /// `disjoint` lists the declared pairs of reference parameters.
     Fn {
         params: Rc<[Named]>,
         ret: Option<TypeId>,
         ret_span: Span,
-        disjoint: Rc<[Disjoint]>,
         body: Option<Box<Body>>,
     },
     /// A trait, with its own type parameter `Self` as its only parameter. `methods` are its methods, in

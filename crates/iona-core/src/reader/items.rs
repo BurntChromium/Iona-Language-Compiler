@@ -14,7 +14,7 @@ use crate::intrinsic::Primitive;
 
 use crate::lang::Lang;
 
-use crate::program::{Body, Def, DefKind, Disjoint, Named, Program};
+use crate::program::{Body, Def, DefKind, Named, Program};
 
 use crate::sexp::Tree;
 
@@ -345,10 +345,9 @@ fn declare<'a>(
         "lang" => return declare_lang(ctx, names, node, file, items),
         "intrinsic" | "fn" => {
             let is_fn = head == "fn";
-            // A function is `(fn name (params) type (disjoint a b)* body)`; an intrinsic has no
-            // body and no disjoint clauses.
+            // A function is `(fn name (params) type body)`; an intrinsic has no body.
             let shaped = if is_fn {
-                kids.len() >= 5
+                kids.len() == 5
             } else {
                 kids.len() == 4
             };
@@ -365,7 +364,6 @@ fn declare<'a>(
                     params: Vec::new().into(),
                     ret: None,
                     ret_span: span,
-                    disjoint: Vec::new().into(),
                     body: None,
                 }
             } else {

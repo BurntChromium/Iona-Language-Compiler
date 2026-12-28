@@ -130,29 +130,6 @@ pub fn reference_escapes(subject: &str, span: Span, borrow: Span) -> Diagnostic 
     .with_help("return a reference to a parameter, or a value rather than a reference")
 }
 
-/// A data type with a reference in one of its fields.
-pub fn stored_reference(field: &str, span: Span) -> Diagnostic {
-    Diagnostic::new(
-        Code::StoredReference,
-        format!("the field `{field}` is a reference, and a data type cannot hold a reference"),
-    )
-    .with_primary(span, "a reference is stored here")
-    .with_help("store the value itself, and pass references to the functions that need them")
-}
-
-/// Two arguments the callee requires to be disjoint may overlap.
-pub fn not_disjoint(callee: &str, first: Span, second: Span) -> Diagnostic {
-    Diagnostic::new(
-        Code::NotDisjoint,
-        format!(
-            "these arguments of `{callee}` may overlap, but `{callee}` requires that they do not"
-        ),
-    )
-    .with_primary(second, "overlaps the argument before it")
-    .with_secondary(first, "borrowed here")
-    .with_help("pass places that cannot overlap")
-}
-
 /// A value that cannot be copied is copied.
 pub fn not_copyable(name: &str, span: Span) -> Diagnostic {
     Diagnostic::new(Code::NotCopyable, format!("{name} cannot be copied"))
@@ -168,26 +145,4 @@ pub fn not_copyable_param(name: &str, param: &str, span: Span) -> Diagnostic {
     )
     .with_primary(span, format!("{name} is copied here"))
     .with_help("a type parameter has no copy: move the value, or take it as `view` to read it")
-}
-
-/// A sum holding a reference that a constructor makes where it is not the body's result: the sum
-/// would be stored in a value.
-pub fn stored_reference_sum(span: Span) -> Diagnostic {
-    Diagnostic::new(
-        Code::StoredReference,
-        "a sum that holds a reference can only be returned, and this one is stored",
-    )
-    .with_primary(span, "a reference is stored here")
-    .with_help("return the sum from the function, or store the value it refers to")
-}
-
-/// A sum holding a reference that a call gives, where it is not matched at once: it would be bound,
-/// passed on, or dropped.
-pub fn sum_bound(span: Span) -> Diagnostic {
-    Diagnostic::new(
-        Code::StoredReference,
-        "a sum that holds a reference must be matched where the call gives it",
-    )
-    .with_primary(span, "this sum is bound, passed on or dropped")
-    .with_help("match on the call's result at once, and use the references in the arms")
 }

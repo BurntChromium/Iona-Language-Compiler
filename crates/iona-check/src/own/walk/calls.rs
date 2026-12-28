@@ -105,17 +105,11 @@ impl<'a, 'e> Walker<'a, 'e> {
         let spans: Vec<Span> = arg_tops.iter().map(|&t| body.origin[t]).collect();
         let call_span = body.origin[i];
         let def = &self.env.program.defs[def_index];
-        let (name, ret, disjoint, contract) = match &def.kind {
-            DefKind::Fn { ret, .. } => {
-                // A trait method may run any of its implementations, and each may declare
-                // disjointness the method does not: the caller must satisfy all of them.
-                (
-                    def.name.clone(),
-                    *ret,
-                    self.env.declared_disjoint(def_index),
-                    std::borrow::Cow::Borrowed(self.callee_contract(def_index)),
-                )
-            }
+        let (ret, contract) = match &def.kind {
+            DefKind::Fn { ret, .. } => (
+                *ret,
+                std::borrow::Cow::Borrowed(self.callee_contract(def_index)),
+            ),
             DefKind::Intrinsic {
                 prim, params, ret, ..
             } => {
@@ -133,13 +127,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                     return;
                 }
                 let contract = intrinsic_contract(self.env, *prim, params, elem);
-                let none: Rc<[iona_core::Disjoint]> = Rc::from(Vec::new());
-                (
-                    def.name.clone(),
-                    *ret,
-                    none,
-                    std::borrow::Cow::Owned(contract),
-                )
+                (*ret, std::borrow::Cow::Owned(contract))
             }
             _ => {
                 self.vals.push(Val::Error);
@@ -179,29 +167,6 @@ impl<'a, 'e> Walker<'a, 'e> {
                 }
                 self.vals.push(Val::Error);
                 return;
-            }
-        }
-        // Arguments the callee requires to be disjoint must not overlap.
-        for d in disjoint.iter() {
-            let (a, b) = (d.first as usize, d.second as usize);
-            if let (
-                Some(Val::Ref {
-                    origins: oa,
-                    span: sa,
-                    ..
-                }),
-                Some(Val::Ref { origins: ob, .. }),
-            ) = (args.get(a), args.get(b))
-            {
-                let overlapping = oa
-                    .iter()
-                    .any(|&x| ob.iter().any(|&y| self.store.overlap(x, y)));
-                if overlapping {
-                    let callee = name.clone();
-                    self.error(diag::not_disjoint(&callee, *sa, spans[b]));
-                    self.vals.push(Val::Error);
-                    return;
-                }
             }
         }
         // The writes the callee makes, then the references it returns.
