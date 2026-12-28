@@ -392,13 +392,14 @@ mod tests {
     /// Returns a function with two non-overlapping waves of `n` simultaneously live values that
     /// force spilling in each wave, plus calls between/after them.
     fn two_spill_waves(n: usize) -> String {
-        let mut src =
-            String::from("module waves\nentry main main\nfn leaf(%x: i64) -> (i64) {\n  ^entry():\n    return %x\n}\nfn main() -> (i64) {\n  ^entry():\n");
+        let mut src = String::from(
+            "module waves\nentry main main\nfn leaf(%x: i64) -> (i64) {\n  ^entry():\n    return %x\n}\nfn main() -> (i64) {\n  ^entry():\n",
+        );
         // Wave 1: n values all live until the sum.
         for i in 0..n {
             src.push_str(&format!("    %a{i} = const i64 {};\n", i + 1));
         }
-        src.push_str(&format!("    %sa0 = add %a0, %a1;\n"));
+        src.push_str("    %sa0 = add %a0, %a1;\n");
         for i in 2..n {
             src.push_str(&format!("    %sa{} = add %sa{}, %a{i};\n", i - 1, i - 2));
         }
@@ -443,10 +444,7 @@ mod tests {
         for i in 2..last {
             src.push_str(&format!("    %s{} = add %s{}, %v{i};\n", i - 1, i - 2));
         }
-        src.push_str(&format!(
-            "    %pre = add %s{}, %use_short;\n",
-            last - 2
-        ));
+        src.push_str(&format!("    %pre = add %s{}, %use_short;\n", last - 2));
         src.push_str("    %c1 = call leaf(%pre);\n");
         // Use `%v{last}` after the call so it stays live across the call (in its spill slot).
         src.push_str(&format!(

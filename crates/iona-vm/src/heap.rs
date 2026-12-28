@@ -214,7 +214,9 @@ impl Heap {
         }
         match self.slots.get(index as usize) {
             None => Lookup::Unknown,
-            Some(slot) if slot.live && slot.generation == generation => Lookup::Live(index as usize),
+            Some(slot) if slot.live && slot.generation == generation => {
+                Lookup::Live(index as usize)
+            }
             Some(_) => Lookup::Dead,
         }
     }

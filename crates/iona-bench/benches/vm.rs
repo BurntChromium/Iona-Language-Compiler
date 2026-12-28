@@ -38,9 +38,13 @@ fn heap_churn(c: &mut Criterion) {
     for n in [20_000usize, 160_000] {
         let bytes = encoded(&alloc_free_loop(n));
         group.throughput(Throughput::Elements(n as u64));
-        group.bench_with_input(BenchmarkId::new("alloc_free_loop", n), &bytes, |b, bytes| {
-            b.iter(|| black_box(load_and_run(black_box(bytes))));
-        });
+        group.bench_with_input(
+            BenchmarkId::new("alloc_free_loop", n),
+            &bytes,
+            |b, bytes| {
+                b.iter(|| black_box(load_and_run(black_box(bytes))));
+            },
+        );
     }
     group.finish();
 }
