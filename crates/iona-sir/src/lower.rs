@@ -475,7 +475,7 @@ impl<'a> Lowering<'a> {
                 let param_names = self.param_names(&def.params);
                 self.m.datas.push(Data {
                     name,
-                    owned: program.owned.get(index).copied().unwrap_or(false),
+                    owned: program.cap.get(index).is_some_and(|c| c.is_owned()),
                     group: id,
                     tag: false,
                     ctors: Range { start: 0, len: 0 },

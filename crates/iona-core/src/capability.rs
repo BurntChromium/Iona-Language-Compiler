@@ -141,7 +141,6 @@ pub fn compute(program: &mut Program) -> Vec<DefId> {
     program.nested = is_nested;
     program.instances.clear();
     program.cap_ty.clear();
-    program.owned_ty.clear();
     program.computed = 0;
     // Each data type's own type, interned so that its capability is in the table, by definition.
     for (d, _) in is_data.iter().enumerate().filter(|&(_, &data)| data) {
@@ -159,7 +158,6 @@ pub fn compute(program: &mut Program) -> Vec<DefId> {
                 .map_or(Cap::Plain, |t| program.cap_ty[t.index()])
         })
         .collect();
-    program.owned = program.cap.iter().map(|c| c.is_owned()).collect();
     program.group = group_of.into_iter().map(DefId::new).collect();
     nested
 }
@@ -181,7 +179,6 @@ pub fn extend(program: &mut Program) {
         types,
         defs,
         cap_ty,
-        owned_ty,
         instances,
         recursive,
         nested,
@@ -252,7 +249,6 @@ pub fn extend(program: &mut Program) {
             &mut visiting,
         );
         cap_ty.push(cap);
-        owned_ty.push(cap.is_owned());
     }
     *computed = len;
 }

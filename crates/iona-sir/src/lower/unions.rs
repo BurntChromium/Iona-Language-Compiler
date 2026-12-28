@@ -236,7 +236,7 @@ impl<'a> Lowering<'a> {
             let owned = program
                 .types
                 .lookup(&CoreTy::Union(index))
-                .is_some_and(|ty| iona_core::is_owned_in(&program.owned_ty, ty));
+                .is_some_and(|ty| iona_core::cap_in(&program.cap_ty, ty).is_owned());
             let start = self.m.ctors.len() as u32;
             for member in members {
                 let member_data = self.data_of[member.index()].ok_or_else(|| {

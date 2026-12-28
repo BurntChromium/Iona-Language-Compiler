@@ -210,7 +210,7 @@ impl Mono<'_> {
         capability::extend(self.core);
         for (d, data) in self.out.datas.iter_mut().enumerate() {
             let core = self.core_of_data[d];
-            data.owned = self.core.owned_ty[core.index()];
+            data.owned = self.core.cap_ty[core.index()].is_owned();
         }
         Ok((
             std::mem::take(&mut self.out),

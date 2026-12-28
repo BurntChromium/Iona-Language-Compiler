@@ -695,9 +695,6 @@ pub struct Program {
     /// Each definition's 3-tier capability (`Plain`, `Value`, `Strict`), by index. Set by
     /// [`crate::capability::compute`].
     pub cap: Vec<crate::Cap>,
-    /// Each definition's capability, by index: whether it is an owned data type (`Value` or
-    /// `Strict`), derived from [`Program::cap`].
-    pub owned: Vec<bool>,
     /// Each definition's recursive flag, and whether it is a data type that instantiates without
     /// bound. Set by [`crate::capability::compute`], and read when it is extended.
     pub recursive: Vec<bool>,
@@ -708,12 +705,9 @@ pub struct Program {
     /// Each interned type's 3-tier capability, by [`TypeId`]. Set by
     /// [`crate::capability::compute`] and extended by [`crate::capability::extend`].
     pub cap_ty: Vec<crate::Cap>,
-    /// Each interned type's capability, by [`TypeId`]: whether a value of it is owned (`Value` or
-    /// `Strict`), derived from [`Program::cap_ty`].
-    pub owned_ty: Vec<bool>,
     /// The field types of each applied data type, by its [`TypeId`], with the arguments
     /// substituted: one entry per constructor, in declaration order, and each entry's fields in
-    /// order. Set with [`Program::owned_ty`], so that every later reader of a field type of an
+    /// order. Set with [`Program::cap_ty`], so that every later reader of a field type of an
     /// applied type finds it here, and no pass substitutes into a type.
     pub instances: HashMap<TypeId, Box<[Box<[TypeId]>]>>,
     /// Each definition's recursive group, by index: the representative of its strongly connected
@@ -998,17 +992,10 @@ pub fn cap_in(cap_ty: &[crate::Cap], ty: crate::TypeId) -> crate::Cap {
     cap_ty.get(ty.index()).copied().unwrap_or(crate::Cap::Plain)
 }
 
-/// Whether a type is owned, given the capability of every interned type. A type past the table
-/// was interned after the capabilities were computed: a reference or a plain type, which is not
-/// owned.
-pub fn is_owned_in(owned_ty: &[bool], ty: crate::TypeId) -> bool {
-    owned_ty.get(ty.index()).copied().unwrap_or(false)
-}
-
-/// Whether a value of a type can be copied: every type that is not owned. The one definition of
-/// copyability, for a caller that holds the capability table apart from the program.
-pub fn copyable_in(owned_ty: &[bool], ty: crate::TypeId) -> bool {
-    !is_owned_in(owned_ty, ty)
+/// Whether a value of a type can be copied: every type whose capability is `Plain`. The one
+/// definition of copyability, for a caller that holds the capability table apart from the program.
+pub fn copyable_in(cap_ty: &[crate::Cap], ty: crate::TypeId) -> bool {
+    cap_in(cap_ty, ty).is_plain()
 }
 
 /// The type a path occurrence produces, from its mode. This is the one rule, shared by inference,

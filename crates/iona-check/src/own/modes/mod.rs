@@ -20,7 +20,7 @@ use iona_core::{Body, DefKind, Form, Lang, Program, Ty, TypeId, Types};
 pub(super) struct Cx<'a> {
     pub types: &'a mut Types,
     pub defs: &'a [iona_core::Def],
-    pub owned: &'a [bool],
+    pub owned: &'a [iona_core::Cap],
     pub unit: TypeId,
     pub diags: Vec<Diagnostic>,
 }
@@ -40,7 +40,7 @@ pub(super) fn decide_program(program: &mut Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     {
         let defs: &[iona_core::Def] = &program.defs;
-        let owned: &[bool] = &program.owned_ty;
+        let owned: &[iona_core::Cap] = &program.cap_ty;
         for (index, def) in defs.iter().enumerate() {
             let DefKind::Fn {
                 params,
