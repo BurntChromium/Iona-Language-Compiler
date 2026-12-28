@@ -18,6 +18,24 @@
 //!
 //! Resolution costs one hash lookup per name per scope it passes, and the walk is iterative, so
 //! the whole pass is linear in the size of the program.
+//!
+//! ```
+//! use std::io;
+//! use std::path::Path;
+//! use iona_base::SourceMap;
+//! use iona_resolve::resolve_entry;
+//!
+//! let mut map = SourceMap::default();
+//! let mut read = |path: &Path| {
+//!     if path == Path::new("main.iona") {
+//!         Ok("fn main() -> Int = 42\n".to_string())
+//!     } else {
+//!         Err(io::Error::new(io::ErrorKind::NotFound, "missing"))
+//!     }
+//! };
+//! let res = resolve_entry(&mut map, Path::new("main.iona"), &mut read);
+//! assert!(!res.has_errors());
+//! ```
 
 #![deny(unsafe_code)]
 

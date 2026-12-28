@@ -7,6 +7,18 @@
 //!
 //! Out of scope for now: tasks and their scheduler, host providers, manifests and effects, and
 //! linking. The design's `INTR` decodes and verifies, and it faults when run.
+//!
+//! ```
+//! use iona_bc::asm;
+//! use iona_vm::{Limits, Outcome, load, run};
+//!
+//! let unit = asm::assemble(
+//!     "entry main main\nfn main(a, b) -> 1 regs 3\n  add r2, a, b\n  ret r2, 1\nend\n",
+//! ).unwrap();
+//! let program = load(unit).unwrap();
+//! let result = run(&program, "main", &[40, 2], &Limits::default()).unwrap();
+//! assert!(matches!(result.outcome, Outcome::Returned(values) if values == [42]));
+//! ```
 
 #![forbid(unsafe_code)]
 

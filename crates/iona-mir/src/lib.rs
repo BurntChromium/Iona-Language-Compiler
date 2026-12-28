@@ -6,6 +6,26 @@
 //!
 //! This crate depends on `iona_bc` only. The virtual machine is a test-only dependency, used by
 //! the corpus tests.
+//!
+//! ```
+//! use iona_mir::{emit, parse, verify};
+//!
+//! let source = "\
+//! module arith
+//! entry main main
+//! fn main() -> (i64) {
+//!   ^entry():
+//!     %a = const i64 40;
+//!     %b = const i64 2;
+//!     %c = add %a, %b;
+//!     return %c
+//! }
+//! ";
+//! let module = parse("arith.mir", source).unwrap();
+//! let verified = verify(module).unwrap();
+//! let unit = emit(verified).unwrap();
+//! assert!(iona_bc::verify(unit).is_ok());
+//! ```
 
 #![forbid(unsafe_code)]
 

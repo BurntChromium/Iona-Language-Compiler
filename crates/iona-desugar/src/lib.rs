@@ -12,6 +12,28 @@
 //! Anything the language has but this stage does not yet implement is one `not-supported-yet`
 //! diagnostic at the construct, naming the roadmap item that adds it. A program with resolution
 //! errors is not desugared.
+//!
+//! ```
+//! use std::io;
+//! use std::path::Path;
+//! use iona_base::{SourceMap, has_errors};
+//! use iona_desugar::desugar;
+//! use iona_resolve::resolve_entry;
+//!
+//! let mut map = SourceMap::default();
+//! let mut read = |path: &Path| {
+//!     if path == Path::new("main.iona") {
+//!         Ok("fn main() -> Int = 42\n".to_string())
+//!     } else {
+//!         Err(io::Error::new(io::ErrorKind::NotFound, "missing"))
+//!     }
+//! };
+//! let res = resolve_entry(&mut map, Path::new("main.iona"), &mut read);
+//! assert!(!res.has_errors());
+//! let out = desugar(&map, &res);
+//! assert!(!has_errors(&out.diagnostics));
+//! assert!(out.bugs.is_empty());
+//! ```
 
 #![forbid(unsafe_code)]
 

@@ -50,7 +50,7 @@ Each rule answers a failure of the IsoRev compiler.
 | Lex | bytes | token array | tokens, spans | lexical |
 | Parse | tokens | parse tree | syntax, with no desugaring | syntax |
 | Resolve | parse tree, dependency interfaces | resolved tree | names to ids, module graph, imports | names, imports |
-| Desugar | resolved tree | core | type-independent sugar (`?`, `if`, `and`/`or`, pipes into functions, `let` patterns); origins | ~~none~~ names, fields, duplicates and arity it has to know to desugar |
+| Desugar | resolved tree | core | type-independent sugar (`?`, `if`, `and`/`or`, pipes into functions, `let` patterns); origins | names, fields, duplicates and arity it has to know to desugar |
 | Infer | core | typed core | types, generic instantiation, trait evidence, effect rows, match exhaustiveness | types, dispatch, exhaustiveness |
 | Own | typed core | owned core | use modes, references and paths, invalidation, drops, path effects, parameter contracts, size relations of recursive calls | ownership |
 | Terminate | call matrices of an SCC | (check) | recursion terminates and corecursion is productive | termination |
@@ -270,7 +270,7 @@ concrete. If code size or compile time grows, adopt Go's approach: stencil by sh
 ## Back ends
 
 The interpreter back end emits register bytecode for a standalone VM written in Rust
-([interpreter](iona-implementation.md#interpreter)). ~~For native code, proposed: lower MIR to an existing code generator rather than writing instruction selection and register allocation. Cranelift fits best (fast compilation, a clean SSA input close to MIR, usable as a library); LLVM generates faster code at a much higher compile-time and build cost and can be a later release target. Both depend on relaxing the no-dependency rule.~~
+([interpreter](iona-implementation.md#interpreter)).
 
 Native code is not early work. When it comes, we lower MIR to assembly ourselves. The
 optimization passes are ours anyway, so an external code generator would mostly save back-end
@@ -303,8 +303,7 @@ The compiler needs:
 | Haskell | Existing code and skills | Flat data needs hand-managed byte arrays; GHC builds were already a bottleneck; layout and parallelism are harder to control |
 
 Rust meets every criterion except build speed, which splitting into crates by layer
-manages~~, and it gives the native back end through Cranelift instead of a project of
-its own~~. If proof correspondence ever matters more than the native back end, the Own
+manages. If proof correspondence ever matters more than the native back end, the Own
 pass alone could be written in Lean and called from the Rust driver, which keeps the
 most novel rules provably identical to their specification.
 
