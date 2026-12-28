@@ -68,11 +68,49 @@ impl SizeOrigin {
             path: Rc::from(path),
         }
     }
+}
 
-    /// Whether the two places overlap: one is a prefix of the other.
-    fn overlaps(&self, other: &[u32]) -> bool {
-        let n = self.path.len().min(other.len());
-        self.path[..n] == other[..n]
+/// Per-parameter field-path trie recording written paths in `O(depth)` per insert and overlap check.
+#[derive(Debug, Default)]
+pub(super) struct WriteSet {
+    roots: std::collections::HashMap<u32, WriteNode>,
+}
+
+#[derive(Debug, Default)]
+struct WriteNode {
+    written: bool,
+    children: std::collections::HashMap<u32, WriteNode>,
+}
+
+impl WriteSet {
+    pub(super) fn insert(&mut self, param: u32, path: &[u32]) {
+        let mut node = self.roots.entry(param).or_default();
+        if node.written {
+            return;
+        }
+        for &field in path {
+            node = node.children.entry(field).or_default();
+            if node.written {
+                return;
+            }
+        }
+        node.written = true;
+    }
+
+    pub(super) fn overlaps(&self, param: u32, path: &[u32]) -> bool {
+        let Some(mut node) = self.roots.get(&param) else {
+            return false;
+        };
+        for &field in path {
+            if node.written {
+                return true;
+            }
+            match node.children.get(&field) {
+                Some(next) => node = next,
+                None => return false,
+            }
+        }
+        node.written || !node.children.is_empty()
     }
 }
 
@@ -187,7 +225,7 @@ pub struct Walker<'a, 'e> {
     /// path into it. A value whose origin overlaps one of them is no longer what its origin says,
     /// so a call that passes it relates nothing to that parameter. A write to a place with no
     /// known origin sets `unknown_write`, which relates nothing at all.
-    writes: Vec<(u32, Rc<[u32]>)>,
+    writes: WriteSet,
     unknown_write: bool,
     calls: Vec<(usize, Matrix)>,
     /// The trait methods with implementations that the body calls, one entry per call.
@@ -297,7 +335,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 })
                 .collect(),
             size_node: vec![None; body.len()],
-            writes: Vec::new(),
+            writes: WriteSet::default(),
             unknown_write: false,
             calls: Vec::new(),
             method_calls: Vec::new(),

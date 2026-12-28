@@ -157,7 +157,7 @@ pub struct Store {
     /// every parameter, so its cost does not grow with the parameters a body has.
     bucket_roots: HashMap<TypeId, Vec<u32>>,
     /// Pairs of abstract roots this body declares disjoint, smaller id first.
-    disjoint: Vec<(u32, u32)>,
+    disjoint: std::collections::HashSet<(u32, u32)>,
     pub locals: Vec<Option<Entry>>,
     /// The locals that were ever bound to an owned value, on any path. An early exit may hold any
     /// of them, so Own's residue lists them once for the whole body.
@@ -179,7 +179,7 @@ impl Store {
             any: None,
             buckets: HashMap::new(),
             bucket_roots: HashMap::new(),
-            disjoint,
+            disjoint: disjoint.into_iter().collect(),
             locals: vec![None; local_count as usize],
             owned_ever: vec![false; local_count as usize],
             undo: Vec::new(),

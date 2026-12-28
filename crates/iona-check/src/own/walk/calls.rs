@@ -3,11 +3,9 @@
 use super::*;
 
 impl<'a, 'e> Walker<'a, 'e> {
-    /// The contract of a call to a definition. For a trait method this already includes those of
-    /// its implementations, since the call runs one of them: the driver folds them in once, when
-    /// each implementation's contract changes.
-    fn callee_contract(&self, def: usize) -> Contract {
-        self.contracts[def].clone()
+    /// The contract of a call to a definition, borrowed without cloning.
+    fn callee_contract(&self, def: usize) -> &'e Contract {
+        &self.contracts[def]
     }
 
     /// Records what a call says about the size of its arguments, for Terminate. A call within the
@@ -53,18 +51,14 @@ impl<'a, 'e> Walker<'a, 'e> {
     /// Records a write to the place with the given origin. A place with no origin may be any place.
     pub(super) fn write_at(&mut self, origin: Option<SizeOrigin>) {
         match origin {
-            Some(origin) => self.writes.push((origin.param, origin.path)),
+            Some(origin) => self.writes.insert(origin.param, &origin.path),
             None => self.unknown_write = true,
         }
     }
 
     /// Whether a value with this origin may have changed since its parameter was entered.
     fn invalidated(&self, origin: &SizeOrigin) -> bool {
-        self.unknown_write
-            || self
-                .writes
-                .iter()
-                .any(|(param, path)| *param == origin.param && origin.overlaps(path))
+        self.unknown_write || self.writes.overlaps(origin.param, &origin.path)
     }
 
     /// Records the matrices of a call: the call's own, when the callee is in the component, and a
@@ -119,7 +113,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                     def.name.clone(),
                     *ret,
                     self.env.declared_disjoint(def_index),
-                    self.callee_contract(def_index),
+                    std::borrow::Cow::Borrowed(self.callee_contract(def_index)),
                 )
             }
             DefKind::Intrinsic {
@@ -140,7 +134,12 @@ impl<'a, 'e> Walker<'a, 'e> {
                 }
                 let contract = intrinsic_contract(self.env, *prim, params, elem);
                 let none: Rc<[iona_core::Disjoint]> = Rc::from(Vec::new());
-                (def.name.clone(), *ret, none, contract)
+                (
+                    def.name.clone(),
+                    *ret,
+                    none,
+                    std::borrow::Cow::Owned(contract),
+                )
             }
             _ => {
                 self.vals.push(Val::Error);
