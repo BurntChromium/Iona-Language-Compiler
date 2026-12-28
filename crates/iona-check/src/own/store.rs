@@ -1,6 +1,6 @@
 //! The state of one body's ownership check, built directly on V2 `VPath` / `VStep` / `VEntry`.
 //!
-//! - Active local borrows live in `super::v2::BorrowTrie` (`O(depth)` conflict checks and rollback).
+//! - Active local borrows live in `super::borrow::BorrowTrie` (`O(depth)` conflict checks and rollback).
 //! - Kills (moves, drops, writes) are tracked in a per-root `VStep` trie storing the latest
 //!   `Cause` for `use-after-kill` diagnostics (`O(depth)` insert and query, undo-log rollback).
 //! - Reference values carry `Rc<[RefPath]>` (their `VPath` plus creation timestamp) directly.
@@ -11,7 +11,7 @@ use std::rc::Rc;
 use iona_base::Span;
 use iona_core::{Cap, RefMode};
 
-use super::v2::{BorrowTrie, Uniq, VEntry, VPath, VStep};
+use super::borrow::{BorrowTrie, Uniq, VEntry, VPath, VStep};
 
 const NONE: u32 = u32::MAX;
 

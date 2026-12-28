@@ -5,8 +5,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use super::borrow::VStep;
 use super::store::{CONTENTS, ELEMENT};
-use super::v2::VStep;
 use iona_core::{DefId, DefKind, Lang, Named, Program, RefMode, Ty, TypeId};
 
 /// Which references a type holds, as far as the reference rules need: whether any part of a value

@@ -221,7 +221,7 @@ processed callees first, so the inliner sees optimized callees, as the task grap
 | Allocates, frees, returns a new object | Build MIR, per recursive group | MIR call class | Not built |
 | Termination | Terminate (17) | Nothing: every accepted function terminates | Assumed |
 | What a reference may point to | Own | SIR roots, then the MIR alias class | Roots reach SIR; every MIR class is empty **(V)** |
-| Uniqueness | Own | Static `uniq` vs `shared` tag (`V2/Syntax.lean` `Uniq`) | `own::v2` only; not yet lowered to SIR/MIR **(V)** |
+| Uniqueness | Own | Static `uniq` vs `shared` tag (`V2/Syntax.lean` `Uniq`) | `own::borrow` only; not yet lowered to SIR/MIR **(V)** |
 | Constants | The simplify pass | Rewritten into the code | Not built |
 | Operator results | `iona_bc::eval` | Called by the folder, never restated | Built, for the VM **(V)** |
 | Hints | The parser, checked in Resolve | Columns on core, SIR and MIR | Not built |

@@ -119,9 +119,9 @@ impl<'a, 'e> Walker<'a, 'e> {
                 let span = self.body.origin[node];
                 for e in &entries[1..] {
                     let next = vec![self.store.to_ventry(e.as_ref(), cap)];
-                    match super::super::v2::join_contexts(&acc, &next) {
+                    match super::super::borrow::join_contexts(&acc, &next) {
                         Ok(outcome) => acc = outcome.ctx,
-                        Err(super::super::v2::V2Error::StrictBranchMismatch { .. }) => {
+                        Err(super::super::borrow::V2Error::StrictBranchMismatch { .. }) => {
                             let name = self.shown_local(id);
                             self.error(diag::strict_branch_mismatch(&name, span));
                             break;

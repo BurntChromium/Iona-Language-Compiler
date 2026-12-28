@@ -176,7 +176,7 @@ the features that need both. One item is worked on at a time, in this order.
     - `iona-bench` copies the driver's pipeline order
       ([`pipeline.rs`](../crates/iona/src/pipeline.rs), [`surface.rs`](../crates/iona-bench/src/surface.rs)).
     - (V1 `Own` lending-chain walk, `calls.rs` contract cloning, and "holds a reference"
-      duplication are retired/replaced by `own::v2` in `15b`.)
+      duplication are retired/replaced by `own::borrow` in `15b`.)
   - *Later, in the optimizer:* where a retained `value` is only read, pass a zero-RC `view`/`local`
     borrow instead (Pass 9 in [iona-optimizer.md](iona-optimizer.md)).
 - [x] **14a. Build: a test runner** for the grammar's `test` declarations and `tests` blocks
@@ -266,9 +266,13 @@ the features that need both. One item is worked on at a time, in this order.
      and `std/string.iona` `slot-escape`).
   4. *Perceus CoW runtime & first-class `Slice`:* SIR/MIR/VM refcount checks (`rc == 1` in-place,
      `rc > 1` CoW copy on `Buf` mutations), first-class `Slice[T]`, and O(1) value snapshots.
-  5. *Core arithmetic revisions:* tagged arbitrary-precision `Int` (63-bit unboxed fast path
-     with cold `BigInt` promotion), `NonZeroInt` for total `/` and `%`, and `Float`
-     `Ord`/`PartialOrd` NaN fix. (Remaining syntax/type polish moved to Phase B `15b (polish)`.)
+  5. *Core arithmetic revisions (foundation done):* in-house `BigInt` (`iona-bc/src/bigint.rs`)
+     with byte serialization, `LSB = 1` tagged `i63` helpers (`eval::*_i63`), `Heap` cold-path
+     `BigInt` storage reusing Perceus RC, dedicated `Runtime::IntAdd..IntNeg` intrinsics/VM
+     dispatch, `LangRole::NonZeroInt`, `CapBound` (`Plain`/`Strict`/`Send`/`Wire`), and optional
+     `BoundaryQual` (`Unique`/`Local`) in `own::borrow` are done. `Float` NaN comparisons return
+     `0` in `iona_bc::eval`. Left: front-end/lowering wiring for `Int*`, `NonZeroInt`, `unique`/
+     `local` syntax, capability bounds in `where`, and `split_mut` Core/SIR lowering.
 - [ ] **17. Build: termination (demo slice).** Stratified termination
   ([design revisions](iona-design-revisions.md#totality-termination-concurrency-and-failure)):
   built-in total iteration over finite ranges and collections (`for`/`fold`/ranges, replacing
@@ -278,6 +282,10 @@ the features that need both. One item is worked on at a time, in this order.
   - *First slice done, switched off:* the size-change check for structural descent
     ([`terminate::ENFORCED`](../crates/iona-check/src/terminate.rs)). It flags 29 of 220
     programs, mostly `Int` countdowns (to be handled by total `for`/`fold`/ranges and `partial fn`).
+  - *`Def::partial` column done:* `iona_core::Def::partial` (orthogonal to host effect rows) and
+    `terminate::check_component` skipping `partial` defs while rejecting total calls to `partial`
+    callees (`eeecb2e`). Left: surface `partial fn` / `for` / range syntax, migrating countdowns,
+    and flipping `ENFORCED = true`.
 - [ ] **16. Build: effects and resources (demo slice).** Host-only effect rows (`! { ... }`, no
   `host.` prefix and no `Div` or internal path effects mixed in), `!!` inferred per strongly
   connected component, Koka-style open function values (`{ℓ₁ | ?r}` on callback values while
@@ -287,13 +295,13 @@ the features that need both. One item is worked on at a time, in this order.
   `Err Denied`, `commute`, and manifest grants in Phase B `16 (rest)`.)
   - *First slice done:* effect rows, `!!` inferred per component, containment
     ([`iona-infer/src/effects.rs`](../crates/iona-infer/src/effects.rs),
-    [`iona-core/src/effects.rs`](../crates/iona-core/src/effects.rs)). Left: an implementation's
-    row checked against its trait method's, rows of function values and generic calls, the rest of
-    16.
+    [`iona-core/src/effects.rs`](../crates/iona-core/src/effects.rs)). Left: open function-value
+    rows (needs `Ty::Fn`), generic call rows, and `with` provider overrides.
   - *Second slice done:* `resource` declarations, operations called as `resource.op args`, and a
     trait method's row as its contract ([`iona-desugar/src/effects.rs`](../crates/iona-desugar/src/effects.rs)).
     Running a resource call reports not-supported-yet.
-  - *Open from audit 8:* the effect check is quadratic in labels per call.
+  - *Audit 8 fixed:* `CoveredSet` in `iona-core::effects` makes effect covering O(1) amortized
+    per atom, with `EffectRow::union`/`is_covered_by` and equivalence tests (`1461a74`, `640c689`).
 - [ ] **26. Build: the standard library (demo slice).** Fuller methods on the core types; maps and
   sets; the essential host effects (files, environment, console); and a first iterator library.
   (Remaining containers, network, randomness, and dense inline arrays in Phase B `26 (rest)`.)
@@ -303,8 +311,12 @@ the features that need both. One item is worked on at a time, in this order.
   verified after it runs and benchmarked. Then the cheap demo passes: slot promotion, constant
   folding and propagation, dead code elimination, self tail calls to loop headers, and last retain
   to move. (CSE, inlining, LICM, read-only borrows, and hints in Phase B `17a (rest)`.)
-  - *Open from audit 6:* MIR decides twice which intrinsic view arguments are read at the call
-    ([`iona-mir`](../crates/iona-mir/src/)).
+  - *Framework & demo passes done (`1461a74`, `ead5865`):* `iona-mir::opt` registry (`PassId`,
+    `PASSES`, `OptLevel` `O0`/`O1`/`O2`, post-pass `verify()`), `-O0`/`-O1`/`-O2` CLI flags
+    (default `-O1`), single-block `SlotPromote`, `Simplify` (via `iona_bc::eval`), pure `DeadCode`
+    with value compaction, and `SelfTailLoop`, with differential `O0` vs `O1` tests. Left:
+    multi-block slot promotion, copy propagation, SIR last-copy-to-move, and benchmark runs vs `-O0`.
+  - *Audit 6 fixed:* shared `is_intrinsic_int_view_param` helper in `iona-mir::build` (`1461a74`).
   - *Found by the design pass, and fixed:* scalar locals had stack slots and drop flags, and
     dumped MIR did not parse back.
 - [ ] **18. Build: sessions and tasks (demo slice),** from the literature. Session declarations,

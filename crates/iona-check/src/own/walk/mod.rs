@@ -15,10 +15,10 @@ use iona_core::{
     RefMode, RefRoots, ScopeDrop, Ty, TypeId, UseMode,
 };
 
+use super::borrow::{VPath, VStep};
 use super::diag;
 use super::env::Env;
 use super::store::{CONTENTS, Cause, CauseKind, ELEMENT, Entry, Kill, RefPath, Store, dedup_paths};
-use super::v2::{VPath, VStep};
 use crate::terminate::{LE, LT, Matrix};
 
 mod calls;

@@ -109,7 +109,7 @@ impl<'a, 'e> Walker<'a, 'e> {
         self.contract.writes.dedup();
         self.contract.returns.sort();
         self.contract.returns.dedup();
-        let ctx: Vec<Option<super::super::v2::VEntry>> = self
+        let ctx: Vec<Option<super::super::borrow::VEntry>> = self
             .store
             .locals
             .iter()
@@ -123,9 +123,9 @@ impl<'a, 'e> Walker<'a, 'e> {
                 self.store.to_ventry(e.as_ref(), cap)
             })
             .collect();
-        match super::super::v2::check_vdone(u32::MAX, &ctx) {
+        match super::super::borrow::check_vdone(u32::MAX, &ctx) {
             Ok(()) => {}
-            Err(super::super::v2::V2Error::BorrowEscape { local }) => {
+            Err(super::super::borrow::V2Error::BorrowEscape { local }) => {
                 if !self
                     .diags
                     .iter()
@@ -135,7 +135,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                     self.error(diag::reference_escapes(&name, root_span, root_span));
                 }
             }
-            Err(super::super::v2::V2Error::StrictLeak { local }) => {
+            Err(super::super::borrow::V2Error::StrictLeak { local }) => {
                 let name = self.shown_local(local);
                 self.error(diag::strict_leak(&name, root_span));
             }

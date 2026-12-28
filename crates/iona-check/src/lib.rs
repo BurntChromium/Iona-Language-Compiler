@@ -14,7 +14,7 @@
 mod own;
 mod terminate;
 
-pub use own::v2::{
+pub use own::borrow::{
     BorrowTrie, BoundaryQual, JoinOutcome, PerceusAction, Uniq, V2Error, VEntry, VPath, VStep,
     check_vdone, has_split, join_contexts, prod_only,
 };

@@ -1,11 +1,11 @@
 //! The ownership pass: the driver that orders the functions and iterates their contracts, and
 //! the body check it runs on each.
 
+pub mod borrow;
 mod diag;
 mod env;
 mod modes;
 mod store;
-pub mod v2;
 mod walk;
 
 use std::collections::VecDeque;
