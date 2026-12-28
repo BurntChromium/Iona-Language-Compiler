@@ -196,6 +196,8 @@ pub struct NodeRoots {
 /// One function's core, as parallel arrays indexed by node.
 #[derive(Clone, Debug, Default)]
 pub struct Body {
+    /// The module whose syntax the body was read from. A field read is checked against it.
+    pub module: u32,
     pub kind: Vec<Kind>,
     pub payload: Vec<u32>,
     /// The number of nodes in the subtree rooted here, the node itself included.
@@ -294,6 +296,7 @@ impl Body {
             .map(|&(node, ty)| (node - gone[node as usize] as u32, ty))
             .collect();
         let mut out = Body {
+            module: self.module,
             extra: std::mem::take(&mut self.extra),
             literals: std::mem::take(&mut self.literals),
             local_count: self.local_count,
@@ -504,9 +507,19 @@ pub struct Disjoint {
     pub span: Span,
 }
 
+/// Where a field is hidden by its type's `opaque`: the module that declares the type, by its index,
+/// and the module's name, which the diagnostic states.
+#[derive(Clone, Debug)]
+pub struct Hidden {
+    pub module: u32,
+    pub module_name: String,
+}
+
 /// A named slot: a field of a constructor or a parameter of a function or intrinsic.
 #[derive(Clone, Debug)]
 pub struct Named {
+    /// Set when a field is hidden by its type's `opaque`: a read of it from another module is an error.
+    pub hidden: Option<Hidden>,
     pub name: String,
     /// `None` when the declared type has an error, which suppresses checks against it.
     pub ty: Option<TypeId>,

@@ -43,6 +43,7 @@ pub(super) fn signature<'a>(
                         field_index.insert(symbol, fields.len() as u32);
                     }
                     fields.push(Named {
+                        hidden: None,
                         name: name.to_string(),
                         ty,
                         span: ctx.tree.span(ty_node),
@@ -71,6 +72,7 @@ pub(super) fn signature<'a>(
                 let (name, ty_node) = named_pair(ctx, param)?;
                 let ty = resolve_type(ctx, names, ty_node)?;
                 params.push(Named {
+                    hidden: None,
                     name: name.to_string(),
                     ty,
                     span: ctx.tree.span(ty_node),

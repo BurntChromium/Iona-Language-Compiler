@@ -97,6 +97,8 @@ pub(crate) struct GroupUse {
 /// What inference shares across the bodies of a program.
 #[derive(Default)]
 pub(crate) struct State {
+    /// The module whose body is being checked: a field of a type `opaque` in another module is hidden.
+    pub module: u32,
     pub vars: Vars,
     pub diags: Vec<Diagnostic>,
     /// The signature of each definition, by index; `None` for a data type and for a definition

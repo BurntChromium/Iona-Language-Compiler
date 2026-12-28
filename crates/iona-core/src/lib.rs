@@ -29,7 +29,7 @@ pub use intrinsic::{
 };
 pub use lang::{Lang, LangItems};
 pub use program::{
-    AssocValue, Body, Bound, Def, DefKind, Disjoint, Evidence, FUNCTION_SCOPE, Form, Kind,
+    AssocValue, Body, Bound, Def, DefKind, Disjoint, Evidence, FUNCTION_SCOPE, Form, Hidden, Kind,
     MatchDrop, MoveWhy, NO_CANDIDATE, NO_EVIDENCE, NO_INST, Named, NodeRoots, Owner, PIPED_SEQ,
     Program, RefRoots, ScopeDrop, TestCase, Unnormalized, UseMode, copyable_in, is_owned_in,
     occurrence_result, push_list, read_list,

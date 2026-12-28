@@ -647,7 +647,12 @@ fn check_types(unit: &Unit) -> Result<(), VerifyError> {
                 .fields
                 .iter()
                 .enumerate()
-                .filter(|(_, field)| matches!(field.ty, DescTy::Data(j) if is_heap(j as usize)))
+                // A string is a heap record, so its field is a pointer like any heap data type's.
+                .filter(|(_, field)| match field.ty {
+                    DescTy::Data(j) => is_heap(j as usize),
+                    DescTy::Str => true,
+                    DescTy::Int | DescTy::Ref => false,
+                })
                 .map(|(k, _)| field_offset(k))
                 .collect();
             if layout.pointers != heap_fields {

@@ -126,7 +126,16 @@ const RAISERS: &[(Code, &[(&str, &str)])] = &[
     ),
     (Code::MissingModule, &[("iona-resolve", "")]),
     (Code::ImportCycle, &[("iona-resolve", "")]),
-    (Code::PrivateAccess, &[("iona-resolve", "")]),
+    (
+        Code::PrivateAccess,
+        &[
+            ("iona-resolve", "names that are not visible from the module"),
+            (
+                "iona-infer",
+                "fields hidden by `opaque`, which a receiver's type resolves",
+            ),
+        ],
+    ),
     (Code::PubImportNeedsList, &[("iona-resolve", "")]),
     (
         Code::MissingBody,

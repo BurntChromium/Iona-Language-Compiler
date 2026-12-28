@@ -104,6 +104,8 @@ pub(crate) struct CtorJob {
     pub def: DefId,
     pub index: u32,
     pub node: usize,
+    /// Set when the constructor's type is `opaque`, so its fields are hidden outside its module.
+    pub hidden: Option<iona_core::Hidden>,
 }
 
 /// The state of desugaring: the program being built, the diagnostics, the maps from resolver ids
@@ -513,6 +515,7 @@ impl<'r> Ds<'r> {
     /// A named slot of a constructor or a function.
     pub fn named(name: &str, ty: Option<TypeId>, span: Span) -> Named {
         Named {
+            hidden: None,
             name: name.to_string(),
             ty,
             span,

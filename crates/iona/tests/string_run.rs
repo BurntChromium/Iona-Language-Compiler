@@ -130,3 +130,45 @@ fn a_long_literal_and_a_long_concatenation_run() {
         (String::new(), Some("60000".to_string()))
     );
 }
+
+#[test]
+fn a_string_in_a_user_sum_runs() {
+    let text = "import std.string with String\ntype P { | P String }\nfn main () -> Int = match P \"a\" { | P s -> s.len }\n";
+    let (d, p) = check_and_run("sum", text);
+    assert_eq!(p.as_deref(), Some("1"), "{d}");
+}
+
+#[test]
+fn a_record_with_a_string_field_runs() {
+    let text = "import std.string with String\ntype R { name : String, n : Int }\nfn main () -> Int = {\n  let r = R { name = \"abc\", n = 2 }\n  r.name.len * 10 + r.n\n}\n";
+    let (d, p) = check_and_run("record", text);
+    assert_eq!(p.as_deref(), Some("32"), "{d}");
+}
+
+#[test]
+fn a_constructor_with_two_strings_runs() {
+    let text = "import std.string with String\ntype Q { | Q String String }\nfn main () -> Int = match Q \"ab\" \"c\" {\n  | Q a b -> a.len * 10 + b.len\n}\n";
+    let (d, p) = check_and_run("two", text);
+    assert_eq!(p.as_deref(), Some("21"), "{d}");
+}
+
+#[test]
+fn a_generic_type_instantiated_at_a_string_runs() {
+    let text = "import std.string with String\ntype Box[A] { | Full A | Empty }\nfn main () -> Int = match Full \"abc\" {\n  | Full s -> s.len\n  | Empty -> 0\n}\n";
+    let (d, p) = check_and_run("generic", text);
+    assert_eq!(p.as_deref(), Some("3"), "{d}");
+}
+
+#[test]
+fn an_option_holding_a_string_runs() {
+    let text = "import std.string with String\nfn main () -> Int = match Some \"abcd\" {\n  | Some s -> s.len\n  | None -> 0\n}\n";
+    let (d, p) = check_and_run("option", text);
+    assert_eq!(p.as_deref(), Some("4"), "{d}");
+}
+
+#[test]
+fn a_recursive_type_holding_strings_runs() {
+    let text = "import std.string with String\ntype L { | Nil | Cons String L }\nfn total (l : L) -> Int = match l {\n  | Nil -> 0\n  | Cons s rest -> s.len + total rest\n}\nfn main () -> Int = total (Cons \"ab\" (Cons \"cde\" Nil))\n";
+    let (d, p) = check_and_run("list", text);
+    assert_eq!(p.as_deref(), Some("5"), "{d}");
+}

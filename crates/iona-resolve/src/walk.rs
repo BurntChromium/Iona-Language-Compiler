@@ -804,6 +804,23 @@ impl Walker<'_, '_, '_> {
     }
 
     /// A single name in an expression or a pattern.
+    /// A constructor named like a type that `opaque` hides from this module: reported at the name,
+    /// and whether it was. A constructor that is not hidden is not reported here.
+    fn hidden_constructor(&mut self, sym: Sym, span: Span) -> bool {
+        let Some(owner) = self.lookup_type(sym) else {
+            return false;
+        };
+        let Some(&ctor) = self.mx.cx.members.get(&(owner, sym)) else {
+            return false;
+        };
+        if self.mx.cx.defs[ctor.0 as usize].kind != DefKind::Constructor || self.mx.visible(ctor) {
+            return false;
+        }
+        let text = self.mx.name_of(sym).to_string();
+        self.mx.private(span, &text, ctor);
+        true
+    }
+
     fn single_value(&mut self, head: Seg, role: Role) {
         if head.upper {
             match self.lookup_value(head.sym) {
@@ -813,6 +830,9 @@ impl Walker<'_, '_, '_> {
                     self.set(head.node, res);
                 }
                 _ => {
+                    if self.hidden_constructor(head.sym, head.span) {
+                        return;
+                    }
                     if role == Role::Ctor {
                         // A constructor of an error union's member, which inference finds by the
                         // expected type.

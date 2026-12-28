@@ -231,13 +231,16 @@ fn declare_type(ds: &mut Ds<'_>, decl: usize) {
             let ctor_text = ds.text(name_node);
             let ctor_span = ds.span(name_node);
             let def = ds.new_def(ctor_text, ctor_span, ctor_kind(data, index as u32));
+            let mut hidden = None;
             if let Res::Def(resolved) = ds.res_of(name_node) {
                 ds.core[resolved.0 as usize] = Some(def);
+                hidden = hidden_by_opaque(ds, resolved);
             }
             ctors.push(CtorJob {
                 def,
                 index: index as u32,
                 node,
+                hidden,
             });
         }
     }
@@ -306,13 +309,16 @@ fn implicit_ctor(
 ) -> CtorJob {
     let def = ds.new_def(text, span, ctor_kind(data, index));
     let sym = ds.res.def(rdef).name;
+    let mut hidden = None;
     if let Some(&member) = ds.res.members.get(&(rdef, sym)) {
         ds.core[member.0 as usize] = Some(def);
+        hidden = hidden_by_opaque(ds, member);
     }
     CtorJob {
         def,
         index,
         node: decl,
+        hidden,
     }
 }
 
@@ -465,6 +471,7 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<SymbolId
             let span = ds.span(node);
             let ty = ty.and_then(|t| field_type(ds, t));
             fields.push(Named {
+                hidden: ctor.hidden.clone(),
                 name: "value".to_string(),
                 ty,
                 span,
@@ -480,6 +487,7 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<SymbolId
                 let span = ds.span(k);
                 let ty = field_type(ds, k);
                 fields.push(Named {
+                    hidden: ctor.hidden.clone(),
                     name: String::new(),
                     ty,
                     span,
@@ -513,6 +521,7 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<SymbolId
                     field_index.insert(symbol, fields.len() as u32);
                 }
                 fields.push(Named {
+                    hidden: ctor.hidden.clone(),
                     name: text,
                     ty,
                     span,
@@ -522,6 +531,16 @@ fn ctor_fields(ds: &mut Ds<'_>, ctor: &CtorJob) -> (Vec<Named>, HashMap<SymbolId
         _ => {}
     }
     (fields, field_index)
+}
+
+/// Where a constructor's fields are hidden, when its type is `opaque`: from the resolution, which
+/// knows the declaring module.
+fn hidden_by_opaque(ds: &Ds<'_>, def: RDefId) -> Option<iona_core::Hidden> {
+    let found = ds.res.def(def);
+    found.opaque.then(|| iona_core::Hidden {
+        module: found.module.0,
+        module_name: ds.res.module_name(found.module).to_string(),
+    })
 }
 
 /// The type child of a node: its last child that is not a name, keyword or generic list.
@@ -571,6 +590,7 @@ fn signature(ds: &mut Ds<'_>, job: &FnJob) {
                 param_locals.push(local);
             }
             params.push(Named {
+                hidden: None,
                 name: text,
                 ty,
                 span,

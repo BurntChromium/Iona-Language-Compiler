@@ -45,6 +45,7 @@ pub(crate) struct Inst {
 /// subtrees are skipped here and swept when the forward pass reaches the receiver's end, in
 /// [`Frame::range`].
 pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefId, slot: u32) {
+    st.module = body.module;
     let Some(sig) = st.sigs[def.index()].clone() else {
         return;
     };

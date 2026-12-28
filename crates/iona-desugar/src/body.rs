@@ -108,6 +108,7 @@ enum Callee {
 /// Desugars the body of a function. Its parameters are its first locals, in order.
 pub(crate) fn function(ds: &mut Ds<'_>, decl: usize, expr: usize) -> Option<Body> {
     ds.body = Body::default();
+    ds.body.module = ds.module.0;
     let mut count = 0u32;
     if let Some(list) = ds.child(decl, NodeKind::Params) {
         for param in ds.kids(list) {

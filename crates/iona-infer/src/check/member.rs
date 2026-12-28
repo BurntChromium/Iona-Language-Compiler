@@ -179,12 +179,35 @@ fn read_field(st: &mut State, program: &Program, index: usize, data: DefId, args
         return;
     };
     let call = st.members[index].call;
-    let DefKind::Ctor { field_index, .. } = &program.defs[only.index()].kind else {
+    let DefKind::Ctor {
+        field_index,
+        fields,
+        ..
+    } = &program.defs[only.index()].kind
+    else {
         fail_member(st, index);
         return;
     };
     match field_index.get(&field) {
         Some(&field) => {
+            // A field of a type `opaque` in another module is hidden: it is read by no one else.
+            if let Some(hidden) = fields[field as usize].hidden.as_ref()
+                && hidden.module != st.module
+            {
+                st.diags.push(
+                    Diagnostic::new(
+                        Code::PrivateAccess,
+                        format!(
+                            "`{name}` is hidden by `opaque` in module `{}`",
+                            hidden.module_name
+                        ),
+                    )
+                    .with_primary(span, "not visible from this module")
+                    .with_secondary(fields[field as usize].span, "private, declared here"),
+                );
+                fail_member(st, index);
+                return;
+            }
             if let Some(call) = call {
                 call::dormant(st, call as usize);
             }
