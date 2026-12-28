@@ -325,18 +325,9 @@ impl BorrowTrie {
 /// Entry of a local in the V2 typing context (`VEntry` in `V2/Syntax.lean`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VEntry {
-    Val {
-        uniq: Uniq,
-        cap: Cap,
-    },
-    View {
-        root: u32,
-        steps: Vec<VStep>,
-    },
-    Mut {
-        root: u32,
-        steps: Vec<VStep>,
-    },
+    Val { uniq: Uniq, cap: Cap },
+    View { root: u32, steps: Vec<VStep> },
+    Mut { root: u32, steps: Vec<VStep> },
     Gone,
 }
 
@@ -371,6 +362,14 @@ pub enum V2Error {
     BorrowEscape { local: u32 },
 }
 
+/// Result of a `BelowV` branch join: the joined context and explicit Perceus drops for each arm.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinOutcome {
+    pub ctx: Vec<Option<VEntry>>,
+    pub drop_left: Vec<PerceusAction>,
+    pub drop_right: Vec<PerceusAction>,
+}
+
 /// Computes the `BelowV` join of two branch contexts (`V2/Typing.lean`):
 /// - Matching `Val` entries join uniqueness (`uniq ⊓ shared = shared`).
 /// - One-sided consumption of a `Value` emits an explicit `PerceusAction::Drop` on the arm that
@@ -379,7 +378,7 @@ pub enum V2Error {
 pub fn join_contexts(
     left: &[Option<VEntry>],
     right: &[Option<VEntry>],
-) -> Result<(Vec<Option<VEntry>>, Vec<PerceusAction>, Vec<PerceusAction>), V2Error> {
+) -> Result<JoinOutcome, V2Error> {
     let n = left.len().max(right.len());
     let mut joined = Vec::with_capacity(n);
     let mut drop_left = Vec::new();
@@ -392,13 +391,12 @@ pub fn join_contexts(
             (Some(VEntry::Gone), Some(VEntry::Gone))
             | (Some(VEntry::Gone), None)
             | (None, Some(VEntry::Gone)) => Some(VEntry::Gone),
-            (
-                Some(VEntry::Val { uniq: ul, cap: cl }),
-                Some(VEntry::Val { uniq: ur, cap: cr }),
-            ) => Some(VEntry::Val {
-                uniq: ul.join(*ur),
-                cap: cl.join(*cr),
-            }),
+            (Some(VEntry::Val { uniq: ul, cap: cl }), Some(VEntry::Val { uniq: ur, cap: cr })) => {
+                Some(VEntry::Val {
+                    uniq: ul.join(*ur),
+                    cap: cl.join(*cr),
+                })
+            }
             (Some(VEntry::Val { cap, .. }), Some(VEntry::Gone) | None) => {
                 if cap.is_strict() {
                     return Err(V2Error::StrictBranchMismatch { local: i as u32 });
@@ -422,7 +420,11 @@ pub fn join_contexts(
         };
         joined.push(entry);
     }
-    Ok((joined, drop_left, drop_right))
+    Ok(JoinOutcome {
+        ctx: joined,
+        drop_left,
+        drop_right,
+    })
 }
 
 /// Checks `VDone` at a `blk`/`exit` boundary (`V2/Typing.lean`):
@@ -482,7 +484,7 @@ mod tests {
         assert!(!trie.borrow_mut(0, &[]));
         assert!(!trie.borrow_mut(0, &left));
         assert!(!trie.borrow_mut(0, &right));
-        assert!(trie.borrow_mut(0, &[]) == false);
+        assert!(!trie.borrow_mut(0, &[]));
         // Distinct split children do not conflict with each other.
         assert_ne!(left, right);
         trie.end_borrow(0, &left, RefMode::Mut);
@@ -525,17 +527,17 @@ mod tests {
             }),
             Some(VEntry::Gone),
         ];
-        let (joined, drop_l, drop_r) = join_contexts(&l, &r).expect("join ok");
+        let out = join_contexts(&l, &r).expect("join ok");
         assert_eq!(
-            joined[0],
+            out.ctx[0],
             Some(VEntry::Val {
                 uniq: Uniq::Shared,
                 cap: Cap::Value,
             })
         );
-        assert_eq!(joined[1], Some(VEntry::Gone));
-        assert_eq!(drop_l, vec![PerceusAction::Drop { local: 1 }]);
-        assert!(drop_r.is_empty());
+        assert_eq!(out.ctx[1], Some(VEntry::Gone));
+        assert_eq!(out.drop_left, vec![PerceusAction::Drop { local: 1 }]);
+        assert!(out.drop_right.is_empty());
 
         let s_l = vec![Some(VEntry::Val {
             uniq: Uniq::Uniq,
@@ -563,7 +565,10 @@ mod tests {
             root: 1,
             steps: vec![],
         })];
-        assert_eq!(check_vdone(0, &esc), Err(V2Error::BorrowEscape { local: 0 }));
+        assert_eq!(
+            check_vdone(0, &esc),
+            Err(V2Error::BorrowEscape { local: 0 })
+        );
 
         let leak = vec![
             Some(VEntry::Val {

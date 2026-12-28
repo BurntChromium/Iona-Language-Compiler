@@ -275,9 +275,12 @@ fn cap_of(
         Ty::Param { .. } | Ty::Proj { .. } => Cap::Value,
         Ty::Data(d) => cap_data(d, types, defs, instances, recursive, owners, memo),
         // An error union's capability is the join of its members'.
-        Ty::Union(index) => types.union_members(index).iter().fold(Cap::Plain, |acc, &m| {
-            acc.join(cap_data(m, types, defs, instances, recursive, owners, memo))
-        }),
+        Ty::Union(index) => types
+            .union_members(index)
+            .iter()
+            .fold(Cap::Plain, |acc, &m| {
+                acc.join(cap_data(m, types, defs, instances, recursive, owners, memo))
+            }),
         Ty::Apply(..) => {
             let (head, args) = spine(types, t);
             match types.get(head) {
@@ -351,7 +354,9 @@ fn cap_data(
             ctor_fields_of(defs, ctor)
                 .iter()
                 .fold(acc, |acc, field| match field.ty {
-                    Some(ty) => acc.join(cap_of(ty, types, defs, instances, recursive, owners, memo)),
+                    Some(ty) => {
+                        acc.join(cap_of(ty, types, defs, instances, recursive, owners, memo))
+                    }
                     None => acc,
                 })
         }),
