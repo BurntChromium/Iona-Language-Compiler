@@ -44,6 +44,36 @@ pub fn tail_loop_result(n: usize) -> u64 {
     n * (n + 1) / 2
 }
 
+/// A tail-recursive loop that allocates a 16-byte object, writes and reads a word, and frees it
+/// `n` times. Measures heap allocation, handle lookup, payload access, and free throughput.
+pub fn alloc_free_loop(n: usize) -> String {
+    format!(
+        "layout cell 16 8\n\
+         const count {n}\n\
+         entry main main\n\
+         fn churn(n, acc) -> 1 regs 5\n\
+         \x20 loadi r2, 0\n\
+         \x20 eq r3, n, r2\n\
+         \x20 jf r3, step\n\
+         \x20 ret acc, 1\n\
+         step:\n\
+         \x20 alloc r3, cell\n\
+         \x20 st64 r3[0], n\n\
+         \x20 ld64 r4, r3[0]\n\
+         \x20 free r3\n\
+         \x20 add r1, acc, r4\n\
+         \x20 addi r0, n, -1\n\
+         \x20 tail r0, churn\n\
+         end\n\
+         fn main() -> 1 regs 3\n\
+         \x20 loadk r0, count\n\
+         \x20 loadi r1, 0\n\
+         \x20 call r0, churn\n\
+         \x20 ret r0, 1\n\
+         end\n"
+    )
+}
+
 /// `n` functions, each with a branch, a call to the next one and a return. The text grows
 /// linearly with `n`, and it exercises label resolution, calls and the verifier's checks.
 pub fn many_functions(n: usize) -> String {
