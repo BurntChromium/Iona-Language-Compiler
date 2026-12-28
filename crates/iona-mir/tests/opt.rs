@@ -94,3 +94,25 @@ fn main() -> (i64) {
 ";
     assert_same(src, "main", &[], vec![7]);
 }
+
+#[test]
+fn slot_promote_agrees() {
+    let src = "\
+module slotp
+entry main main
+fn main() -> (i64) {
+  $s: 8, 8;
+  ^entry():
+    %p = slot $s;
+    %a = const i64 19;
+    store 64 %p+0, %a;
+    %b: i64 = load 64 %p+0;
+    %c = const i64 23;
+    %d = add %b, %c;
+    store 64 %p+0, %d;
+    %e: i64 = load 64 %p+0;
+    return %e
+}
+";
+    assert_same(src, "main", &[], vec![42]);
+}

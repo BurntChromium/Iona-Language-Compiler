@@ -8,6 +8,7 @@
 pub mod dce;
 pub mod self_tail_loop;
 pub mod simplify;
+pub mod slot_promote;
 
 use crate::model::{FuncId, Function, Module};
 use crate::verify::{VerifyError, verify};
@@ -27,6 +28,7 @@ pub enum OptLevel {
 /// Closed enumeration of MIR optimization passes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PassId {
+    SlotPromote,
     Simplify,
     DeadCode,
     SelfTailLoop,
@@ -42,6 +44,11 @@ pub struct PassInfo {
 
 /// Static pass table read by the pass manager, CLI, and benchmarks.
 pub const PASSES: &[PassInfo] = &[
+    PassInfo {
+        id: PassId::SlotPromote,
+        name: "slot-promote",
+        min_level: OptLevel::O1,
+    },
     PassInfo {
         id: PassId::Simplify,
         name: "simplify",
@@ -114,6 +121,7 @@ impl OptSettings {
 /// Runs one pass over a single function, returning `true` if the function changed.
 pub fn run_pass(pass: PassId, func_id: FuncId, func: &mut Function) -> bool {
     match pass {
+        PassId::SlotPromote => slot_promote::run(func),
         PassId::Simplify => simplify::run(func),
         PassId::DeadCode => dce::run(func),
         PassId::SelfTailLoop => self_tail_loop::run(func_id, func),

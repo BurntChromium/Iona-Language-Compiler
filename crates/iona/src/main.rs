@@ -8,9 +8,10 @@ use iona_base::{
     Bug, Code, Diagnostic, Options, Severity, SourceMap, color_enabled, exit_status, render,
     render_bug, sort_diagnostics,
 };
+use iona_mir::opt::{OptLevel, OptSettings};
 use iona_vm::Limits;
 
-const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona resolve <file>\n       iona desugar <file>\n       iona check <file>\n       iona run [--stats] <file>\n       iona test <file>";
+const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona resolve <file>\n       iona desugar <file>\n       iona check <file>\n       iona run [--stats] [-O0|-O1|-O2] <file>\n       iona test [-O0|-O1|-O2] <file>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -21,9 +22,54 @@ fn main() -> ExitCode {
         ["resolve", path] => resolve_file(path),
         ["desugar", path] => desugar_file(path),
         ["check", path] => check_file(path),
-        ["run", path] => run_file(path, false),
-        ["run", "--stats", path] => run_file(path, true),
-        ["test", path] => test_file(path),
+        ["run", rest @ ..] => {
+            let mut stats = false;
+            let mut level = OptLevel::O1;
+            let mut path: Option<&str> = None;
+            for &arg in rest {
+                match arg {
+                    "--stats" => stats = true,
+                    "-O0" => level = OptLevel::O0,
+                    "-O1" => level = OptLevel::O1,
+                    "-O2" => level = OptLevel::O2,
+                    other if !other.starts_with('-') && path.is_none() => path = Some(other),
+                    _ => {
+                        eprintln!("{USAGE}");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
+            match path {
+                Some(path) => run_file(path, stats, &OptSettings::with_level(level)),
+                None => {
+                    eprintln!("{USAGE}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        ["test", rest @ ..] => {
+            let mut level = OptLevel::O1;
+            let mut path: Option<&str> = None;
+            for &arg in rest {
+                match arg {
+                    "-O0" => level = OptLevel::O0,
+                    "-O1" => level = OptLevel::O1,
+                    "-O2" => level = OptLevel::O2,
+                    other if !other.starts_with('-') && path.is_none() => path = Some(other),
+                    _ => {
+                        eprintln!("{USAGE}");
+                        return ExitCode::from(1);
+                    }
+                }
+            }
+            match path {
+                Some(path) => test_file(path, &OptSettings::with_level(level)),
+                None => {
+                    eprintln!("{USAGE}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(1)
@@ -147,7 +193,7 @@ fn check_file(path: &str) -> ExitCode {
 ///
 /// Exit status: 0 when `main` returns, 1 when the program has errors, 2 when the run stops,
 /// and 101 for a compiler bug, as [`iona_base::exit_status`] gives.
-fn run_file(path: &str, stats: bool) -> ExitCode {
+fn run_file(path: &str, stats: bool, opt: &OptSettings) -> ExitCode {
     let mut map = SourceMap::new();
     let read = match pipeline::load_program(&mut map, std::path::Path::new(path)) {
         Ok(read) => read,
@@ -171,7 +217,7 @@ fn run_file(path: &str, stats: bool) -> ExitCode {
         return ExitCode::from(exit_status(&diagnostics, false));
     }
 
-    match pipeline::run_main(&read.program, &map, &Limits::default()) {
+    match pipeline::run_main_with_opt(&read.program, &map, &Limits::default(), opt) {
         Ok(Ran::Value { text, run }) => {
             println!("{text}");
             if stats {
@@ -207,7 +253,7 @@ fn run_file(path: &str, stats: bool) -> ExitCode {
 ///
 /// Exit status: 0 when every test passes, 1 when a test fails or stops or the program has errors,
 /// and 101 for a compiler bug, which a fault of a test is.
-fn test_file(path: &str) -> ExitCode {
+fn test_file(path: &str, opt: &OptSettings) -> ExitCode {
     let mut map = SourceMap::new();
     let read = match pipeline::load_program(&mut map, std::path::Path::new(path)) {
         Ok(read) => read,
@@ -225,18 +271,19 @@ fn test_file(path: &str) -> ExitCode {
     {
         return ExitCode::from(exit_status(&read.diagnostics, !read.bugs.is_empty()));
     }
-    let runs = match pipeline::run_tests(&read.program, &map, &Limits::default(), true) {
-        Ok(runs) => runs,
-        Err(Failure::Unsupported { what, span, item }) => {
-            let diagnostic = pipeline::unsupported_diagnostic(what, item, span);
-            report(&map, std::slice::from_ref(&diagnostic), &[]);
-            return ExitCode::from(exit_status(std::slice::from_ref(&diagnostic), false));
-        }
-        Err(Failure::Fault(message) | Failure::Bug(message)) => {
-            eprintln!("iona: compiler bug: {message}");
-            return ExitCode::from(101);
-        }
-    };
+    let runs =
+        match pipeline::run_tests_with_opt(&read.program, &map, &Limits::default(), true, opt) {
+            Ok(runs) => runs,
+            Err(Failure::Unsupported { what, span, item }) => {
+                let diagnostic = pipeline::unsupported_diagnostic(what, item, span);
+                report(&map, std::slice::from_ref(&diagnostic), &[]);
+                return ExitCode::from(exit_status(std::slice::from_ref(&diagnostic), false));
+            }
+            Err(Failure::Fault(message) | Failure::Bug(message)) => {
+                eprintln!("iona: compiler bug: {message}");
+                return ExitCode::from(101);
+            }
+        };
     let (mut passed, mut failed, mut stopped, mut bugs) = (0, 0, 0, 0);
     for run in &runs {
         let at = map.line_col(run.span.file, run.span.start);

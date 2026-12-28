@@ -13,6 +13,7 @@ use iona_bc::unit::StopCode;
 use iona_bc::verify::verify as verify_unit;
 use iona_core::{DefId, Program, Read};
 use iona_mir::build::build;
+use iona_mir::opt::{self, OptSettings};
 use iona_mir::{emit, verify};
 use iona_sir::Module;
 use iona_vm::{Limits, Outcome, Run, load, read_outcome, render, run_function_consuming};
@@ -108,10 +109,20 @@ pub fn read_and_check(map: &mut SourceMap, file: FileId) -> Read {
     read
 }
 
-/// Runs `main` of a checked program on the VM under `limits`.
+/// Runs `main` of a checked program on the VM under `limits` with default optimization (`O1`).
 pub fn run_main(program: &Program, map: &SourceMap, limits: &Limits) -> Result<Ran, Failure> {
+    run_main_with_opt(program, map, limits, &OptSettings::default())
+}
+
+/// Runs `main` of a checked program on the VM under `limits` and explicit `opt` settings.
+pub fn run_main_with_opt(
+    program: &Program,
+    map: &SourceMap,
+    limits: &Limits,
+    opt: &OptSettings,
+) -> Result<Ran, Failure> {
     let (module, origins) = iona_sir::lower_with_defs(program, map).map_err(lower_failure)?;
-    let (loaded, fn_defs) = compile(program, &module, &origins)?;
+    let (loaded, fn_defs) = compile(program, &module, &origins, opt)?;
     run_loaded_main(&loaded, main_function(program, &fn_defs)?, limits)
 }
 
@@ -131,7 +142,7 @@ pub fn run_main_and_tests(
     entry_only: bool,
 ) -> Result<Both, Failure> {
     let (module, origins) = iona_sir::lower_tests_with_defs(program, map).map_err(lower_failure)?;
-    let (loaded, fn_defs) = compile(program, &module, &origins)?;
+    let (loaded, fn_defs) = compile(program, &module, &origins, &OptSettings::default())?;
     let main = main_function(program, &fn_defs).and_then(|f| run_loaded_main(&loaded, f, limits));
     let tests = run_loaded_tests(&loaded, &fn_defs, program, limits, entry_only);
     Ok(Both { main, tests })
@@ -144,6 +155,7 @@ fn compile(
     program: &Program,
     module: &Module,
     origins: &iona_sir::Origins,
+    opt: &OptSettings,
 ) -> Result<(iona_vm::Program, Vec<DefId>), Failure> {
     let mut program = program.clone();
     let (module, fn_defs) =
@@ -164,7 +176,7 @@ fn compile(
             }
             iona_sir::MonoError::Bug(detail) => Failure::Bug(format!("monomorphization: {detail}")),
         })?;
-    Ok((load_module(&module)?, fn_defs))
+    Ok((load_module(&module, opt)?, fn_defs))
 }
 
 /// The function of the program's `main`, by its id in the loaded unit.
@@ -207,12 +219,15 @@ fn lower_failure(error: iona_sir::LowerError) -> Failure {
     }
 }
 
-/// Compiles a lowered module to a loaded unit: SIR verify, build, MIR verify, emit, bytecode
-/// verify, load. Every entry of the module is an entry of the unit.
-fn load_module(module: &Module) -> Result<iona_vm::Program, Failure> {
+/// Compiles a lowered module to a loaded unit: SIR verify, build, MIR verify, optimize, emit,
+/// bytecode verify, load. Every entry of the module is an entry of the unit.
+fn load_module(module: &Module, opt: &OptSettings) -> Result<iona_vm::Program, Failure> {
     iona_sir::verify(module).map_err(|e| Failure::Bug(format!("sir verify: {e}")))?;
     let mir = build(module).map_err(|e| Failure::Bug(format!("build: {e}")))?;
     let verified = verify(mir).map_err(|e| Failure::Bug(format!("mir verify: {e}")))?;
+    let optimized =
+        opt::run(verified.module, opt).map_err(|e| Failure::Bug(format!("mir opt: {e}")))?;
+    let verified = verify(optimized).map_err(|e| Failure::Bug(format!("mir verify: {e}")))?;
     let unit = emit(verified).map_err(|e| Failure::Bug(format!("emit: {e}")))?;
     let bytes = encode(&unit);
     let unit = decode(&bytes).map_err(|e| Failure::Bug(format!("decode: {e:?}")))?;
@@ -309,14 +324,26 @@ pub struct TestRun {
 /// Runs the tests of a checked program, in declaration order. The module is lowered and compiled
 /// once; each test is then one entry of the loaded unit, run on its own heap. With `entry_only`,
 /// only the tests of the entry module run.
+/// Runs the tests of a checked program with default optimization (`O1`).
 pub fn run_tests(
     program: &Program,
     map: &SourceMap,
     limits: &Limits,
     entry_only: bool,
 ) -> Result<Vec<TestRun>, Failure> {
+    run_tests_with_opt(program, map, limits, entry_only, &OptSettings::default())
+}
+
+/// Runs the tests of a checked program with explicit `opt` settings.
+pub fn run_tests_with_opt(
+    program: &Program,
+    map: &SourceMap,
+    limits: &Limits,
+    entry_only: bool,
+    opt: &OptSettings,
+) -> Result<Vec<TestRun>, Failure> {
     let (module, origins) = iona_sir::lower_tests_with_defs(program, map).map_err(lower_failure)?;
-    let (loaded, fn_defs) = compile(program, &module, &origins)?;
+    let (loaded, fn_defs) = compile(program, &module, &origins, opt)?;
     run_loaded_tests(&loaded, &fn_defs, program, limits, entry_only)
 }
 

@@ -81,7 +81,7 @@ pub fn run(func: &mut Function) -> bool {
 
 /// Compacts `func.values` to only defined values (block params + surviving instruction results)
 /// and remaps every `ValueId` reference in O(N) time.
-fn compact_values(func: &mut Function) {
+pub(super) fn compact_values(func: &mut Function) {
     let mut defined = vec![false; func.values.len()];
     for block in &func.blocks {
         for &p in &func.lists[block.params.ix()] {
@@ -124,7 +124,7 @@ fn compact_values(func: &mut Function) {
     }
 }
 
-fn remap_op(op: &mut Op, remap: &[ValueId]) {
+pub(super) fn remap_op(op: &mut Op, remap: &[ValueId]) {
     match op {
         Op::Const { .. } | Op::FuncAddr(_) | Op::SlotAddr(_) | Op::Alloc(_) => {}
         Op::Bin { a, b, .. } | Op::Ovf { a, b, .. } => {
