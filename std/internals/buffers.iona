@@ -14,11 +14,6 @@ lang "buf" pub type Buf[T] {}
 // and CoW mutations on the buffer leave existing slices valid.
 lang "slice" pub type Slice[T] {}
 
-// An immutable buffer of plain elements, shared through a count: copying it shares the buffer, and
-// the buffer is freed when the last copy is dropped. It is made by freezing a buffer, which gives up
-// its fill mark, and it is read through slices of it, which a view of the frozen buffer borrows.
-lang "frozen" pub type Frozen[T] {}
-
 // The byte: a plain value that fits in 8 bits. A buffer of bytes takes one byte per element. It has no
 // operations of its own here; a literal of type Byte is an integer literal in the range 0 to 255 where a
 // Byte is expected.
@@ -72,9 +67,3 @@ pub fn slice_swap[T] (s : mut Slice[T]) (i : Int) (j : Int) -> Bool
 // the lengths agreed; when they do not, nothing is copied.
 pub fn slice_copy[T] (src : view Slice[T]) (dst : mut Slice[T]) -> Bool
 
-// Freezes a buffer of plain elements. The buffer is consumed, and its full slots are the frozen
-// buffer's elements.
-pub fn freeze[T] (b : Buf[T]) -> Frozen[T]
-
-// A slice of every element of a frozen buffer, retaining the buffer while alive.
-pub fn frozen_slice[T] (f : view Frozen[T]) -> Slice[T]

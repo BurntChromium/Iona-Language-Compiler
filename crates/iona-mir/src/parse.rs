@@ -610,7 +610,6 @@ impl<'a> Parser<'a> {
             Some(iona_bc::unit::DescTy::Int) => Ok(DescTy::Int),
             Some(iona_bc::unit::DescTy::Ref) => Ok(DescTy::Ref),
             Some(iona_bc::unit::DescTy::Str) => Ok(DescTy::Str),
-            Some(iona_bc::unit::DescTy::Frozen) => Ok(DescTy::Frozen),
             Some(_) => self.error(offset, format!("`{text}` is not a type")),
             None => match self.types.get(&name) {
                 Some(&id) => Ok(DescTy::Data(id.ix() as u32)),

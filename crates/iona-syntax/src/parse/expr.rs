@@ -203,7 +203,7 @@ impl<'a> Parser<'a> {
     }
 
     fn starts_form(&self) -> bool {
-        matches!(self.kind(), K::Match | K::If | K::Fn | K::Speculate)
+        matches!(self.kind(), K::Match | K::If | K::Fn)
     }
 
     fn form(&mut self) -> Res {
@@ -211,7 +211,6 @@ impl<'a> Parser<'a> {
             K::Match => self.match_expr(),
             K::If => self.if_expr(),
             K::Fn => self.lambda(),
-            K::Speculate => self.speculate(),
             _ => self.expected("an expression"),
         }
     }
@@ -556,16 +555,6 @@ impl<'a> Parser<'a> {
         while let Some((s, kw)) = pending.pop() {
             self.finish(N::If, kw, s);
         }
-        Ok(())
-    }
-
-    /// `speculate block`.
-    fn speculate(&mut self) -> Res {
-        let s = self.start();
-        let kw = self.expect(K::Speculate, "`speculate`")?;
-        self.leaf(N::Kw, kw);
-        self.block()?;
-        self.finish(N::Speculate, kw, s);
         Ok(())
     }
 

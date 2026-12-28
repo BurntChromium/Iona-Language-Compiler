@@ -224,8 +224,6 @@ fn desc_ty(m: &sir::Module, ty: sir::TyId) -> DescTy {
         sir::Ty::Data(d) if m.is_byte_data(d) => DescTy::Int,
         // A string is printed as its text, not as the record that holds its bytes.
         sir::Ty::Data(d) if m.is_string_data(d) => DescTy::Str,
-        // A frozen buffer is a counted object, released by the printer, not a constructor's record.
-        sir::Ty::Data(d) if m.is_frozen(d) => DescTy::Frozen,
         sir::Ty::Data(d) => DescTy::Data(d.0),
         sir::Ty::Param { .. } | sir::Ty::Proj { .. } | sir::Ty::Apply(..) => {
             unreachable!("the back end sees no type parameter: build checks the module first")
@@ -362,7 +360,7 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
             buf_object_drop: None,
         });
         next += 3;
-        if src.is_buffer(data_id) || src.is_frozen(data_id) {
+        if src.is_buffer(data_id) {
             let id = FuncId(next);
             next += 1;
             cx.glue[d].as_mut().expect("just set").object_drop = Some(id);
@@ -436,13 +434,6 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
             }
             bodies[object_drop.0 as usize] =
                 Some(glue::slice_object_drop(&mut cx, buf_object_drop, &oname));
-            bodies[g.drop.0 as usize] = Some(glue::frozen_drop(&mut cx, object_drop, &tname));
-            bodies[g.copy_into.0 as usize] = Some(glue::frozen_copy_into(&mut cx, &cname));
-        } else if let Some(object_drop) = g.object_drop {
-            // A frozen buffer is counted: a copy retains the object, and a drop releases it, so the
-            // object's own drop runs once, when the last copy goes.
-            let oname = glue::glue_name(&cx, data, "object_drop");
-            bodies[object_drop.0 as usize] = Some(glue::frozen_object_drop(&mut cx, data, &oname));
             bodies[g.drop.0 as usize] = Some(glue::frozen_drop(&mut cx, object_drop, &tname));
             bodies[g.copy_into.0 as usize] = Some(glue::frozen_copy_into(&mut cx, &cname));
         } else if cx.members[rep].len() > 1 {

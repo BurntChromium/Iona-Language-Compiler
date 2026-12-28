@@ -691,7 +691,7 @@ impl Module {
 
     /// The element type of a buffer or slice data type, which is its first argument.
     pub fn data_element(&self, data: DataId) -> Option<TyId> {
-        if self.is_buffer(data) || self.is_slice(data) || self.is_frozen(data) {
+        if self.is_buffer(data) || self.is_slice(data) {
             self.datas[data.ix()].args.first().copied()
         } else {
             None
@@ -721,11 +721,6 @@ impl Module {
     /// printer reads as text.
     pub fn is_string_data(&self, data: DataId) -> bool {
         self.datas[data.ix()].lang == Some(Lang::String)
-    }
-
-    /// Whether a data type is a frozen buffer: the buffer's object, shared through a count.
-    pub fn is_frozen(&self, data: DataId) -> bool {
-        self.datas[data.ix()].lang == Some(Lang::Frozen)
     }
 
     /// Whether an intrinsic is generic: one of its parameter or result types mentions a type parameter.
@@ -965,7 +960,7 @@ impl Module {
     pub fn expected_tag(&self, data: DataId) -> bool {
         !matches!(
             self.datas[data.ix()].lang,
-            Some(Lang::Buf | Lang::Slice | Lang::Frozen)
+            Some(Lang::Buf | Lang::Slice)
         ) && self.ctors_of(data).iter().all(|c| c.fields.len == 0)
     }
 }

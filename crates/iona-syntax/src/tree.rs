@@ -207,8 +207,6 @@ pub enum NodeKind {
     /// `if cond block [else (block | if)]`. Children: `Kw` (if), the condition, the block, and
     /// the `Block` or nested `If` of the else branch, if any.
     If,
-    /// `speculate block`. Children: `Kw` (speculate), `Block`.
-    Speculate,
     /// `let pattern [: type] = value`. Children: `Kw` (let), the pattern, `Ann`?, the value.
     Let,
     /// `: type`. Token: the colon. Children: the type.

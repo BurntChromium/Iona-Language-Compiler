@@ -650,7 +650,7 @@ fn check_types(unit: &Unit) -> Result<(), VerifyError> {
                 // A string is a heap record, so its field is a pointer like any heap data type's.
                 .filter(|(_, field)| match field.ty {
                     DescTy::Data(j) => is_heap(j as usize),
-                    DescTy::Str | DescTy::Frozen => true,
+                    DescTy::Str => true,
                     DescTy::Int | DescTy::Ref => false,
                 })
                 .map(|(k, _)| field_offset(k))

@@ -141,9 +141,7 @@ fn intrinsic_op(prim: Primitive, args: &[ValueId]) -> Option<Op> {
         | Primitive::SliceAtEdit
         | Primitive::SliceSwap
         | Primitive::SliceCopy
-        | Primitive::BytesCompare
-        | Primitive::Freeze
-        | Primitive::FrozenSlice => None,
+        | Primitive::BytesCompare => None,
     }
 }
 
@@ -509,7 +507,6 @@ impl<'c, 'a> Lower<'c, 'a> {
                 | Primitive::BufAtEdit
                 | Primitive::BufSlice
                 | Primitive::BufSliceEdit
-                | Primitive::FrozenSlice
                 | Primitive::SliceLen
                 | Primitive::SliceAt
                 | Primitive::SliceAtEdit
@@ -632,9 +629,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                     |s, b| s.alloc_ctor(b, none, &[]),
                 )
             }
-            // A frozen buffer is the buffer's object, with the same fill mark, so its slice is the buffer's.
-            Primitive::Freeze => Ok(vals[0]),
-            Primitive::BufSlice | Primitive::BufSliceEdit | Primitive::FrozenSlice => {
+            Primitive::BufSlice | Primitive::BufSliceEdit => {
                 // Heap-allocate the slice header so Slice[T] is first-class, retain the backing
                 // buffer so it outlives CoW mutations and resizes. The returned Slice[T] is owned,
                 // so normal local/value drop glue handles its Op::Release.

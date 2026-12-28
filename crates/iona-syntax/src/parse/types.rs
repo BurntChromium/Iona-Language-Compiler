@@ -122,12 +122,12 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// `view atype`, `edit atype`, a function type, or an atomic type.
+    /// `view atype`, `mut atype`, a function type, or an atomic type.
     fn type_term(&mut self) -> Res {
         match self.kind() {
             K::View => self.type_ref(),
-            K::Edit if self.kind_at(1) != K::Fn => self.type_ref(),
-            K::Once | K::Edit | K::Fn => self.nested(|p| p.fn_type()),
+            K::Mut if self.kind_at(1) != K::Fn => self.type_ref(),
+            K::Once | K::Mut | K::Fn => self.nested(|p| p.fn_type()),
             _ => self.atype(),
         }
     }
@@ -140,14 +140,14 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// `[once] [edit] fn ( ) -> type [effects]`, with each parameter in parentheses.
+    /// `[once] [mut] fn ( ) -> type [effects]`, with each parameter in parentheses.
     fn fn_type(&mut self) -> Res {
         let s = self.start();
         if self.at(K::Once) {
             let t = self.bump();
             self.leaf(N::Kw, t);
         }
-        if self.at(K::Edit) {
+        if self.at(K::Mut) {
             let t = self.bump();
             self.leaf(N::Kw, t);
         }

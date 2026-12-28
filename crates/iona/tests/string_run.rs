@@ -199,30 +199,9 @@ fn a_string_shared_inside_a_recursive_type_prints_every_time() {
 }
 
 #[test]
-fn a_shared_frozen_buffer_in_a_result_is_released_once_per_reference() {
-    let text = "import std.internals.buffers with Buf, Frozen, buf_new, buf_push, freeze\n\
-type R { | R Frozen[Int] Frozen[Int] }\n\
-fn mk () -> R = {\n  let b = buf_new 2\n  let r = buf_push b 5\n  let f = freeze b\n  R f f\n}\n\
-fn main () -> R = mk ()\n";
-    assert_eq!(printed("frozen", text), "(R <frozen> <frozen>)");
-}
-
-#[test]
 fn a_string_copied_at_the_top_is_printed_and_released() {
     let text = "import std.string with String\nfn main () -> String = {\n  let s = \"ab\"\n  let u = s\n  s.concat u\n}\n";
     assert_eq!(printed("top", text), "abab");
-}
-
-#[test]
-fn a_shared_frozen_buffer_nested_in_a_recursive_type_is_released_once_per_reference() {
-    let text = "import std.internals.buffers with Buf, Frozen, buf_new, buf_push, freeze\n\
-type L { | Nil | Cons Frozen[Int] L }\n\
-fn mk () -> L = {\n  let b = buf_new 1\n  let r = buf_push b 9\n  let f = freeze b\n  Cons f (Cons f Nil)\n}\n\
-fn main () -> L = mk ()\n";
-    assert_eq!(
-        printed("frozen_list", text),
-        "(Cons <frozen> (Cons <frozen> Nil))"
-    );
 }
 
 /// Each test below imports the string type and reads its operators' results as `Int` digits.

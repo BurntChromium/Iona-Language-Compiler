@@ -52,8 +52,6 @@ pub enum Primitive {
     SliceSwap,
     SliceCopy,
     BytesCompare,
-    Freeze,
-    FrozenSlice,
 }
 
 /// The shape of a type an intrinsic takes or returns. A scalar is what the runtime computes on
@@ -85,10 +83,6 @@ pub enum Shape {
     SliceRef(RefMode),
     /// `ref[m] Slice[Byte]` for the mode of the reference: a view of a range of a buffer of bytes.
     ByteSliceRef(RefMode),
-    /// `Frozen[T]` owned by value.
-    Frozen,
-    /// `ref[m] Frozen[T]` for the mode of the reference.
-    FrozenRef(RefMode),
 }
 
 /// One row of the table: an intrinsic's identity, name and signature.
@@ -119,7 +113,6 @@ const BYTES_COMPARE: &[Shape] = &[
     Shape::ByteSliceRef(RefMode::View),
     Shape::ByteSliceRef(RefMode::View),
 ];
-const FROZEN_VIEW: &[Shape] = &[Shape::FrozenRef(RefMode::View)];
 const SLICE_VIEW_INDEX: &[Shape] = &[Shape::SliceRef(RefMode::View), Shape::Scalar(Int)];
 const SLICE_EDIT_INDEX: &[Shape] = &[Shape::SliceRef(RefMode::Mut), Shape::Scalar(Int)];
 const SLICE_EDIT_TWO_INDEX: &[Shape] = &[
@@ -235,18 +228,6 @@ pub const TABLE: &[Row] = &[
         name: "bytes_compare",
         params: BYTES_COMPARE,
         ret: Shape::Scalar(Int),
-    },
-    Row {
-        prim: Primitive::Freeze,
-        name: "freeze",
-        params: &[Shape::Buf],
-        ret: Shape::Frozen,
-    },
-    Row {
-        prim: Primitive::FrozenSlice,
-        name: "frozen_slice",
-        params: FROZEN_VIEW,
-        ret: Shape::Slice,
     },
     Row {
         prim: Primitive::Add,
@@ -373,8 +354,6 @@ impl Primitive {
                 | Primitive::SliceAtEdit
                 | Primitive::SliceSwap
                 | Primitive::SliceCopy
-                | Primitive::Freeze
-                | Primitive::FrozenSlice
         )
     }
 
@@ -526,11 +505,6 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
                 TyView::Ref(m, inner) => m == mode && self.slice_of_elem(inner),
                 _ => false,
             },
-            Shape::Frozen => self.frozen_of_elem(ty),
-            Shape::FrozenRef(mode) => match types.view(ty) {
-                TyView::Ref(m, inner) => m == mode && self.frozen_of_elem(inner),
-                _ => false,
-            },
         }
     }
 
@@ -577,17 +551,6 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
         match types.applied(ty) {
             Some((head, args)) if args.len() == 1 => {
                 types.is_role(head, Lang::Slice) && types.is_role(args[0], Lang::Byte)
-            }
-            _ => false,
-        }
-    }
-
-    /// Whether a type is `Frozen[T]` for the element `T`.
-    fn frozen_of_elem(&mut self, ty: S::Id) -> bool {
-        let types = self.types;
-        match types.applied(ty) {
-            Some((head, args)) if args.len() == 1 => {
-                types.is_role(head, Lang::Frozen) && self.matches(args[0], Shape::Elem, false)
             }
             _ => false,
         }
@@ -708,9 +671,6 @@ fn shape_name(shape: Shape) -> &'static str {
         Shape::OptionRef(RefMode::Mut) => "Option[edit T]",
         Shape::ResultElem => "Result[Unit, T]",
         Shape::ResultBuf => "Result[Unit, Buf[T]]",
-        Shape::Frozen => "Frozen[T]",
-        Shape::FrozenRef(RefMode::View) => "view Frozen[T]",
-        Shape::FrozenRef(RefMode::Mut) => "edit Frozen[T]",
     }
 }
 

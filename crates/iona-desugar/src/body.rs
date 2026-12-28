@@ -568,10 +568,6 @@ fn expr(ds: &mut Ds<'_>, node: usize) {
             ds.unsupported(span, "a lambda", "10f");
             ds.placeholder(span);
         }
-        NodeKind::Speculate => {
-            ds.unsupported(span, "`speculate`", "10f");
-            ds.placeholder(span);
-        }
         NodeKind::Match => match_expr(ds, node),
         NodeKind::If => if_expr(ds, node),
         NodeKind::Write => {

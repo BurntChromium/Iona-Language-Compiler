@@ -16,9 +16,6 @@ pub enum LangRole {
     /// A range of a buffer's full slots: a view of a buffer's contents, which exists only behind a
     /// reference. It is declared with no constructors and one type parameter, in the same internals.
     Slice,
-    /// A frozen buffer: an immutable buffer of plain elements, shared through a count. It is declared
-    /// with no constructors and one type parameter, in the same internals.
-    Frozen,
     /// The byte: one of the compiler's primitive types, a plain value that fits in 8 bits. It is declared
     /// with no constructors and no type parameter, in the same internals, and a buffer of it takes one
     /// byte per element.
@@ -54,7 +51,7 @@ pub enum LangRole {
 
 impl LangRole {
     /// Every role, in declaration order.
-    pub const ALL: [LangRole; 22] = [
+    pub const ALL: [LangRole; 21] = [
         LangRole::Bool,
         LangRole::Unit,
         LangRole::Option,
@@ -62,7 +59,6 @@ impl LangRole {
         LangRole::Never,
         LangRole::Buf,
         LangRole::Slice,
-        LangRole::Frozen,
         LangRole::Byte,
         LangRole::String,
         LangRole::StringNew,
@@ -88,7 +84,6 @@ impl LangRole {
             self,
             LangRole::Buf
                 | LangRole::Slice
-                | LangRole::Frozen
                 | LangRole::Byte
                 | LangRole::String
                 | LangRole::StringNew
@@ -108,7 +103,6 @@ impl LangRole {
             LangRole::Never => "never",
             LangRole::Buf => "buf",
             LangRole::Slice => "slice",
-            LangRole::Frozen => "frozen",
             LangRole::Byte => "byte",
             LangRole::String => "string",
             LangRole::StringNew => "string_new",

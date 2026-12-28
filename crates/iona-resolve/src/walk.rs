@@ -360,7 +360,6 @@ impl Walker<'_, '_, '_> {
             | N::Index
             | N::Record
             | N::FieldInit
-            | N::Speculate
             | N::If
             | N::Match => {
                 self.push_children(node, Role::Expr);

@@ -151,9 +151,6 @@ pub enum DescTy {
     Ref,
     /// A string: a value of the string type, which the printer prints as its text.
     Str,
-    /// A frozen buffer: a counted object of plain elements, which the printer releases without
-    /// printing its elements.
-    Frozen,
 }
 
 impl DescTy {
@@ -163,8 +160,6 @@ impl DescTy {
     pub const REF_WORD: &'static str = "ref";
     /// The word that names the string type in the textual forms.
     pub const STR_WORD: &'static str = "str";
-    /// The word that names the frozen buffer type in the textual forms.
-    pub const FROZEN_WORD: &'static str = "frozen";
 
     /// The scalar or reference type a word names, if it is one of the two keywords. A data type
     /// is named by its declaration, not by a keyword.
@@ -173,7 +168,6 @@ impl DescTy {
             Self::INT_WORD => Some(DescTy::Int),
             Self::REF_WORD => Some(DescTy::Ref),
             Self::STR_WORD => Some(DescTy::Str),
-            Self::FROZEN_WORD => Some(DescTy::Frozen),
             _ => None,
         }
     }

@@ -118,7 +118,6 @@ impl Writer<'_> {
             }
             DescTy::Ref => self.u8(2),
             DescTy::Str => self.u8(3),
-            DescTy::Frozen => self.u8(4),
         }
     }
     fn opt_desc(&mut self, ty: Option<DescTy>) {
@@ -370,7 +369,6 @@ impl Reader<'_> {
             1 => Ok(DescTy::Data(self.u32()?)),
             2 => Ok(DescTy::Ref),
             3 => Ok(DescTy::Str),
-            4 => Ok(DescTy::Frozen),
             _ => self.fail("a type kind is not known"),
         }
     }

@@ -243,7 +243,6 @@ pub(super) fn intrinsic_contract(
                     | Primitive::SliceAtEdit
                     | Primitive::SliceSwap
                     | Primitive::SliceCopy
-                    | Primitive::FrozenSlice
             )
         );
         if mode == RefMode::Mut && shape {

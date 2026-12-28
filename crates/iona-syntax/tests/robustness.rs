@@ -36,7 +36,6 @@ const PIECES: &[&str] = &[
     "match",
     "if",
     "else",
-    "speculate",
     "view",
     "mut",
     "once",

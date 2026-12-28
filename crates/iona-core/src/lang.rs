@@ -29,9 +29,6 @@ pub enum Lang {
     /// A range of a buffer's full slots. It has no constructors and one type parameter, and it
     /// appears only behind a reference ([Buffers](docs)).
     Slice,
-    /// A frozen buffer: an immutable buffer of plain elements, counted. It has no constructors and one
-    /// type parameter ([Buffers](docs)).
-    Frozen,
     /// The byte: a primitive of plain values that fit in 8 bits. It has no constructors and no type
     /// parameter ([Buffers](docs)).
     Byte,
@@ -42,7 +39,7 @@ pub enum Lang {
 
 impl Lang {
     /// Every role the core reads, in declaration order.
-    pub const ALL: [Lang; 10] = [
+    pub const ALL: [Lang; 9] = [
         Lang::Unit,
         Lang::Bool,
         Lang::Never,
@@ -50,7 +47,6 @@ impl Lang {
         Lang::Option,
         Lang::Buf,
         Lang::Slice,
-        Lang::Frozen,
         Lang::Byte,
         Lang::String,
     ];
@@ -65,7 +61,6 @@ impl Lang {
             Lang::Option => LangRole::Option,
             Lang::Buf => LangRole::Buf,
             Lang::Slice => LangRole::Slice,
-            Lang::Frozen => LangRole::Frozen,
             Lang::Byte => LangRole::Byte,
             Lang::String => LangRole::String,
         }
@@ -76,7 +71,7 @@ impl Lang {
     pub fn optional_in_prelude(self) -> bool {
         matches!(
             self,
-            Lang::Option | Lang::Buf | Lang::Slice | Lang::Frozen | Lang::Byte | Lang::String
+            Lang::Option | Lang::Buf | Lang::Slice | Lang::Byte | Lang::String
         )
     }
 

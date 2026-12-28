@@ -60,10 +60,6 @@ fn render_value(
                 DescTy::Int => out.push_str(&(word as i64).to_string()),
                 DescTy::Ref => out.push_str("&?"),
                 DescTy::Str => out.push_str(&format!("{:?}", string_at(heap, word, owned)?)),
-                DescTy::Frozen => {
-                    release_frozen(heap, word, owned)?;
-                    out.push_str("<frozen>");
-                }
                 DescTy::Data(index) => {
                     let desc = type_at(unit, index)?;
                     if !is_heap(desc) {
@@ -170,15 +166,6 @@ fn take_object<'u>(
     };
     let freed = release(heap, slot, owned)?;
     Ok((tag, ctor, field_words, freed))
-}
-
-/// Releases one reference to a frozen buffer, which has no references of its own.
-fn release_frozen(heap: &mut Heap, pointer: u64, owned: bool) -> Result<(), String> {
-    let slot = heap
-        .resolve(pointer)
-        .ok_or_else(|| "a frozen buffer is dangling".to_owned())?;
-    release(heap, slot, owned)?;
-    Ok(())
 }
 
 /// The text of a string value. A string is a record of one field, the bytes record, which holds the

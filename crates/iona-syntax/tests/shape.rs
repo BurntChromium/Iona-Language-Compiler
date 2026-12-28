@@ -93,7 +93,6 @@ fn show(c: &Checked, i: usize) -> String {
             format!("(match {} {})", show(c, kids[1]), arms.join(" "))
         }
         N::Arm => format!("[{} => {}]", show(c, kids[1]), show(c, kids[2])),
-        N::Speculate => format!("(speculate {})", show(c, kids[1])),
         N::Record => {
             let fields: Vec<String> = kids[1..].iter().map(|&f| show(c, f)).collect();
             format!("{}{{{}}}", show(c, kids[0]), fields.join(", "))
