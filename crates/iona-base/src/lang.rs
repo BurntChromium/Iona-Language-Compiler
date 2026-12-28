@@ -47,11 +47,13 @@ pub enum LangRole {
     Neg,
     /// Non-zero `Int` wrapper for total division and remainder (`/` and `%`).
     NonZeroInt,
+    /// Two disjoint slices produced by `slice_split_mut`.
+    Split,
 }
 
 impl LangRole {
     /// Every role, in declaration order.
-    pub const ALL: [LangRole; 21] = [
+    pub const ALL: [LangRole; 22] = [
         LangRole::Bool,
         LangRole::Unit,
         LangRole::Option,
@@ -73,6 +75,7 @@ impl LangRole {
         LangRole::Rem,
         LangRole::Neg,
         LangRole::NonZeroInt,
+        LangRole::Split,
     ];
     /// The number of roles, for tables indexed by `role as usize`.
     pub const COUNT: usize = LangRole::ALL.len();
@@ -90,6 +93,7 @@ impl LangRole {
                 | LangRole::StringPush
                 | LangRole::StringFinish
                 | LangRole::NonZeroInt
+                | LangRole::Split
         )
     }
 
@@ -117,6 +121,7 @@ impl LangRole {
             LangRole::Rem => "rem",
             LangRole::Neg => "neg",
             LangRole::NonZeroInt => "non_zero_int",
+            LangRole::Split => "split",
         }
     }
 

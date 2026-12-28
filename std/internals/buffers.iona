@@ -67,3 +67,14 @@ pub fn slice_swap[T] (s : mut Slice[T]) (i : Int) (j : Int) -> Bool
 // the lengths agreed; when they do not, nothing is copied.
 pub fn slice_copy[T] (src : view Slice[T]) (dst : mut Slice[T]) -> Bool
 
+// Two disjoint slices produced by splitting a slice at an index (V2 `splitMut`).
+lang "split" pub type Split[T] {
+  left : Slice[T]
+  right : Slice[T]
+}
+
+// Splits a slice into two disjoint slices at `mid` (clamped to `0..=len`), retaining the backing
+// buffer for each half so both halves can be mutated independently.
+pub fn slice_split_mut[T] (s : mut Slice[T]) (mid : Int) -> Split[T]
+
+

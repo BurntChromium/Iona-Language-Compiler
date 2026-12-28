@@ -220,6 +220,8 @@ fn record_lang(mx: &mut Mx<'_, '_>, role: Lang, def: DefId, decl: usize) {
                     Lang::String => ctors.is_empty() && has_fields,
                     // A non-zero int wraps one Int field.
                     Lang::NonZeroInt => ctors.is_empty() && has_fields,
+                    // A split is one record holding two disjoint slices.
+                    Lang::Split => ctors.is_empty() && has_fields,
                     _ => false,
                 }
         }

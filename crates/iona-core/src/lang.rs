@@ -37,11 +37,13 @@ pub enum Lang {
     String,
     /// Non-zero `Int` wrapper for total division and remainder.
     NonZeroInt,
+    /// Two disjoint slices produced by `slice_split_mut`.
+    Split,
 }
 
 impl Lang {
     /// Every role the core reads, in declaration order.
-    pub const ALL: [Lang; 10] = [
+    pub const ALL: [Lang; 11] = [
         Lang::Unit,
         Lang::Bool,
         Lang::Never,
@@ -52,6 +54,7 @@ impl Lang {
         Lang::Byte,
         Lang::String,
         Lang::NonZeroInt,
+        Lang::Split,
     ];
 
     /// The shared role this one is.
@@ -67,6 +70,7 @@ impl Lang {
             Lang::Byte => LangRole::Byte,
             Lang::String => LangRole::String,
             Lang::NonZeroInt => LangRole::NonZeroInt,
+            Lang::Split => LangRole::Split,
         }
     }
 
@@ -75,7 +79,13 @@ impl Lang {
     pub fn optional_in_prelude(self) -> bool {
         matches!(
             self,
-            Lang::Option | Lang::Buf | Lang::Slice | Lang::Byte | Lang::String | Lang::NonZeroInt
+            Lang::Option
+                | Lang::Buf
+                | Lang::Slice
+                | Lang::Byte
+                | Lang::String
+                | Lang::NonZeroInt
+                | Lang::Split
         )
     }
 

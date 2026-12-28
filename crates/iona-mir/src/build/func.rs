@@ -141,6 +141,7 @@ fn intrinsic_op(prim: Primitive, args: &[ValueId]) -> Option<Op> {
         | Primitive::SliceAtEdit
         | Primitive::SliceSwap
         | Primitive::SliceCopy
+        | Primitive::SliceSplitMut
         | Primitive::BytesCompare => None,
     }
 }
@@ -513,6 +514,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 | Primitive::SliceAtEdit
                 | Primitive::SliceSwap
                 | Primitive::SliceCopy
+                | Primitive::SliceSplitMut
         ) {
             let slot_ptr = vals[0];
             let loaded = self.load(slot_ptr, 0, Ty::Ptr);
@@ -725,6 +727,76 @@ impl<'c, 'a> Lower<'c, 'a> {
                 )[0];
                 Ok(out)
             }
+            Primitive::SliceSplitMut => {
+                let (buffer, start, len) = self.slice_fields(vals[0]);
+                let zero = self.const_i64(0);
+                // Clamp mid to [0, len].
+                let neg = self.e.op1(
+                    block,
+                    Ty::I64,
+                    Op::Bin {
+                        op: BinOp::Lt,
+                        a: vals[1],
+                        b: zero,
+                    },
+                );
+                let non_neg =
+                    self.branch_join_ty(neg, Ty::I64, |_, _| Ok(zero), |_, _| Ok(vals[1]))?;
+                let b_after_neg = self.block;
+                let too_big = self.e.op1(
+                    b_after_neg,
+                    Ty::I64,
+                    Op::Bin {
+                        op: BinOp::Lt,
+                        a: len,
+                        b: non_neg,
+                    },
+                );
+                let mid =
+                    self.branch_join_ty(too_big, Ty::I64, |_, _| Ok(len), |_, _| Ok(non_neg))?;
+                let b = self.block;
+                let r_start = self.e.op1(
+                    b,
+                    Ty::I64,
+                    Op::Bin {
+                        op: BinOp::Add,
+                        a: start,
+                        b: mid,
+                    },
+                );
+                let r_len = self.e.op1(
+                    b,
+                    Ty::I64,
+                    Op::Bin {
+                        op: BinOp::Sub,
+                        a: len,
+                        b: mid,
+                    },
+                );
+                let left = self.e.op1(b, Ty::Ptr, Op::Alloc(self.cx.slice_header));
+                self.e.op0(b, Op::Retain(buffer));
+                self.store(left, SLICE_BUFFER, buffer);
+                self.store(left, SLICE_START, start);
+                self.store(left, SLICE_LEN, mid);
+                let right = self.e.op1(b, Ty::Ptr, Op::Alloc(self.cx.slice_header));
+                self.e.op0(b, Op::Retain(buffer));
+                self.store(right, SLICE_BUFFER, buffer);
+                self.store(right, SLICE_START, r_start);
+                self.store(right, SLICE_LEN, r_len);
+                let split_ctor = match self.sir().ty(ret) {
+                    sir::Ty::Data(d) => {
+                        let ctors = self.sir().datas[d.ix()].ctors;
+                        if ctors.len == 1 {
+                            sir::CtorId(ctors.start)
+                        } else {
+                            return self
+                                .err("`Split` must have exactly one constructor".to_owned());
+                        }
+                    }
+                    _ => return self.err("`slice_split_mut` must return `Split[T]`".to_owned()),
+                };
+                self.alloc_ctor(b, split_ctor, &[left, right])
+            }
             Primitive::BufDelete => {
                 let outs = crate::build::glue::intrinsic_call(
                     self.cx,
@@ -763,11 +835,21 @@ impl<'c, 'a> Lower<'c, 'a> {
         yes: impl FnOnce(&mut Self, BlockId) -> Result<ValueId, BuildError>,
         no: impl FnOnce(&mut Self, BlockId) -> Result<ValueId, BuildError>,
     ) -> Result<ValueId, BuildError> {
+        self.branch_join_ty(flag, Ty::Ptr, yes, no)
+    }
+
+    fn branch_join_ty(
+        &mut self,
+        flag: ValueId,
+        ty: Ty,
+        yes: impl FnOnce(&mut Self, BlockId) -> Result<ValueId, BuildError>,
+        no: impl FnOnce(&mut Self, BlockId) -> Result<ValueId, BuildError>,
+    ) -> Result<ValueId, BuildError> {
         let head = self.block;
         let then = self.e.block();
         let otherwise = self.e.block();
         let join = self.e.block();
-        let result = self.e.param(join, Ty::Ptr);
+        let result = self.e.param(join, ty);
         let (t, o) = (self.e.target(then, &[]), self.e.target(otherwise, &[]));
         self.e.term(
             head,

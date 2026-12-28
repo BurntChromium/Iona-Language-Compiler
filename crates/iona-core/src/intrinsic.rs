@@ -52,6 +52,7 @@ pub enum Primitive {
     SliceSwap,
     SliceCopy,
     BytesCompare,
+    SliceSplitMut,
 }
 
 /// The shape of a type an intrinsic takes or returns. A scalar is what the runtime computes on
@@ -83,6 +84,8 @@ pub enum Shape {
     SliceRef(RefMode),
     /// `ref[m] Slice[Byte]` for the mode of the reference: a view of a range of a buffer of bytes.
     ByteSliceRef(RefMode),
+    /// `Split[T]`: two disjoint slices produced by `slice_split_mut`.
+    Split,
 }
 
 /// One row of the table: an intrinsic's identity, name and signature.
@@ -230,6 +233,12 @@ pub const TABLE: &[Row] = &[
         ret: Shape::Scalar(Int),
     },
     Row {
+        prim: Primitive::SliceSplitMut,
+        name: "slice_split_mut",
+        params: SLICE_EDIT_INDEX,
+        ret: Shape::Split,
+    },
+    Row {
         prim: Primitive::Add,
         name: "add",
         params: INT2,
@@ -354,6 +363,7 @@ impl Primitive {
                 | Primitive::SliceAtEdit
                 | Primitive::SliceSwap
                 | Primitive::SliceCopy
+                | Primitive::SliceSplitMut
         )
     }
 
@@ -503,6 +513,12 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
             Shape::Slice => self.slice_of_elem(ty),
             Shape::SliceRef(mode) => match types.view(ty) {
                 TyView::Ref(m, inner) => m == mode && self.slice_of_elem(inner),
+                _ => false,
+            },
+            Shape::Split => match types.applied(ty) {
+                Some((head, args)) if args.len() == 1 => {
+                    types.is_role(head, Lang::Split) && self.matches(args[0], Shape::Elem, false)
+                }
                 _ => false,
             },
         }
@@ -671,6 +687,7 @@ fn shape_name(shape: Shape) -> &'static str {
         Shape::OptionRef(RefMode::Mut) => "Option[edit T]",
         Shape::ResultElem => "Result[Unit, T]",
         Shape::ResultBuf => "Result[Unit, Buf[T]]",
+        Shape::Split => "Split[T]",
     }
 }
 

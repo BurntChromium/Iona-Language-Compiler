@@ -156,3 +156,38 @@ fn main () -> Int = use_nz 0\n";
         "expected TypeMismatch for literal 0 as NonZeroInt, got: {err_diags:?}"
     );
 }
+
+#[test]
+fn slice_split_mut_splits_buffer_into_disjoint_halves() {
+    let src = "import std.internals.buffers with Buf, Split, buf_new, buf_push, buf_slice_edit, slice_split_mut, slice_len, slice_at\n\
+fn main () -> Int = {\n\
+  let b = buf_new 4\n\
+  let _ = buf_push b 10\n\
+  let _ = buf_push b 20\n\
+  let _ = buf_push b 30\n\
+  let _ = buf_push b 40\n\
+  let s = buf_slice_edit b\n\
+  let p = slice_split_mut s 2\n\
+  let l0 = match slice_at p.left 0 { | Some v -> v | None -> 0 }\n\
+  let r1 = match slice_at p.right 1 { | Some v -> v | None -> 0 }\n\
+  slice_len p.left + slice_len p.right * 10 + l0 + r1\n\
+}\n";
+    let dir = std::env::temp_dir().join(format!("iona-v2-split-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("main.iona");
+    std::fs::write(&path, src).expect("write source");
+    let mut sources = SourceMap::new();
+    let loaded = load_program(&mut sources, &path).expect("load_program");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        !has_errors(&loaded.diagnostics),
+        "unexpected diagnostics: {:?}",
+        loaded.diagnostics
+    );
+    let ran = iona::pipeline::run_main(&loaded.program, &sources, &iona_vm::Limits::default())
+        .expect("run_main");
+    match ran {
+        iona::pipeline::Ran::Value { text, .. } => assert_eq!(text, "72"),
+        iona::pipeline::Ran::Stop { name, .. } => panic!("expected Value, stopped with {name}"),
+    }
+}
