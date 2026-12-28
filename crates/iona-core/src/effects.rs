@@ -88,6 +88,19 @@ impl EffectRow {
     pub fn covers(&self, atoms: &[Atom], id: AtomId) -> bool {
         covers_atom(&self.0, atoms, id)
     }
+
+    /// Returns the sorted union of two effect rows without duplicates.
+    pub fn union(&self, other: &EffectRow) -> EffectRow {
+        let mut combined = Vec::with_capacity(self.0.len() + other.0.len());
+        combined.extend_from_slice(&self.0);
+        combined.extend_from_slice(&other.0);
+        EffectRow::from_atoms(combined)
+    }
+
+    /// Whether every atom in `self` is allowed by `declared`.
+    pub fn is_covered_by(&self, declared: &CoveredSet, atoms: &[Atom]) -> bool {
+        self.0.iter().all(|&id| declared.covers(atoms, id))
+    }
 }
 
 /// Indexed view of a declared row for O(1) amortized [`CoveredSet::covers`] queries.
@@ -170,4 +183,66 @@ pub enum Declared {
 pub struct Effects {
     pub declared: Declared,
     pub row: EffectRow,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn covered_set_matches_covers_atom_on_all_combinations() {
+        let fs = SymbolId::new(0);
+        let net = SymbolId::new(1);
+        let read = SymbolId::new(2);
+        let write = SymbolId::new(3);
+        let atoms = vec![
+            Atom {
+                resource: fs,
+                op: None,
+                index: None,
+            },
+            Atom {
+                resource: fs,
+                op: Some(read),
+                index: None,
+            },
+            Atom {
+                resource: fs,
+                op: Some(read),
+                index: Some("/tmp".to_owned()),
+            },
+            Atom {
+                resource: fs,
+                op: Some(write),
+                index: Some("/tmp".to_owned()),
+            },
+            Atom {
+                resource: net,
+                op: Some(read),
+                index: None,
+            },
+            Atom {
+                resource: net,
+                op: None,
+                index: Some("local".to_owned()),
+            },
+        ];
+        let all_ids: Vec<AtomId> = (0..atoms.len()).map(AtomId::new).collect();
+        for &d in &all_ids {
+            let row = EffectRow::from_atoms(vec![d]);
+            let set = CoveredSet::from_row(row.atoms(), &atoms);
+            for &q in &all_ids {
+                assert_eq!(
+                    set.covers(&atoms, q),
+                    covers_atom(row.atoms(), &atoms, q),
+                    "declared={d:?} query={q:?}"
+                );
+            }
+        }
+        let u = EffectRow::from_atoms(vec![AtomId::new(1), AtomId::new(4)])
+            .union(&EffectRow::from_atoms(vec![AtomId::new(2), AtomId::new(4)]));
+        assert_eq!(u.atoms().len(), 3);
+        let set_all = CoveredSet::from_row(&[AtomId::new(0), AtomId::new(4)], &atoms);
+        assert!(u.is_covered_by(&set_all, &atoms));
+    }
 }
