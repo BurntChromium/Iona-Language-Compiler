@@ -349,8 +349,8 @@ the features that need both. One item is worked on at a time, in this order.
   carries the maps.
   - *Open from reference-rule review:* task boundaries are not yet covered by the reference rules.
   - *Proofs:* deferred — M:N scheduling, per-worker arenas with remote-free queues, and atomic
-    refcounts for `Frozen` apply known runtime techniques (formalized later if desired). Only
-    distinct-endpoint commutation (`P6` below) is genuinely new ground.
+    refcounts for cross-task `value` objects apply known runtime techniques (formalized later if
+    desired). Only distinct-endpoint commutation (`P6` below) is genuinely new ground.
 - [ ] **19. Build: packages, interfaces and incremental compilation.** Modules checked against
   their dependencies' interfaces ([architecture rule 8](iona-architecture.md#rules)),
   [parallel](iona-implementation.md#parallel-compilation) and
@@ -399,7 +399,7 @@ the features that need both. One item is worked on at a time, in this order.
 - Better memory and code generation ([later memory passes](iona-optimizer.md#later-memory-passes)):
   unconditional owned reuse (Perceus/FP² without runtime uniqueness checks), TRMC, loop/task
   scratch bump arenas and cold-point free draining, non-atomic → atomic RC promotion for
-  `Frozen[T]`, optimized register allocation, better heap layouts.
+  cross-task `value` objects, optimized register allocation, better heap layouts.
 - The [REPL](iona-implementation.md#repl).
 - Running a program across a network
   ([remote peers](iona-implementation.md#remote-peers)).
@@ -440,8 +440,8 @@ exists.
   `mut_cow_zero_copy_when_uniq` in [`Soundness.lean`](../formalization/Iona/V2/Soundness.lean)).
   Stored references are dropped in V2.
 - [ ] **Runtime scheduler and allocator.** Mechanizing the M:N work-stealing scheduler,
-  per-worker arenas with batched remote-free queues, and atomic refcounts for `Frozen` (deferred
-  because these apply known runtime techniques).
+  per-worker arenas with batched remote-free queues, and atomic refcounts for cross-task `value`
+  objects (deferred because these apply known runtime techniques).
 - [ ] **Termination.** Soundness of the size-change check with size contracts, and
   productivity of processes on iterative sessions ([totality](iona-semantics.md#totality),
   [implementation](iona-implementation.md#termination)).

@@ -75,7 +75,7 @@ The architecture leaves this open. **(V)**
 - **A. MIR only.** MIR no longer knows which pointer is an owner **(V)**, so turning copies into moves
   or references would have to rediscover ownership there.
 - **B. Ownership passes on SIR, everything else on MIR (recommended).** SIR already spells out each
-  copy, move, drop and reference root, and has a verifier for them.
+  retain, move, drop and borrow, and has a verifier for them.
 
 ### 4. Build most of 17a earlier?
 
@@ -176,7 +176,7 @@ One fixed list per level, with no repetition until nothing changes. Groups of in
 processed callees first, so the inliner sees optimized callees, as the task graph already plans.
 **(V)**
 
-1. SIR: copies to moves, then read-only copies to references.
+1. SIR: last retain to move, then read-only retain to borrow.
 2. MIR: promote slots; simplify (constants, copies, dead branches).
 3. MIR: self tail calls to loops; inline; simplify once more.
 4. MIR: common subexpressions; loop-invariant motion; dead code.
@@ -221,7 +221,7 @@ processed callees first, so the inliner sees optimized callees, as the task grap
 | Allocates, frees, returns a new object | Build MIR, per recursive group | MIR call class | Not built |
 | Termination | Terminate (17) | Nothing: every accepted function terminates | Assumed |
 | What a reference may point to | Own | SIR roots, then the MIR alias class | Roots reach SIR; every MIR class is empty **(V)** |
-| Uniqueness | Own | Static `uniq` vs `shared` tag (`V2/Syntax.lean` `Uniq`) | As above |
+| Uniqueness | Own | Static `uniq` vs `shared` tag (`V2/Syntax.lean` `Uniq`) | `own::v2` only; not yet lowered to SIR/MIR **(V)** |
 | Constants | The simplify pass | Rewritten into the code | Not built |
 | Operator results | `iona_bc::eval` | Called by the folder, never restated | Built, for the VM **(V)** |
 | Hints | The parser, checked in Resolve | Columns on core, SIR and MIR | Not built |
