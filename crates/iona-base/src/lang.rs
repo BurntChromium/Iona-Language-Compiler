@@ -23,6 +23,15 @@ pub enum LangRole {
     /// with no constructors and no type parameter, in the same internals, and a buffer of it takes one
     /// byte per element.
     Byte,
+    /// The string: a `Bytes` that is valid UTF-8. It is declared in the standard library's `string`
+    /// module, with one record constructor, and a string literal has this type.
+    String,
+    /// The function that starts a string literal's buffer of bytes, with room for a given count.
+    StringNew,
+    /// The function that adds a byte to a literal's buffer, growing it when it is full.
+    StringPush,
+    /// The function that freezes a literal's buffer into a `String`.
+    StringFinish,
     /// The equality trait family: `==` and `!=` call its method.
     Eq,
     /// The order trait family: `<` and `<=` call its methods, and `>` and `>=` negate them.
@@ -43,7 +52,7 @@ pub enum LangRole {
 
 impl LangRole {
     /// Every role, in declaration order.
-    pub const ALL: [LangRole; 17] = [
+    pub const ALL: [LangRole; 21] = [
         LangRole::Bool,
         LangRole::Unit,
         LangRole::Option,
@@ -53,6 +62,10 @@ impl LangRole {
         LangRole::Slice,
         LangRole::Frozen,
         LangRole::Byte,
+        LangRole::String,
+        LangRole::StringNew,
+        LangRole::StringPush,
+        LangRole::StringFinish,
         LangRole::Eq,
         LangRole::Ord,
         LangRole::Add,
@@ -70,7 +83,14 @@ impl LangRole {
     pub fn optional_in_std(self) -> bool {
         matches!(
             self,
-            LangRole::Buf | LangRole::Slice | LangRole::Frozen | LangRole::Byte
+            LangRole::Buf
+                | LangRole::Slice
+                | LangRole::Frozen
+                | LangRole::Byte
+                | LangRole::String
+                | LangRole::StringNew
+                | LangRole::StringPush
+                | LangRole::StringFinish
         )
     }
 
@@ -86,6 +106,10 @@ impl LangRole {
             LangRole::Slice => "slice",
             LangRole::Frozen => "frozen",
             LangRole::Byte => "byte",
+            LangRole::String => "string",
+            LangRole::StringNew => "string_new",
+            LangRole::StringPush => "string_push",
+            LangRole::StringFinish => "string_finish",
             LangRole::Eq => "eq",
             LangRole::Ord => "ord",
             LangRole::Add => "add",

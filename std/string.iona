@@ -1,0 +1,65 @@
+// Bytes and strings. A run of bytes is `len` bytes of a frozen buffer from `start`, and copies of it
+// share the buffer. A string is a run that is valid UTF-8. Both are opaque: their frozen buffer is
+// never named in their interface.
+import std.bool with Bool, True, False
+import std.option with Option, Some, None
+import std.result with Result, Ok, Err
+import std.internals.buffers with Buf, Frozen, Slice, Byte, buf_new, buf_push, buf_len, buf_capacity, buf_grow, freeze, frozen_slice, slice_at, bytes_compare
+
+// The bytes of a run: `len` bytes of `data` from `start`. Every run made here starts at 0 and ends at
+// its buffer's fill mark, so `start` is 0 and `len` is the whole buffer until an operation takes part
+// of one.
+pub opaque type Bytes {
+  data : Frozen[Byte]
+  start : Int
+  len : Int
+}
+
+// A string: a run of bytes that is valid UTF-8. A string literal has this type.
+lang "string" pub opaque type String {
+  bytes : Bytes
+
+  // The number of bytes in the string.
+  pub fn len (self : view Self) -> Int = self.bytes.len
+
+  // The byte at an index below the length, if there is one.
+  pub fn byte_at (self : view Self) (i : Int) -> Option[Byte] = match slice_at (frozen_slice self.bytes.data) (self.bytes.start + i) {
+    | Some v -> Some v
+    | None -> None
+  }
+
+  // Orders two strings by their bytes in order, then by their lengths. The result is negative, zero or
+  // positive as the first is less than, equal to or greater than the second.
+  pub fn compare (self : view Self) (other : view Self) -> Int = bytes_compare (frozen_slice self.bytes.data) (frozen_slice other.bytes.data)
+
+  // The string of this string's bytes, then the other's. Its cost is linear in the result.
+  pub fn concat (self : view Self) (other : view Self) -> Self = string_finish (copy_run (copy_run (string_new (self.bytes.len + other.bytes.len)) (frozen_slice self.bytes.data) 0 self.bytes.len) (frozen_slice other.bytes.data) 0 other.bytes.len)
+}
+
+// Starts a string's buffer, with room for `capacity` bytes. The compiler builds a string literal from
+// these three functions: a buffer of its bytes, then its freezing.
+lang "string_new" pub fn string_new (capacity : Int) -> Buf[Byte] = buf_new capacity
+
+// Adds a byte at the end of a buffer of bytes, growing the buffer when it is full.
+lang "string_push" pub fn string_push (b : Buf[Byte]) (x : Byte) -> Buf[Byte] = match buf_push b x {
+  | Ok u -> b
+  | Err y -> {
+      buf_grow b (2 * buf_capacity b + 1)
+      string_push b y
+    }
+}
+
+// Freezes a buffer of bytes into a string, which holds exactly the buffer's bytes.
+lang "string_finish" pub fn string_finish (b : Buf[Byte]) -> String = {
+  let n = buf_len b
+  String { bytes = Bytes { data = freeze b, start = 0, len = n } }
+}
+
+// Pushes the bytes of a slice from index `i` up to `n` onto a buffer.
+fn copy_run (out : Buf[Byte]) (s : view Slice[Byte]) (i : Int) (n : Int) -> Buf[Byte] = match i < n {
+  | True -> match slice_at s i {
+      | Some v -> copy_run (string_push out v) s (i + 1) n
+      | None -> out
+    }
+  | False -> out
+}

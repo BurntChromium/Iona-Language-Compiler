@@ -27,6 +27,7 @@ mod operators;
 mod pattern;
 mod pipe;
 mod record;
+mod string;
 
 use access::*;
 use application::*;
@@ -236,6 +237,17 @@ impl Ds<'_> {
     fn placeholder_task(&mut self, span: Span) -> Task {
         let index = self.body.literals.len() as u32;
         self.body.literals.push(0);
+        Task::Leaf {
+            kind: Kind::Lit,
+            payload: index,
+            span,
+        }
+    }
+
+    /// An integer literal, as a task.
+    fn literal_task(&mut self, value: i64, span: Span) -> Task {
+        let index = self.body.literals.len() as u32;
+        self.body.literals.push(value);
         Task::Leaf {
             kind: Kind::Lit,
             payload: index,
@@ -519,10 +531,7 @@ fn expr(ds: &mut Ds<'_>, node: usize) {
             ds.unsupported(span, "a float", "14 and 15a");
             ds.placeholder(span);
         }
-        NodeKind::Str => {
-            ds.unsupported(span, "a string", "14 and 15a");
-            ds.placeholder(span);
-        }
+        NodeKind::Str => string::string_literal(ds, node),
         NodeKind::Path => path_value(ds, node),
         NodeKind::App => app(ds, node),
         NodeKind::Access => access(ds, node),

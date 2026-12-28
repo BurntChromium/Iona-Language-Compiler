@@ -188,6 +188,8 @@ fn record_lang(mx: &mut Mx<'_, '_>, role: Lang, def: DefId, decl: usize) {
         | Lang::Div
         | Lang::Rem
         | Lang::Neg => tree.kinds[decl] == N::Trait,
+        // A literal's buffer is built by these three functions, which are declarations of their own.
+        Lang::StringNew | Lang::StringPush | Lang::StringFinish => tree.kinds[decl] == N::Fn,
         _ => {
             is_type
                 && match role {
@@ -214,6 +216,8 @@ fn record_lang(mx: &mut Mx<'_, '_>, role: Lang, def: DefId, decl: usize) {
                     Lang::Never | Lang::Buf | Lang::Slice | Lang::Frozen | Lang::Byte => {
                         ctors.is_empty() && !has_fields
                     }
+                    // A string is one record: the bytes it is made of.
+                    Lang::String => ctors.is_empty() && has_fields,
                     _ => false,
                 }
         }
