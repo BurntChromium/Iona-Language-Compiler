@@ -81,3 +81,5 @@ import Iona.V2.Heap
 import Iona.V2.Typing
 import Iona.V2.Eval
 import Iona.V2.HeapLemmas
+import Iona.V2.Soundness
+import Iona.V2.Resolution

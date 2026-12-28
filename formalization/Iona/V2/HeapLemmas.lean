@@ -112,6 +112,13 @@ theorem HeapOk.cell_lt {H : Heap} {env : Env} {maxV : Nat} {a : Addr} {c : HCell
   · exact h
   · have := hOk.cells_bound a h; rw [ha] at this; cases this
 
+theorem refsInList_dropLast_getLast {xs : List Val} {last : Val} (h : xs.getLast? = some last) :
+    (∀ k, refsInList k xs = refsInList k xs.dropLast + refsInVal k last) ∧ last ∈ xs := by
+  obtain ⟨init, rfl⟩ := List.getLast?_eq_some_iff.1 h
+  refine ⟨fun k => ?_, by simp⟩
+  rw [List.dropLast_concat, refsInList_append]
+  simp [refsInList]
+
 theorem refsInVal_le_refsInList {a : Addr} {x : Val} {xs : List Val} (hx : x ∈ xs) :
     refsInVal a x ≤ refsInList a xs := by
   induction xs with
@@ -1521,7 +1528,9 @@ theorem decVal_drop_ok {H : Heap} {cloSig : Nat → VTy × VTy × Bool} {rank : 
     RankOk H' rank ∧
     H'.next = H.next ∧
     (∀ y vy τy, env' y = some vy → ValTy H cloSig vy τy → ValTy H' cloSig vy τy) ∧
-    (∀ k rc, H.cells k = some ⟨rc, .res⟩ → H'.cells k = some ⟨rc, .res⟩) := by
+    (∀ k rc, H.cells k = some ⟨rc, .res⟩ → H'.cells k = some ⟨rc, .res⟩) ∧
+    (∀ k rc obj, H'.cells k = some ⟨rc, obj⟩ → ∃ rc0, H.cells k = some ⟨rc0, obj⟩) ∧
+    (∀ k, H'.cells k = none → liveRefs H' env' maxV k = 0) := by
   have hxm : x < maxV := hOk.env_lt hx
   have henv_eq : ∀ k, envRefs (env.set x none) maxV k + refsInVal k v = envRefs env maxV k := by
     intro k
@@ -1571,7 +1580,7 @@ theorem decVal_drop_ok {H : Heap} {cloSig : Nat → VTy × VTy × Bool} {rank : 
   have hp := (dec_all fuel).2.1 hfuel hnl hEx hTy hRank
     (nonStrictAt_of_valTy hvt hns) (livePtrs_of_valTy hvt)
   exact ⟨heapOk_of_heapExcess_zero hp.excess, hp.typed, hp.rank_ok, hp.next_eq,
-    fun _ _ _ hy hvy => dpost_valTy_of_env hp hy hvy, hp.res_keep⟩
+    fun _ _ _ hy hvy => dpost_valTy_of_env hp hy hvy, hp.res_keep, hp.obj_sub, hp.freed_zero⟩
 
 /-- Dropping a non-strict overwritten subtree `old` inside `env root` and replacing it with `vy`
 (consuming `env y = some vy`) preserves `HeapOk`, `HeapTyped`, `RankOk`, remaining env typings,
@@ -1596,7 +1605,9 @@ theorem decVal_overwrite_ok {H : Heap} {cloSig : Nat → VTy × VTy × Bool} {ra
     RankOk H' rank ∧
     H'.next = H.next ∧
     (∀ z vz τz, env' z = some vz → ValTy H cloSig vz τz → ValTy H' cloSig vz τz) ∧
-    (∀ k rc, H.cells k = some ⟨rc, .res⟩ → H'.cells k = some ⟨rc, .res⟩) := by
+    (∀ k rc, H.cells k = some ⟨rc, .res⟩ → H'.cells k = some ⟨rc, .res⟩) ∧
+    (∀ k rc obj, H'.cells k = some ⟨rc, obj⟩ → ∃ rc0, H.cells k = some ⟨rc0, obj⟩) ∧
+    (∀ k, H'.cells k = none → liveRefs H' env' maxV k = 0) := by
   let env' := (env.set y none).set root (some rv')
   have hrm : root < maxV := hOk.env_lt hroot
   have hym : y < maxV := hOk.env_lt hy
@@ -1668,7 +1679,7 @@ theorem decVal_overwrite_ok {H : Heap} {cloSig : Nat → VTy × VTy × Bool} {ra
   have hp := (dec_all fuel).2.1 hfuel hnl hEx hTy hRank
     (nonStrictAt_of_valTy hvt_old hns) (livePtrs_of_valTy hvt_old)
   exact ⟨heapOk_of_heapExcess_zero hp.excess, hp.typed, hp.rank_ok, hp.next_eq,
-    fun _ _ _ hz hvz => dpost_valTy_of_env hp hz hvz, hp.res_keep⟩
+    fun _ _ _ hz hvz => dpost_valTy_of_env hp hz hvz, hp.res_keep, hp.obj_sub, hp.freed_zero⟩
 
 /-- Clearing a uniquely owned (`rc = 1`) non-strict buffer cell `a` to `[]` and releasing its
 old elements `xs` via `decList` preserves `HeapOk`, `HeapTyped`, `RankOk`, all env typings, and
@@ -1692,7 +1703,9 @@ theorem decList_clear_ok {H : Heap} {cloSig : Nat → VTy × VTy × Bool} {rank 
     RankOk H' rank ∧
     H'.next = H.next ∧
     (∀ y vy τy, env y = some vy → ValTy H cloSig vy τy → ValTy H' cloSig vy τy) ∧
-    (∀ k rck, H.cells k = some ⟨rck, .res⟩ → H'.cells k = some ⟨rck, .res⟩) := by
+    (∀ k rck, H.cells k = some ⟨rck, .res⟩ → H'.cells k = some ⟨rck, .res⟩) ∧
+    (∀ k rc obj, H'.cells k = some ⟨rc, obj⟩ → (k = a ∧ obj = .buf e []) ∨ (k ≠ a ∧ ∃ rc0, H.cells k = some ⟨rc0, obj⟩)) ∧
+    (∀ k, H'.cells k = none → liveRefs H' env maxV k = 0) := by
   let H1 := H.setCell a (some ⟨1, .buf e []⟩)
   have ham : a < H.next := hOk.cell_lt hcell
   have hrm : root < maxV := hOk.env_lt hroot
@@ -1794,7 +1807,7 @@ theorem decList_clear_ok {H : Heap} {cloSig : Nat → VTy × VTy × Bool} {rank 
       exact nonStrictList_of_forall
         (fun x hx => nonStrictAt_of_valTy (hTy a 1 e xs hcell x hx) hns) k hk c hc
   have hp := (dec_all fuel).2.2 hfuel hnl1 hEx1 hTy1 hRank1 hxs_ns1 hxs_live1
-  refine ⟨heapOk_of_heapExcess_zero hp.excess, hp.typed, hp.rank_ok, hp.next_eq, ?_, ?_⟩
+  refine ⟨heapOk_of_heapExcess_zero hp.excess, hp.typed, hp.rank_ok, hp.next_eq, ?_, ?_, ?_, hp.freed_zero⟩
   · intro y vy τy hy hvy
     by_cases hyr : y = root
     · subst y; rw [hroot] at hy; cases hy
@@ -1803,6 +1816,11 @@ theorem decList_clear_ok {H : Heap} {cloSig : Nat → VTy × VTy × Bool} {rank 
   · intro k rck hk
     have hka : k ≠ a := by intro heq; subst k; rw [hcell] at hk; cases hk
     exact hp.res_keep k rck (by simp [H1, hka, hk])
+  · intro k rc obj hk
+    obtain ⟨rc0, h0⟩ := hp.obj_sub k rc obj hk
+    by_cases hka : k = a
+    · subst k; simp [H1] at h0; exact Or.inl ⟨rfl, h0.2.symm⟩
+    · exact Or.inr ⟨hka, rc0, by simpa [H1, hka] using h0⟩
 
 /-! ## 6. Rank bounding, source bumping, and leak freedom -/
 
