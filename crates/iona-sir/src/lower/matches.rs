@@ -40,7 +40,7 @@ impl<'a> Lowering<'a> {
                 match self.program.types.get(inner) {
                     CoreTy::Data(_) | CoreTy::Apply(..) | CoreTy::Union(_) => {
                         let data = self.core_data_head(inner)?;
-                        let mode = MatchMode::Ref(ref_mode(ref_mode_of));
+                        let mode = MatchMode::Ref(ref_mode_of);
                         let placed = if body.kind[scrut].is_place() {
                             let (place, _) = self.place_of(scrut, true)?;
                             // Matching a moved reference through it consumes the reference: its

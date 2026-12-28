@@ -82,22 +82,7 @@ impl Range {
     }
 }
 
-/// Whether a reference may only be read or may also be written.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum RefMode {
-    View,
-    Mut,
-}
-
-impl RefMode {
-    /// The mode's word in the textual form.
-    pub fn word(self) -> &'static str {
-        match self {
-            RefMode::View => "view",
-            RefMode::Mut => "mut",
-        }
-    }
-}
+pub use iona_core::RefMode;
 
 /// A type. A reference's target is never a reference: references are not stored in data, and a
 /// reference to a reference has no use in the first-order core.

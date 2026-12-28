@@ -17,7 +17,7 @@ use iona_base::scc::components;
 use iona_base::{FileId, SourceMap, Span as CoreSpan};
 use iona_core::{
     Body, DefId, DefKind, Evidence, FUNCTION_SCOPE, Kind, Lang, NO_INST, Named, Owner, Program,
-    RefMode as CoreRef, RefRoots, Ty as CoreTy, TypeId as CoreTypeId, UseMode,
+    RefRoots, Ty as CoreTy, TypeId as CoreTypeId, UseMode,
 };
 
 mod chain;
@@ -902,7 +902,7 @@ impl<'a> Lowering<'a> {
         };
         // Each reference, innermost first, wraps the type below it.
         while let Some((id, mode)) = pending.pop() {
-            base = self.m.intern(Ty::Ref(ref_mode(mode), base));
+            base = self.m.intern(Ty::Ref(mode, base));
             self.ty_memo.insert(id, base);
         }
         self.ty_memo.insert(core, base);
@@ -1842,12 +1842,5 @@ fn whole(local: LocalId) -> Place {
         deref: false,
         local,
         path: Range { start: 0, len: 0 },
-    }
-}
-
-fn ref_mode(mode: CoreRef) -> RefMode {
-    match mode {
-        CoreRef::View => RefMode::View,
-        CoreRef::Mut => RefMode::Mut,
     }
 }
