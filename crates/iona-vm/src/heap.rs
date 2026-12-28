@@ -261,3 +261,155 @@ impl Heap {
         leaks
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_layout(name: &str) -> Layout {
+        Layout {
+            name: name.to_owned(),
+            size: 0,
+            align: 1,
+            pointers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn alloc_lookup_free_and_stale_generation() {
+        let mut heap = Heap::new(1024, 16);
+        let p1 = heap.alloc(0, 16).unwrap();
+        let slot1 = heap.resolve(p1).expect("fresh pointer is live");
+        assert_eq!(heap.object(slot1).bytes.len(), 16);
+        assert!(heap.object(slot1).bytes.iter().all(|&b| b == 0));
+
+        // Write a sentinel byte so we can verify reuse zeroes payload memory.
+        heap.object_mut(slot1).bytes.fill(0xAB);
+        heap.free(slot1);
+
+        assert_eq!(heap.resolve(p1), None);
+        assert_eq!(
+            heap.lookup(pointer::index(p1), pointer::generation(p1)),
+            Lookup::Dead
+        );
+
+        let p2 = heap.alloc(0, 16).unwrap();
+        assert_eq!(pointer::index(p2), pointer::index(p1));
+        assert_ne!(pointer::generation(p2), pointer::generation(p1));
+        assert_eq!(heap.resolve(p1), None);
+
+        let slot2 = heap.resolve(p2).expect("reused handle is live");
+        assert!(
+            heap.object(slot2).bytes.iter().all(|&b| b == 0),
+            "reused allocation must be zeroed"
+        );
+        heap.free(slot2);
+        assert!(heap.live(&[]).is_empty());
+    }
+
+    #[test]
+    fn fifo_reuse_delays_generation_wrap() {
+        let mut heap = Heap::new(4096, 16);
+        let first = heap.alloc(0, 8).unwrap();
+        let first_slot = heap.resolve(first).unwrap();
+        heap.free(first_slot);
+
+        // Allocate a second object to ensure FIFO rotates freed handles.
+        let mut live = Vec::new();
+        for _ in 0..4 {
+            live.push(heap.alloc(0, 8).unwrap());
+        }
+        assert_eq!(pointer::index(live[0]), pointer::index(first));
+        for p in live {
+            let s = heap.resolve(p).unwrap();
+            heap.free(s);
+        }
+        // Old handle stays dead while generation has not wrapped.
+        assert_eq!(heap.resolve(first), None);
+    }
+
+    #[test]
+    fn churn_across_sizes_keeps_memory_zeroed_and_stats_accurate() {
+        let mut heap = Heap::new(1024 * 1024, 256);
+        let sizes = [8u32, 16, 24, 32, 48, 64, 128, 256, 300, 1024];
+        let mut expected_allocs = 0u64;
+        let mut expected_bytes = 0u64;
+
+        for round in 0..20u8 {
+            let mut ptrs = Vec::new();
+            for &sz in &sizes {
+                let p = heap.alloc(0, sz).unwrap();
+                let slot = heap.resolve(p).unwrap();
+                assert!(
+                    heap.object(slot).bytes.iter().all(|&b| b == 0),
+                    "dirty bytes on round {round} size {sz}"
+                );
+                heap.object_mut(slot).bytes.fill(round.wrapping_add(1));
+                ptrs.push(p);
+                expected_allocs += 1;
+                expected_bytes += u64::from(sz);
+            }
+            for p in ptrs {
+                let slot = heap.resolve(p).unwrap();
+                heap.free(slot);
+            }
+        }
+
+        let stats = heap.stats();
+        assert_eq!(stats.allocations, expected_allocs);
+        assert_eq!(stats.allocated_bytes, expected_bytes);
+        assert_eq!(stats.peak_objects, sizes.len());
+        assert_eq!(
+            stats.peak_bytes,
+            sizes.iter().map(|&s| u64::from(s)).sum::<u64>()
+        );
+        assert!(heap.live(&[]).is_empty());
+    }
+
+    #[test]
+    fn resize_tracks_bytes_and_enforces_limit() {
+        let mut heap = Heap::new(64, 8);
+        let p = heap.alloc(0, 16).unwrap();
+        let slot = heap.resolve(p).unwrap();
+        heap.object_mut(slot).bytes.fill(7);
+
+        heap.resize(slot, 32).unwrap();
+        assert_eq!(heap.object(slot).bytes.len(), 32);
+        assert!(heap.object(slot).bytes[..16].iter().all(|&b| b == 7));
+        assert!(heap.object(slot).bytes[16..].iter().all(|&b| b == 0));
+
+        assert_eq!(heap.resize(slot, 128), Err(Refused::Bytes { limit: 64 }));
+        assert_eq!(heap.object(slot).bytes.len(), 32);
+
+        heap.resize(slot, 8).unwrap();
+        assert_eq!(heap.object(slot).bytes.len(), 8);
+        assert_eq!(heap.stats().peak_bytes, 32);
+
+        heap.free(slot);
+        assert!(heap.live(&[]).is_empty());
+    }
+
+    #[test]
+    fn enforces_size_bytes_and_object_limits() {
+        let mut heap = Heap::new(64, 2);
+        assert_eq!(
+            heap.alloc(0, (OFFSET_MAX + 1) as u32),
+            Err(Refused::Size { limit: OFFSET_MAX })
+        );
+        let p1 = heap.alloc(0, 32).unwrap();
+        let p2 = heap.alloc(0, 16).unwrap();
+        assert_eq!(heap.alloc(0, 32), Err(Refused::Bytes { limit: 64 }));
+        assert_eq!(heap.alloc(0, 1), Err(Refused::Objects { limit: 2 }));
+
+        let layouts = [empty_layout("Pair")];
+        let live = heap.live(&layouts);
+        assert_eq!(live.len(), 2);
+        assert_eq!(live[0].layout, "Pair");
+
+        let s1 = heap.resolve(p1).unwrap();
+        let s2 = heap.resolve(p2).unwrap();
+        heap.free(s1);
+        heap.free(s2);
+        assert!(heap.live(&layouts).is_empty());
+    }
+}

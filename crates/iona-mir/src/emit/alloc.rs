@@ -340,3 +340,121 @@ pub fn term_operands(func: &Function, term: &Term, out: &mut Vec<crate::model::V
         Term::Unreachable => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cfg::Cfg;
+    use crate::parse::parse;
+    use crate::verify::verify;
+
+    /// Returns a function with two non-overlapping waves of `n` simultaneously live values that
+    /// force spilling in each wave, plus calls between/after them.
+    fn two_spill_waves(n: usize) -> String {
+        let mut src =
+            String::from("module waves\nentry main main\nfn leaf(%x: i64) -> (i64) {\n  ^entry():\n    return %x\n}\nfn main() -> (i64) {\n  ^entry():\n");
+        // Wave 1: n values all live until the sum.
+        for i in 0..n {
+            src.push_str(&format!("    %a{i} = const i64 {};\n", i + 1));
+        }
+        src.push_str(&format!("    %sa0 = add %a0, %a1;\n"));
+        for i in 2..n {
+            src.push_str(&format!("    %sa{} = add %sa{}, %a{i};\n", i - 1, i - 2));
+        }
+        src.push_str(&format!("    %r1 = call leaf(%sa{});\n", n - 2));
+        // Wave 2: another n values live only after wave 1 is dead.
+        for i in 0..n {
+            src.push_str(&format!("    %b{i} = const i64 {};\n", i + 10));
+        }
+        src.push_str("    %sb0 = add %b0, %b1;\n");
+        for i in 2..n {
+            src.push_str(&format!("    %sb{} = add %sb{}, %b{i};\n", i - 1, i - 2));
+        }
+        src.push_str(&format!("    %r2 = call leaf(%sb{});\n", n - 2));
+        src.push_str("    %tot = add %r1, %r2;\n    return %tot\n}\n");
+        src
+    }
+
+    #[test]
+    fn spilled_long_interval_does_not_inflate_later_call_window() {
+        // Fill the register pool (256 - 4 scratch - 1 window = 251) so the highest-numbered
+        // register is assigned to a long-lived value `%v{last}`, then trigger a spill of that
+        // interval by a short-lived `%short`. After all other values die, call `leaf` while
+        // `%v{last}` is still live (in memory). With the stale `live_count` bug, the call window
+        // stays pinned above the spilled register even though no live value resides in it.
+        let pool = iona_base::limits::FRAME_REGISTERS - SCRATCH - 1;
+        let last = pool - 1;
+        let mut src = String::from(
+            "module spill_window\nentry main main\n\
+             fn leaf(%x: i64) -> (i64) {\n  ^entry():\n    return %x\n}\n\
+             fn main() -> (i64) {\n  ^entry():\n",
+        );
+        // %v0..%v{last-1} end right at the sum before the call; %v{last} lives past the call.
+        for i in 0..pool {
+            src.push_str(&format!("    %v{i} = const i64 {i};\n"));
+        }
+        // Trigger a spill: `%short` ends before the call, while `%v{last}` ends after the call,
+        // so `%v{last}` (assigned the highest register `pool_base + pool - 1`) is evicted.
+        src.push_str("    %short = const i64 999;\n");
+        src.push_str("    %use_short = add %short, %short;\n");
+        // Consume all %v0..%v{last-1} before the call so no register >= pool_base + 1 is live.
+        src.push_str("    %s0 = add %v0, %v1;\n");
+        for i in 2..last {
+            src.push_str(&format!("    %s{} = add %s{}, %v{i};\n", i - 1, i - 2));
+        }
+        src.push_str(&format!(
+            "    %pre = add %s{}, %use_short;\n",
+            last - 2
+        ));
+        src.push_str("    %c1 = call leaf(%pre);\n");
+        // Use `%v{last}` after the call so it stays live across the call (in its spill slot).
+        src.push_str(&format!(
+            "    %out = add %c1, %v{last};\n    return %out\n}}\n"
+        ));
+
+        let module = parse("spill_window.mir", &src).unwrap();
+        let verified = verify(module).unwrap();
+        let main = &verified.module.functions[1];
+        let cfg = Cfg::build(main);
+        let p = plan(main, &cfg);
+
+        assert!(p.spills >= 1, "expected at least one spill");
+        let call_idx = main
+            .insts
+            .iter()
+            .position(|inst| matches!(inst.op, Op::Call { .. }))
+            .unwrap();
+        // At the call, only `%pre` (1 register) is live in a register, so the window must not
+        // sit at the top of the pool (`pool_base + pool`).
+        let lo = pool_base(main.params().len());
+        assert!(
+            (p.window[call_idx] as usize) < lo + pool,
+            "call window {} was inflated to the top of the pool ({}) by a spilled interval",
+            p.window[call_idx],
+            lo + pool
+        );
+    }
+
+    #[test]
+    fn spill_slots_are_reused_across_non_overlapping_waves() {
+        let one_wave = {
+            let src = two_spill_waves(280);
+            let module = parse("waves.mir", &src).unwrap();
+            let verified = verify(module).unwrap();
+            let main = &verified.module.functions[1];
+            let cfg = Cfg::build(main);
+            plan(main, &cfg)
+        };
+        assert!(one_wave.spills > 0);
+        // Without reuse, two waves of 280 values spill ~60 slots; with reuse, peak spills
+        // stay around one wave (~30-35 slots), strictly less than 1.5x one wave's excess.
+        let pool = iona_base::limits::FRAME_REGISTERS - SCRATCH - 1;
+        let single_wave_excess = 280 - pool;
+        assert!(
+            (one_wave.spills as usize) <= single_wave_excess + 8,
+            "expected spill slots to be reused across waves, got {} spills (excess ~{})",
+            one_wave.spills,
+            single_wave_excess
+        );
+    }
+}
