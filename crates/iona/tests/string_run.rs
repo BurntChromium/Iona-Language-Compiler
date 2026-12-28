@@ -278,3 +278,22 @@ fn a_generic_eq_and_ord_bound_runs_at_string() {
     let (d, p) = check_and_run("generic_bound", &text);
     assert_eq!(p.as_deref(), Some("2211"), "{d}");
 }
+
+#[test]
+fn plus_joins_strings_and_the_operands_stay_usable() {
+    let text = format!(
+        "{STRING_IMPORT}{IMPORT}fn main () -> Int = {{\n  let a = \"ab\"\n  let b = \"é\"\n  let c = a + b\n  match c.byte_at 2 {{ | Some v -> c.len * 1000 + a.len * 100 + b.len * 10 + 1 | None -> 0 }}\n}}\n"
+    );
+    let (d, p) = check_and_run("plus", &text);
+    assert_eq!(p.as_deref(), Some("4221"), "{d}");
+}
+
+#[test]
+fn a_generic_add_bound_runs_at_string() {
+    let text = format!(
+        "{STRING_IMPORT}{IMPORT}fn join[T] (a : T) (b : T) -> T where T : Add = a + b\n\
+         fn main () -> Int = {{\n  let a = \"ab\"\n  let b = \"c\"\n  let c = join a b\n  c.len * 100 + a.len * 10 + b.len\n}}\n"
+    );
+    let (d, p) = check_and_run("generic_add", &text);
+    assert_eq!(p.as_deref(), Some("321"), "{d}");
+}

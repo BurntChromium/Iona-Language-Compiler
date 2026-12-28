@@ -2,7 +2,7 @@
 // share the buffer. A string is a run that is valid UTF-8. Both are opaque: their frozen buffer is
 // never named in their interface.
 import std.bool with Bool, True, False
-import std.ops with Eq, Ord
+import std.ops with Eq, Ord, Add
 import std.option with Option, Some, None
 import std.result with Result, Ok, Err
 import std.internals.buffers with Buf, Frozen, Slice, Byte, buf_new, buf_push, buf_len, buf_capacity, buf_grow, freeze, frozen_slice, slice_at, bytes_compare
@@ -46,6 +46,15 @@ impl Eq for String {
 impl Ord for String {
   fn lt (self : view String) (other : view String) -> Bool = (self.compare other) < 0
   fn le (self : view String) (other : view String) -> Bool = (self.compare other) <= 0
+}
+
+// `+` joins two strings, as `concat` does. The operands are passed by value, but a string is counted,
+// so passing it copies its reference and the operands stay usable.
+impl Add for String {
+  fn add (self : String) (other : String) -> String = {
+    let joined = self.concat other
+    joined
+  }
 }
 
 // Starts a string's buffer, with room for `capacity` bytes. The compiler builds a string literal from
