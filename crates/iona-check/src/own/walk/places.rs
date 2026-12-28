@@ -174,6 +174,8 @@ impl<'a, 'e> Walker<'a, 'e> {
                 } else {
                     RefMode::Mut
                 };
+                let vsteps = Store::vsteps_from(&steps);
+                let _ = self.store.has_borrow_conflict(chain.root, &vsteps, mode);
                 self.vals.push(Val::Ref {
                     mode,
                     origins,

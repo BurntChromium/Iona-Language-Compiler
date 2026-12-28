@@ -134,6 +134,10 @@ enum Undo {
         id: u32,
         old: Option<Entry>,
     },
+    ActiveBorrow {
+        id: u32,
+        old: Option<(u32, Vec<super::v2::VStep>, RefMode)>,
+    },
 }
 
 /// The mutable state of one body's check.
@@ -147,6 +151,8 @@ pub struct Store {
     any: Option<Cause>,
     /// V2 per-root borrow-count path trie (`O(depth)` conflict checks and undo-log rollback).
     pub borrows: super::v2::BorrowTrie,
+    /// The `(root, vsteps, mode)` currently registered in `borrows` for each bound ref local.
+    active_borrows: Vec<Option<(u32, Vec<super::v2::VStep>, RefMode)>>,
     pub locals: Vec<Option<Entry>>,
     /// The locals that were ever bound to an owned value, on any path. An early exit may hold any
     /// of them, so Own's residue lists them once for the whole body.
@@ -167,6 +173,7 @@ impl Store {
             local_count,
             any: None,
             borrows: super::v2::BorrowTrie::new(),
+            active_borrows: vec![None; local_count as usize],
             locals: vec![None; local_count as usize],
             owned_ever: vec![false; local_count as usize],
             undo: Vec::new(),
@@ -481,8 +488,70 @@ impl Store {
             .collect()
     }
 
+    /// Converts a slice of V1 `Step`s into V2 `VStep`s.
+    pub fn vsteps_from(steps: &[Step]) -> Vec<super::v2::VStep> {
+        steps
+            .iter()
+            .map(|st| super::v2::VStep::Field {
+                ctor: st.ctor,
+                field: st.field,
+            })
+            .collect()
+    }
+
+    /// Returns whether borrowing `(root, steps)` with `mode` conflicts with any active borrow.
+    pub fn has_borrow_conflict(
+        &self,
+        root: u32,
+        steps: &[super::v2::VStep],
+        mode: RefMode,
+    ) -> bool {
+        match mode {
+            RefMode::View => self.borrows.has_mut_conflict(root, steps),
+            RefMode::Mut => self.borrows.has_any_borrow_conflict(root, steps),
+        }
+    }
+
+    fn vpath_of_entry(&self, entry: &Entry) -> Option<(u32, Vec<super::v2::VStep>, RefMode)> {
+        let Entry::Ref { mode, origins, .. } = entry else {
+            return None;
+        };
+        let o = origins.first()?;
+        if o.node == ANY {
+            return None;
+        }
+        let root = self.root_of(o.node);
+        let steps = Self::vsteps_from(&self.steps_of(o.node));
+        Some((root, steps, *mode))
+    }
+
+    fn release_active_borrow(&mut self, id: u32) {
+        if let Some((root, steps, mode)) = self.active_borrows[id as usize].take() {
+            self.borrows.end_borrow(root, &steps, mode);
+            if self.logging {
+                self.undo.push(Undo::ActiveBorrow {
+                    id,
+                    old: Some((root, steps, mode)),
+                });
+            }
+        }
+    }
+
     pub fn set_local(&mut self, id: u32, entry: Entry) {
         self.note_owned(id, &entry);
+        self.release_active_borrow(id);
+        if let Some((root, steps, mode)) = self.vpath_of_entry(&entry) {
+            let ok = match mode {
+                RefMode::View => self.borrows.borrow_view(root, &steps),
+                RefMode::Mut => self.borrows.borrow_mut(root, &steps),
+            };
+            if ok {
+                let old = self.active_borrows[id as usize].replace((root, steps, mode));
+                if self.logging {
+                    self.undo.push(Undo::ActiveBorrow { id, old });
+                }
+            }
+        }
         let old = self.locals[id as usize].replace(entry);
         if self.logging {
             self.undo.push(Undo::Local { id, old });
@@ -492,6 +561,7 @@ impl Store {
     /// Ends a local's scope: it is no longer bound. Logged like any change, so an arm that bound
     /// a local records it as unbound, and the join of the arms agrees about it.
     pub fn end_local(&mut self, id: u32) {
+        self.release_active_borrow(id);
         let old = self.locals[id as usize].take();
         if self.logging {
             self.undo.push(Undo::Local { id, old });
@@ -538,6 +608,7 @@ impl Store {
                 }
                 Undo::Any(old) => self.any = old,
                 Undo::Local { id, old } => self.locals[id as usize] = old,
+                Undo::ActiveBorrow { id, old } => self.active_borrows[id as usize] = old,
             }
         }
     }
