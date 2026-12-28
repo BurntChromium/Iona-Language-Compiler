@@ -32,7 +32,7 @@ mod reader;
 mod sexp;
 mod types;
 
-pub use capability::Cap;
+pub use capability::{Cap, CapBound};
 pub use effects::{Atom, AtomId, CoveredSet, Declared, EffectRow, Effects, covers_atom};
 pub use ids::{DefId, LocalId, NodeId, SymbolId, TypeId};
 pub use intrinsic::{

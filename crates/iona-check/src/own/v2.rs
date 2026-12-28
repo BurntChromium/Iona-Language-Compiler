@@ -29,6 +29,34 @@ impl Uniq {
     }
 }
 
+/// Optional OxCaml-style boundary qualifier on parameter/return signatures (FQ1).
+/// Normal unannotated code uses `BoundaryQual::None` with seamless Perceus fallback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BoundaryQual {
+    #[default]
+    None,
+    /// Guarantees `rc == 1` on entry/exit (`unique T <: T`) for branchless in-place mutation.
+    Unique,
+    /// Guarantees non-escaping scoped borrow (`T <: local T`) with zero RC traffic.
+    Local,
+}
+
+impl BoundaryQual {
+    /// Checks whether a caller holding uniqueness `actual` satisfies a parameter's boundary.
+    pub const fn accepts_uniq(self, actual: Uniq) -> bool {
+        match self {
+            BoundaryQual::Unique => matches!(actual, Uniq::Uniq),
+            BoundaryQual::None | BoundaryQual::Local => true,
+        }
+    }
+
+    /// Checks whether a value with qualifier `self` may escape its enclosing scope (e.g. be
+    /// returned, captured by a reusable closure, or stored in a container).
+    pub const fn may_escape(self) -> bool {
+        !matches!(self, BoundaryQual::Local)
+    }
+}
+
 /// One step along a borrow path (`VStep` in `V2/Syntax.lean`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum VStep {

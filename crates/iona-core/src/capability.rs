@@ -68,6 +68,31 @@ impl Cap {
     }
 }
 
+/// Optional capability/property bounds on generic type parameters (`where T: Plain`, etc.).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CapBound {
+    /// Requires `Cap::Plain` (bit-copyable, trivial drop, zero RC traffic).
+    Plain,
+    /// Requires `Cap::Strict` (linear resource, must be explicitly consumed).
+    Strict,
+    /// May be transferred across task/channel boundaries (never a local borrow).
+    Send,
+    /// Serializable wire format representation.
+    Wire,
+}
+
+impl CapBound {
+    /// Checks whether a concrete [`Cap`] satisfies `Plain` or `Strict` bounds.
+    /// (`Send` and `Wire` depend on additional type structure checked by inference/sessions.)
+    pub const fn satisfied_by_cap(self, cap: Cap) -> Option<bool> {
+        match self {
+            CapBound::Plain => Some(cap.is_plain()),
+            CapBound::Strict => Some(cap.is_strict()),
+            CapBound::Send | CapBound::Wire => None,
+        }
+    }
+}
+
 /// Decides the capability of every interned type and the recursive group of every definition in
 /// `program`, and stores them there. Returns the data types that instantiate without bound: one
 /// that applies itself to a type that is not one of its own parameters, as in
