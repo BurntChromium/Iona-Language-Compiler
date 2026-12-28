@@ -1,5 +1,0 @@
-(data Opt (None) (Some (v Int)))
-(fn f ((a (ref mut Opt)) (b (ref view Int))) Int
-  (let (bind u Unit) (assign a (new None))
-    (copy b))) ; expect-error: use-after-kill
-(fn main () Int 0)

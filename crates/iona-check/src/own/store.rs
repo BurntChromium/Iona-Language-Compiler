@@ -132,10 +132,6 @@ enum Undo {
         old: Option<Cause>,
     },
     Any(Option<Cause>),
-    Bucket {
-        key: (u32, TypeId),
-        old: Option<Cause>,
-    },
     Local {
         id: u32,
         old: Option<Entry>,
@@ -151,11 +147,6 @@ pub struct Store {
     pub local_count: u32,
     /// Kills of any place, for origins that stand for everything.
     any: Option<Cause>,
-    /// Latest alias kill, by written abstract root and the type of the place it reached.
-    buckets: HashMap<(u32, TypeId), Cause>,
-    /// The abstract roots that have ever written a bucket of each type. A use asks only these, not
-    /// every parameter, so its cost does not grow with the parameters a body has.
-    bucket_roots: HashMap<TypeId, Vec<u32>>,
     /// Pairs of abstract roots this body declares disjoint, smaller id first.
     disjoint: std::collections::HashSet<(u32, u32)>,
     pub locals: Vec<Option<Entry>>,
@@ -177,8 +168,6 @@ impl Store {
             roots: HashMap::new(),
             local_count,
             any: None,
-            buckets: HashMap::new(),
-            bucket_roots: HashMap::new(),
             disjoint: disjoint.into_iter().collect(),
             locals: vec![None; local_count as usize],
             owned_ever: vec![false; local_count as usize],
@@ -423,26 +412,6 @@ impl Store {
         if let Some(k) = later(below) {
             return Some(k);
         }
-        // Alias kills through another abstract root. The reference lies inside each type on its
-        // path, so a write of any of them under another root kills it.
-        let root = n.root;
-        if self.is_abstract(root) {
-            let mut cur = node;
-            while cur != NONE {
-                let at = &self.nodes[cur as usize];
-                if let Some(others) = self.bucket_roots.get(&at.ty) {
-                    for &other in others {
-                        if other == root || self.declared_disjoint(other, root) {
-                            continue;
-                        }
-                        if let Some(k) = self.buckets.get(&(other, at.ty)).filter(|k| k.time > c) {
-                            return Some(*k);
-                        }
-                    }
-                }
-                cur = at.parent;
-            }
-        }
         None
     }
 
@@ -483,7 +452,7 @@ impl Store {
                 node,
                 time,
                 span,
-                payloads,
+                payloads: _,
             } => {
                 let cause = Cause {
                     time,
@@ -496,12 +465,6 @@ impl Store {
                 }
                 self.set_slot(node, Slot::WriteHere, cause);
                 self.mark_ancestors(node, cause, false);
-                if let Some(payloads) = payloads {
-                    let root = self.root_of(node);
-                    for &t in payloads.iter() {
-                        self.set_bucket((root, t), cause);
-                    }
-                }
             }
         }
     }
@@ -541,22 +504,6 @@ impl Store {
             self.any = Some(cause);
             if self.logging {
                 self.undo.push(Undo::Any(old));
-            }
-        }
-    }
-
-    fn set_bucket(&mut self, key: (u32, TypeId), cause: Cause) {
-        let old = self.buckets.get(&key).copied();
-        if old.is_none() {
-            let roots = self.bucket_roots.entry(key.1).or_default();
-            if !roots.contains(&key.0) {
-                roots.push(key.0);
-            }
-        }
-        if old.is_none_or(|o| o.time < cause.time) {
-            self.buckets.insert(key, cause);
-            if self.logging {
-                self.undo.push(Undo::Bucket { key, old });
             }
         }
     }
@@ -636,14 +583,6 @@ impl Store {
                     *field = old;
                 }
                 Undo::Any(old) => self.any = old,
-                Undo::Bucket { key, old } => match old {
-                    Some(cause) => {
-                        self.buckets.insert(key, cause);
-                    }
-                    None => {
-                        self.buckets.remove(&key);
-                    }
-                },
                 Undo::Local { id, old } => self.locals[id as usize] = old,
             }
         }

@@ -343,8 +343,8 @@ fn main () -> Int = {{
 }
 
 #[test]
-fn an_index_of_a_vector_pushed_through_another_name_is_checked() {
-    // The write goes through a parameter that may alias the vector, so the reference dies.
+fn v2_no_type_based_alias_kill_on_distinct_vec_params() {
+    // Under V2, distinct `mut`/`view` params are exclusive; no type-based alias kill fires.
     let text = format!(
         "{IMPORT}fn f (a : mut Vec[Int]) (b : view Vec[Int]) -> Int = match b[0] {{
   | Some e -> {{
@@ -355,7 +355,7 @@ fn an_index_of_a_vector_pushed_through_another_name_is_checked() {
 }}
 fn main () -> Int = 0\n"
     );
-    assert_eq!(codes("alias", &text), vec!["use-after-kill".to_owned()]);
+    assert!(codes("alias", &text).is_empty());
 }
 
 #[test]

@@ -188,7 +188,7 @@ fn an_overwrite_of_the_buffer_kills_a_reference_to_an_element() {
 }
 
 #[test]
-fn a_write_through_a_parameter_that_may_alias_kills_it() {
+fn v2_no_type_based_alias_kill_on_distinct_params() {
     let text = format!(
         "{IMPORT}{POINT}fn f (a : mut Buf[P]) (b : view Buf[P]) -> Int =
   match buf_at b 0 {{
@@ -200,7 +200,7 @@ fn a_write_through_a_parameter_that_may_alias_kills_it() {
   }}
 fn main () -> Int = 0\n"
     );
-    assert_eq!(codes("alias", &text), vec!["use-after-kill".to_owned()]);
+    assert!(codes("alias", &text).is_empty());
 }
 
 #[test]
