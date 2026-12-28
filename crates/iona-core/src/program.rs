@@ -588,6 +588,8 @@ pub struct Def {
     pub bounds: Vec<Bound>,
     /// The definition's effects: what its source declares, and the row it may perform.
     pub effects: Effects,
+    /// Whether this function is marked `partial` (may diverge; excluded from host effect rows).
+    pub partial: bool,
 }
 
 /// The trait or implementation a method belongs to. A trait method names its trait and its position

@@ -175,17 +175,45 @@ pub fn check_component(
         method_vertex.entry(method).or_insert(next);
     }
     let mut closure = Closure::new(members.len() + method_vertex.len());
+    let mut reported_partial: HashSet<(usize, usize)> = HashSet::new();
     for (caller, callee, matrix) in calls {
+        if !program.defs[caller].partial && program.defs[callee].partial {
+            if reported_partial.insert((caller, callee)) {
+                let caller_def = &program.defs[caller];
+                let callee_def = &program.defs[callee];
+                diags.push(
+                    Diagnostic::new(
+                        Code::UnprovenTermination,
+                        format!(
+                            "total function `{}` cannot call partial function `{}`",
+                            caller_def.name, callee_def.name
+                        ),
+                    )
+                    .with_primary(caller_def.span, "calls a partial function")
+                    .with_secondary(callee_def.span, "marked `partial` here"),
+                );
+            }
+            continue;
+        }
+        if program.defs[caller].partial || program.defs[callee].partial {
+            continue;
+        }
         if let (Some(&from), Some(&to)) = (position.get(&caller), position.get(&callee)) {
             closure.insert(from, to, matrix);
         }
     }
     for &(caller, method) in method_calls {
+        if program.defs[caller].partial {
+            continue;
+        }
         if let (Some(&from), Some(&to)) = (position.get(&caller), method_vertex.get(&method)) {
             closure.insert(from, to, Matrix::Unknown);
         }
     }
     for &(method, implementation) in method_edges {
+        if program.defs[implementation].partial {
+            continue;
+        }
         if let (Some(&from), Some(&to)) =
             (method_vertex.get(&method), position.get(&implementation))
         {
@@ -222,7 +250,7 @@ pub fn check_component(
         .failing
         .iter()
         .enumerate()
-        .filter(|(i, bad)| **bad && *i < members.len())
+        .filter(|(i, bad)| **bad && *i < members.len() && !program.defs[members[*i]].partial)
         .map(|(i, _)| members[i])
         .collect();
     failing.sort_unstable();
