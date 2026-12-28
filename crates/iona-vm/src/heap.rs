@@ -259,6 +259,50 @@ impl Heap {
         self.live_objects -= 1;
     }
 
+    /// Whether the live object in `slot` is uniquely owned (`rc == 1`), allowing branchless
+    /// in-place mutation (`mut_cow_zero_copy_when_uniq` in `formalization/Iona/V2/Soundness.lean`).
+    pub fn is_unique(&self, slot: usize) -> bool {
+        self.slots[slot].object.count == 1
+    }
+
+    /// Increments the reference count of the live object in `slot` (`incVal` in `V2/Heap.lean`).
+    pub fn retain(&mut self, slot: usize) {
+        debug_assert!(self.slots[slot].live);
+        let obj = &mut self.slots[slot].object;
+        obj.count = obj
+            .count
+            .checked_add(1)
+            .expect("heap object refcount overflow");
+    }
+
+    /// Decrements the reference count of the live object in `slot` (`decVal` in `V2/Heap.lean`).
+    /// Returns `true` when the count reaches `0` and the caller should drop/free the object.
+    pub fn release(&mut self, slot: usize) -> bool {
+        debug_assert!(self.slots[slot].live);
+        let obj = &mut self.slots[slot].object;
+        debug_assert!(obj.count > 0);
+        obj.count -= 1;
+        obj.count == 0
+    }
+
+    /// Perceus copy-on-write guard (`cowBuf` in `V2/Heap.lean`):
+    /// - When `rc == 1`, returns a handle to `slot` directly with zero allocation and zero copying.
+    /// - When `rc > 1`, decrements `slot`'s refcount and allocates a unique clone (`rc == 1`).
+    pub fn cow_clone(&mut self, slot: usize) -> Result<u64, Refused> {
+        let generation = self.slots[slot].generation;
+        if self.slots[slot].object.count == 1 {
+            return Ok(pointer::make(slot as u32, generation, 0));
+        }
+        let layout = self.slots[slot].object.layout;
+        let len = self.slots[slot].object.bytes.len() as u32;
+        let ptr = self.alloc(layout, len)?;
+        let new_slot = self.resolve(ptr).expect("freshly allocated slot is live");
+        let copied = self.slots[slot].object.bytes.clone();
+        self.slots[new_slot].object.bytes = copied;
+        self.slots[slot].object.count -= 1;
+        Ok(ptr)
+    }
+
     /// The counters of the heap so far.
     pub fn stats(&self) -> HeapStats {
         self.stats
@@ -440,5 +484,38 @@ mod tests {
         heap.free(s1);
         heap.free(s2);
         assert!(heap.live(&layouts).is_empty());
+    }
+
+    #[test]
+    fn cow_in_place_when_unique_and_clones_when_shared() {
+        let mut heap = Heap::new(1024, 16);
+        let p = heap.alloc(0, 8).unwrap();
+        let slot = heap.resolve(p).unwrap();
+        heap.object_mut(slot).bytes.copy_from_slice(b"abcdefgh");
+        assert!(heap.is_unique(slot));
+        let allocs_before = heap.stats().allocations;
+
+        // Unique fast path: zero allocation, same handle.
+        let p_same = heap.cow_clone(slot).unwrap();
+        assert_eq!(p_same, p);
+        assert_eq!(heap.stats().allocations, allocs_before);
+
+        // Shared path: clones payload and leaves original untouched.
+        heap.retain(slot);
+        assert!(!heap.is_unique(slot));
+        let p_copy = heap.cow_clone(slot).unwrap();
+        assert_ne!(p_copy, p);
+        let copy_slot = heap.resolve(p_copy).unwrap();
+        assert!(heap.is_unique(slot));
+        assert!(heap.is_unique(copy_slot));
+        heap.object_mut(copy_slot).bytes[0] = b'Z';
+        assert_eq!(&heap.object(slot).bytes, b"abcdefgh");
+        assert_eq!(&heap.object(copy_slot).bytes, b"Zbcdefgh");
+        assert!(heap.release(copy_slot));
+        heap.free(copy_slot);
+        assert!(heap.release(slot));
+        heap.free(slot);
+        assert_eq!(heap.stats().peak_objects, 2);
+        assert_eq!(heap.live_objects, 0);
     }
 }

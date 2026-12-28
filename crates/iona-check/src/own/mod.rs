@@ -5,6 +5,7 @@ mod diag;
 mod env;
 mod modes;
 mod store;
+pub mod v2;
 mod walk;
 
 use std::collections::VecDeque;
