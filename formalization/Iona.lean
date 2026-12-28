@@ -72,3 +72,6 @@ import Iona.Closure.HiddenRoots
 import Iona.Closure.ViewCall
 
 import Iona.Exit.EarlyExit
+
+import Iona.Audit.Failures
+import Iona.Audit.Compound
