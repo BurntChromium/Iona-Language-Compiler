@@ -1422,9 +1422,7 @@ impl<'a> Parser<'a> {
                 "view" => MatchMode::Ref(RefMode::View),
                 "mut" => MatchMode::Ref(RefMode::Mut),
                 other => {
-                    return self.err(format!(
-                        "expected `move`, `view` or `mut`, found `{other}`"
-                    ));
+                    return self.err(format!("expected `move`, `view` or `mut`, found `{other}`"));
                 }
             };
             self.expect_sym("{")?;
