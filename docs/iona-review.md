@@ -168,3 +168,18 @@ also describe `Slice` and `Frozen`, which don't exist yet.
 `freeze` and `frozen_slice` in `std.internals.buffers`. The checker treats `Frozen[T]` as
 copyable and a copy shares the elements. One departure: `freeze` does not yet require a plain
 element type.
+
+**Decided:** `freeze` and `Frozen` stay importable from `std.internals.buffers`, as tools for
+low-level library code. `String` and `Bytes` do not expose them.
+
+## Byte
+
+`Byte` is built, declared in `std.internals.buffers` (not the prelude). Open:
+
+- **No conversion between `Int` and `Byte`, and no `Byte` equality or arithmetic.** The spec
+  gives no signatures. Recommendation: `byte_to_int`, and an `int_to_byte` that returns
+  `Option[Byte]`.
+- **Literals.** `let d : Byte = 200` works, but `buf_push b 200` on a `Buf[Byte]` is a type
+  mismatch, because the expected type is not yet known there. Fixing this means deferring the
+  type of a literal in inference.
+- `bytes_compare` returns -1, 0 or 1; the spec says only `Int`.

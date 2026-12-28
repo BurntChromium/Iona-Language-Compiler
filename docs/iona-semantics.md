@@ -580,6 +580,9 @@ judgment. Not proven: calls with more than two reference arguments.
     Left: split (needs tuples), `Frozen`, strings.
   - *Fifth slice done:* `Frozen[T]`: `freeze` and `frozen_slice`. Left: `freeze` accepts an
     element type that is not plain (the checker should reject it), split, strings.
+  - *`Byte` done:* the primitive, one byte per buffer element, and `bytes_compare`. A literal
+    is a `Byte` only where the expected type is already known. Left: conversions to and from
+    `Int`, `String`, `Bytes`, string literals.
 - [ ] **16. Build: effects and resources.** Effect rows, `!!` inferred per strongly connected
   component, and containment of each inferred row in the declared one. `resource` declarations,
   index domains through `Index` with their literals parsed at compile time, `commute`, and grants
