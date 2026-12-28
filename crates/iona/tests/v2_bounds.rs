@@ -135,3 +135,24 @@ fn main () -> Int = 0\n";
         "expected ReferenceEscapes for returning local param, got: {err_diags:?}"
     );
 }
+
+#[test]
+fn nonzero_literal_accepts_nonzero_and_rejects_zero() {
+    let ok_src = "import std.nonzero with NonZeroInt\n\
+fn use_nz (d : NonZeroInt) -> Int = 1\n\
+fn main () -> Int = use_nz 5\n";
+    let (_, ok_diags) = check_surface("nz_ok.iona", ok_src);
+    assert!(
+        !has_errors(&ok_diags),
+        "expected nonzero literal to satisfy NonZeroInt, got: {ok_diags:?}"
+    );
+
+    let err_src = "import std.nonzero with NonZeroInt\n\
+fn use_nz (d : NonZeroInt) -> Int = 1\n\
+fn main () -> Int = use_nz 0\n";
+    let (_, err_diags) = check_surface("nz_err.iona", err_src);
+    assert!(
+        err_diags.iter().any(|d| d.code == Code::TypeMismatch),
+        "expected TypeMismatch for literal 0 as NonZeroInt, got: {err_diags:?}"
+    );
+}

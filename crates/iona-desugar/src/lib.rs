@@ -271,6 +271,7 @@ impl<'r> Ds<'r> {
         let slice = found(iona_resolve::Lang::Slice);
         let byte = found(iona_resolve::Lang::Byte);
         let string = found(iona_resolve::Lang::String);
+        let nonzero = found(iona_resolve::Lang::NonZeroInt);
         self.program.lang.set(CoreLang::Bool, boolean);
         self.program.lang.set(CoreLang::Unit, unit);
         self.program.lang.set(CoreLang::Never, never);
@@ -289,6 +290,9 @@ impl<'r> Ds<'r> {
         }
         if let Some(string) = string {
             self.program.lang.set(CoreLang::String, string);
+        }
+        if let Some(nonzero) = nonzero {
+            self.program.lang.set(CoreLang::NonZeroInt, nonzero);
         }
         let ctors = |def: DefId| match &self.program.defs[def.index()].kind {
             DefKind::Data { ctors } => ctors.clone(),

@@ -425,7 +425,13 @@ fn forward(
                 }
                 _ => false,
             };
-            if let (true, Some(e)) = (expected_byte, expect) {
+            let expected_nonzero = match (expect, program.lang.get(Lang::NonZeroInt)) {
+                (Some(e), Some(nz)) => {
+                    matches!(st.vars.term(e), Some(Term::Data(d)) if d == nz) && value != 0
+                }
+                _ => false,
+            };
+            if let (true, Some(e)) = (expected_byte || expected_nonzero, expect) {
                 st.vars.unify(tv[i], e, false);
             } else {
                 let int = st.vars.with_term(Term::Int);

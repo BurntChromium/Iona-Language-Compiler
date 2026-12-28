@@ -35,11 +35,13 @@ pub enum Lang {
     /// The string: a `Bytes` that is valid UTF-8. It is one record constructor, with the bytes it is
     /// made of as its field ([Buffers](docs)).
     String,
+    /// Non-zero `Int` wrapper for total division and remainder.
+    NonZeroInt,
 }
 
 impl Lang {
     /// Every role the core reads, in declaration order.
-    pub const ALL: [Lang; 9] = [
+    pub const ALL: [Lang; 10] = [
         Lang::Unit,
         Lang::Bool,
         Lang::Never,
@@ -49,6 +51,7 @@ impl Lang {
         Lang::Slice,
         Lang::Byte,
         Lang::String,
+        Lang::NonZeroInt,
     ];
 
     /// The shared role this one is.
@@ -63,6 +66,7 @@ impl Lang {
             Lang::Slice => LangRole::Slice,
             Lang::Byte => LangRole::Byte,
             Lang::String => LangRole::String,
+            Lang::NonZeroInt => LangRole::NonZeroInt,
         }
     }
 
@@ -71,7 +75,7 @@ impl Lang {
     pub fn optional_in_prelude(self) -> bool {
         matches!(
             self,
-            Lang::Option | Lang::Buf | Lang::Slice | Lang::Byte | Lang::String
+            Lang::Option | Lang::Buf | Lang::Slice | Lang::Byte | Lang::String | Lang::NonZeroInt
         )
     }
 
