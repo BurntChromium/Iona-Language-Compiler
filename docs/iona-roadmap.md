@@ -314,19 +314,36 @@ the features that need both. One item is worked on at a time, in this order.
     `OptimizeForSize`, `BranchUncommon`). The list and the syntax are to be designed
     ([hints in detail](iona-optimizer.md#hints-in-detail)).
 - [ ] **18. Build: sessions and tasks,** from the literature. Session declarations, `Chan` and
-  the session intrinsics ([Sessions and tasks](iona-implementation.md#sessions-and-tasks)).
-  Channels carry values by move or copy, never references. Lending is a protocol that sends a
-  value and receives it back, and it must say what a crashed borrower loses. A stopped task
-  tree's memory is reclaimed by marking from the surviving roots through the layouts' pointer
-  maps ([Stops](iona-implementation.md#stops)). The unit already carries the maps.
+  the session intrinsics ([Sessions and tasks](iona-implementation.md#sessions-and-tasks)), run
+  on the unified M:N work-stealing scheduler ([Tasks and host calls](iona-implementation.md#tasks-and-host-calls))
+  with [per-worker arenas](iona-implementation.md#heap). Channels carry values by zero-copy
+  ownership transfer (move or copy, never references); cross-worker frees use batched
+  remote-free queues. Lending is a protocol that sends a value and receives it back, and it must
+  say what a crashed borrower loses. A stopped task tree's memory is reclaimed by marking from
+  the surviving roots through the layouts' pointer maps ([Stops](iona-implementation.md#stops)).
+  The unit already carries the maps.
   - *Open from reference-rule review:* task boundaries are not yet covered by the reference rules.
+  - *Proofs:* deferred — M:N scheduling, per-worker arenas with remote-free queues, and atomic
+    refcounts for `Frozen` apply known runtime techniques (formalized later if desired). Only
+    distinct-endpoint commutation (`P6` below) is genuinely new ground.
 - [ ] **19. Build: packages, interfaces and incremental compilation.** Modules checked against
   their dependencies' interfaces ([architecture rule 8](iona-architecture.md#rules)),
   [parallel](iona-implementation.md#parallel-compilation) and
   [incremental](iona-implementation.md#incremental-compilation) compilation, and several
   packages with their own manifests.
-- [ ] **20. Build: automatic parallelism.** Scheduling of commuting subterms, including parts
-  of a split buffer, on the [per-task heaps](iona-implementation.md#heap).
+- [ ] **20. Build: automatic parallelism.** Scheduling of commuting subterms
+  ([`Commute.lean`](../formalization/Iona/Core/Commute.lean)), including parts of a split buffer
+  (item `7a`), on the same M:N work-stealing pool
+  ([Tasks and host calls](iona-implementation.md#tasks-and-host-calls)) and
+  [per-worker arenas](iona-implementation.md#heap) as item 18 — scoped borrows on fork, no input
+  copies. Uses the proposed
+  [cost model](iona-implementation.md#effects-beyond-host-capabilities): static work tier in
+  MIR, lazy task creation via work-stealing, dynamic size/depth cutoff, and hard opt-outs for
+  `Secret[T]` and explicit sequential hints ([optimizer hints](iona-optimizer.md#hints-in-detail)).
+  - *Proofs:* deferred for the scheduler and cost model (lazy task creation and cutoffs are
+    performance heuristics over commuting work, preserving sequential meaning by construction).
+    The soundness prerequisites are split buffers in core paths (`7a`) and distinct-endpoint
+    commutation (`P6`).
 - [ ] **21. Build: permissions, grants and auditing.** A dependency reaches files, the network
   or the environment only if it is granted, and what was granted can be audited. This is the
   base of the supply-chain story.
@@ -385,6 +402,9 @@ exists.
   results), with buffered sends; that operations on distinct endpoints of one task commute;
   then exceptional asynchronous sessions ([concurrency and sessions](iona-semantics.md#concurrency-and-sessions)).
 - [ ] Generics, stored references, counted objects.
+- [ ] **Runtime scheduler and allocator.** Mechanizing the M:N work-stealing scheduler,
+  per-worker arenas with batched remote-free queues, and atomic refcounts for `Frozen` (deferred
+  because these apply known runtime techniques).
 - [ ] **Termination.** Soundness of the size-change check with size contracts, and
   productivity of processes on iterative sessions ([totality](iona-semantics.md#totality),
   [implementation](iona-implementation.md#termination)).

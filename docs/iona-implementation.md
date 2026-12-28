@@ -1642,10 +1642,17 @@ by a debugger or moved to a worker thread.
 
 ### Tasks and host calls
 
-- Tasks are green threads on one OS thread to begin with, scheduled cooperatively. A receive
-  on an empty channel, or a send to a full one, parks the task inside the intrinsic, with the
-  program counter on the retrying instruction ([Local tasks](#local-tasks)). Running tasks on worker threads is a later change to the
-  scheduler, not to the bytecode.
+- **Unified M:N work-stealing scheduler.** Tasks are green threads (frames as plain data in the
+  VM; growable/pooled stacks in a future native back end) multiplexed onto `N` OS worker threads
+  (default: core count; `N = 1` gives deterministic single-threaded execution). Both explicit
+  `spawn` tasks and automatically forked parallel subterms share the same worker pool so they
+  cannot oversubscribe cores. Scheduling is cooperative — no OS signal preemption: a receive on
+  an empty channel, or a send to a full one, parks the task inside the intrinsic with the
+  program counter on the retrying instruction ([Local tasks](#local-tasks)). Because pure
+  functions terminate and recursive sessions step each round
+  ([Totality](iona-semantics.md#totality)), optional yield checks at the existing call and
+  backward-jump interrupt points are enough for bounded fairness. Running on `N > 1` workers is
+  a scheduler change, not a bytecode change.
 - A host intrinsic goes to a provider registered in the host table. The provider checks the
   request's index against the granted bound (ROI containment, as in IsoRev) before acting.
 - The loop checks an interrupt flag at calls and backward jumps, so Ctrl-C stops a runaway
@@ -2088,8 +2095,12 @@ remote operations have the same shapes over `Remote[S]`, with the differences be
   queue (default capacity 64, a run parameter) parks the sender until the receiver drains it.
   Buffering only relaxes synchronous semantics, which is already deadlock free on trees, so it
   cannot introduce a deadlock. A receive on an empty queue parks the receiver. A message moves
-  its value's words and transfers ownership of any heap objects it points to; nothing is
-  copied, since tasks share the heap.
+  its value's words and transfers ownership of any heap objects it points to with no copy;
+  cross-worker frees go through the owning worker's batched remote-free queue
+  ([Heap](#heap)).
+- **Shared scheduler.** Explicit `spawn` tasks and automatically forked parallel subterms run
+  on the same M:N work-stealing pool ([Tasks and host calls](#tasks-and-host-calls)), so
+  manual and automatic concurrency do not oversubscribe cores.
 - **No function colouring.** Parking happens inside the intrinsic, and the VM's frames are
   data ([State is a value](#state-is-a-value)), so a function that receives is an ordinary
   function. There is no `async` or `await`. A native back end keeps this property by running
@@ -2146,6 +2157,21 @@ since a total language has no exceptions:
   on disjoint indices commute when the index domain's `Index` implementation defines
   `disjoint`. With no such
   statement, host operations keep their order.
+
+**Cost model for automatic parallelism (proposed).** Because auto-parallelism is an
+optimization that preserves sequential meaning, it must not slow down small work:
+
+- **Static work tier (compile time, once in MIR).** Trivial scalar or small fixed-size code is
+  never forked. Non-trivial calls, recursive calls on collections/trees, and loops over
+  runtime-sized buffers (`Buf`/`Slice`) are marked as parallelizable candidates.
+- **Lazy task creation (runtime).** Branches are pushed onto the worker's work-stealing deque
+  and run sequentially on the current worker unless an idle worker steals one; uncontended forks
+  cost only a local push/pop.
+- **Dynamic cutoff.** Divide-and-conquer and split-buffer loops fall back to sequential execution
+  below a size or depth threshold.
+- **Opt-outs.** Never auto-parallelize inside `Secret[T]`-sensitive code (timing side channels),
+  and allow hints/flags to force sequential execution
+  ([optimizer hints](iona-optimizer.md#hints-in-detail)).
 
 ## Manifest and grants
 
