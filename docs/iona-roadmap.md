@@ -57,15 +57,21 @@ the features that need both. One item is worked on at a time, in this order.
 - [ ] **7a. Proof: buffers in the core.** Buffer paths (`π[*]`, the parts `π⟨L⟩` and
   `π⟨R⟩`), a split that kills the earlier parts of the same place, writes through parts that
   reach the parent's elements, and returned sums of references matched at once. This connects
-  the split theorem to core paths. Done (`Iona/Buffer/Live`): under the kill rules, live parts
-  form a tree, so two live parts are nested or separate; a write through a part is seen only
-  through parts nested with it, which the kill rule reaches; and writes through parts that are
-  not nested commute. Also done (`Iona/Buffer/CoreSound`): the rules as commands of a small
-  language of integer buffers, with split, element access, resize and a pending sum of a
-  reference that must be matched at once, sound against a store. Also done: owned elements (`Buffer/Owned`), and aliasing parameters, writes inside
-  a value, sequences and references returned from calls (`Buffer/Alias`). Remaining: joining
-  these to the core's paths, to each other and to the split-part rules of `Live`; declared
-  effects covering a callee's writes; the match-at-once rule; moves and drops with references.
+  the split theorem ([`Split.lean`](../formalization/Iona/Buffer/Split.lean)) to core paths
+  ([buffers](iona-implementation.md#buffers)). Done:
+  - [`Live.lean`](../formalization/Iona/Buffer/Live.lean): under the kill rules, live parts
+    form a tree, so two live parts are nested or separate; a write through a part is seen only
+    through parts nested with it, which the kill rule reaches; and writes through parts that are
+    not nested commute.
+  - [`CoreSound.lean`](../formalization/Iona/Buffer/CoreSound.lean): the rules as commands of a
+    small language of integer buffers, with split, element access, resize and a pending sum of a
+    reference that must be matched at once, sound against a store.
+  - [`Owned.lean`](../formalization/Iona/Buffer/Owned.lean): owned elements.
+  - [`Alias.lean`](../formalization/Iona/Buffer/Alias.lean): aliasing parameters, writes inside
+    a value, sequences and references returned from calls.
+  - *Remaining:* joining these to the core's paths, to each other and to the split-part rules of
+    [`Live.lean`](../formalization/Iona/Buffer/Live.lean); declared effects covering a callee's
+    writes; the match-at-once rule; moves and drops with references.
 - [x] **8. Build: typed core and reference interpreter.** The core representation and
   interning of the [architecture](iona-architecture.md), a plain textual form of the
   typed core for tests (not the language's syntax), and an interpreter that runs it.
@@ -83,23 +89,22 @@ the features that need both. One item is worked on at a time, in this order.
   - [x] **10d.** SIR, its textual form and verifier, and building MIR from it.
   - [x] **10e.** Lowering the typed core to SIR. The test programs run on the VM with its
     leak check, and item 8's interpreter is deleted: one way to run programs.
-- [ ] **10f. Build: closures and speculation,** in the core, `Own` and the back end. They come
-  after item 10 so that they are built once. A closure is either reusable, capturing only
-  references and copyable values, or one-shot, which may own what it captures. Its function
-  type records the call kind, with room for further kinds, and a reusable closure is accepted
-  where a one-shot one is expected. One-shot owning captures are modelled in
-`Iona/Closure/OneShot`: creation moves the captures and invocation is a call. Item 3 lets the
-program choose a closure's reference arguments, so it does not cover a function that receives a
-closure whose captures it cannot see. There the captured origins must be hidden parameter roots
-of the receiving function, which may alias its other parameters, so that the alias kill applies.
-That is the many-parameter form of item P1a and is not proven; capability-aware copy and drop of
-closures is not modelled either. What such a function may assume is the closure's
-[capture kind](iona-semantics.md#typing-judgment). The many-parameter form is proven first, for hidden roots that
-may alias, and a *view* closure's call is shown to kill nothing (item 4: reads do not kill). Proven
-(`Iona/Closure/HiddenRoots`, `ViewCall`): the alias kill holds over any number of roots, hidden
-ones included, and a call whose declaration writes nothing kills nothing. A call that writes an
-argument aliasing a view capture does kill it (`viewCall_typed`), which corrected the typing
-judgment. Not proven: calls with more than two reference arguments.
+- [ ] **10f. Build: closures and speculation,** in the core, `Own` and the back end
+  ([speculation](iona-implementation.md#speculation)). They come after item 10 so that they are
+  built once. A closure is either reusable, capturing only references and copyable values, or
+  one-shot, which may own what it captures. Its function type records the call kind, with room
+  for further kinds, and a reusable closure is accepted where a one-shot one is expected.
+  - *Proven:* one-shot owning captures ([`OneShot.lean`](../formalization/Iona/Closure/OneShot.lean));
+    alias kill over any number of roots including hidden closure captures
+    ([`HiddenRoots.lean`](../formalization/Iona/Closure/HiddenRoots.lean)); and view calls
+    ([`ViewCall.lean`](../formalization/Iona/Closure/ViewCall.lean)), showing a call whose
+    declaration writes nothing kills nothing while a call writing an argument aliasing a view
+    capture does kill it (`viewCall_typed`). What a receiving function may assume is the
+    closure's [capture kind](iona-semantics.md#typing-judgment).
+  - *Remaining proofs:* capability-aware copy and drop of closures, and calls with more than two
+    reference arguments.
+  - *Remaining from reference-rule review:* closure captures are not yet covered by the
+    compiler's reference rules ([`reference_rules.rs`](../crates/iona/tests/reference_rules.rs)).
 - [x] **10g. Build: pattern compilation.** Nested patterns, catch-all arms and constructor or literal patterns in `let` compile without
   duplicating an arm's body. A match that is not a single switch on tags or integers is tried
   arm by arm in source order: each arm's test selects on tags and integers only, and the arm's
@@ -156,19 +161,20 @@ judgment. Not proven: calls with more than two reference arguments.
   - *`Int` operators* (`+ - * / %` and the comparisons) are built in here, so that programs can
     be written before traits exist. Item 15's operator trait families replace them.
   - *Benchmarks.* End-to-end compiler benchmarks over surface programs (source to result, and
-    each stage), with the linear-scaling check. Runtime benchmarks of the VM (time, and memory:
-    peak live bytes and allocations) over a few programs, each with a Python program of the same
-    behavior written as idiomatic Python, not as a transliteration. Both sets grow as features
-    land.
+    each stage), with the linear-scaling check ([`iona-bench`](../crates/iona-bench/src/)).
+    Runtime benchmarks of the VM (time, and memory: peak live bytes and allocations) over a few
+    programs, each with a Python program of the same behavior written as idiomatic Python, not as
+    a transliteration. Both sets grow as features land.
   - *First slice done:* `iona run` takes surface programs.
   - *Generics done:* type parameters on functions and data types, without bounds, monomorphized
-    on SIR. A program may have at most 20000 generic instances. Left: type-parameter bounds
-    (they need syntax and item 15), explicit type arguments on values, references as type
-    arguments, and generic aliases.
+    on SIR ([`mono.rs`](../crates/iona-sir/src/mono.rs)). A program may have at most 20000 generic
+    instances. Left: type-parameter bounds (they need syntax and item 15), explicit type arguments
+    on values, references as type arguments, and generic aliases.
   - *Tail-call drops are still super-linear* in three corner cases: a recursive group whose
     members tail-call many different functions of the group while holding many values;
     callees with reference parameters, which drop at each call site; and the placement of the
-    shared blocks, which walks the block tree once per callee.
+    shared blocks, which walks the block tree once per callee
+    ([`tailcall.rs`](../crates/iona-sir/src/lower/tailcall.rs)).
   - *Lending chains:* `Own` follows a chain of reference-returning calls once per link without
     memoizing, so a chain costs its length squared. The parser's nesting limit bounds it.
   - *Methods and pipes done:* `x.f` calls a method that takes only `self`. `edit self` on a
@@ -178,53 +184,34 @@ judgment. Not proven: calls with more than two reference arguments.
   - *`?` on `Result` and error unions:* built. Temporaries pending at an exit are still
     released per exit (cost grows with the nesting depth, not the function).
   - *One type checker:* done. Left from it: the check of an `intrinsic` declaration against the
-    table runs for textual programs only; it should cover the standard library too.
+    table ([`intrinsic.rs`](../crates/iona-core/src/intrinsic.rs)) runs for textual programs
+    only; it should cover the standard library too.
+  - *Open from audits (4, 5, 6, 7) and reference-rule review:*
+    - Widening emits one function per pair of unions, so many distinct pairs cost more than
+      linear, and SIR lowering works out again what inference widened
+      ([`unions.rs`](../crates/iona-sir/src/lower/unions.rs), [`iona-infer`](../crates/iona-infer/src/)).
+    - Checking a call in `Own` scans every earlier write for each argument and clones the
+      callee's contract ([`calls.rs`](../crates/iona-check/src/own/walk/calls.rs)).
+    - "This type holds a reference" is decided in both `Own` and SIR (and `Own` recomputes it at
+      each use); "a local's declared type without its reference" is worked out in several places.
+    - The index-id macro and two small printing helpers are written twice; `iona-resolve` and
+      `iona-core` each check the shape of a lang item, by different rules
+      ([`lang.rs`](../crates/iona-base/src/lang.rs)).
+    - `iona-bench` copies the driver's pipeline order
+      ([`pipeline.rs`](../crates/iona/src/pipeline.rs), [`surface.rs`](../crates/iona-bench/src/surface.rs)).
   - *Later, in the optimizer:* where a copy of a large value is only read, pass a reference
     or share a boxed value instead. It changes no program's meaning, and is worth doing once
     the runtime benchmarks show copies that cost something.
 - [x] **14a. Build: a test runner** for the grammar's `test` declarations and `tests` blocks
   (`iona test`). It comes early: it helps debug programs written in the language, and the
   standard library will need it.
-- **Audit 4 findings are fixed.** Seen while fixing them: the index-id macro and two small
-  printing helpers are written twice, and resolve and core each check the shape of a lang item,
-  by different rules.
-
-- **Open from audit 5:**
-  - widening emits one function per pair of unions, so many distinct pairs cost more than
-    linear;
-  - SIR lowering works out again what inference widened;
-
-- **Open from audit 6:**
-  - a long supertrait chain and a type with many implementations both cost quadratic time;
-  - MIR decides twice which intrinsic view arguments are read at the call;
-  - the test outcome's constructor tags are copied into the runner, and printability is decided
-    in two places;
-  - `Self` is found by its text, and is parameter 0 by convention;
-  - the benchmark copies the driver's pipeline order.
-
-- **Open from audit 7:**
-  - "this type holds a reference" is decided in both Own and SIR, and Own recomputes it at each use;
-  - "a local's declared type without its reference" is worked out in several places;
-  - a call through a trait takes every implementation's contract, not the receiver's own. Planned,
-    with no new annotations: a known receiver type uses its implementation's inferred contract; a
-    call through a bound takes the worst case the signature allows (a `view` parameter is not
-    written, an `edit` one may be rewritten, a returned reference may point into any parameter
-    that can hold it). If that proves too strict, a generic function's summary can record "what
-    `T`'s method does" for its callers to fill in.
-
-- **Open from the reference-rule review:**
-  - missing because the feature is missing: strict owners, split parts, closures' captures, task
-    boundaries;
-  - MIR works out a buffer's element type again;
-  - checking a call scans every earlier write for each argument, and clones the callee's contract.
-
-- **Open from audit 8:**
-  - the effect check is quadratic in labels per call;
-  - projection normalization is written three times (core, inference, monomorphization), and a
-    buffer's element type twice (Own before monomorphization, SIR after);
-  - two test files call the checker directly, which pins the reporting phase;
-  - an owned `Slice[T]` return type is still not checked.
-
+  - *Open from audits (6, 8):*
+    - The test outcome's constructor tags are copied into the runner, and printability is decided
+      in two places ([`main.rs`](../crates/iona/src/main.rs), [`print.rs`](../crates/iona-vm/src/print.rs)).
+    - Several integration tests call `iona_check` directly (e.g.
+      [`termination.rs`](../crates/iona/tests/termination.rs),
+      [`reference_rules.rs`](../crates/iona/tests/reference_rules.rs),
+      [`limits.rs`](../crates/iona/tests/limits.rs)), which pins the reporting phase.
 - [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
   bounds and `where` clauses, associated types,
   [higher-kinded types and GATs](iona-implementation.md#higher-kinded-types-and-gats), trait
@@ -242,8 +229,21 @@ judgment. Not proven: calls with more than two reference arguments.
   - *Fourth slice done:* associated types of kind `Type`. Left: trait type parameters, bounds on
     projections, projections in data fields, matching on
     a value of projection type in generic code, `derives`.
+  - *Open from audits (6, 7, 8):*
+    - A long supertrait chain and a type with many implementations both cost quadratic time.
+    - `Self` is found by its text, and is parameter 0 by convention.
+    - Projection normalization is written three times (core, inference, monomorphization —
+      [`projection.rs`](../crates/iona-infer/src/check/projection.rs),
+      [`mono.rs`](../crates/iona-sir/src/mono.rs)).
+    - A call through a trait takes every implementation's contract, not the receiver's own.
+      Planned, with no new annotations: a known receiver type uses its implementation's inferred
+      contract; a call through a bound takes the worst case the signature allows (a `view`
+      parameter is not written, an `edit` one may be rewritten, a returned reference may point
+      into any parameter that can hold it). If that proves too strict, a generic function's
+      summary can record "what `T`'s method does" for its callers to fill in.
 - [ ] **15a. Build: buffers,** and on them `Vec`, strings and string literals
-  ([Data representation](iona-implementation.md#data-representation)). The proof (7a) is
+  ([buffers](iona-implementation.md#buffers),
+  [data representation](iona-implementation.md#data-representation)). The proof (7a) is
   finished first.
   - *Index syntax:* `v[i]` desugars to `v.get i`, so it gives an `Option`. A `[` after a local
     is an index; after a field, the receiver's type decides between an index and type arguments.
@@ -252,8 +252,8 @@ judgment. Not proven: calls with more than two reference arguments.
   - *Second slice done:* element reads (`buf_at`, `buf_at_edit`) through references in returned
     sums, matched at once, including forwarding accessors. References as type arguments exist
     only there. Left: the rest of the list above but element reads.
-  - *Third slice done:* `Vec[T]` in `std.vec` as library code, and `v[i]` for `v.get i`. Left:
-    slices, `Frozen`, strings.
+  - *Third slice done:* `Vec[T]` in [`std/vec.iona`](../std/vec.iona) as library code, and
+    `v[i]` for `v.get i`. Left: slices, `Frozen`, strings.
   - *Fourth slice done:* `Slice[T]` without split: borrow, length, element reads, swap, copy.
     Left: split (needs tuples), `Frozen`, strings.
   - *Fifth slice done:* `Frozen[T]`: `freeze` and `frozen_slice`. Left: `freeze` accepts an
@@ -261,49 +261,64 @@ judgment. Not proven: calls with more than two reference arguments.
   - *`Byte` done:* the primitive, one byte per buffer element, and `bytes_compare`. A literal
     is a `Byte` only where the expected type is already known. Left: conversions to and from
     `Int`, `String`, `Bytes`, string literals.
-  - *Strings done:* `String` and `Bytes` in `std.string`, literals, length, byte at an index,
-    compare, concatenation, printing. `opaque` now hides fields. Left: the constant pool (a
-    literal is built at run time), substrings, literal patterns, `String` in the prelude.
-    `Eq`, `Ord` and `Add` are done.
-  - *Open compiler bug:* in `std/string.iona`, writing `Add::add` as the tail call
-    `self.concat other` fails MIR verification (`slot-escape`: a tail call passes a pointer into
-    the function's own slots) in every program that imports `std.string`. It is written with a
-    `let` for now. A small user program with the same shape did not reproduce it.
+  - *Strings done:* `String` and `Bytes` in [`std/string.iona`](../std/string.iona), literals,
+    length, byte at an index, compare, concatenation, printing. `opaque` now hides fields. Left:
+    the constant pool (a literal is built at run time), substrings, literal patterns, `String` in
+    the prelude. `Eq`, `Ord` and `Add` are done.
+  - *Open from audit 8 and reference-rule review:*
+    - An owned `Slice[T]` return type is still not checked.
+    - A buffer's element type is worked out in `Own` (before monomorphization), in SIR (after
+      monomorphization), and again in MIR ([`iona-mir`](../crates/iona-mir/src/)).
+    - Split parts and strict owners are not yet covered by the reference rules
+      ([`reference_rules.rs`](../crates/iona/tests/reference_rules.rs)).
+  - *Open compiler bug:* in [`std/string.iona`](../std/string.iona), writing `Add::add` as the
+    tail call `self.concat other` fails MIR verification (`slot-escape`: a tail call passes a
+    pointer into the function's own slots) in every program that imports `std.string`. It is
+    written with a `let` for now. A small user program with the same shape did not reproduce it.
 - [ ] **16. Build: effects and resources.** Effect rows, `!!` inferred per strongly connected
   component, and containment of each inferred row in the declared one. `resource` declarations,
   index domains through `Index` with their literals parsed at compile time, `commute`, and grants
   read from the [manifest](iona-implementation.md#manifest-and-grants) and checked at load.
-  - *First slice done:* effect rows, `!!` inferred per component, containment. Left: resource
+  - *First slice done:* effect rows, `!!` inferred per component, containment
+    ([`iona-infer/src/effects.rs`](../crates/iona-infer/src/effects.rs),
+    [`iona-core/src/effects.rs`](../crates/iona-core/src/effects.rs)). Left: resource
     declarations (so labels can't be written in source yet), an implementation's row checked
     against its trait method's, rows of function values and generic calls, the rest of 16.
   - *Second slice done:* `resource` declarations, operations called as `resource.op args`, and a
-    trait method's row as its contract. Running a resource call reports not-supported-yet. Left:
-    index domains, `commute`, grants and the manifest, rows of function values.
+    trait method's row as its contract ([`iona-desugar/src/effects.rs`](../crates/iona-desugar/src/effects.rs)).
+    Running a resource call reports not-supported-yet. Left: index domains, `commute`, grants and
+    the manifest, rows of function values.
+  - *Open from audit 8:* the effect check is quadratic in labels per call.
 - [ ] **17. Build: termination.** The [size-change check](iona-implementation.md#termination) per
   strongly connected component, with size contracts, and productivity of processes. Until it
   runs, totality is assumed rather than checked.
   - *First slice done, switched off:* the size-change check for structural descent
-    (`terminate::ENFORCED`). It flags 29 of 220 programs, mostly `Int` countdowns, which need the
-    `int_pred` measure; also a merge that shrinks either argument, and growth up to a capacity.
-- [ ] **17a. Build: the optimizer** ([proposed design](iona-optimizer.md), awaiting approval). A framework and registry for passes over
-  [MIR](iona-implementation.md#mir): each pass declares what it needs and preserves, passes are
-  switched on by level and by name, and each is verified after it runs and benchmarked. Then the
-  basic passes: constant folding and propagation, dead code elimination, common subexpression
-  elimination, inlining, and loop-invariant code motion. Loops are tail recursion, so self tail
-  calls become loop headers first. A call may be removed or moved only when its effects (16) and
-  termination (17) show that this is unobservable. No pass may break the constant-time or
-  erasure guarantees of secret values (27).
+    ([`terminate::ENFORCED`](../crates/iona-check/src/terminate.rs)). It flags 29 of 220
+    programs, mostly `Int` countdowns, which need the `int_pred` measure; also a merge that
+    shrinks either argument, and growth up to a capacity.
+- [ ] **17a. Build: the optimizer** ([proposed design](iona-optimizer.md), awaiting approval). A
+  framework and registry for passes over [MIR](iona-implementation.md#mir): each pass declares
+  what it needs and preserves, passes are switched on by level and by name, and each is verified
+  after it runs and benchmarked. Then the basic passes: constant folding and propagation, dead
+  code elimination, common subexpression elimination, inlining, and loop-invariant code motion.
+  Loops are tail recursion, so self tail calls become loop headers first. A call may be removed
+  or moved only when its effects (16) and termination (17) show that this is unobservable. No pass
+  may break the constant-time or erasure guarantees of secret values (27).
+  - *Open from audit 6:* MIR decides twice which intrinsic view arguments are read at the call
+    ([`iona-mir`](../crates/iona-mir/src/)).
   - *Found by the design pass, and fixed:* scalar locals had stack slots and drop flags, and
     dumped MIR did not parse back.
   - *Design pass first: optimization hints,* something like `@hint[…]`, telling the optimizer
     what not to do (`NoOptimize`, `BlackBox`) or what to favor (`OptimizeForSpeed`,
-    `OptimizeForSize`, `BranchUncommon`). The list and the syntax are to be designed.
+    `OptimizeForSize`, `BranchUncommon`). The list and the syntax are to be designed
+    ([hints in detail](iona-optimizer.md#hints-in-detail)).
 - [ ] **18. Build: sessions and tasks,** from the literature. Session declarations, `Chan` and
   the session intrinsics ([Sessions and tasks](iona-implementation.md#sessions-and-tasks)).
   Channels carry values by move or copy, never references. Lending is a protocol that sends a
   value and receives it back, and it must say what a crashed borrower loses. A stopped task
   tree's memory is reclaimed by marking from the surviving roots through the layouts' pointer
   maps ([Stops](iona-implementation.md#stops)). The unit already carries the maps.
+  - *Open from reference-rule review:* task boundaries are not yet covered by the reference rules.
 - [ ] **19. Build: packages, interfaces and incremental compilation.** Modules checked against
   their dependencies' interfaces ([architecture rule 8](iona-architecture.md#rules)),
   [parallel](iona-implementation.md#parallel-compilation) and
@@ -355,18 +370,20 @@ exists.
 
 - [ ] **Effects, categorically.** An older Iona repository (the last before IsoRev) has a
   categorical semantics of ROI effects. Bring it in, with the foreign call as the top effect.
-- [ ] **Early exit in the main development.** `Iona/Exit/EarlyExit.lean` proves, over a
+- [ ] **Early exit in the main development.**
+  [`EarlyExit.lean`](../formalization/Iona/Exit/EarlyExit.lean) proves, over a
   reduced calculus of owned values, that a labelled block and `exit` leave early and drop each
   value once. References, calls and speculation are not covered.
 - [ ] **Recursion.** A function table with each body checked once, recursive calls and
   any number of parameters.
 - [ ] **P3 Linear soundness.** Every strict owner is consumed exactly once, and no
-  reference outlives its root.
+  reference outlives its root ([soundness](iona-semantics.md#soundness)).
 - [ ] **P5 Speculation.** Restoring the written and consumed paths returns the entry
-  store on those paths and leaves the rest unchanged.
+  store on those paths and leaves the rest unchanged ([speculation](iona-semantics.md#speculation)).
 - [ ] **P6 Sessions.** Fidelity and deadlock freedom for tree topologies (CP/GV
   results), with buffered sends; that operations on distinct endpoints of one task commute;
-  then exceptional asynchronous sessions.
+  then exceptional asynchronous sessions ([concurrency and sessions](iona-semantics.md#concurrency-and-sessions)).
 - [ ] Generics, stored references, counted objects.
 - [ ] **Termination.** Soundness of the size-change check with size contracts, and
-  productivity of processes on iterative sessions.
+  productivity of processes on iterative sessions ([totality](iona-semantics.md#totality),
+  [implementation](iona-implementation.md#termination)).
