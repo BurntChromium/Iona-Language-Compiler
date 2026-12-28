@@ -259,24 +259,25 @@ the features that need both. One item is worked on at a time, in this order.
      in `iona-infer`), `speculate` removed, `TokenKind::Edit` → `TokenKind::Mut`, and `Frozen[T]`
      removed (`std/string.iona` migrated to Perceus-RC'd `Buf[Byte]`). Left: full removal of
      V1 `Contract` SCC loop once `Terminate` reads call matrices directly.
-  3. *V2 `Own` pass (progress):* `Uniq` and `BoundaryQual` deduplicated into `iona-core::capability`,
-     contextual `unique`/`local` parameter qualifiers lowered into `Named::qual`, Perceus `Value`
-     types retainable via `copyable_in` (keeping `Cap::Strict` move-only and `SliceCopy` `Plain`),
-     and O(N) `local_uniq` residue column carried on `Body`. Left: `unique`/`local` call-site/escape
-     diagnostics and `split_mut` Core/SIR lowering.
-  4. *Perceus CoW runtime & first-class `Slice` (done for branchless CoW):* `Buf[T]` uses
-     O(1) `Retain` (`frozen_copy_into`), `BufDelete` uses `heap.release`, `sir::Data::strict`
-     distinguishes `Cap::Strict` from retainable `Cap::Value`, and `sir::Function::uniq_locals`
-     elides `Op::Cow` in MIR for statically unique receivers (`mut_cow_zero_copy_when_uniq`).
-     *Audit note:* `string_run::a_long_literal_and_a_long_concatenation_run` runs in ~177s in debug
-     because `string_push` passes `b` by copy instead of last-use move (triggering CoW clones).
-  5. *Core arithmetic revisions (foundation + `NonZeroInt` module done):* in-house `BigInt`
+  3. *V2 `Own` pass (mostly done):* `Uniq` and `BoundaryQual` deduplicated into
+     `iona-core::capability`, contextual `unique`/`local` parameter qualifiers lowered into
+     `Named::qual` with call-site (`accepts_uniq`) and escape (`may_escape`) diagnostics (`804580d`),
+     Perceus `Value` types retainable via `copyable_in` (keeping `Cap::Strict` move-only and
+     `SliceCopy` `Plain`), iterative last-use `Value` `Copy`→`Move` (`5c4abc3`, cutting `string_run`
+     from 177s to 0.51s), and O(N) `local_uniq` residue column carried on `Body`. Left: removing
+     the V1 `Contract` SCC loop once `Terminate` reads call matrices directly.
+  4. *Perceus CoW runtime, first-class `Slice`, & `split_mut` (done):* `Buf[T]` uses O(1) `Retain`
+     (`frozen_copy_into`), `BufDelete` uses `heap.release`, `sir::Data::strict` distinguishes
+     `Cap::Strict` from retainable `Cap::Value`, `sir::Function::uniq_locals` elides `Op::Cow` in
+     MIR for statically unique receivers (`mut_cow_zero_copy_when_uniq`), and `Split[T]` +
+     `slice_split_mut` lower to two zero-copy disjoint slice headers retaining the buffer (`ea45be2`).
+  5. *Core arithmetic revisions (foundation + `NonZeroInt` literals done):* in-house `BigInt`
      (`iona-bc/src/bigint.rs`) with byte serialization, `LSB = 1` tagged `i63` helpers
      (`eval::*_i63`), `Heap` cold-path `BigInt` storage reusing Perceus RC, dedicated
-     `Runtime::IntAdd..IntNeg` intrinsics/VM dispatch, and `std/nonzero.iona` (`lang "non_zero_int"`
-     `NonZeroInt.new`/`get`). `Float` NaN comparisons return `0` in `iona_bc::eval`. Left: whole-VM
-     tagged `i63` representation cutover (literals, comparisons, indices, printing) and `NonZeroInt`
-     literal checking for `/` and `%`.
+     `Runtime::IntAdd..IntNeg` intrinsics/VM dispatch, `std/nonzero.iona` (`lang "non_zero_int"`
+     `NonZeroInt.new`/`get`), and nonzero integer literal typing for `Lang::NonZeroInt` (`362887d`).
+     `Float` NaN comparisons return `0` in `iona_bc::eval`. Left: whole-VM tagged `i63`
+     representation cutover (literals, comparisons, indices, printing).
 - [ ] **17. Build: termination (demo slice).** Stratified termination
   ([design revisions](iona-design-revisions.md#totality-termination-concurrency-and-failure)):
   built-in total iteration over finite ranges and collections (`for`/`fold`/ranges, replacing

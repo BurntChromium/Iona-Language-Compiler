@@ -43,8 +43,10 @@ pub fn print(m: &Module) -> String {
             out.push_str(" lang ");
             out.push_str(lang.word());
         }
-        if data.owned {
+        if data.strict {
             out.push_str(" owned");
+        } else if data.owned {
+            out.push_str(" value");
         }
         if data.group != DataId(d as u32) {
             out.push_str(" group ");

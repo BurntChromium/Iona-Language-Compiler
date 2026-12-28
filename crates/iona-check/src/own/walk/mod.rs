@@ -320,7 +320,7 @@ fn check_boundary_quals(
             escaped[p as usize] = true;
         }
     }
-    if body.len() > 0 && body.kind[body.len() - 1] == Kind::Local {
+    if !body.is_empty() && body.kind[body.len() - 1] == Kind::Local {
         let l = body.payload[body.len() - 1] as usize;
         if l < escaped.len() {
             escaped[l] = true;

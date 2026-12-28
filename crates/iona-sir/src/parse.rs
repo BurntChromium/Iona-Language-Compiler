@@ -490,11 +490,14 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let declared_owned = if self.is_word("owned") {
+        let (declared_owned, declared_strict) = if self.is_word("owned") {
             self.pos += 1;
-            true
+            (true, true)
+        } else if self.is_word("value") {
+            self.pos += 1;
+            (true, false)
         } else {
-            false
+            (false, false)
         };
         // The recursive group, when it is not the type itself. Its name may come later in the text.
         let declared_group = if self.is_word("group") {
@@ -575,7 +578,7 @@ impl<'a> Parser<'a> {
         self.params.clear();
         let data = &mut self.m.datas[id.ix()];
         data.owned = declared_owned;
-        data.strict = declared_owned;
+        data.strict = declared_strict;
         data.group = declared_group.unwrap_or(id);
         data.lang = lang;
         data.param_names = param_names;

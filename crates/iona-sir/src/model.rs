@@ -635,9 +635,9 @@ impl Module {
             Ty::Data(d) => self.datas[d.ix()].strict,
             Ty::Apply(..) => false,
             Ty::Param { .. } | Ty::Proj { .. } => {
-                // Textual generic reject tests expect copying an unbounded type parameter to fail;
-                // surface lowering marks non-strict `Value` types with `strict: false`.
-                self.datas.iter().any(|d| d.owned && d.strict)
+                // Textual generic reject tests have no non-strict `value` types; surface lowering
+                // uses `owned: true, strict: false` for Perceus-retainable `Cap::Value` types.
+                !self.datas.iter().any(|d| d.owned && !d.strict)
             }
             Ty::Int | Ty::Ref(..) => false,
         }
