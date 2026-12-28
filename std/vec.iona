@@ -18,10 +18,10 @@ pub type Vec[T] {
   pub fn get (self : view Self) (i : Int) -> Option[view T] = buf_at self.buf i
 
   // The element at an index below the length, for writing, if there is one.
-  pub fn get_mut (self : edit Self) (i : Int) -> Option[edit T] = buf_at_edit self.buf i
+  pub fn get_mut (self : mut Self) (i : Int) -> Option[mut T] = buf_at_edit self.buf i
 
   // Adds an element at the end. A full buffer doubles its capacity first.
-  pub fn push (self : edit Self) (x : T) -> Unit = match buf_push self.buf x {
+  pub fn push (self : mut Self) (x : T) -> Unit = match buf_push self.buf x {
     | Ok u -> ()
     | Err y -> {
         buf_grow self.buf (2 * buf_capacity self.buf + 1)
@@ -30,5 +30,5 @@ pub type Vec[T] {
   }
 
   // Removes the last element, if there is one.
-  pub fn pop (self : edit Self) -> Option[T] = buf_pop self.buf
+  pub fn pop (self : mut Self) -> Option[T] = buf_pop self.buf
 }
