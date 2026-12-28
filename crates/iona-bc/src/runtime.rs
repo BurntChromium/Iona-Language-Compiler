@@ -38,6 +38,18 @@ pub enum Runtime {
     /// Compares the bytes of two slices in order, as unsigned values, then by length: negative, zero
     /// or positive as the first is less than, equal to or greater than the second.
     BytesCompare = 12,
+    /// Arbitrary-precision tagged `Int` addition (`LSB = 1` fast path, `BigInt` heap promotion).
+    IntAdd = 13,
+    /// Arbitrary-precision tagged `Int` subtraction.
+    IntSub = 14,
+    /// Arbitrary-precision tagged `Int` multiplication.
+    IntMul = 15,
+    /// Arbitrary-precision tagged `Int` truncating division (zero divisor faults).
+    IntDiv = 16,
+    /// Arbitrary-precision tagged `Int` truncating remainder (zero divisor faults).
+    IntRem = 17,
+    /// Arbitrary-precision tagged `Int` negation.
+    IntNeg = 18,
 }
 
 use Word::{Elem, Int, Ptr};
@@ -138,6 +150,54 @@ pub const TABLE: &[(Runtime, &str, Signature)] = &[
         "bytes_compare",
         Signature {
             params: &[Ptr, Int, Int, Ptr, Int, Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::IntAdd,
+        "int_add",
+        Signature {
+            params: &[Int, Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::IntSub,
+        "int_sub",
+        Signature {
+            params: &[Int, Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::IntMul,
+        "int_mul",
+        Signature {
+            params: &[Int, Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::IntDiv,
+        "int_div",
+        Signature {
+            params: &[Int, Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::IntRem,
+        "int_rem",
+        Signature {
+            params: &[Int, Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::IntNeg,
+        "int_neg",
+        Signature {
+            params: &[Int],
             results: &[Int],
         },
     ),

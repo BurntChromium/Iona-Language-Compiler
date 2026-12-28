@@ -1079,6 +1079,90 @@ impl<'p> Machine<'p> {
                 }
                 self.set(base, a, order as i64 as u64);
             }
+            Runtime::IntAdd
+            | Runtime::IntSub
+            | Runtime::IntMul
+            | Runtime::IntDiv
+            | Runtime::IntRem => {
+                let x = self.get(base, a);
+                let y = self.get(base, a + 1);
+                let fast = match runtime {
+                    Runtime::IntAdd => eval::add_i63(x, y),
+                    Runtime::IntSub => eval::sub_i63(x, y),
+                    Runtime::IntMul => eval::mul_i63(x, y),
+                    Runtime::IntDiv => eval::div_i63(x, y),
+                    Runtime::IntRem => eval::rem_i63(x, y),
+                    _ => unreachable!(),
+                };
+                let out = match fast {
+                    Some(word) => word,
+                    None => {
+                        let bx = self
+                            .heap
+                            .decode_int(x)
+                            .ok_or_else(|| internal("invalid tagged Int operand"))?;
+                        let by = self
+                            .heap
+                            .decode_int(y)
+                            .ok_or_else(|| internal("invalid tagged Int operand"))?;
+                        let res = match runtime {
+                            Runtime::IntAdd => bx.add(&by),
+                            Runtime::IntSub => bx.sub(&by),
+                            Runtime::IntMul => bx.mul(&by),
+                            Runtime::IntDiv => {
+                                bx.div_rem(&by)
+                                    .ok_or_else(|| internal("division by zero in int_div"))?
+                                    .0
+                            }
+                            Runtime::IntRem => {
+                                bx.div_rem(&by)
+                                    .ok_or_else(|| internal("division by zero in int_rem"))?
+                                    .1
+                            }
+                            _ => unreachable!(),
+                        };
+                        match self.heap.encode_int(&res) {
+                            Ok(word) => word,
+                            Err(Refused::Bytes { limit }) => {
+                                return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
+                            }
+                            Err(Refused::Size { limit }) => {
+                                return Err(stop(StopCode::HeapExhausted, "object bytes", limit));
+                            }
+                            Err(Refused::Objects { limit }) => {
+                                return Err(stop(StopCode::HeapExhausted, "objects", limit as u64));
+                            }
+                        }
+                    }
+                };
+                self.set(base, a, out);
+            }
+            Runtime::IntNeg => {
+                let x = self.get(base, a);
+                let out = match eval::neg_i63(x) {
+                    Some(word) => word,
+                    None => {
+                        let bx = self
+                            .heap
+                            .decode_int(x)
+                            .ok_or_else(|| internal("invalid tagged Int operand"))?;
+                        let res = bx.negate();
+                        match self.heap.encode_int(&res) {
+                            Ok(word) => word,
+                            Err(Refused::Bytes { limit }) => {
+                                return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
+                            }
+                            Err(Refused::Size { limit }) => {
+                                return Err(stop(StopCode::HeapExhausted, "object bytes", limit));
+                            }
+                            Err(Refused::Objects { limit }) => {
+                                return Err(stop(StopCode::HeapExhausted, "objects", limit as u64));
+                            }
+                        }
+                    }
+                };
+                self.set(base, a, out);
+            }
             Runtime::BufAt => {
                 // A reference to the element at an index below the fill mark: the element's word
                 // inside the buffer's object, so a load or store through it is checked like any
