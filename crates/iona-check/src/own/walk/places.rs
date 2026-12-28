@@ -244,14 +244,6 @@ impl<'a, 'e> Walker<'a, 'e> {
                     };
                     self.error(error);
                 }
-                let steps = self.chain_steps(chain);
-                let reads: Vec<(u32, Vec<Step>)> = origins
-                    .iter()
-                    .filter(|o| o.node != ANY)
-                    .filter_map(|o| self.abstract_param_of(o.node))
-                    .map(|p| (p, steps.clone()))
-                    .collect();
-                self.contract.reads.extend(reads);
                 self.vals.push(Val::Value);
             }
             UseMode::View | UseMode::Mut => {
@@ -302,10 +294,16 @@ impl<'a, 'e> Walker<'a, 'e> {
     /// a parameter.
     pub(super) fn write_targets(&mut self, targets: &[Origin], span: Span, now: u32) {
         for &target in targets {
-            if target.node != ANY && self.store.is_abstract(self.store.root_of(target.node)) {
-                let param = self.store.root_of(target.node) - self.body.local_count;
+            if target.node != ANY {
+                let root = self.store.root_of(target.node);
                 let steps = self.store.steps_of(target.node);
-                self.contract.writes.push((param, steps));
+                if self.store.is_abstract(root) {
+                    let param = root - self.body.local_count;
+                    self.contract.writes.push((param, steps));
+                } else {
+                    let vsteps = Store::vsteps_from(&steps);
+                    let _ = self.store.has_borrow_conflict(root, &vsteps, RefMode::Mut);
+                }
             }
             self.store.apply(Event::Write {
                 node: target.node,

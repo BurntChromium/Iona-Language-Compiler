@@ -119,7 +119,6 @@ impl WriteSet {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contract {
     pub writes: Vec<(u32, Vec<Step>)>,
-    pub reads: Vec<(u32, Vec<Step>)>,
     pub returns: Vec<(u32, Vec<Step>, bool)>,
 }
 
@@ -128,13 +127,10 @@ impl Contract {
     pub fn union(&self, other: &Contract) -> Contract {
         let mut out = Contract {
             writes: self.writes.iter().chain(&other.writes).cloned().collect(),
-            reads: self.reads.iter().chain(&other.reads).cloned().collect(),
             returns: self.returns.iter().chain(&other.returns).cloned().collect(),
         };
         out.writes.sort();
         out.writes.dedup();
-        out.reads.sort();
-        out.reads.dedup();
         out.returns.sort();
         out.returns.dedup();
         out
