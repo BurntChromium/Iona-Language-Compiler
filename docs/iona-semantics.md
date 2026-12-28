@@ -583,6 +583,10 @@ judgment. Not proven: calls with more than two reference arguments.
   - *`Byte` done:* the primitive, one byte per buffer element, and `bytes_compare`. A literal
     is a `Byte` only where the expected type is already known. Left: conversions to and from
     `Int`, `String`, `Bytes`, string literals.
+  - *Strings done:* `String` and `Bytes` in `std.string`, literals, length, byte at an index,
+    compare, concatenation, printing. `opaque` now hides fields. Left: the constant pool (a
+    literal is built at run time), substrings, `Eq`, `Ord` and `Add` for `String`, literal
+    patterns, `String` in the prelude.
 - [ ] **16. Build: effects and resources.** Effect rows, `!!` inferred per strongly connected
   component, and containment of each inferred row in the declared one. `resource` declarations,
   index domains through `Index` with their literals parsed at compile time, `commute`, and grants

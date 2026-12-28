@@ -183,3 +183,15 @@ low-level library code. `String` and `Bytes` do not expose them.
   mismatch, because the expected type is not yet known there. Fixing this means deferring the
   type of a literal in inference.
 - `bytes_compare` returns -1, 0 or 1; the spec says only `Int`.
+
+## Strings
+
+`String` and `Bytes` are library types in `std.string`. Departures and open points:
+
+- **Literals are built at run time** by buffer pushes, not as pinned constants in the constant
+  pool as the spec has it.
+- **`String` is not in the prelude**, so naming the type needs `import std.string with String`.
+  Literals need no import. Importing it from the prelude loads the buffer intrinsics into every
+  program, which the verifier that runs before monomorphisation cannot yet check.
+- **No `==`, `<` or `+` on strings** yet: the trait implementations are not written.
+- A frozen buffer in `main`'s result prints as `<frozen>`.
