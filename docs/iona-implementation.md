@@ -1920,7 +1920,7 @@ The operations act on them as follows:
   cost the depth of the part chain ([Kills are timestamps](#kills-are-timestamps)).
 
 This is the connection between the buffer model and core paths that the proofs do not yet
-make ([specification roadmap](iona-semantics.md#roadmap), item 7a).
+make ([roadmap](iona-roadmap.md), item 7a).
 
 ### The intrinsics
 
