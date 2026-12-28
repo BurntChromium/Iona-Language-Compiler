@@ -244,6 +244,8 @@ the features that need both. One item is worked on at a time, in this order.
   - *Resolved in `15b`:* first-class CoW `Slice[T]` (replacing the unchecked owned `Slice[T]`
     return), buffer element-type deduplication across `Own`/SIR/MIR, split-part and strict-owner
     reference rules, and the `std/string.iona` `slot-escape` bug in `Add::add`.
+### Phase A — Demo v0 (usable experimental release for feedback)
+
 - [ ] **15b. Cutover: V2 memory model and accepted language revisions.** Cuts the compiler and
   specification over to the proven [`Iona/V2/`](../formalization/Iona/V2/) model and the accepted
   revisions in [iona-design-revisions.md](iona-design-revisions.md).
@@ -264,74 +266,108 @@ the features that need both. One item is worked on at a time, in this order.
      and `std/string.iona` `slot-escape`).
   4. *Perceus CoW runtime & first-class `Slice`:* SIR/MIR/VM refcount checks (`rc == 1` in-place,
      `rc > 1` CoW copy on `Buf` mutations), first-class `Slice[T]`, and O(1) value snapshots.
-  5. *Arithmetic & syntax revisions:* tagged arbitrary-precision `Int` (63-bit unboxed fast path
-     with cold `BigInt` promotion), `NonZeroInt` for total `/` and `%`, fixed-width
-     `I64`/`U64`/`I32`/`Byte`, `Float` `Ord`/`PartialOrd` NaN fix, error-union aliases,
-     symmetric widening and type patterns, `///` doc comments, pipe resolution fix, call/bracket
-     disambiguation, and GAT projection bounds decoupled from strict Paterson checks.
-- [ ] **16. Build: effects and resources.** Host-only effect rows (`! { ... }`, no `host.` prefix
-  and no `Div` or internal path effects mixed in), `!!` inferred per strongly connected component,
-  Koka-style open function values (`{ℓ₁ | ?r}` on callback values while unannotated `pub fn` stays
-  pure), containment of each inferred row in the declared one, `resource` declarations, index
-  domains through `Index` with their literals parsed at compile time, scoped capability handles
-  (e.g., `fs.dir["./docs"]`), dynamic-path sandbox fallback returning `Err Denied`, scoped provider
-  overrides (`with clock = FakeClock { ... } { ... }`), `commute`, and grants read from the
-  [manifest](iona-implementation.md#manifest-and-grants) and checked at load.
-  - *First slice done:* effect rows, `!!` inferred per component, containment
-    ([`iona-infer/src/effects.rs`](../crates/iona-infer/src/effects.rs),
-    [`iona-core/src/effects.rs`](../crates/iona-core/src/effects.rs)). Left: resource
-    declarations (so labels can't be written in source yet), an implementation's row checked
-    against its trait method's, rows of function values and generic calls, the rest of 16.
-  - *Second slice done:* `resource` declarations, operations called as `resource.op args`, and a
-    trait method's row as its contract ([`iona-desugar/src/effects.rs`](../crates/iona-desugar/src/effects.rs)).
-    Running a resource call reports not-supported-yet. Left: index domains, `commute`, grants and
-    the manifest, Koka-style open function values, scoped handles, dynamic-path `Err Denied`,
-    scoped provider overrides.
-  - *Open from audit 8:* the effect check is quadratic in labels per call.
-- [ ] **17. Build: termination.** Stratified termination
+  5. *Core arithmetic revisions:* tagged arbitrary-precision `Int` (63-bit unboxed fast path
+     with cold `BigInt` promotion), `NonZeroInt` for total `/` and `%`, and `Float`
+     `Ord`/`PartialOrd` NaN fix. (Remaining syntax/type polish moved to Phase B `15b (polish)`.)
+- [ ] **17. Build: termination (demo slice).** Stratified termination
   ([design revisions](iona-design-revisions.md#totality-termination-concurrency-and-failure)):
   built-in total iteration over finite ranges and collections (`for`/`fold`/ranges, replacing
-  `int_pred` boilerplate), structural recursion on ADTs (with non-recursive `Vec.push`),
-  `partial fn` as an orthogonal qualifier (not a host effect) for general recursion, total-only
-  compile-time evaluation, and Par-style deadlock/livelock freedom for tasks holding a live
-  `Chan[S]`. Until it runs, totality is assumed rather than checked.
+  `int_pred` boilerplate), structural recursion on ADTs (with non-recursive `Vec.push`), and
+  `partial fn` as an orthogonal qualifier (not a host effect) for general recursion. Until it runs,
+  totality is assumed rather than checked. (Comptime and `Chan[S]` parts in Phase B `17 (rest)`.)
   - *First slice done, switched off:* the size-change check for structural descent
     ([`terminate::ENFORCED`](../crates/iona-check/src/terminate.rs)). It flags 29 of 220
     programs, mostly `Int` countdowns (to be handled by total `for`/`fold`/ranges and `partial fn`).
-- [ ] **17a. Build: the optimizer** ([proposed design](iona-optimizer.md), awaiting approval). A
-  framework and registry for passes over [MIR](iona-implementation.md#mir): each pass declares
-  what it needs and preserves, passes are switched on by level and by name, and each is verified
-  after it runs and benchmarked. Then the basic passes: constant folding and propagation, dead
-  code elimination, common subexpression elimination, inlining, and loop-invariant code motion.
-  Loops are tail recursion, so self tail calls become loop headers first. A call may be removed
-  or moved only when its effects (16) and termination (17) show that this is unobservable. No pass
-  may break the constant-time or erasure guarantees of secret values (27).
+- [ ] **16. Build: effects and resources (demo slice).** Host-only effect rows (`! { ... }`, no
+  `host.` prefix and no `Div` or internal path effects mixed in), `!!` inferred per strongly
+  connected component, Koka-style open function values (`{ℓ₁ | ?r}` on callback values while
+  unannotated `pub fn` stays pure), containment of each inferred row in the declared one,
+  `resource` declarations, and scoped provider overrides
+  (`with clock = FakeClock { ... } { ... }`). (Index domains, scoped handles, dynamic-path
+  `Err Denied`, `commute`, and manifest grants in Phase B `16 (rest)`.)
+  - *First slice done:* effect rows, `!!` inferred per component, containment
+    ([`iona-infer/src/effects.rs`](../crates/iona-infer/src/effects.rs),
+    [`iona-core/src/effects.rs`](../crates/iona-core/src/effects.rs)). Left: an implementation's
+    row checked against its trait method's, rows of function values and generic calls, the rest of
+    16.
+  - *Second slice done:* `resource` declarations, operations called as `resource.op args`, and a
+    trait method's row as its contract ([`iona-desugar/src/effects.rs`](../crates/iona-desugar/src/effects.rs)).
+    Running a resource call reports not-supported-yet.
+  - *Open from audit 8:* the effect check is quadratic in labels per call.
+- [ ] **26. Build: the standard library (demo slice).** Fuller methods on the core types; maps and
+  sets; the essential host effects (files, environment, console); and a first iterator library.
+  (Remaining containers, network, randomness, and dense inline arrays in Phase B `26 (rest)`.)
+- [ ] **17a. Build: the optimizer (demo slice)** ([proposed design](iona-optimizer.md), awaiting
+  approval). A framework and registry for passes over [MIR](iona-implementation.md#mir): each pass
+  declares what it needs and preserves, passes are switched on by level and by name, and each is
+  verified after it runs and benchmarked. Then the cheap demo passes: slot promotion, constant
+  folding and propagation, dead code elimination, self tail calls to loop headers, and last retain
+  to move. (CSE, inlining, LICM, read-only borrows, and hints in Phase B `17a (rest)`.)
   - *Open from audit 6:* MIR decides twice which intrinsic view arguments are read at the call
     ([`iona-mir`](../crates/iona-mir/src/)).
   - *Found by the design pass, and fixed:* scalar locals had stack slots and drop flags, and
     dumped MIR did not parse back.
-  - *Optimization hints (syntax decided):* one `@hint[…]` list (`NoOptimize`, `NoInline`,
-    `Inline`, `Speed`, `Size`, `UncommonBranch` on branches) plus `hint.black_box` as an ordinary
-    call ([hints in detail](iona-optimizer.md#hints-in-detail)).
-- [ ] **18. Build: sessions and tasks,** from the literature. Session declarations, `Chan`,
-  multi-channel linear `select` with timers (preserving tree-topology CP/GV deadlock freedom),
-  and the session intrinsics ([Sessions and tasks](iona-implementation.md#sessions-and-tasks)),
+- [ ] **18. Build: sessions and tasks (demo slice),** from the literature. Session declarations,
+  `Chan`, multi-channel linear `select` with timers (preserving tree-topology CP/GV deadlock
+  freedom), and the session intrinsics ([Sessions and tasks](iona-implementation.md#sessions-and-tasks)),
   run on the unified M:N work-stealing scheduler ([Tasks and host calls](iona-implementation.md#tasks-and-host-calls))
   with [per-worker arenas](iona-implementation.md#heap). Channels carry values by zero-copy
   ownership transfer (move or copy, never references); cross-worker frees use batched
-  remote-free queues. Local `spawn` stays shared-fate so local `Chan[S]` operations stay total;
-  an explicit supervision boundary (`isolate`, returning `Result[T, Stop]`) isolates OOM and
-  stack stops, reclaiming only the stopped task tree and cancelling sessions across the boundary
-  (resolving the contradiction in [iona-implementation.md](iona-implementation.md)).
-  Lending is a protocol that sends a value and receives it back, and it must say what a crashed
-  borrower loses. A stopped task tree's memory is reclaimed by marking from the surviving roots
-  through the layouts' pointer maps ([Stops](iona-implementation.md#stops)). The unit already
-  carries the maps.
+  remote-free queues. (`isolate` supervision and lending crash semantics in Phase B `18 (rest)`.)
   - *Open:* static `spawn`/`Chan` boundary checking (ownership transfer and non-atomic → atomic RC
     promotion for cross-task `value` objects).
   - *Proofs:* deferred — M:N scheduling, per-worker arenas with remote-free queues, and atomic
     refcounts for cross-task `value` objects apply known runtime techniques (formalized later if
     desired). Only distinct-endpoint commutation (`P6` below) is genuinely new ground.
+- [ ] **22. Build: developer tools (demo slice) & the [REPL](iona-implementation.md#repl).** A
+  formatter, stack traces and source maps, and an interactive REPL for trying the language. (LSP,
+  documentation generation, debugger, and profiler in Phase B `22 (rest)`.)
+
+### Phase B — Differentiators & depth (after initial feedback)
+
+- [ ] **15b (polish). Remaining arithmetic, error-union, and syntax revisions:** fixed-width
+  `I64`/`U64`/`I32`/`Byte`, error-union aliases, symmetric widening and type patterns, `///` doc
+  comments, pipe resolution fix, call/bracket disambiguation, and GAT projection bounds decoupled
+  from strict Paterson checks.
+- [ ] **16 (rest). Remaining effects and resources:** index domains through `Index` with their
+  literals parsed at compile time, scoped capability handles (e.g., `fs.dir["./docs"]`),
+  dynamic-path sandbox fallback returning `Err Denied`, `commute`, and grants read from the
+  [manifest](iona-implementation.md#manifest-and-grants) and checked at load.
+- [ ] **17 (rest). Remaining termination:** total-only compile-time evaluation, and Par-style
+  deadlock/livelock freedom for tasks holding a live `Chan[S]`.
+- [ ] **17a (rest). Remaining optimizer passes and hints:** common subexpression elimination,
+  inlining, loop-invariant code motion, and read-only retain-to-borrow. A call may be removed or
+  moved only when its effects (16) and termination (17) show that this is unobservable. No pass may
+  break the constant-time or erasure guarantees of secret values (27).
+  - *Optimization hints (syntax decided):* one `@hint[…]` list (`NoOptimize`, `NoInline`,
+    `Inline`, `Speed`, `Size`, `UncommonBranch` on branches) plus `hint.black_box` as an ordinary
+    call ([hints in detail](iona-optimizer.md#hints-in-detail)).
+- [ ] **18 (rest). Supervision and lending recovery:** local `spawn` stays shared-fate so local
+  `Chan[S]` operations stay total; an explicit supervision boundary (`isolate`, returning
+  `Result[T, Stop]`) isolates OOM and stack stops, reclaiming only the stopped task tree and
+  cancelling sessions across the boundary (resolving the contradiction in
+  [iona-implementation.md](iona-implementation.md)). Lending is a protocol that sends a value and
+  receives it back, and it must say what a crashed borrower loses. A stopped task tree's memory is
+  reclaimed by marking from the surviving roots through the layouts' pointer maps
+  ([Stops](iona-implementation.md#stops)). The unit already carries the maps.
+- [ ] **21. Build: permissions, grants and auditing.** A dependency reaches files, the network
+  or the environment only if it is granted, and what was granted can be audited. This is the
+  base of the supply-chain story.
+- [ ] **22 (rest). Remaining developer tools:** a language server, documentation generation, a
+  debugger, and a profiler.
+- [ ] **26 (rest). Remaining standard library:** containers beyond `List`, `Vec`, maps, and sets
+  (trees, B-trees, queues); remaining host effects (network, system randomness); and small dense
+  arrays stored inline.
+- [ ] **27. Build: `Secret[T]`** for personal data, keys and the like. The value is read only
+  through an explicit `.reveal`. Every serialization redacts it, through traits. Comparison is
+  constant-time for types that allow it (byte sequences and arrays of equal size).
+- [ ] **23. Build: a foreign function interface.** The compiler cannot verify what a
+  foreign call does, so it defaults to the top effect (all effects). Declarations may state a
+  narrower `trusted` effect row, which `iona audit` prominently flags as trusted/unverified
+  rather than forcing `*` grants for every C library dependency.
+
+### Phase C — Scale & ecosystem (after users exist)
+
 - [ ] **19. Build: packages, interfaces and incremental compilation.** Modules checked against
   their dependencies' interfaces ([architecture rule 8](iona-architecture.md#rules)),
   [parallel](iona-implementation.md#parallel-compilation) and
@@ -350,28 +386,12 @@ the features that need both. One item is worked on at a time, in this order.
     performance heuristics over commuting work, preserving sequential meaning by construction).
     The soundness prerequisites are V2 `view`/exclusive `mut`/`splitMut` commutation
     (`Iona/V2/Resolution.lean`) and distinct-endpoint commutation (`P6`).
-- [ ] **21. Build: permissions, grants and auditing.** A dependency reaches files, the network
-  or the environment only if it is granted, and what was granted can be audited. This is the
-  base of the supply-chain story.
-- [ ] **22. Build: developer tools.** A formatter, a language server, documentation
-  generation, stack traces and source maps, a debugger and a profiler.
-- [ ] **23. Build: a foreign function interface.** The compiler cannot verify what a
-  foreign call does, so it defaults to the top effect (all effects). Declarations may state a
-  narrower `trusted` effect row, which `iona audit` prominently flags as trusted/unverified
-  rather than forcing `*` grants for every C library dependency.
 - [ ] **24. Build: distribution of libraries.** The library system and dependency management,
   with permissions part of what a dependency declares and is granted, and language versioning.
 - [ ] **25. Build: signed packages and dependencies, and reproducible builds,** so that a
   package's author is known and its build can be checked against its source.
-- [ ] **26. Build: the standard library.** Fuller methods on the core types; containers beyond
-  `List` and `Vec` (trees, B-trees, maps, sets, queues); the host effects still missing
-  (network, files, environment, console, system randomness); a first iterator library; small
-  dense arrays stored inline.
-- [ ] **27. Build: `Secret[T]`** for personal data, keys and the like. The value is read only
-  through an explicit `.reveal`. Every serialization redacts it, through traits. Comparison is
-  constant-time for types that allow it (byte sequences and arrays of equal size).
 
-## After 27, order not decided
+## Later, order not decided
 
 - Native code, with our own lowering from MIR to assembly
   ([back ends](iona-architecture.md#back-ends)).
@@ -381,7 +401,6 @@ the features that need both. One item is worked on at a time, in this order.
   unconditional owned reuse (Perceus/FP² without runtime uniqueness checks), TRMC, loop/task
   scratch bump arenas and cold-point free draining, non-atomic → atomic RC promotion for
   cross-task `value` objects, optimized register allocation, better heap layouts.
-- The [REPL](iona-implementation.md#repl).
 - Running a program across a network
   ([remote peers](iona-implementation.md#remote-peers)).
 - Matrices and tensors in the library, with automatic GPU parallelism.
