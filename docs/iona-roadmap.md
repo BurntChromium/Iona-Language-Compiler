@@ -355,6 +355,9 @@ the features that need both. One item is worked on at a time, in this order.
   base of the supply-chain story.
 - [ ] **22 (rest). Remaining developer tools:** a language server, documentation generation, a
   debugger, and a profiler.
+- [ ] **22a. Build: an in-language benchmark harness (`benchmarks { ... }` / `iona bench`).**
+  Mirrors `test` / `tests { ... }` (`14a`) using the same semantic pattern with benchmark names
+  and runner reporting (separate from the Rust-side Criterion harness in `crates/iona-bench`).
 - [ ] **26 (rest). Remaining standard library:** containers beyond `List`, `Vec`, maps, and sets
   (trees, B-trees, queues); remaining host effects (network, system randomness); and small dense
   arrays stored inline.
