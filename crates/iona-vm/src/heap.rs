@@ -266,23 +266,29 @@ impl Heap {
     }
 
     /// Increments the reference count of the live object in `slot` (`incVal` in `V2/Heap.lean`).
-    pub fn retain(&mut self, slot: usize) {
+    /// Returns `false` if the count would overflow.
+    pub fn retain(&mut self, slot: usize) -> bool {
         debug_assert!(self.slots[slot].live);
         let obj = &mut self.slots[slot].object;
-        obj.count = obj
-            .count
-            .checked_add(1)
-            .expect("heap object refcount overflow");
+        match obj.count.checked_add(1) {
+            Some(next) => {
+                obj.count = next;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Decrements the reference count of the live object in `slot` (`decVal` in `V2/Heap.lean`).
-    /// Returns `true` when the count reaches `0` and the caller should drop/free the object.
-    pub fn release(&mut self, slot: usize) -> bool {
+    /// Returns `None` if the count was already `0`, or `Some(true)` when it reaches `0`.
+    pub fn release(&mut self, slot: usize) -> Option<bool> {
         debug_assert!(self.slots[slot].live);
         let obj = &mut self.slots[slot].object;
-        debug_assert!(obj.count > 0);
+        if obj.count == 0 {
+            return None;
+        }
         obj.count -= 1;
-        obj.count == 0
+        Some(obj.count == 0)
     }
 
     /// Perceus copy-on-write guard (`cowBuf` in `V2/Heap.lean`):
@@ -501,7 +507,7 @@ mod tests {
         assert_eq!(heap.stats().allocations, allocs_before);
 
         // Shared path: clones payload and leaves original untouched.
-        heap.retain(slot);
+        assert!(heap.retain(slot));
         assert!(!heap.is_unique(slot));
         let p_copy = heap.cow_clone(slot).unwrap();
         assert_ne!(p_copy, p);
@@ -511,9 +517,9 @@ mod tests {
         heap.object_mut(copy_slot).bytes[0] = b'Z';
         assert_eq!(&heap.object(slot).bytes, b"abcdefgh");
         assert_eq!(&heap.object(copy_slot).bytes, b"Zbcdefgh");
-        assert!(heap.release(copy_slot));
+        assert_eq!(heap.release(copy_slot), Some(true));
         heap.free(copy_slot);
-        assert!(heap.release(slot));
+        assert_eq!(heap.release(slot), Some(true));
         heap.free(slot);
         assert_eq!(heap.stats().peak_objects, 2);
         assert_eq!(heap.live_objects, 0);
