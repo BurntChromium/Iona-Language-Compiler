@@ -91,14 +91,23 @@ pub fn is_heap(m: &sir::Module, ty: sir::TyId) -> bool {
 
 pub use crate::layout::field_offset;
 
+/// The layout of a heap-allocated slice header: the buffer's object, the first slot it views, and
+/// the number of slots. A reference to a slice is a pointer to its header.
+pub const SLICE_BUFFER: u32 = 0;
+pub const SLICE_START: u32 = 8;
+pub const SLICE_LEN: u32 = 16;
+
 /// The glue of one heap type: its functions.
 #[derive(Clone, Copy, Debug)]
 pub struct GlueOf {
     pub drop: FuncId,
     pub copy: FuncId,
     pub copy_into: FuncId,
-    /// The drop of a frozen buffer's object, which the count releases to when its last copy goes.
+    /// The drop of a frozen buffer's, buffer's, or slice header's object, run by the count when
+    /// its last copy goes.
     pub object_drop: Option<FuncId>,
+    /// For a slice header, the drop of the backing buffer's elements when its count hits zero.
+    pub buf_object_drop: Option<FuncId>,
 }
 
 /// The loops of a recursive group of more than one type, shared by its members.
@@ -130,6 +139,8 @@ pub struct Ctx<'a> {
     pub drop_cell: LayoutId,
     /// The layout of a worklist cell of a copy: its kind, the source, the hole and the rest.
     pub copy_cell: LayoutId,
+    /// The layout of a heap-allocated slice header: backing buffer pointer, start, and length.
+    pub slice_header: LayoutId,
     /// The module's source spans, and the id of each distinct span taken from SIR.
     pub spans: Vec<Span>,
     span_ids: HashMap<(Sym, u32, u32), SpanId>,
@@ -233,6 +244,7 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         shared: vec![None; src.datas.len()],
         drop_cell: LayoutId(0),
         copy_cell: LayoutId(0),
+        slice_header: LayoutId(0),
         spans: Vec::new(),
         span_ids: HashMap::new(),
     };
@@ -286,6 +298,7 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         4,
         vec![field_offset(0), field_offset(1), field_offset(2)],
     );
+    cx.slice_header = cell(&mut cx, "slice.header", 3, vec![SLICE_BUFFER]);
 
     // The type table: each data type in SIR order, with its constructors in tag order. A
     // constructor's layout is the one decided above, so a tag type has none.
@@ -330,15 +343,22 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         if src.is_tag_type(sir::DataId(d as u32)) {
             continue;
         }
+        let data_id = sir::DataId(d as u32);
         cx.glue[d] = Some(GlueOf {
             drop: FuncId(next),
             copy: FuncId(next + 1),
             copy_into: FuncId(next + 2),
             object_drop: None,
+            buf_object_drop: None,
         });
         next += 3;
-        if src.is_frozen(sir::DataId(d as u32)) {
+        if src.is_buffer(data_id) || src.is_frozen(data_id) {
             cx.glue[d].as_mut().expect("just set").object_drop = Some(FuncId(next));
+            next += 1;
+        } else if src.is_slice(data_id) {
+            cx.glue[d].as_mut().expect("just set").object_drop = Some(FuncId(next));
+            next += 1;
+            cx.glue[d].as_mut().expect("just set").buf_object_drop = Some(FuncId(next));
             next += 1;
         }
     }
@@ -363,9 +383,26 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         let tname = glue::glue_name(&cx, data, "drop");
         let cname = glue::glue_name(&cx, data, "copy_into");
         if src.is_buffer(data) {
-            // A buffer is owned, so it is never copied: its copy is unreachable.
-            bodies[g.drop.0 as usize] = Some(glue::buf_drop(&mut cx, data, &tname));
+            // A buffer is reference-counted so first-class slices can retain it; its copy is
+            // still unreachable since owned buffers are moved or cloned by CoW.
+            let object_drop = g.object_drop.expect("buffer has object_drop");
+            let oname = glue::glue_name(&cx, data, "object_drop");
+            bodies[object_drop.0 as usize] = Some(glue::frozen_object_drop(&mut cx, data, &oname));
+            bodies[g.drop.0 as usize] = Some(glue::frozen_drop(&mut cx, object_drop, &tname));
             bodies[g.copy_into.0 as usize] = Some(glue::unreachable_copy(&mut cx, &cname));
+        } else if src.is_slice(data) {
+            // A slice header is heap-allocated and reference-counted: dropping it releases its
+            // backing buffer, and copying it retains the header.
+            let object_drop = g.object_drop.expect("slice has object_drop");
+            let buf_object_drop = g.buf_object_drop.expect("slice has buf_object_drop");
+            let oname = glue::glue_name(&cx, data, "object_drop");
+            let bname = glue::glue_name(&cx, data, "buf_object_drop");
+            bodies[buf_object_drop.0 as usize] =
+                Some(glue::frozen_object_drop(&mut cx, data, &bname));
+            bodies[object_drop.0 as usize] =
+                Some(glue::slice_object_drop(&mut cx, buf_object_drop, &oname));
+            bodies[g.drop.0 as usize] = Some(glue::frozen_drop(&mut cx, object_drop, &tname));
+            bodies[g.copy_into.0 as usize] = Some(glue::frozen_copy_into(&mut cx, &cname));
         } else if let Some(object_drop) = g.object_drop {
             // A frozen buffer is counted: a copy retains the object, and a drop releases it, so the
             // object's own drop runs once, when the last copy goes.

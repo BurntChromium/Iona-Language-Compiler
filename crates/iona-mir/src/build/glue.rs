@@ -222,20 +222,14 @@ pub fn drop_wrap(cx: &mut Ctx<'_>, data: sir::DataId, group_drop: FuncId, name: 
     e.finish(&mut |t| cx.fresh(t))
 }
 
-/// The drop of a buffer `p`: each full slot is dropped by its element's glue, when the element is a heap
-/// object, and then the object is freed, as every drop function frees its own object. The loop walks the
-/// slots at the fill mark, so an element is dropped once, and a slot above the mark is never read.
-pub fn buf_drop(cx: &mut Ctx<'_>, data: sir::DataId, name: &str) -> Function {
-    buf_drop_body(cx, data, name, true)
-}
-
-/// The drop of a frozen buffer's object, run by the count when its last copy goes. It drops the
-/// full slots and does not free the object: the VM frees an object whose drop function returns.
+/// The drop of a buffer or frozen buffer's object, run by the count when its last copy goes. It
+/// drops the full slots at the fill mark and does not free the object: the VM frees an object
+/// whose drop function returns.
 pub fn frozen_object_drop(cx: &mut Ctx<'_>, data: sir::DataId, name: &str) -> Function {
-    buf_drop_body(cx, data, name, false)
+    buf_drop_body(cx, data, name)
 }
 
-fn buf_drop_body(cx: &mut Ctx<'_>, data: sir::DataId, name: &str, free: bool) -> Function {
+fn buf_drop_body(cx: &mut Ctx<'_>, data: sir::DataId, name: &str) -> Function {
     let elem = cx
         .sir
         .data_element(data)
@@ -299,9 +293,6 @@ fn buf_drop_body(cx: &mut Ctx<'_>, data: sir::DataId, name: &str, free: bool) ->
         },
     );
     e.jump(body, head, &[next]);
-    if free {
-        e.op0(done, Op::Free(p));
-    }
     e.ret(done, &[]);
     e.finish(&mut |t| cx.fresh(t))
 }
@@ -358,6 +349,25 @@ pub fn frozen_copy_into(cx: &mut Ctx<'_>, name: &str) -> Function {
     let hole = e.param(entry, Ty::Ptr);
     e.op0(entry, Op::Retain(p));
     store(&mut e, entry, hole, 0, p);
+    e.ret(entry, &[]);
+    e.finish(&mut |t| cx.fresh(t))
+}
+
+/// The drop of a slice header's object, run by the count when its last copy goes. It releases the
+/// backing buffer pointer (dropping its elements if it hits zero); the VM then frees the header.
+pub fn slice_object_drop(cx: &mut Ctx<'_>, buf_object_drop: FuncId, name: &str) -> Function {
+    let name = cx.sym(name);
+    let mut e = Emit::new(name, Vec::new());
+    let entry = e.block();
+    let p = e.param(entry, Ty::Ptr);
+    let buf = load(&mut e, entry, Ty::Ptr, p, crate::build::SLICE_BUFFER);
+    e.op0(
+        entry,
+        Op::Release {
+            value: buf,
+            drop: buf_object_drop,
+        },
+    );
     e.ret(entry, &[]);
     e.finish(&mut |t| cx.fresh(t))
 }

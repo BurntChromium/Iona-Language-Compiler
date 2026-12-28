@@ -15,7 +15,9 @@
 use std::collections::HashMap;
 
 use crate::build::emit::Emit;
-use crate::build::{BuildError, Ctx, field_offset, is_heap, is_int_view, repr};
+use crate::build::{
+    BuildError, Ctx, SLICE_BUFFER, SLICE_LEN, SLICE_START, field_offset, is_heap, is_int_view, repr,
+};
 use crate::layout::TAG_OFFSET;
 use crate::model::{
     BinOp, BlockId, Callee, Case, Effect, FuncId, Function, Op, SlotId, Term, Ty, UnOp, ValueId,
@@ -91,12 +93,6 @@ struct Plan {
     views: Vec<Option<Place>>,
 }
 
-/// The layout of a slice header, a slot of three words: the buffer's object, the first slot it views
-/// and the number of slots. A reference to a slice is a pointer to its header.
-const SLICE_BUFFER: u32 = 0;
-const SLICE_START: u32 = 8;
-const SLICE_LEN: u32 = 16;
-const SLICE_HEADER: u32 = 24;
 
 /// The operation an intrinsic primitive lowers to, or `None` when the argument count is not the
 /// primitive's. This is the one place that decides what each intrinsic computes; the reader has
@@ -175,6 +171,35 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
             targets[id.ix()] = true;
         }
     }
+    let mut slice_slots: HashMap<usize, (SlotId, SlotId, FuncId)> = HashMap::new();
+    let mut slice_slot_list: Vec<(SlotId, SlotId, FuncId)> = Vec::new();
+    for (gidx, stmt) in f.stmts.iter().enumerate() {
+        if let Stmt::Assign {
+            rv: Rvalue::Call(global, ..),
+            ..
+        } = *stmt
+            && let sir::GlobalDef::Intrinsic(i) = cx.sir.globals[global.ix()].def
+        {
+            let intr = &cx.sir.intrinsics[i as usize];
+            if matches!(
+                intr.prim,
+                Primitive::BufSlice | Primitive::BufSliceEdit | Primitive::FrozenSlice
+            ) {
+                let inner = match cx.sir.ty(intr.ret) {
+                    STy::Ref(_, t) => t,
+                    _ => intr.ret,
+                };
+                if let STy::Data(d) = cx.sir.ty(inner)
+                    && let Some(object_drop) = cx.glue[d.ix()].and_then(|g| g.object_drop)
+                {
+                    let slot = e.slot(8);
+                    let flag = e.slot(8);
+                    slice_slots.insert(gidx, (slot, flag, object_drop));
+                    slice_slot_list.push((slot, flag, object_drop));
+                }
+            }
+        }
+    }
     let mut lw = Lower {
         cx,
         f,
@@ -189,6 +214,8 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
         block_index: vec![usize::MAX; f.regions.len()],
         targets,
         tail,
+        slice_slots,
+        slice_slot_list,
         done: false,
     };
     lw.body()?;
@@ -475,6 +502,10 @@ struct Lower<'c, 'a> {
     targets: Vec<bool>,
     /// Whether each statement is in tail position, as the SIR sealed it.
     tail: Vec<bool>,
+    /// Per-call-site `(ptr_slot, flag_slot, object_drop)` for heap-allocated slice headers.
+    slice_slots: HashMap<usize, (SlotId, SlotId, FuncId)>,
+    /// All slice header tracking slots in deterministic order for init/release.
+    slice_slot_list: Vec<(SlotId, SlotId, FuncId)>,
     /// Whether the current block already ends in a tail call, so no jump or return follows.
     done: bool,
 }
@@ -490,6 +521,7 @@ impl<'c, 'a> Lower<'c, 'a> {
     /// intrinsic returns, after a branch on the runtime's flag.
     fn buffer_call(
         &mut self,
+        gidx: usize,
         i: u32,
         prim: Primitive,
         vals: &[ValueId],
@@ -634,8 +666,9 @@ impl<'c, 'a> Lower<'c, 'a> {
             // A frozen buffer is the buffer's object, with the same fill mark, so its slice is the buffer's.
             Primitive::Freeze => Ok(vals[0]),
             Primitive::BufSlice | Primitive::BufSliceEdit | Primitive::FrozenSlice => {
-                // The slice is a header in a slot of this function: the buffer's object, the first
-                // slot it views, which is the first, and its length, the buffer's fill mark.
+                // Heap-allocate the slice header so Slice[T] is first-class, retain the backing
+                // buffer so it outlives CoW mutations and resizes, and track the header for
+                // Op::Release drop glue on scope/function exit.
                 let len = crate::build::glue::intrinsic_call(
                     self.cx,
                     &mut self.e,
@@ -644,12 +677,20 @@ impl<'c, 'a> Lower<'c, 'a> {
                     vals,
                     word,
                 )[0];
-                let header = self.e.slot(SLICE_HEADER);
-                let p = self.slot_addr(header);
+                let p = self.e.op1(block, Ty::Ptr, Op::Alloc(self.cx.slice_header));
+                self.e.op0(block, Op::Retain(vals[0]));
                 let first = self.const_i64(0);
                 self.store(p, SLICE_BUFFER, vals[0]);
                 self.store(p, SLICE_START, first);
                 self.store(p, SLICE_LEN, len);
+                if let Some(&(slot, flag, object_drop)) = self.slice_slots.get(&gidx) {
+                    self.release_slice_slot(slot, flag, object_drop);
+                    let sa = self.slot_addr(slot);
+                    self.store(sa, 0, p);
+                    let fa = self.slot_addr(flag);
+                    let one = self.const_i64(1);
+                    self.store(fa, 0, one);
+                }
                 Ok(p)
             }
             Primitive::SliceLen => Ok(self.load(vals[0], SLICE_LEN, Ty::I64)),
@@ -1222,7 +1263,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         Ok(out)
     }
 
-    fn rvalue(&mut self, rv: Rvalue) -> Result<ValueId, BuildError> {
+    fn rvalue(&mut self, gidx: usize, rv: Rvalue) -> Result<ValueId, BuildError> {
         match rv {
             Rvalue::Use(op) => self.operand(op),
             Rvalue::Borrow(_, p) => {
@@ -1287,7 +1328,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                             }
                         }
                         if prim.is_buffer() {
-                            return self.buffer_call(i, prim, &vals);
+                            return self.buffer_call(gidx, i, prim, &vals);
                         }
                         if prim == Primitive::BytesCompare {
                             return Ok(self.bytes_compare_call(&vals));
@@ -1321,7 +1362,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 if self.tail[gidx] {
                     return self.tail_call(rv);
                 }
-                let v = self.rvalue(rv)?;
+                let v = self.rvalue(gidx, rv)?;
                 if dst.path.len == 0 && !dst.deref {
                     self.fill_local(dst.local, v);
                 } else {
@@ -1435,6 +1476,40 @@ impl<'c, 'a> Lower<'c, 'a> {
         self.e.jump(self.block, cont, &[]);
         self.block = cont;
         Ok(())
+    }
+
+    /// Releases a tracked heap-allocated slice header if its flag is set, then clears the flag.
+    fn release_slice_slot(&mut self, slot: SlotId, flag: SlotId, object_drop: FuncId) {
+        let fa = self.slot_addr(flag);
+        let set = self.load(fa, 0, Ty::I64);
+        let rel = self.e.block();
+        let cont = self.e.block();
+        let then = self.e.target(rel, &[]);
+        let otherwise = self.e.target(cont, &[]);
+        let at = self.block;
+        self.e.term(
+            at,
+            Term::Branch {
+                cond: set,
+                then,
+                otherwise,
+            },
+        );
+        self.block = rel;
+        let sa = self.slot_addr(slot);
+        let p = self.load(sa, 0, Ty::Ptr);
+        let fa = self.slot_addr(flag);
+        let zero = self.const_i64(0);
+        self.store(fa, 0, zero);
+        self.e.op0(
+            self.block,
+            Op::Release {
+                value: p,
+                drop: object_drop,
+            },
+        );
+        self.e.jump(self.block, cont, &[]);
+        self.block = cont;
     }
 
     /// A match: a switch on the tag, one block per arm, and a join that takes the destinations.
@@ -1694,6 +1769,13 @@ impl<'c, 'a> Lower<'c, 'a> {
                 self.store(fa, 0, zero);
             }
         }
+        // The flags of heap-allocated slice headers start empty.
+        for i in 0..self.slice_slot_list.len() {
+            let flag = self.slice_slot_list[i].1;
+            let fa = self.slot_addr(flag);
+            let zero = self.const_i64(0);
+            self.store(fa, 0, zero);
+        }
         for &p in &f.params {
             let ty = repr(self.sir(), self.ty_of(p));
             let v = self.e.param(entry, ty);
@@ -1752,6 +1834,10 @@ impl<'c, 'a> Lower<'c, 'a> {
         let ret = self.ty_of(LocalId(0));
         let loc = self.local_loc(LocalId(0))?;
         let v = self.value_of(loc, repr(self.sir(), ret));
+        let slice_slots = std::mem::take(&mut self.slice_slot_list);
+        for (slot, flag, object_drop) in slice_slots {
+            self.release_slice_slot(slot, flag, object_drop);
+        }
         self.e.ret(self.block, &[v]);
         Ok(())
     }
