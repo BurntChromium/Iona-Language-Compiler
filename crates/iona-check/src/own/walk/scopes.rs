@@ -94,15 +94,6 @@ impl<'a, 'e> Walker<'a, 'e> {
             }
         }
         for rp in paths.iter() {
-            // A slice is a header in the frame that took it, so a function cannot return one, even
-            // of its own reference parameter: no slice is returned from an accessor.
-            if matches!(
-                rp.path.steps.last(),
-                Some(VStep::Field { ctor: CONTENTS, .. })
-            ) {
-                self.error(diag::reference_escapes("a slice", root_span, borrow));
-                return;
-            }
             match self.abstract_param_of(rp.path.root) {
                 Some(param) => {
                     self.contract.record_return(param, rp.path.steps.clone());

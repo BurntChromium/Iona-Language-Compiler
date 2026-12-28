@@ -208,10 +208,9 @@ impl<'a, 'e> Walker<'a, 'e> {
 }
 
 /// The contract of an intrinsic: it writes through each edit parameter at its root, and its
-/// result, when it is a reference, refers to every reference parameter. Element references and
-/// slices are steps below the buffer's contents: a buffer's element is reached through
-/// [`CONTENTS`] then [`ELEMENT`], and a slice is the [`CONTENTS`] step alone, so a write of the
-/// buffer kills both and an element write kills neither the buffer nor the slice.
+/// result, when it is a reference, refers to every reference parameter. Buffer element references
+/// are reached through [`CONTENTS`] then [`ELEMENT`], so a write of the buffer kills them while
+/// an element write does not kill the buffer.
 pub(super) fn intrinsic_contract(
     env: &Env<'_>,
     prim: Option<Primitive>,
@@ -257,9 +256,6 @@ pub(super) fn intrinsic_contract(
         let steps: Option<Vec<VStep>> = match (prim, i) {
             (Some(Primitive::BufAt | Primitive::BufAtEdit), 0) => {
                 element.map(|e| vec![contents, e])
-            }
-            (Some(Primitive::BufSlice | Primitive::BufSliceEdit | Primitive::FrozenSlice), 0) => {
-                Some(vec![contents])
             }
             (Some(Primitive::SliceAt | Primitive::SliceAtEdit), 0) => element.map(|e| vec![e]),
             _ => None,
