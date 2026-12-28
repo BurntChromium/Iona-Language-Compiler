@@ -196,7 +196,7 @@ tests {
   blank line, document the module. The lexer attaches each doc block to the next token; there is
   no `///` or `//!`.
 - **Separators.** `SEP` is a newline or `;`, and a run of them is one `SEP`. A newline is not a
-  `SEP` when ~~it is inside `(…)` or `[…]`~~ the innermost bracket open around it is `(` or `[` (so a block
+  `SEP` when the innermost bracket open around it is `(` or `[` (so a block
   inside parentheses separates its items as usual), when the line ends with a token that cannot end an
   item (a binary operator, `=`, `->`, `:`, `,`, `|>`, `(`, `[` or `{`), or when the next line
   starts with a token that cannot start one (`|>`, a binary operator other than `-`, `else`,
@@ -206,7 +206,7 @@ tests {
 ### Grammar
 
 EBNF: `[…]` optional, `{…}` repeated, `|` alternatives, quoted tokens literal. `SEP?` is an
-optional separator. ~~A body written `{ x SEP }` needs a `SEP` after each member.~~ The `SEP` after
+optional separator. The `SEP` after
 the last member before a `}` is optional, in every body written `{ x SEP }` below (`trait`,
 `impl`, `resource`, `tests` and a distinct type's functions), since a newline before `}` is not a
 `SEP`.
@@ -333,7 +333,7 @@ pfield      = LOWER "=" pattern ;
 
 **Braces.** After `match e` and `if c`, the `{` opens the arms or the branch, and inside the
 scrutinee or condition a `{` never starts a block or a record unless it is in parentheses
-(`speculate {` is allowed, since its keyword comes first). Elsewhere, a `{` after ~~a name~~ a path whose last name is `UPPER` starts
+(`speculate {` is allowed, since its keyword comes first). Elsewhere, a `{` after a path whose last name is `UPPER` starts
 a record when the next tokens are `LOWER =` or `}`, and a block otherwise. After a `LOWER` name a `{`
 always starts a block. So the parser decides
 every `{` from at most two tokens.
@@ -369,12 +369,12 @@ Each is checked by the layer named, with a diagnostic at the construct.
   included, and only then among the functions in scope. A qualified name (`list.sum`) is always
   a function. A `?` after a stage applies to the stage's call.
 - **Application.** Every function takes all its arguments: there is no partial application. A
-  A function or constructor with no parameters is
+A function or constructor with no parameters is
   called with `()` (`f ()`), which passes no argument. A negative argument needs parentheses (`f (-x)`), since `f -x` is a subtraction. `.` binds
   tighter than application, so `f x.y` is `f (x.y)`.
 - **Blocks.** A block's items are `let`s and expressions; every item but the last has type `()`,
   and the last is the block's value.
-  A block that ends in a `let` has the value `()`. `let` takes only a pattern that cannot fail.
+A block that ends in a `let` has the value `()`. `let` takes only a pattern that cannot fail.
 - **`if`** without `else` has a branch of type `()`.
 - **Writes.** The left side of `:=` is a field path or a local reference with `edit` access, and
   the write's value is `()`. It is non-associative, and written as an item or a body.
@@ -430,7 +430,7 @@ Each is checked by the layer named, with a diagnostic at the construct.
 - **Namespaces.** Types (with traits, sessions, resources and aliases) and values (functions and
   constructors) are separate, so a record's constructor shares its type's name. Module
   qualifiers share the value namespace. Declaring or importing the same name twice in one
-  namespace is an error~~.~~, except that constructors of different sum types may share a name.
+  namespace is an error, except that constructors of different sum types may share a name.
 - **Shared constructor names.** `Type.Ctor` always names one constructor. A bare shared name,
   in a pattern or an expression, is the constructor of the type expected there; where no type is
   expected, it is an error that says to write `Type.Ctor`. Importing the name `with` imports all
@@ -560,15 +560,13 @@ There is no borrow node: every occurrence's use mode is inferred, and Own record
 operator trait family that the package's [arithmetic mode](#arithmetic-modes) selects.
 Session, buffer and host operations are calls to intrinsics.
 
-~~**Exhaustiveness is decided on the core, once, when a body is read.** The reader checks each `Match` for coverage, and each `Let` pattern for refutability, with the usefulness test of Maranget's algorithm over `PVar`, `PLit` and `PCtor` (`crates/iona-core/src/reader/exhaust.rs`).~~
 **Exhaustiveness is decided on the core, once, after types are known.** Infer checks each `Match`
 for coverage, and each `Let` pattern for refutability, with the usefulness test of Maranget's
 algorithm over `PVar`, `PLit` and `PCtor` (`iona_core::exhaust`).
 A match with a catch-all arm needs no check. A split buckets the rows by constructor in one pass,
 so it costs the rows, not the constructors times the rows. Wildcard rows are copied into each
 bucket, so the cost is the buckets times the wildcard rows, and the step budget bounds it. A
-~~pattern nested deeper than 256 levels is not read, and a check that runs out of budget reports
-`match-too-complex`.~~ A pattern nested deeper than `iona_base::limits::MAX_PATTERN_DEPTH` (256
+A pattern nested deeper than `iona_base::limits::MAX_PATTERN_DEPTH` (256
 levels) is `match-too-complex` whether or not its match has a catch-all arm. The reader reports it
 once (the depth limit is the reader's and desugaring's), replaces that subtree by a wildcard, and skips the exhaustiveness check of its body, so no
 later pass recurses past the limit. A check that runs out of budget also reports
@@ -606,7 +604,6 @@ pat      = _ | integer | (bind name type) | (Ctor pat*)
 - **Match on a reference** is a match by reference: each binder below it has type
   `ref m` of its field's type. On an owned value, binders are owned.
 
-~~The reader derives each node's type from binder annotations and signatures, by synthesis alone. That is a temporary stand-in for `Infer`, and is deleted when `Infer` exists. The reader does not check ownership, exhaustiveness, or whether a view is written through.~~
 The reader only parses, resolves names and checks what needs no types. Infer types textual and
 surface programs alike; in a textual program, which writes every use mode and reference type, it
 unifies them exactly. Neither checks ownership or whether a view is written through. Until the parser
@@ -682,7 +679,7 @@ S ::= !τ.S | ?τ.S | ⊕{ℓ: S} | &{ℓ: S} | end | rec X.S | X   sessions, of
   zonked types.
 - Capabilities are not part of a type. They are computed once per interned type and memoized
   (architecture, *Interning*); a type parameter's capability comes from its declared bound.
-  A parameter with no bound stands for a value that may be moved and dropped, and not copied,
+A parameter with no bound stands for a value that may be moved and dropped, and not copied,
   so it cannot be instantiated with a strict type.
 
 ## Type checking
@@ -704,7 +701,7 @@ S ::= !τ.S | ?τ.S | ⊕{ℓ: S} | &{ℓ: S} | end | rec X.S | X   sessions, of
   too.
 - **No subtyping.** Rows are sets with optional tails, unified by Rémy and Leijen's row
   rewriting (`{ℓ̄₁ | ?r₁} ~ {ℓ̄₂ | ?r₂}` gives `?r₁ := {ℓ̄₂ ∖ ℓ̄₁ | ?r}`, `?r₂ := {ℓ̄₁ ∖ ℓ̄₂ | ?r}`).
-  A function's row is the union of the rows of what it calls; an effect-polymorphic
+A function's row is the union of the rows of what it calls; an effect-polymorphic
   higher-order function takes a row parameter. An index in an atom
   (`fs.read["/tmp/**"]`) is compared only by containment, at declaration boundaries.
 - **Methods** are found by the receiver's head constructor and the method name, an O(1)
@@ -859,8 +856,7 @@ the node of the event that set it, so a diagnostic can name the cause
   reference, which costs the path depth times the number of origins.
 - **The alias kill**, in a body checked against abstract parameter roots: a write of type τ
   through root ρ sets, for every other root ρ′ not declared disjoint from ρ and every type σ
-  inside a sum payload of τ ~~, the bucket of (ρ′, σ) to (t, n). The types inside the sum
-  payloads of τ are memoized per type.~~ or inside the contents of a `Buf` or `Frozen` in τ
+  inside a sum payload of τ or inside the contents of a `Buf` or `Frozen` in τ
   ([callee aliasing](iona-semantics.md)), the bucket of (ρ′, σ) to (t, n). That set of types
   is memoized per type. A reference under ρ′ whose type is σ dies when that
   bucket's time passes its creation.
@@ -871,27 +867,6 @@ to the number of live references. Rolling an event back restores the pairs it ov
 
 ### Branches and joins
 
-
-- ~~At a match, Own records the time *t*ₘ on entry; all arms share it. Each `ArmIntro` records~~
-  ~~the undo-log position.~~
-- ~~Each arm's end rolls the log back to that position, and keeps what it rolled back as the~~
-  ~~arm's diff.~~
-- ~~At the `Match` node, Own joins:~~
-  - ~~each local some diff changed, by the join rule: owned entries must agree; a droppable~~
-    ~~value consumed in some arm gets a drop recorded in each arm that did not consume it; a~~
-    ~~strict one is an error; references of one mode and type join to the union of their~~
-    ~~origins, and any other disagreement is gone;~~
-  - ~~each kill time some diff raised, re-applied as `(max(current, tₘ), n)`, where `n` is the~~
-    ~~cause that arm recorded. If several arms raised the same kill time, `n` is the cause~~
-    ~~from the first such arm in source order, so the result is deterministic. Re-applying~~
-    ~~only the time would lose which event killed the reference. A reference created before the match is then dead if any arm killed it.~~
-    ~~A reference created inside an arm has a time greater than *t*ₘ, survives only through~~
-    ~~the joined value, and is judged only by the kills of its own arm, which it already~~
-    ~~outlived.~~
-- ~~The cost of a join is the size of the diffs. A kill re-applied at a join enters the~~
-  ~~enclosing arm's diff, so the walk's total cost is linear times the nesting depth of~~
-  ~~matches.~~
-
 - At a match, Own records the time *t*ₘ on entry and the undo-log position. Each `ArmIntro`
   records the position, and each arm's end takes the arm's diff, the changes made since that
   position, and rolls the log back. Each arm's kills are kept as events with the times they
@@ -899,7 +874,7 @@ to the number of live references. Rolling an event back restores the pairs it ov
 - At the `Match` node, Own joins:
   - each local some diff changed, by the join rule: owned entries must agree. A local that one
     arm moved or dropped and another left owned is released once, after the join: Own records
-    it as residue, ~~and the interpreter empties it when the match ends~~ and lowering releases it when the match ends. A strict local is an
+    it as residue, and lowering releases it when the match ends. A strict local is an
     error. References of one mode and type join to the union of their origins, and any other
     disagreement is gone;
   - each kill some diff raised, replayed at its original time, not at *t*ₘ, with the cause it
@@ -931,14 +906,6 @@ writes and their descendants, but not its head.
 
 ### The origin cap
 
-~~A reference keeps at most eight origins. A join that would exceed eight replaces the origins
-under one root by a **summary origin** at their longest common prefix, which dies on any
-kill at, above or below it. Each node also keeps the latest kill time anywhere in its
-subtree, updated along the ancestors at each kill, so checking a summary costs the path
-depth. A summary kills more references, never fewer, so it is sound. A rejection it causes
-carries a note saying the origins were summarized. The cap bounds the registrations per
-reference, and every cost above depends on that bound.~~
-
 A reference keeps at most eight origins. A join that would exceed eight merges the origins of each root into one summary origin at their lowest common ancestor, which keeps the earliest creation time, and the summaries are grouped by root in one sort. If the roots still exceed eight, everything merges into one origin that every kill reaches. Each node also keeps the latest kill time anywhere in its subtree, updated along the ancestors at each kill, so checking a summary costs the path depth. A summary kills more references, never fewer, so it is sound, and the checker may reject more than it must: a write to a local outside a join of more than eight roots kills the reference (the corpus states this). A rejection a summary causes carries a note saying the origins were summarized. The cap bounds the registrations per reference, and every cost above depends on that bound.
 
 ### Calls, contracts and scopes
@@ -963,14 +930,6 @@ from there. It is not an error.
 - **Capabilities, copy and drop** are memoized per interned type.
 
 ### Residue
-
-~~The `mode` column; the `drops` CSR; the drops at the ends of arms, as a list sorted by
-arm, which the interpreter executes by emptying each local (scope ends empty the locals a scope
-binds, which the interpreter does already); the releases, as a list sorted by match, which
-the interpreter executes by emptying each local when the match ends (scope ends empty the
-locals a scope binds, which the interpreter does already); for each reference local, its **roots** (the root locals
-of its origins, at most eight), which the SIR verifier checks; the function's contract; and
-its call matrices. Γ, the trie, the buckets, the undo log and all origins are forgotten.~~
 
 The `mode` column; the drops at the ends of matches, as a list sorted by match (`drops`), the drops at the ends of scopes, as a list sorted by scope, each naming the local it ends (`scope_drops`), with the function's parameters at its own end; the assignments whose target holds a value, which lowering turns into a replacement and a drop of the old value (`assigns_full`); for each reference-valued node and binder, its **roots**: the root locals of its origins, at most eight, or unknown when the origins are summarized to any place (`node_roots`); which parameters the result may refer to (`returns`); the function's contract; and its call matrices. Γ, the trie, the buckets, the undo log and all origins are forgotten. Lowering reads this residue in one forward pass per function and computes none of these facts itself.
 
@@ -1095,17 +1054,14 @@ stmt      = place "=" rvalue ";"                  (* fill an empty place *)
           | "replace" place "," operand "->" LOCAL ";"   (* Write(place); the old value goes to an empty local *)
           | "drop" place ";"                      (* Consume(place) *)
           | "release" LOCAL ";"                   (* a maybe-full local: drop it if it holds a value, then leave it empty *)
-          | ~~"block" region~~
           | "block" [ LABEL ] region          (* a labelled block is the target of exits to it *)
           | "exit" LABEL ";"                  (* ends this path by leaving the enclosing labelled block LABEL: the regions it leaves hold no owned value, and its paths join where it ends *)
           | "match" place "by" mode "{" { arm } "}"
           | "speculate" LOCAL region "{" arm arm "}" ; (* the region fills LOCAL : Result[T, E], E plain;
                                                      the Ok and Err arms then match it by move *)
 
-arm       = ~~CTOR "(" [ LOCAL { "," LOCAL } ] ")" "=>" region ;~~
 arm       = ( CTOR "(" [ LOCAL { "," LOCAL } ] ")" | CONST | "_" ) "=>" region ;
                                                   (* a constructor arm of a data match; a literal or the default "_" arm of a match on Int, the default last *)
-                                                  (* ~~on a data match, a default "_" arm last, which takes the constructors no other arm names and binds nothing~~ *)
 mode      = "move" | "view" | "edit" ;
 
 rvalue    = operand
@@ -1147,10 +1103,10 @@ no `yield` or `return`.
 | `construct`, `closure` | build values whose layout monomorphization decides |
 | `call` | is every operation with a signature: definitions, closures and intrinsics |
 
-~~There is no `retain` or `release` (a `copy` or `drop` at a counted type, expanded in MIR), no~~ There is no `retain` (a `copy` or `drop` at a counted type, expanded in MIR); `release` is the statement above, for a maybe-full local, and no
+There is no `retain` (a `copy` or `drop` at a counted type, expanded in MIR); `release` is the statement above, for a maybe-full local, and no
 session operation (endpoint types change state through intrinsics, and choice is a `match`
 on what `offer` returns), no buffer operation and no arithmetic operator, and no kill
-([Ownership checking](#residue)). ~~Thirteen~~ Fourteen constructs in all.
+([Ownership checking](#residue)). Fourteen constructs in all.
 
 ### Verifier
 
@@ -1161,7 +1117,6 @@ One forward pass per function, linear in its size. It checks:
   it is assigned; the state is tracked per local, and per field for partially moved
   records, so the cost is bounded by type depth;
 - at the end of a region, every local it declared is empty; a strict value is never dropped;
-- ~~both arms of a match leave each outer place in the same state;~~
 - at a match, each outer place is full, empty or maybe-full after it. Where the arms agree, that
   state stands; where they differ, the place is maybe-full. A maybe-full place may only be
   released, and `release` is checked at run time (a flag, or a null pointer for a heap value).
@@ -1173,8 +1128,6 @@ One forward pass per function, linear in its size. It checks:
 - a function that returns a reference has roots that are reference parameters: the `of` clause
   of its signature, or by default every reference parameter. A returned reference rooted in a
   local is rejected;
-- ~~a match on `Int` has literal arms, distinct, and a default arm last; it binds nothing and is
-  by move;~~
 - a match on `Int` has literal arms, distinct, and a default arm last; a match on a data type has
   constructor arms and may end in a default arm that takes the constructors no other arm names.
   Neither kind of default arm binds anything, and a literal arm on a data type is rejected;
@@ -1212,11 +1165,7 @@ comes before its first use. The verifier reports each check by a code: `type`, `
   own group, and nothing more: a finer partition only makes the glue recurse more.
 - **Joins are linear.** An arm records only the locals whose state it changed. A local a nested
   match released is back at its starting state, so it is not re-recorded at each enclosing
-  join; a deep nest of matches verifies in time linear in its size. ~~A labelled block keeps the
-  same bound: it records the locals it changed, each with its state when first changed, so an
-  exit reads only those. A block end drops records that are back in their recorded state, and a
-  join leaves out locals whose region has closed, so a chain of arms verifies in time linear in
-  its arms.~~ A labelled block keeps no record of its own while it is open: an exit or a block end
+  join; a deep nest of matches verifies in time linear in its size. A labelled block keeps no record of its own while it is open: an exit or a block end
   reads the undo-log entries since the block began, so its cost is the changes on its paths, and
   it does not depend on how many blocks are open. A join leaves out locals whose region has
   closed, so a chain of arms verifies in time linear in its arms, and a deep nest of chain-form
@@ -1226,7 +1175,7 @@ comes before its first use. The verifier reports each check by a code: `type`, `
 
 **Proposed.** The Machine IR is monomorphic SSA in which source types are gone. Its
 responsibilities: fix data layout, expand copies and drops, turn tail calls into loops where
-possible, and give the optimizer and both back ends (bytecode and, later, ~~Cranelift~~
+possible, and give the optimizer and both back ends (bytecode and, later,
 our own native lowering) one input.
 
 ### Model
@@ -1241,7 +1190,6 @@ our own native lowering) one input.
 - **Layout** is decided once per type when MIR is built and recorded in the layout table. A
   small non-recursive value (up to a fixed width, initially four words) is *flattened* into
   several SSA values and passed as several arguments. Anything else lives in memory: a
-~~  stack slot if it does not escape, or a heap object.~~
   stack slot if it does not escape (the verifier checks the escape rule; see [Checks the verifier makes](#checks-the-verifier-makes)), or a heap object.
 - Blocks take parameters instead of phi nodes. A function is a list of blocks; the first is
   the entry and its parameters are the function's.
@@ -1259,12 +1207,10 @@ our own native lowering) one input.
 fn       = "fn" GLOBAL "(" [ vdecl { "," vdecl } ] ")" "->" "(" [ mty { "," mty } ] ")"
            "{" { slot } block { block } "}" ;
 slot     = SLOT ":" SIZE "," ALIGN ";" ;
-~~block    = BLOCK "(" [ vdecl { "," vdecl } ] ")" ":" { inst } term ;~~
 block    = BLOCK "(" [ vdecl { "," vdecl } ] ")" ":" { inst } term ;   (* the entry block takes no parameters: the function's header declares them *)
 vdecl    = VALUE ":" mty ;
 mty      = "i64" | "f64" | "ptr" ;
 
-~~inst     = [ VALUE { "," VALUE } "=" ] op ";" ;~~
 inst     = [ VALUE [ ":" mty ] { "," VALUE [ ":" mty ] } "=" ] op ";" ;   (* a result may be annotated with its type; one is required where the op does not give it (an indirect call, a call through an unknown callee, an intrinsic it does not type); a load with no annotation is i64 *)
 op       = "const" mty LITERAL
          | "func" GLOBAL                          (* a function's code, as i64 *)
@@ -1279,10 +1225,8 @@ op       = "const" mty LITERAL
          | "free" VALUE
          | "retain" VALUE
          | "release" VALUE "," GLOBAL             (* GLOBAL: the drop function for when the count reaches zero *)
-~~         | "call" callee "(" [ VALUE { "," VALUE } ] ")" [ "!" eclass ]~~
          | "call" callee "(" [ VALUE { "," VALUE } ] ")" [ ":" sig ] [ "!" eclass ]   (* the sig is required when the callee is a VALUE *)
          | "intrinsic" INTRINSIC "(" [ VALUE { "," VALUE } ] ")" ;
-~~callee   = GLOBAL | VALUE ;~~
 callee   = GLOBAL | VALUE ;   (* a VALUE callee is a function's code, from "func", and is called through the signature written after the arguments *)
 sig      = "(" [ mty { "," mty } ] ")" "->" "(" [ mty { "," mty } ] ")" ;
 mem      = VALUE "+" OFFSET [ "@" ALIAS ] ;
@@ -1307,7 +1251,6 @@ term     = "jump" target
          | "branch" VALUE "," target "," target
          | "switch" VALUE "[" { INTEGER ":" target } "]" "default" target
          | "return" [ VALUE { "," VALUE } ]
-~~         | "tail" callee "(" [ VALUE { "," VALUE } ] ")"~~
          | "tail" callee "(" [ VALUE { "," VALUE } ] ")" [ ":" sig ]   (* the sig is required when the callee is a VALUE *)
          | "unreachable" ;
 target   = BLOCK "(" [ VALUE { "," VALUE } ] ")" ;
@@ -1362,9 +1305,7 @@ on them.
   the signature's parameter types, takes the result types from it, so an indirect call needs no
   result annotation, and requires an indirect tail call to return the function's results. An
   intrinsic's arguments are checked against its declared types.
-- **Frame size.** ~~A function's registers, its parameters, four scratch registers, and the widest
-  call window or return or tail argument list, must fit in 256. A larger frame is rejected, with
-  the diagnostic code `frame`.~~ A function's parameters, its four scratch registers and the widest
+- **Frame size.** A function's parameters, its four scratch registers and the widest
   argument list of its calls, intrinsics, tail calls and returns must fit in 256 registers, and a
   result always needs one. The reader checks this for every accepted program: a function with more
   than 251 parameters is rejected at its name, and a call whose arguments do not fit beside the
@@ -1375,7 +1316,6 @@ on them.
 
 One pass over each SIR instance:
 
-- ~~locals become SSA values, or stack slots when borrowed;~~
 - a local filled once, and never borrowed or released, is an SSA value. A match destination,
   filled once by every arm and nowhere else, is a join block parameter, and its value is each
   arm's fill. Any other local lives in a stack slot, with a flag word beside it if it is
@@ -1385,14 +1325,12 @@ One pass over each SIR instance:
   `retain` / `release`, owned is a call to the type's generated copy or drop function;
 - `match` becomes a `switch` on the tag; regions become blocks, and the destination place
   becomes a block parameter;
-~~- a self tail call becomes a jump to a loop header; other tail calls become `tail`;~~
 - a call is in tail position when it assigns `_0` from a function and nothing that matters runs
   after it on its path. An exit continues at the end of its block, so a call before an exit to a
   block that ends the function is in tail position; an unreachable statement does not count.
   Such a call becomes
   `tail`, unless an argument is a reference rooted in a local of this frame, which would point
-  into this frame's slots. ~~A drop or a release after the call takes it out of tail position, so
-  it is an ordinary call.~~ An owned value that is still live at a call in tail position, and that no argument
+  into this frame's slots. An owned value that is still live at a call in tail position, and that no argument
   borrows from, is dropped before the call, so the call stays a tail call: loops are tail calls,
   and must run in constant space. The implementation emits `tail` for every tail call; a self call that
   becomes a jump to a loop header is a later optimization;
@@ -1404,7 +1342,7 @@ One pass over each SIR instance:
 The verifier checks SSA dominance, types and block-argument counts in time near-linear in
 the function size.
 
-- **Tail calls.** ~~A call in tail position is a tail call.~~ A call in tail position to a
+- **Tail calls.** A call in tail position to a
   function in the caller's own recursive group (a strongly connected component of the call
   graph) is a tail call; only such a call can grow the stack without bound. Other calls keep the
   normal drop order. Where several tail calls to one function need the same drops, they share
@@ -1432,10 +1370,7 @@ is a heap field of a type in the same group as the type being walked. A field of
 called, as before. The groups form a DAG, so the frames of the glue are bounded by the nesting of
 groups and not by the depth of a value.
 
-- `T.drop(p)` calls the drop functions of its fields that are not walked, and frees the object. ~~It
-  drops the fields that are not the spine, calling their drop functions, and frees the object. The
-  spine is the last field of the type's own type (the tail of a list). It is iterated in a loop,
-  not called, so a long list is dropped in constant frame space.~~ The walked fields are iterated:
+- `T.drop(p)` calls the drop functions of its fields that are not walked, and frees the object. The walked fields are iterated:
   the last walked field is the next object of a loop, and each other walked field is pushed on a
   worklist. The worklist is a linked stack of heap cells, each with a kind (which type of the group
   the object is), the object and the rest of the stack. A cell is allocated when it is pushed and
@@ -1444,8 +1379,7 @@ groups and not by the depth of a value.
   with heap-exhausted, where a list cannot. A null pointer is an empty field, and drops nothing.
 - `T.copy(p)` makes a one-word hole in its own frame and calls `T.copy_into(p, hole)`, which
   builds each new object, stores its pointer into the hole, and walks the fields the same way.
-  ~~It builds each new cell, stores its pointer into the hole, and loops along the spine. A long
-  list is copied in constant frame space.~~ A walked field's copy has a hole inside the new object,
+  A walked field's copy has a hole inside the new object,
   and its worklist cell carries the source, the hole and the rest of the stack.
 - A group of one type has its loop in `T.drop` and `T.copy_into`. A group of several types has
   one loop per operation, shared by its members: a top block selects the member's head by its
@@ -1677,15 +1611,10 @@ by a debugger or moved to a worker thread.
 
 ### Heap
 
-- ~~A pointer is a 64-bit word: a 32-bit object handle and a 32-bit byte offset. Every load and
-  store checks that the handle is live and the access lies inside the object. That is the
-  VM's memory safety, and it costs one compare on each access.~~
 - A pointer is a 64-bit word: a 28-bit table index, an 8-bit generation and a 28-bit byte
   offset. Every load and store checks that the index's generation matches its live object and
   that the access lies inside the object. That is the VM's memory safety, and it costs one
   compare on each access.
-- ~~Objects are kept in a slab with a free list. Counted objects carry a count; constants are
-  immortal.~~
 - Objects are kept in a slab, and a slab slot is reused once its object is freed. A table maps
   each index to its object's slot, or to *freed*, and holds the index's generation. Freeing an
   object bumps its index's generation, so a pointer made for it faults as stale. Freed indices
@@ -1697,8 +1626,6 @@ by a debugger or moved to a worker thread.
   above the caller. The drop function releases the object's parts and returns. It must not
   `free` the object: the VM frees the storage when the drop function returns, and a drop that
   left a new reference to the object is a fault.
-- ~~Stack slots live in a per-task stack object; a reference to a local is a pointer into it,
-  checked against the current top.~~
 - Stack slots live in a per-task stack object; a reference to a local is a pointer into it,
   whose generation is its frame's serial. The serial changes each time a frame is entered and
   each time a tail call reuses the frame's slot area, so an access through a pointer into a
@@ -1826,8 +1753,7 @@ Four things, each a closed list. Adding to any of them needs an entry here with 
 | `Frozen[T]` | counted | the only source of reference counting: an immutable buffer of plain elements |
 | `Chan[S]` | strict | a session endpoint, served by the scheduler |
 
-Every other type, `Bool` included, is declared in source. ~~Its capability is the meet over its
-fields, so a library type is counted or strict only because it holds a `Frozen` or a `Chan`.~~
+Every other type, `Bool` included, is declared in source.
 Its capability is decided once, on the core, by the rule in [Capabilities](#capabilities): a
 library type is counted or strict only because it holds a `Frozen` or a `Chan`.
 
@@ -2001,7 +1927,6 @@ make ([specification roadmap](iona-semantics.md#roadmap), item 7a).
 All total. Allocation that can exceed a configured limit has an ordinary form that stops and a
 `try_` form that returns a result, since library code has no way to stop by itself.
 
-~~The set the compiler implements today is closed: the 19 primitives in one table (`crates/iona-core/src/intrinsic.rs`), with their names and signatures. The prelude declares 16 of them, and a program may declare the other two (`ne`, `leu`).~~
 The set the compiler implements today is closed: the primitives in one table
 (`crates/iona-core/src/intrinsic.rs`), with their names and signatures, which the prelude
 declares. The reader checks each `intrinsic`
@@ -2018,7 +1943,7 @@ yet.
 | `buf_pop` | `ref[edit] Buf[T]` → `Option[T]` | `Write(π)` |
 | `buf_grow`, `buf_try_grow` | `ref[edit] Buf[T]`, capacity → `()` (or `Bool`); never below the fill mark | `Write(π)` |
 | `buf_delete` | `Buf[T]` → `Result[(), Buf[T]]`; only an empty buffer, for strict `T` | consume |
-| `buf_slice` | `ref[m] Buf[T]` → `ref[m] Slice[T]` | borrow at ~~π~~ `π⟨⟩` |
+| `buf_slice` | `ref[m] Buf[T]` → `ref[m] Slice[T]` | borrow at `π⟨⟩` |
 | `slice_len` | `ref[view] Slice[T]` → `Int` | read |
 | `slice_at` | `ref[m] Slice[T]`, `Int` → `Option[ref[m] T]` | borrow at `π[*]` |
 | `slice_split` | `ref[m] Slice[T]`, `Int` → `Option[(ref[m] Slice[T], ref[m] Slice[T])]` | split |
@@ -2052,7 +1977,7 @@ references is ([Element references](#element-references)):
 - the `Err` arm starts from the state on entry, which Own obtains by rolling its undo log back
   to the position recorded when the speculation opened, with no other machinery;
 - the arms join by the ordinary rule ([Branches and joins](#branches-and-joins)): a droppable
-  value consumed in only one arm is ~~dropped in the other~~ released when the match ends, and a
+  value consumed in only one arm is released when the match ends, and a
   strict one that the arms disagree on is an error, so a restored strict value always has an owner.
 
 The `Err` arm can therefore use the restored values, for example to try another way.
@@ -2353,7 +2278,6 @@ is a sealed value only its phase can construct.
 | Resolve | scope stack | `res` column; module graph |
 | Desugar | | core arrays and `origin` |
 | Infer | union-find of metavariables, pending goals, the group's goal cache | `ty`, `inst` and `evidence` columns; each function's generalized signature, bounds and effect row; one provenance step per atom of the row, for [audit](#audit) |
-| ~~ Own~~ | ~~Γ and its undo log, the origin trie and its kill times, origin sets~~ | ~~`mode` column; `roots` (per reference local, the locals it borrows from); `drops` (per node, the places dropped there, including scope ends and the arm that did not consume a value); `drops` (per match, the locals it releases, and per scope, the locals it binds); the function's contract (reads, writes, consumes with types, `disjoint` pairs, returned origins, closure contracts, size contracts); call matrices for calls within the SCC, each with its call node ~~ |
 | Own | Γ and its undo log, the origin trie and its kill times, origin sets | `mode` column; `drops` (per match); `scope_drops` (per scope); `assigns_full`; `node_roots` (per reference-valued node and binder); `returns`; the function's contract |
 | Terminate | call matrices, the size-change closure | nothing: a check |
 | Lower | core arrays (kept only for diagnostics while the module is open) | SIR functions; requested instances |
@@ -2472,12 +2396,6 @@ Solve, check, forget drops the solver state. A message still has to point at its
 each cause is kept in that state while checking. Causes never affect a judgment and are not
 in the Lean model. Each costs O(1) per event:
 
-- ~~**Own.** A gone entry in Γ carries the node that consumed it. A reference carries the node~~
-  ~~that borrowed it. Each kill time is stored as (time, causing node). A join that re-applies~~
-  ~~a kill keeps the cause ([Branches and joins](#branches-and-joins)); when several arms~~
-  ~~raised the same kill time, the cause is the one from the first such arm in source order.~~
-  ~~A summarized origin is marked, so a rejection it causes carries the note described in~~
-  ~~[The origin cap](#the-origin-cap).~~
 - **Own.** A gone entry in Γ records what ended it: the span, the time, and whether it was
   moved, dropped or written. A reference carries the span that borrowed it. Each kill time is
   stored with its span and kind. A join replays each kill with the cause it recorded
@@ -2549,23 +2467,14 @@ compiler itself builds incrementally and each layer can be tested from its textu
 
 | Crate | Contents | Depends on |
 | --- | --- | --- |
-| ~~`iona-base`~~ | ~~typed ids, arenas, CSR columns, the sharded interners, SipHash, diagnostic codes, the executor~~ | ~~nothing~~ |
 | `iona-base` | typed ids, CSR columns, the limits of the back end, diagnostic codes, the source map, rendering and JSON output. It has no interner module: each crate interns its own names. | nothing |
-| ~~`iona-syntax`~~ | ~~lexer, parse tree, parser, Resolve~~ | ~~`iona-base`~~ |
-| ~~`iona-core`~~ | ~~the reader (lexing, parsing, name resolution and desugaring in one pass over the source), the core arrays, exhaustiveness, the intrinsic table~~ | ~~`iona-base`~~ |
 | `iona-syntax`, `iona-resolve`, `iona-desugar` | lexer and parser; modules and name resolution; lowering surface trees to the core | `iona-base`, then each the one before (`iona-desugar` also `iona-core`) |
 | `iona-core` | the core arrays and types, the textual core reader (parse and resolve only), and the rules every front end shares: exhaustiveness, calls, intrinsics | `iona-base` |
 | `iona-infer` | type inference, for surface and textual programs alike | `iona-base`, `iona-core` |
-| ~~`iona-check`~~ | ~~Infer (unification, rows, the trait solver), Own, Terminate, containment~~ | ~~`iona-core`~~ |
 | `iona-check` | Own: use modes and the ownership check. The trait solver and termination are not implemented yet. | `iona-base`, `iona-core` |
-| ~~`iona-sir`~~ | ~~SIR, its textual form and verifier, Lower, Monomorphize~~ | ~~`iona-check`~~ |
 | `iona-sir` | SIR, its textual form and verifier, Lower, tail positions. Monomorphization is not implemented yet. | `iona-base`, `iona-core` |
-| ~~`iona-mir`~~ | ~~MIR, its textual form and verifier, Build MIR, the optimizer, Emit~~ | ~~`iona-sir`, `iona-bc`~~ |
-| `iona-mir` | MIR, its textual form and verifier, Build MIR, Emit. No optimizer yet. | `iona-base`, `iona-bc`, `iona-sir` (~~`iona-vm`~~ for tests only) |
-| ~~ `iona-eval`~~ | ~~the temporary reference interpreter, deleted once the VM runs the tests ([Interpreter](#interpreter))~~ | ~~`iona-core` ~~ |
+| `iona-mir` | MIR, its textual form and verifier, Build MIR, Emit. No optimizer yet. | `iona-base`, `iona-bc`, `iona-sir` (for tests only) |
 | `iona-bc`, `iona-vm` | the unit format and its verifier, the VM ([Crates](#crates)) | `iona-base` (`iona-bc`), `iona-bc` (`iona-vm`) |
-| ~~`iona-run`~~ | ~~the standalone runner~~ | |
-| ~~`iona-driver`~~ | ~~the task graph, the cache store, manifests and grants, audit, build scripts, the REPL~~ | ~~all of the above~~ |
 | `iona-bench` | the scaling cases and their generators; the bench drives the driver's own read and check | the compiler crates and `iona` |
 | `iona` | the command-line tool and the driver's pipeline (`pipeline`: read and check, then run) | the compiler crates |
 
@@ -2575,7 +2484,7 @@ compiler itself builds incrementally and each layer can be tested from its textu
   to a run; `iona run`, the corpus harness and the property test all use it.
 - The compiler and VM use only the standard library. Test-only dependencies are allowed when
   they save real work, and each needs a stated reason in its `Cargo.toml`.
-- ~~Only `iona-base`'s interner module contains `unsafe` code~~ No crate contains `unsafe` code; each one denies it ([Safety rules](#safety-rules)).
+- No crate contains `unsafe` code; each one denies it ([Safety rules](#safety-rules)).
 
 ## Parallel compilation
 
@@ -2731,15 +2640,12 @@ is safe by construction:
    written once and never changed. Two threads that compute the same entry compute equal
    values, and the first write wins. A reader sees an entry as absent or final, never in
    between.
-4. ~~**Interners are sharded and append only.** A shard is chosen by hash and guarded by its
-   own lock for insertion; values live in chunked arenas that never move, so reading by id
-   takes no lock. This is the one module with `unsafe` code. It is kept small, tested under
-   Miri, and every other crate forbids `unsafe`.~~ Not implemented. The compiler has no shared
+4. Not implemented. The compiler has no shared
    interner: each crate interns its own names (`iona-core/src/types.rs`, `iona-sir/src/model.rs`),
    and no crate contains `unsafe` code. The design above is what a parallel build would need.
 5. **Nothing waits inside a task.** Requesting an instance interns its key and enqueues a task
    if the key is new, and never blocks for the result, so recursive instances cannot deadlock.
-   A recursive SCC's fixed point runs inside its own task.
+  A recursive SCC's fixed point runs inside its own task.
 6. **Diagnostics are output.** A task returns its diagnostics with its result; there is no
    global sink.
 7. **The type system enforces the rules.** Sealed outputs are `Send + Sync` with no interior

@@ -177,8 +177,7 @@ consumed and invalidated.
   roots may alias unless the signature declares them `disjoint`, which callers must
   satisfy. A write through ρᵢ of a value of type τ kills the references that strictly
   extend the written path, and every reference under another, not disjoint, root
-  whose type sits inside a sum payload of τ ~~, the parameter reference itself included.
-  Nothing else can dangle, because a write never changes the shape of a record.~~
+  whose type sits inside a sum payload of τ
   or inside the contents of a buffer in τ, the parameter reference itself included. The
   contents of a `Buf[E]` or `Frozen[E]` are `Slice[E]`, `E` and every type inside `E`: a
   resize moves or removes elements, and overwriting a buffer frees it. Nothing else can
@@ -205,8 +204,7 @@ captures) and its **capture kind**: *none* (it captures no references), *view* (
 references are only read) or *edit* (some may be written). Both are inferred where the closure is
 created. A weaker kind is accepted where a stronger one is expected: none, then view, then edit.
 A function that receives a closure sees only its type. The captured references are hidden
-parameter roots that may alias the function's own reference parameters, ~~so calling a *view*
-closure kills nothing,~~ so calling a *view* closure adds no writes of its own, but the call still
+parameter roots that may alias the function's own reference parameters, so calling a *view* closure adds no writes of its own, but the call still
 has the writes of its arguments, which kill what they alias, the closure's captures included. A
 closure's body is likewise checked with its captures possibly aliasing its parameters. A write
 through one of the function's parameters kills a *view* or *edit* closure it holds when the write
@@ -366,9 +364,7 @@ the features that need both. One item is worked on at a time, in this order.
   through parts nested with it, which the kill rule reaches; and writes through parts that are
   not nested commute. Also done (`Iona/Buffer/CoreSound`): the rules as commands of a small
   language of integer buffers, with split, element access, resize and a pending sum of a
-  reference that must be matched at once, sound against a store. ~~Remaining: joining this to the
-  core's paths and aliasing parameters, sums returned from calls, and elements that are not
-  integers.~~ Also done: owned elements (`Buffer/Owned`), and aliasing parameters, writes inside
+  reference that must be matched at once, sound against a store. Also done: owned elements (`Buffer/Owned`), and aliasing parameters, writes inside
   a value, sequences and references returned from calls (`Buffer/Alias`). Remaining: joining
   these to the core's paths, to each other and to the split-part rules of `Live`; declared
   effects covering a callee's writes; the match-at-once rule; moves and drops with references.
@@ -406,37 +402,28 @@ may alias, and a *view* closure's call is shown to kill nothing (item 4: reads d
 ones included, and a call whose declaration writes nothing kills nothing. A call that writes an
 argument aliasing a view capture does kill it (`viewCall_typed`), which corrected the typing
 judgment. Not proven: calls with more than two reference arguments.
-- [x] **10g. Build: pattern compilation.** ~~Nested patterns, catch-all arms and constructor or
-  literal patterns in `let` compile to single-level matches, without duplicating arm bodies.
-  Today the reader and `Own` accept them and lowering reports them as not supported.~~
-  Nested patterns, catch-all arms and constructor or literal patterns in `let` compile without
+- [x] **10g. Build: pattern compilation.** Nested patterns, catch-all arms and constructor or literal patterns in `let` compile without
   duplicating an arm's body. A match that is not a single switch on tags or integers is tried
   arm by arm in source order: each arm's test selects on tags and integers only, and the arm's
   binders are bound after it is selected, in the match's mode. A `let` with a constructor pattern
   needs a type with one constructor; any other refutable `let` pattern is a user diagnostic. A
   match whose arms do not cover every value is the diagnostic `non-exhaustive-match`, decided once
-  when the body is read; ~~a pattern nested past 256 levels, or a check over its budget, is
-  `match-too-complex`, and a catch-all arm fixes both.~~ A pattern nested past 256 levels is
+  when the body is read; a pattern nested past 256 levels is
   `match-too-complex` whether or not its match has a catch-all arm; a catch-all arm fixes only a
   check over its budget.
 - [x] **10h. Build: finish the first-order back end.** What items 10 and 10g left open.
-  - ~~*`Unit` is found by its name*~~ Done. `Unit` and `Bool`, which was also found by name, are
-    marked `lang` in the prelude, and the reader resolves them once into a table on `Program`.
-    Other library types go through the same table when they arrive.
-  - ~~*Operator semantics are written in more than one place*~~ Done: `iona-bc` defines what each
-    operator computes and the VM calls it. The emitter does not fold constants, contrary to what
-    this item first said, so there was no third copy.
-  - ~~*The parallel move is quadratic*~~ Done.
-  - ~~*Deep trees exhaust the VM stack.*~~ Done. The glue walks each recursive group with a loop
-    and keeps an explicit worklist of pending subtrees in heap cells, so its frames are constant
-    for every shape ([generated glue](iona-implementation.md#heap-layout-and-generated-glue)). A
-    drop of a branching structure allocates worklist cells, so it can stop with heap-exhausted.
-  - ~~*A stale slot pointer can go unnoticed.*~~ Done. A slot pointer carries its frame's
-    serial, as a heap pointer carries its generation, and the serial changes on each frame
-    entry and tail call ([Heap](iona-implementation.md#heap)).
-  - ~~*Results are rendered from the SIR module's types.*~~ Done. The driver prints from the
-    unit's type descriptors, as the [REPL](iona-implementation.md#grants-and-printing) does, so
-    running a unit needs no SIR.
+  - `Unit` and `Bool` are marked `lang` in the prelude, and the reader resolves them once into a
+    table on `Program`. Other library types go through the same table when they arrive.
+  - `iona-bc` defines what each operator computes and the VM calls it.
+  - The parallel move is linear.
+  - The glue walks each recursive group with a loop and keeps an explicit worklist of pending
+    subtrees in heap cells, so its frames are constant for every shape
+    ([generated glue](iona-implementation.md#heap-layout-and-generated-glue)). A drop of a
+    branching structure allocates worklist cells, so it can stop with heap-exhausted.
+  - A slot pointer carries its frame's serial, as a heap pointer carries its generation, and the
+    serial changes on each frame entry and tail call ([Heap](iona-implementation.md#heap)).
+  - The driver prints from the unit's type descriptors, as the
+    [REPL](iona-implementation.md#grants-and-printing) does, so running a unit needs no SIR.
 - [x] **11. Build: lexer and parser** for the [surface syntax](iona-implementation.md#surface-syntax).
   Tokens and separators, positional doc comments, and the postorder
   [parse tree](iona-implementation.md#parse-tree) with its introducers, built in one pass with
@@ -507,9 +494,7 @@ judgment. Not proven: calls with more than two reference arguments.
 - **Open from audit 5:**
   - widening emits one function per pair of unions, so many distinct pairs cost more than
     linear;
-  - ~~the test runner finds tests and verdicts by name;~~
   - SIR lowering works out again what inference widened;
-  - ~~the random test harness compiles each program twice.~~
 
 - **Open from audit 6:**
   - a long supertrait chain and a type with many implementations both cost quadratic time;
@@ -520,8 +505,6 @@ judgment. Not proven: calls with more than two reference arguments.
   - the benchmark copies the driver's pipeline order.
 
 - **Open from audit 7:**
-  - ~~a trait method's effect row is not the union of its implementations' rows~~ (a trait
-    method's declared row is now its contract);
   - "this type holds a reference" is decided in both Own and SIR, and Own recomputes it at each use;
   - "a local's declared type without its reference" is worked out in several places;
   - a call through a trait takes every implementation's contract, not the receiver's own. Planned,
@@ -538,13 +521,11 @@ judgment. Not proven: calls with more than two reference arguments.
   - checking a call scans every earlier write for each argument, and clones the callee's contract.
 
 - **Open from audit 8:**
-  - ~~a trait method with I implementations called at C sites costs O(I × C) in Own;~~
   - the effect check is quadratic in labels per call;
   - projection normalization is written three times (core, inference, monomorphization), and a
-    buffer's element type twice (~~Own, MIR~~ Own before monomorphization, SIR after);
+    buffer's element type twice (Own before monomorphization, SIR after);
   - two test files call the checker directly, which pins the reporting phase;
-  - ~~an owned `Slice[T]` is accepted in a parameter, an associated type and a field.~~ A return
-    type is still not checked.
+  - an owned `Slice[T]` return type is still not checked.
 
 - [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
   bounds and `where` clauses, associated types,
@@ -561,7 +542,7 @@ judgment. Not proven: calls with more than two reference arguments.
     `derives`.
   - *Third slice done:* operator traits (`Eq`, `Ord`, `Add` and the rest), in `wrap` mode only.
   - *Fourth slice done:* associated types of kind `Type`. Left: trait type parameters, bounds on
-    projections, projections in data fields, ~~running generic code that uses one,~~ matching on
+    projections, projections in data fields, matching on
     a value of projection type in generic code, `derives`.
 - [ ] **15a. Build: buffers,** and on them `Vec`, strings and string literals
   ([Data representation](iona-implementation.md#data-representation)). The proof (7a) is
@@ -569,8 +550,7 @@ judgment. Not proven: calls with more than two reference arguments.
   - *Index syntax:* `v[i]` desugars to `v.get i`, so it gives an `Option`. A `[` after a local
     is an index; after a field, the receiver's type decides between an index and type arguments.
   - *First slice done:* owned `Buf[T]` in `std.internals.buffers`: create, push, pop, length,
-    capacity, grow, delete and drop. Left: ~~element reads (needs references in returned sums),~~
-    slices, `Frozen`, `Vec`, strings, index syntax.
+    capacity, grow, delete and drop. Left: slices, `Frozen`, `Vec`, strings, index syntax.
   - *Second slice done:* element reads (`buf_at`, `buf_at_edit`) through references in returned
     sums, matched at once, including forwarding accessors. References as type arguments exist
     only there. Left: the rest of the list above but element reads.
