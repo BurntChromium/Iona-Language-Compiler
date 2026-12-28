@@ -1,61 +1,81 @@
-# What the proofs require of the IRs
+# What the proofs require of the IRs (V2)
 
-Input to the IR design (roadmap item 7). It lists the facts that the proven rules consume,
-which the typed core, SIR and MIR must carry, and what the proofs do not cover. It does not
-choose a representation. The rules are in the [specification](iona-semantics.md), the layers
-in the [architecture](iona-architecture.md), and the Lean definitions under
-`formalization/Iona`.
+Lists the facts that the proven V2 model ([`formalization/Iona/V2/`](../formalization/Iona/V2/))
+consumes and produces, which the typed core, SIR, and MIR must carry, and what remains outside the
+V2 proofs. The rules are in [iona-semantics.md](iona-semantics.md), the layers in
+[iona-architecture.md](iona-architecture.md), and the exact algorithms and encodings in
+[iona-implementation.md](iona-implementation.md).
 
 ## Facts to carry
 
-Each is decided once, by one layer, and carried as data.
+Each fact is decided once by one layer and carried forward as data.
 
-| Fact | Content | Why |
-|---|---|---|
-| Path | a root and a list of steps (field or variant) | every kill, read, write and independence test compares paths |
-| Reference | mode, type, and a **set** of origin paths | a join unions origins; the reference dies if any origin would kill it |
-| Join result | for each name: the arms' entry, dead, or a reference holding every arm's origins | owned entries must agree (`Core/Join.lean`) |
-| Kill on write | written path **and the written type** | under possible aliasing, the type decides which other references die |
-| Kill on consume | consumed path | kills every comparable reference |
-| Signature | declared writes (path, type), declared reads (path), `disjoint` flags | a body is checked against them, callers apply them without reading the body |
-| Returned reference | origins as parameter paths | the caller rebases them onto the argument origins |
-| Closure contract | the captured origins it may write, with types | a higher-order body is checked once against it (`Core/ClosureContract.lean`) |
-| Accesses | reads and writes per term; a move, consume or binding is a write | two terms may run in parallel when neither writes what the other accesses |
-| Buffer part | the chain of (split, side) that produced it | separate only when two chains take different sides of one split |
+| Fact | Content | Lean anchor | Why |
+| --- | --- | --- | --- |
+| Capability | `plain \| value \| strict`, computed via `Cap.join` | `V2/Syntax.lean`: `Cap`, `capOf`, `capOf_subst` | Decides copy/retain/drop expansion, `Buf` capability, and `strict` restrictions without inspecting `opaque` or `tvar` interiors |
+| Uniqueness | `uniq \| shared` per `value` binding/op | `V2/Syntax.lean`: `Uniq`; `V2/Heap.lean`: `AllRcOne` | Allows branchless in-place mutation/CoW and reuse when statically `uniq`, falling back to `rc == 1` when `shared` |
+| Borrow kind & path | `view` or `mut`, root local, steps (`fst`, `snd`, `splitL id`, `splitR id`) | `V2/Syntax.lean`: `VEntry`, `VStep`, `VPath`, `VPath.comp` | Enforces `HasMutConflict` / `HasAnyBorrowConflict` in `Own`; SIR verifies lexical borrow scoping (`end_borrow`) |
+| Boundary qualifier | optional `mut`, `unique`, or `local` on parameter/result signatures | `V2/Typing.lean`: `VDone`, `Uniq.uniq` | Checks caller exclusivity (`mut`), static uniqueness (`unique`), and non-escape (`local`) across module/call boundaries |
+| Join result | `BelowV`: agreement, `gone` join, or `uniq ⊓ shared = shared`, plus explicit one-sided drops | `V2/Typing.lean`: `BelowV`, `VReaches` | Keeps branch joins linear with zero leaks and rejects mismatched `strict` values |
+| Block exit | `VDone`: destination holds a `val`, all other locals `none`/`gone`, zero active borrows | `V2/Typing.lean`: `VDone`; `V2/Resolution.lean`: `blk_exit_forbids_escaping_borrow` | Ensures `blk`/`exit` (and `?` early return) never leaks `strict` values or escapes borrows |
+| Perceus actions | explicit `retain`, `drop`, `release`, `cow_buf` | `V2/Heap.lean`: `incVal`, `decVal`, `cowBuf` | MIR lowers `value` ops directly to refcount traffic and CoW without re-deriving ownership |
+| Commutation facts | disjoint `view` / exclusive `mut` / `splitMut` + declared host `commute` | `V2/Resolution.lean`: `view_referential_transparency`, `disjoint_mut_commute`, `splitMut_disjoint_safe` | Licenses MIR reordering and automatic parallelism on independent subterms |
 
 ## Rules an IR must not lose
 
-- **Evaluation order is free only between independent terms.** Disjoint write sets are not
-  enough; reads count (`order_write_then_read` in `Examples/Call.lean`).
-- **A write never changes the shape of a record.** Writing a sum does change what is inside
-  it, so references into its payload die.
-- **The alias kill.** A write of type τ through one parameter kills, under every other
-  parameter root not declared disjoint, each reference whose type sits inside a sum payload
-  of τ (`Core/Alias.lean`).
-- **Resizing a buffer writes the buffer**, so it kills every part and element reference.
-- **Whether a reference dies depends only on its own origins and type.** The closure
-  contract lemma needs this, and it permits an index from origins to live references.
+- **Capabilities never leak interiors.** Generic `tvar` and `opaque` types carry only their `Cap`
+  (`hasVCmd_subst`, `hasVCmd_no_alias_kill`). No IR may depend on alias-kill type sets or private
+  representations.
+- **No V1 alias-kill machinery.** Type-based alias kills, origin sets, the 8-origin cap, type
+  buckets, `disjoint`/`from` signature clauses, pending match-at-once reference sums, and
+  `speculate` trails are removed.
+- **Exclusive `mut` and referentially transparent `view`.** A live `mut` borrow excludes every
+  comparable `view` or `mut` borrow; a live `view` borrow excludes every comparable `mut` borrow.
+  An active inner borrow blocks whole-owner `borrowMut` (`mut_excludes_inner_borrow`).
+- **Disjoint splits are syntactic.** `split_mut` yields incomparable `splitL id` and `splitR id`
+  paths (`split_incomp`); runtime `BTarget.range` bounds enforce disjoint index slices.
+- **First-class CoW buffers and slices.** `Buf` mutations go through `cowBuf` (no-op when `rc == 1`,
+  clone when `rc > 1`). `makeSlice` retains the backing buffer so first-class `Slice[T]` survives
+  outer buffer mutation/resizing (`nested_buf_slice_cow_safe`).
+- **Strict linearity across exits.** `drop`, `retain`, `makeSlice`, `sliceGet`, `readView`,
+  `writeMut`, and reusable `mkClo` forbid `strict`. Every `blk`/`exit` satisfies `VDone`.
+- **Evaluation order is left to right** unless commutation proves two operations independent.
 
 ## Choices for the design
 
-- Origin sets grow at joins. Naive unions and per-write scans over all references are
-  quadratic, which the acceptance criteria rule out. The implementation reference's
-  [ownership checking](iona-implementation.md#ownership-checking) answers this with kill
-  times on a trie of origins and a cap of eight origins per reference.
-- The `disjoint` check compares every origin of one argument with every origin of the other.
-- Signatures in the model name exact paths: declaring a write of `p` does not permit a write
-  of `p.fst`. A compiler may want prefix coverage, which needs its own argument.
-- The static independence test (`Core/StaticIndep.lean`) rejects two calls that share any
-  name, even a reference both only read. Part of this comes from inline bodies having no
-  frames. A real test should separate read names from written names, with a proof.
+- **Per-root borrow-count path trie in `Own`.** Instead of V1's origin-set trie with kill
+  timestamps and type buckets, `Own` maintains per-root borrow counts (`view_count`, `mut_count`,
+  `subtree_views`, `subtree_muts`) along field and split steps. Conflict checks and borrow
+  add/remove cost `O(path depth)`, giving strictly linear `O(N)` checking per function with no
+  origin cap.
+- **SIR verifies lexical borrow scoping, not path conflicts.** `Own` judges path exclusivity once;
+  SIR records `end_borrow` and checks initialization, `strict` consumption, and `VDone` at region
+  and block exits (rule 1 of [architecture](iona-architecture.md#rules)).
+- **Static `uniq` elides runtime RC checks.** Carrying `Uniq` from `Own` through SIR to MIR lets
+  `cow_buf` and reuse skip the `rc == 1` branch whenever uniqueness is statically proven
+  (`mut_cow_zero_copy_when_uniq`), keeping the dynamic check only for `shared` values.
 
-## Not covered by the proofs
+## Covered vs. not yet covered by V2 proofs
 
-- Calls are non-recursive, take two references and one owned value, and carry their body.
-  No theorem states a function declaration checked separately from its call sites.
-- Closures are not stored and capture at most two references.
-- The core's types are integers, pairs and sums. It has no records with named fields,
-  recursion, generics, stored references, counted objects, strict values or scope end.
-- Buffers are a separate model (`Iona/Buffer`): splitting is not a command of the core, and
-  no theorem connects buffer parts to core paths.
-- Host labels, async, sessions and tasks, and speculation are unmodelled.
+**Now unified and proven in [`formalization/Iona/V2/`](../formalization/Iona/V2/):**
+
+- 3-tier capability lattice (`plain`, `value`, `strict`) and capability-only generics/`opaque`.
+- Perceus RC (`incVal`, `decVal`), CoW buffers (`cowBuf`), and first-class `Slice[T]`.
+- Scoped zero-RC `view`, exclusive path-disjoint `mut`, and disjoint `splitMut`.
+- First-class reusable value-capturing closures (`mkClo`, `callCloVal`, `callCloMut`).
+- Strict linear resources (`res`) and `blk`/`exit` early exit (`VDone`, `strict_linear_no_leak`).
+- Resolution of all 4 audit failures (`Audit/Failures.lean`) and 10 compound failures
+  (`Audit/Compound.lean`).
+
+**Not yet mechanized in `Iona/V2/`:**
+
+- Recursive function tables (each body checked once, arbitrary arity, mutual recursion).
+- One-shot owning closures (still in [`Iona/Closure/OneShot.lean`](../formalization/Iona/Closure/OneShot.lean))
+  and optional `unique`/`local` surface qualifier checking beyond `Uniq`/`VDone`.
+- Stratified termination (`for`/`fold`/ranges, `partial fn`, session productivity).
+- Multi-channel linear `select`, `isolate` supervision, distinct-endpoint commutation (`P6`), and
+  exceptional asynchronous `Remote[S]` sessions.
+- Runtime M:N work-stealing scheduler, per-worker arenas, remote-free queues, and atomic RC
+  promotion for cross-task `value` objects.
+- Host effect rows, Koka open function values, dynamic-path sandbox checks, and `with` provider
+  overrides.
