@@ -17,7 +17,8 @@ use iona_core::{
 
 use super::diag;
 use super::env::Env;
-use super::store::{ANY, CONTENTS, Cause, CauseKind, ELEMENT, Entry, Event, Origin, Step, Store};
+use super::store::{CONTENTS, Cause, CauseKind, ELEMENT, Entry, Kill, RefPath, Store, dedup_paths};
+use super::v2::{VPath, VStep};
 use crate::terminate::{LE, LT, Matrix};
 
 mod calls;
@@ -113,16 +114,29 @@ impl WriteSet {
     }
 }
 
+/// Maximum path depth stored in a function's `Contract` so SCC fixed-point iteration terminates
+/// even on recursive types and functions.
+const MAX_CONTRACT_DEPTH: usize = 16;
+
 /// What a function does to its reference parameters, as seen from a call. Writes are recorded
-/// with the path into the parameter and the type written; reads are recorded for the contract
-/// but do not kill anything; returns say which parameter's places the result refers to.
+/// with the path into the parameter; returns say which parameter's places the result refers to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contract {
-    pub writes: Vec<(u32, Vec<Step>)>,
-    pub returns: Vec<(u32, Vec<Step>, bool)>,
+    pub writes: Vec<(u32, Vec<VStep>)>,
+    pub returns: Vec<(u32, Vec<VStep>)>,
 }
 
 impl Contract {
+    pub fn record_write(&mut self, param: u32, mut steps: Vec<VStep>) {
+        steps.truncate(MAX_CONTRACT_DEPTH);
+        self.writes.push((param, steps));
+    }
+
+    pub fn record_return(&mut self, param: u32, mut steps: Vec<VStep>) {
+        steps.truncate(MAX_CONTRACT_DEPTH);
+        self.returns.push((param, steps));
+    }
+
     /// The union of two contracts, in a fixed order so that equal contracts compare equal.
     pub fn union(&self, other: &Contract) -> Contract {
         let mut out = Contract {
@@ -158,7 +172,7 @@ enum Val {
     /// A reference. `local` is the local it was read from, when it was read from one.
     Ref {
         mode: RefMode,
-        origins: Rc<[Origin]>,
+        paths: Rc<[RefPath]>,
         span: Span,
         local: Option<u32>,
     },
@@ -168,7 +182,7 @@ enum Val {
 
 struct ArmOutcome {
     deltas: Vec<(u32, Option<Entry>)>,
-    events: Vec<Event>,
+    kills: Vec<Kill>,
     result: Val,
     /// Whether the arm's path left by an early exit.
     exited: bool,
@@ -179,7 +193,7 @@ struct MatchFrame {
     /// The origin of the scrutinee, which each arm's pattern binds from.
     scrut_size: Option<SizeOrigin>,
     mark: (usize, usize),
-    events_start: usize,
+    kills_start: usize,
     arms: Vec<ArmOutcome>,
 }
 
@@ -343,19 +357,17 @@ impl<'a, 'e> Walker<'a, 'e> {
             let Some(ty) = param.ty else { continue };
             self.local_ty[i] = Some(ty);
             match self.env.deref(ty) {
-                Some((mode, inner)) => {
+                Some((mode, _)) => {
                     let root = self.store.param_root(i as u32);
-                    let node = self.store.root_node(root, inner);
-                    let origin = Origin {
-                        node,
+                    let rp = RefPath {
+                        path: VPath::root(root),
                         time: 0,
-                        summary: false,
                     };
                     self.store.set_local(
                         i as u32,
                         Entry::Ref {
                             mode,
-                            origins: Rc::from([origin]),
+                            paths: Rc::from([rp]),
                             span: param.span,
                         },
                     );
@@ -410,9 +422,9 @@ impl<'a, 'e> Walker<'a, 'e> {
         self.node_step(i);
         if leaves_value
             && self.report
-            && let Some(Val::Ref { origins, .. }) = self.vals.last()
+            && let Some(Val::Ref { paths, .. }) = self.vals.last()
         {
-            let roots = self.roots_of(origins);
+            let roots = self.roots_of(paths);
             self.node_roots.push(NodeRoots {
                 node: i as u32,
                 roots,
@@ -420,15 +432,11 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
     }
 
-    /// The roots of a reference's origins: the root locals, sorted and without repeats, or
-    /// unknown when the origins include the summary that every kill reaches.
-    fn roots_of(&self, origins: &[Origin]) -> RefRoots {
-        let mut locals = Vec::with_capacity(origins.len());
-        for origin in origins {
-            if origin.node == ANY {
-                return RefRoots::Unknown;
-            }
-            let root = self.store.root_of(origin.node);
+    /// The roots of a reference's paths: the root locals, sorted and without repeats.
+    fn roots_of(&self, paths: &[RefPath]) -> RefRoots {
+        let mut locals = Vec::with_capacity(paths.len());
+        for rp in paths {
+            let root = rp.path.root;
             // An abstract root is a parameter's place: parameters are the first locals.
             let local = if root >= self.body.local_count {
                 root - self.body.local_count
@@ -486,10 +494,10 @@ impl<'a, 'e> Walker<'a, 'e> {
                     self.vals.push(Val::Error);
                 } else if self.sum_guard(i) {
                     // The sum holds the references its arguments give, so it refers to what they do.
-                    let mut origins = Vec::new();
+                    let mut paths = Vec::new();
                     for arg in &args {
                         match arg {
-                            Val::Ref { origins: from, .. } => origins.extend(from.iter().copied()),
+                            Val::Ref { paths: from, .. } => paths.extend(from.iter().cloned()),
                             Val::Error => {
                                 self.vals.push(Val::Error);
                                 return;
@@ -500,7 +508,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                     let mode = self.env.sum_mode(self.body.ty[i]);
                     self.vals.push(Val::Ref {
                         mode,
-                        origins: Rc::from(self.store.cap(origins)),
+                        paths: dedup_paths(paths),
                         span: self.body.origin[i],
                         local: None,
                     });

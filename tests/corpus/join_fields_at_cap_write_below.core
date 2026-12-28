@@ -1,5 +1,5 @@
-; Nine field references join into one summary at the struct's root, which is past the origin cap.
-; A write to a field below that root kills the joined reference.
+; Nine field references are tracked precisely without ORIGIN_CAP summarization.
+; A write to w.f3 does not collapse them into a root summary; reading r yields w.f8 (9).
 (data Pick (P0) (P1) (P2) (P3) (P4) (P5) (P6) (P7) (P8))
 (data Wide (W (f0 Int) (f1 Int) (f2 Int) (f3 Int) (f4 Int) (f5 Int) (f6 Int) (f7 Int) (f8 Int) (f9 Int)))
-(fn main () Int (let (bind w Wide) (new W 1 2 3 4 5 6 7 8 9 10) (let (bind r (ref view Int)) (match (new P8) ((P0) (view w.f0)) ((P1) (view w.f1)) ((P2) (view w.f2)) ((P3) (view w.f3)) ((P4) (view w.f4)) ((P5) (view w.f5)) ((P6) (view w.f6)) ((P7) (view w.f7)) ((P8) (view w.f8))) (seq (assign w.f3 5) (copy r))))) ; expect-error: use-after-kill
+(fn main () Int (let (bind w Wide) (new W 1 2 3 4 5 6 7 8 9 10) (let (bind r (ref view Int)) (match (new P8) ((P0) (view w.f0)) ((P1) (view w.f1)) ((P2) (view w.f2)) ((P3) (view w.f3)) ((P4) (view w.f4)) ((P5) (view w.f5)) ((P6) (view w.f6)) ((P7) (view w.f7)) ((P8) (view w.f8))) (seq (assign w.f3 5) (copy r))))) ; expect: 9

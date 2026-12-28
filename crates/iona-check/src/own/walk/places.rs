@@ -22,24 +22,13 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
     }
 
-    /// The steps of a chain's fields, each with the field's declared type. A node's recorded
-    /// type is the occurrence's result, which for a reference is a reference, so the declared
-    /// type is the one an alias check can compare against. Records have one constructor, which
-    /// is constructor 0.
-    pub(super) fn chain_steps(&self, chain: &Chain) -> Vec<Step> {
-        let mut parent = self.local_ty[chain.root as usize].map(|ty| match self.env.deref(ty) {
-            Some((_, inner)) => inner,
-            None => ty,
-        });
-        let mut out = Vec::with_capacity(chain.fields.len());
-        for &(field, _, _) in &chain.fields {
-            let ty = parent
-                .and_then(|p| self.env.record_field(p, field))
-                .expect("a checked field has a declared type");
-            out.push(Step { ctor: 0, field, ty });
-            parent = Some(ty);
-        }
-        out
+    /// The `VStep`s of a chain's fields. Records have one constructor, which is constructor 0.
+    pub(super) fn chain_steps(&self, chain: &Chain) -> Vec<VStep> {
+        chain
+            .fields
+            .iter()
+            .map(|&(field, _, _)| VStep::Field { ctor: 0, field })
+            .collect()
     }
 
     /// The name of the type parameter a local's type is, when it is one (or a reference to one).
@@ -79,17 +68,6 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
     }
 
-    /// Where a path's value is, when it is read from a local: the root's own node and the place.
-    pub(super) fn root_origin(&mut self, root: u32, time: u32) -> Origin {
-        let ty = self.local_ty[root as usize].expect("a bound local has a type");
-        let node = self.store.root_node(root, ty);
-        Origin {
-            node,
-            time,
-            summary: false,
-        }
-    }
-
     pub(super) fn occurrence(&mut self, top: usize) {
         let chain = self.chain(top);
         let mode = self.body.mode[top].expect("an occurrence has a mode");
@@ -104,7 +82,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                     let param = self.param_of(chain.root);
                     diag::use_after_move(&name, &local, chain.span, cause, reason, param)
                 } else {
-                    diag::use_after_kill(&name, chain.span, cause, cause.span, false)
+                    diag::use_after_kill(&name, chain.span, cause, cause.span)
                 };
                 self.error(diagnostic);
                 self.store.set_local(chain.root, Entry::Dead(None));
@@ -116,9 +94,9 @@ impl<'a, 'e> Walker<'a, 'e> {
             }
             Some(Entry::Ref {
                 mode: borrow_mode,
-                origins,
+                paths,
                 span,
-            }) => self.ref_use(&chain, mode, result, borrow_mode, &origins, span),
+            }) => self.ref_use(&chain, mode, result, borrow_mode, &paths, span),
         }
     }
 
@@ -139,18 +117,12 @@ impl<'a, 'e> Walker<'a, 'e> {
             UseMode::Move => {
                 let time = self.store.tick();
                 self.note_move(time, why, result);
-                let node = self.root_origin(chain.root, time).node;
-                self.store.apply(Event::Consume {
-                    node,
-                    time,
-                    span: chain.span,
-                    kind: CauseKind::Moved,
-                });
                 let cause = Cause {
                     time,
                     span: chain.span,
                     kind: CauseKind::Moved,
                 };
+                self.store.record_kill(&VPath::root(chain.root), cause);
                 self.store.set_local(chain.root, Entry::Dead(Some(cause)));
                 self.vals.push(Val::Value);
             }
@@ -166,19 +138,21 @@ impl<'a, 'e> Walker<'a, 'e> {
             }
             UseMode::View | UseMode::Mut => {
                 let now = self.store.tick();
-                let root = self.root_origin(chain.root, now);
+                let root = RefPath {
+                    path: VPath::root(chain.root),
+                    time: now,
+                };
                 let steps = self.chain_steps(chain);
-                let origins = self.derive(&[root], &steps, now);
+                let paths = self.derive(&[root], &steps, now);
                 let mode = if mode == UseMode::View {
                     RefMode::View
                 } else {
                     RefMode::Mut
                 };
-                let vsteps = Store::vsteps_from(&steps);
-                let _ = self.store.has_borrow_conflict(chain.root, &vsteps, mode);
+                let _ = self.store.has_borrow_conflict(chain.root, &steps, mode);
                 self.vals.push(Val::Ref {
                     mode,
-                    origins,
+                    paths,
                     span: chain.span,
                     local: None,
                 });
@@ -192,21 +166,15 @@ impl<'a, 'e> Walker<'a, 'e> {
         mode: UseMode,
         result: TypeId,
         borrow_mode: RefMode,
-        origins: &[Origin],
+        paths: &[RefPath],
         borrow: Span,
     ) {
         let name = self.path_text(chain);
-        if let Some((origin, cause)) = origins
+        if let Some(cause) = paths
             .iter()
-            .find_map(|&o| self.store.dead(o).map(|c| (o, c)))
+            .find_map(|rp| self.store.dead(&rp.path, rp.time))
         {
-            self.error(diag::use_after_kill(
-                &name,
-                chain.span,
-                cause,
-                borrow,
-                origin.summary,
-            ));
+            self.error(diag::use_after_kill(&name, chain.span, cause, borrow));
             self.store.set_local(chain.root, Entry::Dead(None));
             self.vals.push(Val::Error);
             return;
@@ -230,7 +198,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 );
                 self.vals.push(Val::Ref {
                     mode: borrow_mode,
-                    origins: Rc::from(origins),
+                    paths: Rc::from(paths),
                     span: borrow,
                     local: Some(chain.root),
                 });
@@ -256,7 +224,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 }
                 let now = self.store.tick();
                 let steps = self.chain_steps(chain);
-                let derived = self.derive(origins, &steps, now);
+                let derived = self.derive(paths, &steps, now);
                 let new_mode = if mode == UseMode::View {
                     RefMode::View
                 } else {
@@ -264,7 +232,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 };
                 self.vals.push(Val::Ref {
                     mode: new_mode,
-                    origins: derived,
+                    paths: derived,
                     span: chain.span,
                     local: None,
                 });
@@ -272,44 +240,37 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
     }
 
-    /// The parameter index of an abstract root, if `node` is under one.
-    pub(super) fn abstract_param_of(&self, node: u32) -> Option<u32> {
-        let root = self.store.root_of(node);
+    /// The parameter index of an abstract root, if `root` is an abstract parameter root.
+    pub(super) fn abstract_param_of(&self, root: u32) -> Option<u32> {
         self.store
             .is_abstract(root)
             .then(|| root - self.body.local_count)
     }
 
-    /// The origins reached by `steps` from `origins`, at `now`. With no steps the origins are
-    /// re-timed: a derived reference is created when it is derived.
-    pub(super) fn derive(&mut self, origins: &[Origin], steps: &[Step], now: u32) -> Rc<[Origin]> {
-        let env = self.env;
-        let extended = self
-            .store
-            .extend_all(origins, steps, now, |p, s| env.step_ty(p, s));
-        Rc::from(self.store.cap(extended))
+    /// The paths reached by `steps` from `paths`, at `now`.
+    pub(super) fn derive(&self, paths: &[RefPath], steps: &[VStep], now: u32) -> Rc<[RefPath]> {
+        dedup_paths(self.store.extend_all(paths, steps, now))
     }
 
     /// Applies a write to each target, and records it in the contract when the target is under
     /// a parameter.
-    pub(super) fn write_targets(&mut self, targets: &[Origin], span: Span, now: u32) {
-        for &target in targets {
-            if target.node != ANY {
-                let root = self.store.root_of(target.node);
-                let steps = self.store.steps_of(target.node);
-                if self.store.is_abstract(root) {
-                    let param = root - self.body.local_count;
-                    self.contract.writes.push((param, steps));
-                } else {
-                    let vsteps = Store::vsteps_from(&steps);
-                    let _ = self.store.has_borrow_conflict(root, &vsteps, RefMode::Mut);
-                }
+    pub(super) fn write_targets(&mut self, targets: &[RefPath], span: Span, now: u32) {
+        let cause = Cause {
+            time: now,
+            span,
+            kind: CauseKind::Written,
+        };
+        for target in targets {
+            let root = target.path.root;
+            if self.store.is_abstract(root) {
+                let param = root - self.body.local_count;
+                self.contract.record_write(param, target.path.steps.clone());
+            } else {
+                let _ = self
+                    .store
+                    .has_borrow_conflict(root, &target.path.steps, RefMode::Mut);
             }
-            self.store.apply(Event::Write {
-                node: target.node,
-                time: now,
-                span,
-            });
+            self.store.record_kill(&target.path, cause);
         }
     }
 
@@ -322,8 +283,6 @@ impl<'a, 'e> Walker<'a, 'e> {
         let now = self.store.tick();
         let steps = self.chain_steps(&chain);
         match self.store.locals[chain.root as usize].clone() {
-            // `Dead(None)` is only set after a diagnostic has been reported for this local (the
-            // error paths set it to stop cascades), so the program is already rejected here.
             None | Some(Entry::Dead(None)) => {}
             Some(Entry::Dead(Some(cause))) => {
                 let local = self.shown_local(chain.root);
@@ -338,13 +297,16 @@ impl<'a, 'e> Walker<'a, 'e> {
                 if self.report {
                     self.assigns_full.push(i as u32);
                 }
-                let root = self.root_origin(chain.root, now);
+                let root = RefPath {
+                    path: VPath::root(chain.root),
+                    time: now,
+                };
                 let targets = self.derive(&[root], &steps, now);
                 self.write_targets(&targets, chain.span, now);
             }
             Some(Entry::Ref {
                 mode,
-                origins,
+                paths,
                 span: borrow,
             }) => {
                 if self.report {
@@ -355,16 +317,14 @@ impl<'a, 'e> Walker<'a, 'e> {
                     let view = self.shown_local(chain.root);
                     self.error(diag::edit_through_view(&name, &view, chain.span, borrow));
                     self.store.set_local(chain.root, Entry::Dead(None));
-                } else if let Some((_, cause)) = origins
+                } else if let Some(cause) = paths
                     .iter()
-                    .find_map(|&o| self.store.dead(o).map(|c| (o, c)))
+                    .find_map(|rp| self.store.dead(&rp.path, rp.time))
                 {
-                    self.error(diag::use_after_kill(
-                        &name, chain.span, cause, borrow, false,
-                    ));
+                    self.error(diag::use_after_kill(&name, chain.span, cause, borrow));
                     self.store.set_local(chain.root, Entry::Dead(None));
                 } else {
-                    let targets = self.derive(&origins, &steps, now);
+                    let targets = self.derive(&paths, &steps, now);
                     self.write_targets(&targets, chain.span, now);
                 }
             }

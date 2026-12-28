@@ -30,16 +30,23 @@ impl<'a, 'e> Walker<'a, 'e> {
                 let contract = self.callee_contract(callee);
                 for (param, steps) in &contract.writes {
                     // A write of an `Int` changes no part of a data value, so it breaks no relation.
-                    let int = steps
-                        .last()
-                        .is_some_and(|step| matches!(self.env.ty(step.ty), Ty::Int));
+                    let int = !steps.is_empty()
+                        && args
+                            .get(*param as usize)
+                            .and_then(|&a| self.env.path_ty(body.ty[a], steps))
+                            .is_some_and(|ty| matches!(self.env.ty(ty), Ty::Int));
                     if int {
                         continue;
                     }
                     let origin = args
                         .get(*param as usize)
                         .and_then(|&a| self.size_node[a].clone())
-                        .map(|o| steps.iter().fold(o, |o, step| o.part(step.field)));
+                        .map(|o| {
+                            steps.iter().fold(o, |o, step| match *step {
+                                VStep::Field { field, .. } => o.part(field),
+                                VStep::SplitL(_) | VStep::SplitR(_) => o,
+                            })
+                        });
                     self.write_at(origin);
                 }
             }
@@ -141,7 +148,7 @@ impl<'a, 'e> Walker<'a, 'e> {
         // Every reference argument must be live once all the arguments are evaluated.
         for (j, arg) in args.iter().enumerate() {
             let Val::Ref {
-                origins,
+                paths,
                 span: borrow,
                 local,
                 ..
@@ -149,19 +156,13 @@ impl<'a, 'e> Walker<'a, 'e> {
             else {
                 continue;
             };
-            let dead = origins
+            if let Some(cause) = paths
                 .iter()
-                .find_map(|&o| self.store.dead(o).map(|c| (o, c)));
-            if let Some((origin, cause)) = dead {
+                .find_map(|rp| self.store.dead(&rp.path, rp.time))
+            {
                 let shown =
                     local.map_or_else(|| "the argument".to_string(), |id| self.shown_local(id));
-                self.error(diag::use_after_kill(
-                    &shown,
-                    spans[j],
-                    cause,
-                    *borrow,
-                    origin.summary,
-                ));
+                self.error(diag::use_after_kill(&shown, spans[j], cause, *borrow));
                 if let Some(id) = local {
                     self.store.set_local(*id, Entry::Dead(None));
                 }
@@ -172,17 +173,12 @@ impl<'a, 'e> Walker<'a, 'e> {
         // The writes the callee makes, then the references it returns.
         let now = self.store.tick();
         for (p, steps) in contract.writes.iter() {
-            if let Some(Val::Ref { origins, .. }) = args.get(*p as usize) {
-                let env = self.env;
-                let targets = self
-                    .store
-                    .extend_all(origins, steps, now, |p, s| env.step_ty(p, s));
+            if let Some(Val::Ref { paths, .. }) = args.get(*p as usize) {
+                let targets = self.store.extend_all(paths, steps, now);
                 self.write_targets(&targets, call_span, now);
             }
         }
         let ret_now = self.store.tick();
-        // A call that returns a reference, or a sum that holds references, gives the references its
-        // parameters' arguments refer to, which the contract records.
         let mode = match ret {
             Some(t) => match self.env.ty(t) {
                 Ty::Ref(mode, _) => Some(mode),
@@ -193,27 +189,15 @@ impl<'a, 'e> Walker<'a, 'e> {
         };
         match mode {
             Some(mode) => {
-                let mut origins = Vec::new();
-                for (p, steps, summary) in contract.returns.iter() {
-                    if let Some(Val::Ref { origins: from, .. }) = args.get(*p as usize) {
-                        let env = self.env;
-                        let extended = self
-                            .store
-                            .extend_all(from, steps, ret_now, |p, s| env.step_ty(p, s));
-                        for mut o in extended {
-                            if *summary {
-                                o.summary = true;
-                            }
-                            origins.push(o);
-                        }
+                let mut paths = Vec::new();
+                for (p, steps) in contract.returns.iter() {
+                    if let Some(Val::Ref { paths: from, .. }) = args.get(*p as usize) {
+                        paths.extend(self.store.extend_all(from, steps, ret_now));
                     }
                 }
-                // A reference with no origins refers to nothing. That is the value of a callee
-                // whose contract is still empty, as in a recursive component's first iteration:
-                // the component's contracts grow from there, so this is not an error.
                 self.vals.push(Val::Ref {
                     mode,
-                    origins: Rc::from(self.store.cap(origins)),
+                    paths: dedup_paths(paths),
                     span: call_span,
                     local: None,
                 });
@@ -235,16 +219,13 @@ pub(super) fn intrinsic_contract(
     elem: Option<TypeId>,
 ) -> Contract {
     let mut contract = Contract::default();
-    let element = |ty: Option<TypeId>| {
-        ty.map(|ty| Step {
-            ctor: ELEMENT,
-            field: 0,
-            ty,
-        })
-    };
+    let element = elem.map(|_| VStep::Field {
+        ctor: ELEMENT,
+        field: 0,
+    });
     for (i, param) in params.iter().enumerate() {
         let Some(ty) = param.ty else { continue };
-        let Some((mode, buffer)) = env.deref(ty) else {
+        let Some((mode, _buffer)) = env.deref(ty) else {
             continue;
         };
         let i = i as u32;
@@ -269,27 +250,24 @@ pub(super) fn intrinsic_contract(
         if mode == RefMode::Mut && shape {
             contract.writes.push((i, Vec::new()));
         }
-        let contents = Step {
+        let contents = VStep::Field {
             ctor: CONTENTS,
             field: 0,
-            ty: buffer,
         };
-        let steps: Option<Vec<Step>> = match (prim, i) {
+        let steps: Option<Vec<VStep>> = match (prim, i) {
             (Some(Primitive::BufAt | Primitive::BufAtEdit), 0) => {
-                element(elem).map(|e| vec![contents, e])
+                element.map(|e| vec![contents, e])
             }
             (Some(Primitive::BufSlice | Primitive::BufSliceEdit | Primitive::FrozenSlice), 0) => {
                 Some(vec![contents])
             }
-            (Some(Primitive::SliceAt | Primitive::SliceAtEdit), 0) => {
-                element(elem).map(|e| vec![e])
-            }
+            (Some(Primitive::SliceAt | Primitive::SliceAtEdit), 0) => element.map(|e| vec![e]),
             _ => None,
         };
-        contract.returns.push((i, steps.unwrap_or_default(), false));
+        contract.returns.push((i, steps.unwrap_or_default()));
         match (prim, i) {
             (Some(Primitive::SliceSwap), 0) | (Some(Primitive::SliceCopy), 1) => {
-                if let Some(e) = element(elem) {
+                if let Some(e) = element {
                     contract.writes.push((i, vec![e]));
                 }
             }

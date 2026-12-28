@@ -22,8 +22,8 @@ impl<'a, 'e> Walker<'a, 'e> {
                     let ty = self.body.ty[n];
                     self.local_ty[local as usize] = Some(ty);
                     self.size_local[local as usize] = size;
-                    if let (true, Val::Ref { origins, .. }) = (self.report, &v) {
-                        let roots = self.roots_of(origins);
+                    if let (true, Val::Ref { paths, .. }) = (self.report, &v) {
+                        let roots = self.roots_of(paths);
                         self.node_roots.push(NodeRoots {
                             node: n as u32,
                             roots,
@@ -32,15 +32,8 @@ impl<'a, 'e> Walker<'a, 'e> {
                     let entry = match v {
                         Val::Value => Entry::Owned,
                         Val::Ref {
-                            mode,
-                            origins,
-                            span,
-                            ..
-                        } => Entry::Ref {
-                            mode,
-                            origins,
-                            span,
-                        },
+                            mode, paths, span, ..
+                        } => Entry::Ref { mode, paths, span },
                         Val::Error => Entry::Dead(None),
                     };
                     self.store.set_local(local, entry);
@@ -60,10 +53,9 @@ impl<'a, 'e> Walker<'a, 'e> {
                             .program
                             .field_type(scrutinee, ctor, field)
                             .expect("a checked constructor field has a declared type");
-                        let step = Step {
+                        let step = VStep::Field {
                             ctor: index,
                             field: field as u32,
-                            ty,
                         };
                         // In a sum holding references, a reference field is one of the references: it names
                         // the place they name, not a part of the sum, so it is not extended by the
@@ -93,25 +85,18 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
     }
 
-    /// A value as a binder or part of one: a reference keeps its registrations, extended by
-    /// `step` when there is one, and keeps their times.
-    pub(super) fn derive_val(&mut self, value: &Val, step: Option<Step>) -> Val {
+    /// A value as a binder or part of one: a reference keeps its paths, extended by `step` when
+    /// there is one, and keeps their creation times.
+    pub(super) fn derive_val(&mut self, value: &Val, step: Option<VStep>) -> Val {
         match value {
             Val::Ref {
-                mode,
-                origins,
-                span,
-                ..
+                mode, paths, span, ..
             } => {
-                let steps: Vec<Step> = step.into_iter().collect();
-                let env = self.env;
-                let origins = self
-                    .store
-                    .extend_kept(origins, &steps, |p, s| env.step_ty(p, s));
-                let origins = Rc::from(self.store.cap(origins));
+                let steps: Vec<VStep> = step.into_iter().collect();
+                let extended = self.store.extend_kept(paths, &steps);
                 Val::Ref {
                     mode: *mode,
-                    origins,
+                    paths: dedup_paths(extended),
                     span: *span,
                     local: None,
                 }

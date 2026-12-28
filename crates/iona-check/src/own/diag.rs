@@ -47,13 +47,7 @@ pub fn use_after_move(
 }
 
 /// A reference used after a change to the place it points into.
-pub fn use_after_kill(
-    subject: &str,
-    use_span: Span,
-    cause: Cause,
-    borrow: Span,
-    summary: bool,
-) -> Diagnostic {
+pub fn use_after_kill(subject: &str, use_span: Span, cause: Cause, borrow: Span) -> Diagnostic {
     let (state, label, help) = match cause.kind {
         CauseKind::Moved => (
             "moved",
@@ -71,20 +65,14 @@ pub fn use_after_kill(
             "borrow the value again after the change",
         ),
     };
-    let mut diagnostic = Diagnostic::new(
+    Diagnostic::new(
         Code::UseAfterKill,
         format!("{subject} refers to a value that was {state}, so it cannot be used"),
     )
     .with_primary(use_span, "used here")
     .with_secondary(borrow, "borrowed here")
     .with_secondary(cause.span, label)
-    .with_help(help);
-    if summary && cause.kind == CauseKind::Written {
-        diagnostic = diagnostic.with_note(
-            "this reference covers every part of the value it borrows, so a change to any part ends it",
-        );
-    }
-    diagnostic
+    .with_help(help)
 }
 
 /// A part of an owned value moved out on its own.

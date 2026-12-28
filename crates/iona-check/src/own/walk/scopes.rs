@@ -36,14 +36,15 @@ impl<'a, 'e> Walker<'a, 'e> {
             }
             if self.env.deref(ty).is_none() {
                 let time = self.store.tick();
-                let node = self.root_origin(id, time).node;
                 let span = self.body.origin[body_top];
-                self.store.apply(Event::Consume {
-                    node,
-                    time,
-                    span,
-                    kind: CauseKind::Dropped,
-                });
+                self.store.record_kill(
+                    &VPath::root(id),
+                    Cause {
+                        time,
+                        span,
+                        kind: CauseKind::Dropped,
+                    },
+                );
             }
             // The local is no longer bound. Recorded as a change, so an enclosing match's join
             // sees it leave the scope in the arm that bound it and does not drop it after.
@@ -55,7 +56,7 @@ impl<'a, 'e> Walker<'a, 'e> {
     /// ends. The result is replaced by an error so the same mistake is not reported again.
     pub(super) fn check_escape(&mut self, result: &mut Val, body_top: usize, bound: Vec<u32>) {
         let Val::Ref {
-            origins,
+            paths,
             span: borrow,
             ..
         } = result.clone()
@@ -66,16 +67,8 @@ impl<'a, 'e> Walker<'a, 'e> {
             .into_iter()
             .filter(|id| self.local_ty[*id as usize].is_some_and(|ty| self.env.deref(ty).is_none()))
             .collect();
-        let hit = origins
-            .iter()
-            .find(|o| o.node == ANY || owned.contains(&self.store.root_of(o.node)));
-        if let Some(origin) = hit {
-            let name = if origin.node == ANY {
-                "a value".to_string()
-            } else {
-                let root = self.store.root_of(origin.node);
-                self.shown_local(root)
-            };
+        if let Some(rp) = paths.iter().find(|rp| owned.contains(&rp.path.root)) {
+            let name = self.shown_local(rp.path.root);
             let span = self.body.origin[body_top];
             self.error(diag::reference_escapes(&name, span, borrow));
             *result = Val::Error;
@@ -86,7 +79,7 @@ impl<'a, 'e> Walker<'a, 'e> {
     /// be live. Its places become the contract's returns.
     pub(super) fn check_return(&mut self, result: Val) {
         let Val::Ref {
-            origins,
+            paths,
             span: borrow,
             ..
         } = result
@@ -94,42 +87,28 @@ impl<'a, 'e> Walker<'a, 'e> {
             return;
         };
         let root_span = self.body.origin[self.body.len().saturating_sub(1)];
-        for origin in origins.iter() {
-            if let Some(cause) = self.store.dead(*origin) {
-                self.error(diag::use_after_kill(
-                    "the result",
-                    root_span,
-                    cause,
-                    borrow,
-                    origin.summary,
-                ));
+        for rp in paths.iter() {
+            if let Some(cause) = self.store.dead(&rp.path, rp.time) {
+                self.error(diag::use_after_kill("the result", root_span, cause, borrow));
                 return;
             }
         }
-        for origin in origins.iter() {
-            if origin.node == ANY {
-                self.error(diag::reference_escapes("a value", root_span, borrow));
-                return;
-            }
+        for rp in paths.iter() {
             // A slice is a header in the frame that took it, so a function cannot return one, even
             // of its own reference parameter: no slice is returned from an accessor.
-            if self
-                .store
-                .steps_of(origin.node)
-                .last()
-                .is_some_and(|s| s.ctor == CONTENTS)
-            {
+            if matches!(
+                rp.path.steps.last(),
+                Some(VStep::Field { ctor: CONTENTS, .. })
+            ) {
                 self.error(diag::reference_escapes("a slice", root_span, borrow));
                 return;
             }
-            match self.abstract_param_of(origin.node) {
+            match self.abstract_param_of(rp.path.root) {
                 Some(param) => {
-                    let steps = self.store.steps_of(origin.node);
-                    self.contract.returns.push((param, steps, origin.summary));
+                    self.contract.record_return(param, rp.path.steps.clone());
                 }
                 None => {
-                    let root = self.store.root_of(origin.node);
-                    let name = self.shown_local(root);
+                    let name = self.shown_local(rp.path.root);
                     self.error(diag::reference_escapes(&name, root_span, borrow));
                     return;
                 }

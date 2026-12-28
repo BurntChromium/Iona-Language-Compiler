@@ -5,7 +5,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use super::store::{CONTENTS, ELEMENT, Step};
+use super::store::{CONTENTS, ELEMENT};
+use super::v2::VStep;
 use iona_core::{DefId, DefKind, Lang, Named, Program, RefMode, Ty, TypeId};
 
 /// Which references a type holds, as far as the reference rules need: whether any part of a value
@@ -105,14 +106,6 @@ impl<'a> Env<'a> {
         }
     }
 
-    /// The type of a field of a record-like type (one constructor), at the type: the field's type
-    /// with the type's arguments substituted.
-    pub fn record_field(&self, parent: TypeId, field: u32) -> Option<TypeId> {
-        let data = self.data_of(parent)?;
-        let ctor = self.ctors(data).first().copied()?;
-        self.program.field_type(parent, ctor, field as usize)
-    }
-
     /// The name of a type parameter, when the type is one.
     pub fn param_name(&self, ty: TypeId) -> Option<&'a str> {
         match self.ty(ty) {
@@ -202,27 +195,22 @@ impl<'a> Env<'a> {
         }
     }
 
-    /// The type of the place a step reaches from a place of type `parent`, read at that type. A
-    /// step recorded in a callee's contract carries the callee's declared type, so an instance
-    /// reads it again here: the field of the constructor at the actual type, or the element of an
-    /// actual buffer. A type the step does not name keeps the step's own type.
-    pub fn step_ty(&self, parent: TypeId, step: Step) -> TypeId {
-        let inner = self.deref(parent).map_or(parent, |(_, inner)| inner);
-        if step.ctor == CONTENTS {
-            return inner;
+    /// The type of the place `steps` reaches from a place of type `ty`, if each step applies.
+    pub fn path_ty(&self, mut ty: TypeId, steps: &[VStep]) -> Option<TypeId> {
+        for &step in steps {
+            let inner = self.deref(ty).map_or(ty, |(_, inner)| inner);
+            ty = match step {
+                VStep::Field { ctor: CONTENTS, .. } => inner,
+                VStep::Field { ctor: ELEMENT, .. } => self.buffer_element(inner)?,
+                VStep::Field { ctor, field } => {
+                    let data = self.data_of(inner)?;
+                    let &ctor_def = self.ctors(data).get(ctor as usize)?;
+                    self.program.field_type(inner, ctor_def, field as usize)?
+                }
+                VStep::SplitL(_) | VStep::SplitR(_) => inner,
+            };
         }
-        let Some(data) = self.data_of(inner) else {
-            return step.ty;
-        };
-        if step.ctor == ELEMENT {
-            return self.buffer_element(inner).unwrap_or(step.ty);
-        }
-        let Some(&ctor) = self.ctors(data).get(step.ctor as usize) else {
-            return step.ty;
-        };
-        self.program
-            .field_type(inner, ctor, step.field as usize)
-            .unwrap_or(step.ty)
+        Some(ty)
     }
 
     /// The types of the fields of a constructor, at a parent type, in declaration order.

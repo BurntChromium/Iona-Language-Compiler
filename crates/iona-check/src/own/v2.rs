@@ -31,7 +31,7 @@ impl Uniq {
 }
 
 /// One step along a borrow path (`VStep` in `V2/Syntax.lean`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum VStep {
     /// Projection into a product/record/sum field.
     Field { ctor: u32, field: u32 },
@@ -58,7 +58,7 @@ pub fn prod_only(steps: &[VStep]) -> bool {
 }
 
 /// A borrow path rooted at a local (`VPath` in `V2/Syntax.lean`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VPath {
     pub root: u32,
     pub steps: Vec<VStep>,
