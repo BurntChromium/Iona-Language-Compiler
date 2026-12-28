@@ -193,5 +193,5 @@ low-level library code. `String` and `Bytes` do not expose them.
 - **`String` is not in the prelude**, so naming the type needs `import std.string with String`.
   Literals need no import. Importing it from the prelude loads the buffer intrinsics into every
   program, which the verifier that runs before monomorphisation cannot yet check.
-- **No `==`, `<` or `+` on strings** yet: the trait implementations are not written.
+- `==`, `<` and `+` work on strings. `+` copies both into a new string.
 - A frozen buffer in `main`'s result prints as `<frozen>`.

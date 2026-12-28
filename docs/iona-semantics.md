@@ -585,8 +585,12 @@ judgment. Not proven: calls with more than two reference arguments.
     `Int`, `String`, `Bytes`, string literals.
   - *Strings done:* `String` and `Bytes` in `std.string`, literals, length, byte at an index,
     compare, concatenation, printing. `opaque` now hides fields. Left: the constant pool (a
-    literal is built at run time), substrings, `Eq`, `Ord` and `Add` for `String`, literal
-    patterns, `String` in the prelude.
+    literal is built at run time), substrings, literal patterns, `String` in the prelude.
+    `Eq`, `Ord` and `Add` are done.
+  - *Open compiler bug:* in `std/string.iona`, writing `Add::add` as the tail call
+    `self.concat other` fails MIR verification (`slot-escape`: a tail call passes a pointer into
+    the function's own slots) in every program that imports `std.string`. It is written with a
+    `let` for now. A small user program with the same shape did not reproduce it.
 - [ ] **16. Build: effects and resources.** Effect rows, `!!` inferred per strongly connected
   component, and containment of each inferred row in the declared one. `resource` declarations,
   index domains through `Index` with their literals parsed at compile time, `commute`, and grants
