@@ -1,13 +1,13 @@
-# An edit through a reference, then a second reference copied from the first, still valid.
-# The edit sets x to 7; the copy reads it back.
+# An mut through a reference, then a second reference copied from the first, still valid.
+# The mut sets x to 7; the copy reads it back.
 data Pt = Pt(x: Int, y: Int)
 fn main() -> Int !{} {
   let p: Pt;
-  let r: ref[edit] Pt of p;
-  let s: ref[edit] Pt of p;
+  let r: ref[mut] Pt of p;
+  let s: ref[mut] Pt of p;
   let old: Int;
   p = construct Pt(3, 4);
-  r = borrow edit p;
+  r = borrow mut p;
   s = move r;
   replace *s.x, 7 -> old;
   _0 = copy p.x;

@@ -475,7 +475,7 @@ impl<'a> Lowering<'a> {
                 let param_names = self.param_names(&def.params);
                 self.m.datas.push(Data {
                     name,
-                    owned: program.owned.get(index).copied().unwrap_or(false),
+                    owned: program.cap.get(index).is_some_and(|c| c.is_owned()),
                     group: id,
                     tag: false,
                     ctors: Range { start: 0, len: 0 },
@@ -1127,11 +1127,11 @@ impl<'a> Lowering<'a> {
                             ty: pty,
                         }
                     }
-                    UseMode::View | UseMode::Edit => {
+                    UseMode::View | UseMode::Mut => {
                         let rmode = if mode == UseMode::View {
                             RefMode::View
                         } else {
-                            RefMode::Edit
+                            RefMode::Mut
                         };
                         let ty = self.ty(body.ty[i])?;
                         let roots = self.roots_of(i, ty)?;
@@ -1848,6 +1848,6 @@ fn whole(local: LocalId) -> Place {
 fn ref_mode(mode: CoreRef) -> RefMode {
     match mode {
         CoreRef::View => RefMode::View,
-        CoreRef::Edit => RefMode::Edit,
+        CoreRef::Mut => RefMode::Mut,
     }
 }

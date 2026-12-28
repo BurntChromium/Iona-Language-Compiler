@@ -1,6 +1,6 @@
 (data List (Nil) (Cons (h Int) (t List)))
 (fn build ((n Int)) List (match (call eq (copy n) 0) ((True) (new Nil)) ((False) (new Cons (copy n) (call build (call sub (copy n) 1))))))
 (fn sum ((l (ref view List))) Int (match (view l) ((Nil) 0) ((Cons (bind h (ref view Int)) (bind t (ref view List))) (call add (copy h) (call sum (view t))))))
-(fn inc ((l (ref edit List))) Unit (match (move l) ((Nil) (new Unit)) ((Cons (bind h (ref edit Int)) (bind t (ref edit List))) (seq (assign h (call add (copy h) 1)) (call inc (move t))))))
-(fn main () Int (let (bind l List) (call build 3) (seq (call inc (edit l)) (call sum (view l)))))
+(fn inc ((l (ref mut List))) Unit (match (move l) ((Nil) (new Unit)) ((Cons (bind h (ref mut Int)) (bind t (ref mut List))) (seq (assign h (call add (copy h) 1)) (call inc (move t))))))
+(fn main () Int (let (bind l List) (call build 3) (seq (call inc (mut l)) (call sum (view l)))))
  ; expect: 9

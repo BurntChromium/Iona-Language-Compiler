@@ -1,9 +1,9 @@
 ; A reference to a field is passed to a call, which writes through it; the caller then reads the
 ; written field and the other field, which the call did not touch.
 (data Pair (P (a Int) (b Int)))
-(fn bump ((x (ref edit Int))) Unit
+(fn bump ((x (ref mut Int))) Unit
   (assign x (call add (copy x) 10)))
 (fn main () Int
   (let (bind p Pair) (new P 1 2)
-    (seq (call bump (edit p.a))
+    (seq (call bump (mut p.a))
       (call add (copy p.a) (copy p.b))))) ; expect: 13

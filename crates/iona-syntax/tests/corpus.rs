@@ -37,8 +37,8 @@ fn functions_with_every_clause() {
         "fn g[A: Type -> Type, B: (Type -> Type) -> Type] (x : A) -> B[A] where A == A, B: Show + Eq = x\n",
     );
     assert_clean("fn h (f : fn (view A) -> B !!) -> () = ()\n");
-    assert_clean("fn k (f : once edit fn () -> Int) -> Int = f ()\n");
-    assert_clean("fn disjoint_pair (a : edit Box) (b : edit Box) -> () where disjoint a b = ()\n");
+    assert_clean("fn k (f : once mut fn () -> Int) -> Int = f ()\n");
+    assert_clean("fn disjoint_pair (a : mut Box) (b : mut Box) -> () where disjoint a b = ()\n");
     assert_clean("fn intrinsic (x : Int) -> Int\n");
     assert_clean("fn eff () -> Int !! = 1\n");
     assert_clean("fn rows (x : Int) -> Int ! Caps = 1\n");
@@ -59,7 +59,7 @@ fn records_sums_and_distinct_types() {
     assert_clean("type Money = Int derives Eq {\n  pub fn zero () -> Money = Money 0\n}\n");
     assert_clean("type Empty {}\n");
     assert_clean(
-        "type Account {\n  owner : String\n  balance : Money\n\n  pub fn deposit (self : edit Self) (amount : Money) -> () =\n    self.balance := self.balance + amount\n}\n",
+        "type Account {\n  owner : String\n  balance : Money\n\n  pub fn deposit (self : mut Self) (amount : Money) -> () =\n    self.balance := self.balance + amount\n}\n",
     );
     assert_clean("pub opaque type Handle { id : Int }\n");
     assert_clean("type Pair[A, B] derives Eq { first : A, second : B }\n");

@@ -2,7 +2,7 @@
 type Inner { | I Int }
 type Outer { | O Inner Int | E }
 
-fn f (o : edit Outer) -> Int = match o {
+fn f (o : mut Outer) -> Int = match o {
   | O (I n) k -> {
     n := n + 1
     n + k

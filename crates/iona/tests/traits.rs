@@ -822,7 +822,7 @@ fn a_view_operand_reads_its_place_after_the_other_operand_writes_it() {
     assert_eq!(
         run_value(
             "view_write_left",
-            "fn bump (a : edit Int) -> Int = {\n  a := a + 10\n  a\n}\n\
+            "fn bump (a : mut Int) -> Int = {\n  a := a + 10\n  a\n}\n\
              fn main () -> Int = {\n  let x = 1\n  if x < bump x { 1 } else { 0 }\n}\n"
         ),
         "0"
@@ -831,7 +831,7 @@ fn a_view_operand_reads_its_place_after_the_other_operand_writes_it() {
     assert_eq!(
         run_value(
             "view_write_right",
-            "fn bump (a : edit Int) -> Int = {\n  a := a + 10\n  a\n}\n\
+            "fn bump (a : mut Int) -> Int = {\n  a := a + 10\n  a\n}\n\
              fn main () -> Int = {\n  let x = 1\n  if bump x == x { 1 } else { 0 }\n}\n"
         ),
         "1"
@@ -1050,8 +1050,8 @@ fn an_edit_reference_through_a_generic_projection_runs() {
         run_value(
             "assoc_edit_run",
             &format!(
-                "{GET}{GET_COUNTER}fn via_edit[S] (s : edit S) -> S.Item where S : Get = s.get\n\
-                 fn outer (c : edit Counter) -> Int = via_edit c\n\
+                "{GET}{GET_COUNTER}fn via_edit[S] (s : mut S) -> S.Item where S : Get = s.get\n\
+                 fn outer (c : mut Counter) -> Int = via_edit c\n\
                  fn main () -> Int = outer (Counter {{ n = 8 }})\n"
             ),
         ),

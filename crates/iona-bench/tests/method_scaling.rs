@@ -36,7 +36,7 @@ fn program(n: usize) -> HashMap<String, String> {
              \x20 n : Int\n\
              \x20 pub fn get (self : view Self) -> Int = self.n\n\
              \x20 pub fn add{k} (self : view Self) (d : Int) -> Int = self.n + d\n\
-             \x20 pub fn bump (self : edit Self) -> () = self.n := self.n + 1\n\
+             \x20 pub fn bump (self : mut Self) -> () = self.n := self.n + 1\n\
              \x20 pub fn both{k} (self : view Self) (d : Int) -> Int = self.get + self.add{k} d\n\
              }}\n\
              type Cell{k}[A] {{\n\

@@ -613,18 +613,15 @@ impl<'p> Machine<'p> {
             Op::Retain => {
                 let pointer = self.get(base, insn.a);
                 let slot = self.counted(pointer)?;
-                let object = self.heap.object_mut(slot);
-                object.count = object.count.checked_add(1).ok_or(Fault::CountOverflow)?;
+                if !self.heap.retain(slot) {
+                    return Err(Fault::CountOverflow.into());
+                }
             }
             Op::Release => {
                 let pointer = self.get(base, insn.a);
                 let slot = self.counted(pointer)?;
-                let object = self.heap.object_mut(slot);
-                if object.count == 0 {
-                    return Err(Access::Dropped.into());
-                }
-                object.count -= 1;
-                if object.count == 0 {
+                let zero = self.heap.release(slot).ok_or(Access::Dropped)?;
+                if zero {
                     // The drop function runs in a frame above this one, and returns to the
                     // instruction after this `RELEASE`.
                     self.top()?.pc = frame.pc;

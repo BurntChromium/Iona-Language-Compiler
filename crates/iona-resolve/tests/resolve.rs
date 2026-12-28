@@ -614,7 +614,7 @@ fn a_method_may_not_have_a_field_name() {
 fn a_method_is_a_member_of_its_type() {
     let p = prog(&[(
         "main.iona",
-        "type Account {\n  balance : Int\n\n  pub fn deposit (self : edit Self) (amount : Int) -> () = {\n    self.balance := self.balance + amount\n  }\n}\n\nfn ok () -> () = Account.deposit\n",
+        "type Account {\n  balance : Int\n\n  pub fn deposit (self : mut Self) (amount : Int) -> () = {\n    self.balance := self.balance + amount\n  }\n}\n\nfn ok () -> () = Account.deposit\n",
     )]);
     p.expect_clean();
     assert_eq!(p.refers("main", 9, 26), "main:4:10");
@@ -765,7 +765,7 @@ fn a_misspelt_name_suggests_the_close_one() {
 fn from_and_disjoint_name_parameters() {
     let p = prog(&[(
         "main.iona",
-        "fn first (xs : view Int) -> Int from xs = 1\nfn swap (a : edit Int) (b : edit Int) -> () where disjoint a b = ()\n",
+        "fn first (xs : view Int) -> Int from xs = 1\nfn swap (a : mut Int) (b : mut Int) -> () where disjoint a b = ()\n",
     )]);
     p.expect_clean();
     let p = prog(&[("main.iona", "fn first (xs : view Int) -> Int from ys = 1\n")]);

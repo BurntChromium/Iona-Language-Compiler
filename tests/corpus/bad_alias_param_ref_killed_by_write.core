@@ -1,3 +1,3 @@
 (data Box (Box (v Int))) (data Sum (L (b Box)) (R (n Int))) (data W (W (s Sum) (k Int)))
-(fn f ((b (ref view Box)) (t (ref edit Sum))) Int (let (bind u Unit) (assign t (new R 0)) (copy b.v))) ; expect-error: use-after-kill
-(fn main () Int (let (bind x Box) (new Box 1) (let (bind y Sum) (new L (new Box 2)) (call f (view x) (edit y)))))
+(fn f ((b (ref view Box)) (t (ref mut Sum))) Int (let (bind u Unit) (assign t (new R 0)) (copy b.v))) ; expect-error: use-after-kill
+(fn main () Int (let (bind x Box) (new Box 1) (let (bind y Sum) (new L (new Box 2)) (call f (view x) (mut y)))))

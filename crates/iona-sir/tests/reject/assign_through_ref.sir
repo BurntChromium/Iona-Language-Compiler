@@ -1,5 +1,5 @@
 # expect-error: mode
-fn f(r: ref[edit] Int) -> Int !{} {
+fn f(r: ref[mut] Int) -> Int !{} {
   *r = 1;
   _0 = 0;
 }

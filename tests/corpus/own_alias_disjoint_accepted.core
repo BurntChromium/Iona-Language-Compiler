@@ -1,8 +1,8 @@
 (data Opt (None) (Some (v Int)))
-(fn f ((a (ref edit Opt)) (b (ref view Int))) Int (disjoint a b)
+(fn f ((a (ref mut Opt)) (b (ref view Int))) Int (disjoint a b)
   (let (bind u Unit) (assign a (new None))
     (copy b)))
 (fn main () Int
   (let (bind o Opt) (new Some 1)
     (let (bind z Int) 5
-      (call f (edit o) (view z))))) ; expect: 5
+      (call f (mut o) (view z))))) ; expect: 5

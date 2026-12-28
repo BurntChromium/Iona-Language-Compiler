@@ -164,7 +164,7 @@ fn an_unknown_function_with_arguments_is_reported_once() {
 fn a_disjoint_clause_between_reference_parameters_is_read() {
     let out = assert_clean(
         "(data Box (B (v Int)))\n\
-         (fn both ((a (ref edit Box)) (b (ref edit Box))) Int (disjoint a b) 0)\n\
+         (fn both ((a (ref mut Box)) (b (ref mut Box))) Int (disjoint a b) 0)\n\
          (fn main () Int 0)",
     );
     let def = out.program.defs.iter().find(|d| d.name == "both").unwrap();
@@ -181,7 +181,7 @@ fn a_disjoint_clause_between_reference_parameters_is_read() {
 #[test]
 fn a_disjoint_clause_naming_a_value_parameter_is_reported() {
     let out = read_text(
-        "(fn both ((a (ref edit Int)) (n Int)) Int (disjoint a n) 0)\n\
+        "(fn both ((a (ref mut Int)) (n Int)) Int (disjoint a n) 0)\n\
          (fn main () Int 0)",
     );
     assert_eq!(codes(&out), ["type-mismatch"]);

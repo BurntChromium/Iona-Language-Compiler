@@ -171,7 +171,7 @@ impl<'a> Lowering<'a> {
                 // place itself. A moved scrutinee is consumed, and its binders are copies.
                 let scrut_node = self.body().children(i)[0];
                 let body = self.body();
-                let kept = matches!(body.mode[scrut_node], Some(UseMode::View | UseMode::Edit));
+                let kept = matches!(body.mode[scrut_node], Some(UseMode::View | UseMode::Mut));
                 let named = body.kind[scrut_node].is_place() && kept;
                 let place = if named {
                     Some(self.place_of(scrut_node, false)?.0)

@@ -139,12 +139,10 @@ fn release(heap: &mut Heap, slot: usize, owned: bool) -> Result<bool, String> {
     if !owned {
         return Ok(false);
     }
-    let object = heap.object_mut(slot);
-    if object.count == 0 {
-        return Err("an object is released more times than it is counted".to_owned());
-    }
-    object.count -= 1;
-    if object.count == 0 {
+    let zero = heap
+        .release(slot)
+        .ok_or_else(|| "an object is released more times than it is counted".to_owned())?;
+    if zero {
         heap.free(slot);
         return Ok(true);
     }

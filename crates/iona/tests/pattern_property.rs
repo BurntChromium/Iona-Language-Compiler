@@ -569,7 +569,7 @@ fn mode_binder(mode: OwnedMode, ty: &str) -> String {
     match mode {
         OwnedMode::Move => ty.to_string(),
         OwnedMode::View => format!("(ref view {ty})"),
-        OwnedMode::Edit => format!("(ref edit {ty})"),
+        OwnedMode::Edit => format!("(ref mut {ty})"),
     }
 }
 
@@ -694,7 +694,7 @@ fn generate_owned(seed: u64) -> (Case, Vec<OwnedArm>, OwnedMode, Vec<i64>, Vec<i
     let scrut = match mode {
         OwnedMode::Move => "(move p)",
         OwnedMode::View => "(view p)",
-        OwnedMode::Edit => "(edit p)",
+        OwnedMode::Edit => "(mut p)",
     };
     let arm_texts: Vec<String> = arms
         .iter()

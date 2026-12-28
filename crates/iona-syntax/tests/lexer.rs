@@ -51,7 +51,7 @@ fn names_keywords_and_wildcards() {
         ]
     );
     assert_eq!(
-        kinds("view edit once dual"),
+        kinds("view mut once dual"),
         [K::View, K::Edit, K::Once, K::Lower, K::Sep, K::Eof]
     );
 }

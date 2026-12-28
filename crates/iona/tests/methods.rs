@@ -90,7 +90,7 @@ fn rejected(name: &str, text: &str, want: &[&str]) {
 const COUNTER: &str = "type Counter {\n  n : Int\n\
      \x20 pub fn get (self : view Self) -> Int = self.n\n\
      \x20 pub fn add (self : view Self) (k : Int) -> Int = self.n + k\n\
-     \x20 pub fn bump (self : edit Self) -> () = self.n := self.n + 1\n\
+     \x20 pub fn bump (self : mut Self) -> () = self.n := self.n + 1\n\
      \x20 pub fn make (k : Int) -> Counter = Counter { n = k }\n}\n";
 
 // ----- Calls and their values -----
@@ -128,7 +128,7 @@ fn a_type_qualified_name_calls_a_method_with_self_as_its_first_argument() {
 fn edit_self_writes_through_to_a_local_a_field_and_a_nested_field() {
     value(
         "edit_through",
-        "type Counter {\n  n : Int\n  pub fn bump (self : edit Self) -> () = self.n := self.n + 1\n}\n\
+        "type Counter {\n  n : Int\n  pub fn bump (self : mut Self) -> () = self.n := self.n + 1\n}\n\
          type Pair {\n  left : Counter\n  right : Counter\n}\n\
          fn main () -> Int = {\n  let c = Counter { n = 1 }\n  c.bump\n  let p = Pair { left = Counter { n = 10 }, right = Counter { n = 20 } }\n  p.left.bump\n  p.right.bump\n  p.right.bump\n  c.n + p.left.n + p.right.n\n}\n",
         "35",

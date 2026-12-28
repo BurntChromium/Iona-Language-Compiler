@@ -96,7 +96,7 @@ pub enum UseMode {
     Move,
     Copy,
     View,
-    Edit,
+    Mut,
 }
 
 /// Why a path occurrence in a checked surface body moves its value. Decided with the use modes,
@@ -692,11 +692,9 @@ pub struct Program {
     /// The entry module's `main` declaration, whatever it is, when desugaring found one. Inference
     /// checks its signature; [`Program::main`] is set only when it is a function with no parameters.
     pub entry_main: Option<DefId>,
-    /// Each definition's capability, by index: whether it is an owned data type, as declared. A
-    /// parameterized data type is owned in its declared form, which no value has, so it is set
-    /// as the capability of its own type with the parameters left open. Set by
+    /// Each definition's 3-tier capability (`Plain`, `Value`, `Strict`), by index. Set by
     /// [`crate::capability::compute`].
-    pub owned: Vec<bool>,
+    pub cap: Vec<crate::Cap>,
     /// Each definition's recursive flag, and whether it is a data type that instantiates without
     /// bound. Set by [`crate::capability::compute`], and read when it is extended.
     pub recursive: Vec<bool>,
@@ -704,13 +702,12 @@ pub struct Program {
     /// The number of interned types whose capability is decided. Set by
     /// [`crate::capability::extend`].
     pub computed: usize,
-    /// Each interned type's capability, by [`TypeId`]: whether a value of it is owned, which is
-    /// the same as not copyable. Set by [`crate::capability::compute`], which covers every type
-    /// interned when it runs; a type interned later is a reference or a plain data type.
-    pub owned_ty: Vec<bool>,
+    /// Each interned type's 3-tier capability, by [`TypeId`]. Set by
+    /// [`crate::capability::compute`] and extended by [`crate::capability::extend`].
+    pub cap_ty: Vec<crate::Cap>,
     /// The field types of each applied data type, by its [`TypeId`], with the arguments
     /// substituted: one entry per constructor, in declaration order, and each entry's fields in
-    /// order. Set with [`Program::owned_ty`], so that every later reader of a field type of an
+    /// order. Set with [`Program::cap_ty`], so that every later reader of a field type of an
     /// applied type finds it here, and no pass substitutes into a type.
     pub instances: HashMap<TypeId, Box<[Box<[TypeId]>]>>,
     /// Each definition's recursive group, by index: the representative of its strongly connected
@@ -951,10 +948,24 @@ impl Program {
         &self.defs[id.index()]
     }
 
-    /// Whether a type is owned: its values cannot be copied. The capability of a type is decided
-    /// once, by [`crate::capability::compute`].
+    /// The 3-tier capability of a type, decided once by [`crate::capability::compute`].
+    pub fn cap_of(&self, ty: crate::TypeId) -> crate::Cap {
+        cap_in(&self.cap_ty, ty)
+    }
+
+    /// Whether a type is `Plain` (zero RC traffic, copy by bits).
+    pub fn is_plain(&self, ty: crate::TypeId) -> bool {
+        self.cap_of(ty).is_plain()
+    }
+
+    /// Whether a type is `Strict` (linear, no implicit copy or drop).
+    pub fn is_strict(&self, ty: crate::TypeId) -> bool {
+        self.cap_of(ty).is_strict()
+    }
+
+    /// Whether a type is owned (`Value` or `Strict`): its values require ownership management.
     pub fn is_owned(&self, ty: crate::TypeId) -> bool {
-        is_owned_in(&self.owned_ty, ty)
+        self.cap_of(ty).is_owned()
     }
 
     /// The type of a field of a constructor, at a parent type: the type of the value the field is
@@ -975,17 +986,16 @@ impl Program {
     }
 }
 
-/// Whether a type is owned, given the capability of every interned type. A type past the table
-/// was interned after the capabilities were computed: a reference or a plain type, which is not
-/// owned.
-pub fn is_owned_in(owned_ty: &[bool], ty: crate::TypeId) -> bool {
-    owned_ty.get(ty.index()).copied().unwrap_or(false)
+/// The 3-tier capability of a type, given the capability table. A type past the table was
+/// interned after the capabilities were computed: a reference or a plain type, which is `Plain`.
+pub fn cap_in(cap_ty: &[crate::Cap], ty: crate::TypeId) -> crate::Cap {
+    cap_ty.get(ty.index()).copied().unwrap_or(crate::Cap::Plain)
 }
 
-/// Whether a value of a type can be copied: every type that is not owned. The one definition of
-/// copyability, for a caller that holds the capability table apart from the program.
-pub fn copyable_in(owned_ty: &[bool], ty: crate::TypeId) -> bool {
-    !is_owned_in(owned_ty, ty)
+/// Whether a value of a type can be copied: every type whose capability is `Plain`. The one
+/// definition of copyability, for a caller that holds the capability table apart from the program.
+pub fn copyable_in(cap_ty: &[crate::Cap], ty: crate::TypeId) -> bool {
+    cap_in(cap_ty, ty).is_plain()
 }
 
 /// The type a path occurrence produces, from its mode. This is the one rule, shared by inference,
@@ -1008,7 +1018,7 @@ pub fn occurrence_result<T: Copy>(
         (true, UseMode::Move) if !has_fields => root,
         (_, UseMode::Move | UseMode::Copy) => place,
         (_, UseMode::View) => reference(RefMode::View, place),
-        (_, UseMode::Edit) => reference(RefMode::Edit, place),
+        (_, UseMode::Mut) => reference(RefMode::Mut, place),
     }
 }
 

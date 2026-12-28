@@ -21,7 +21,7 @@ type Account {
   owner : String
   balance : Money
 
-  pub fn deposit (self : edit Self) (amount : Money) -> () =
+  pub fn deposit (self : mut Self) (amount : Money) -> () =
     self.balance := self.balance + amount
 }
 

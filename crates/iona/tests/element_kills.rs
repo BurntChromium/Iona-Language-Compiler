@@ -24,7 +24,7 @@ import std.vec with Vec\nimport std.option with Option, Some, None\n";
 const WRAP: &str = "type W[T] {
   b : Buf[T]
   pub fn at (self : view Self) (i : Int) -> Option[view T] = buf_at self.b i
-  pub fn at_edit (self : edit Self) (i : Int) -> Option[edit T] = buf_at_edit self.b i
+  pub fn at_edit (self : mut Self) (i : Int) -> Option[mut T] = buf_at_edit self.b i
 }
 ";
 
@@ -249,7 +249,7 @@ fn program(
             )
         ),
         "alias" => format!(
-            "fn go (a : edit {ty}) (r : view {ty}) -> Int = {{\n {}\n}}\nfn main () -> Int = {{\n let b = mk ()\n go b b\n}}\n",
+            "fn go (a : mut {ty}) (r : view {ty}) -> Int = {{\n {}\n}}\nfn main () -> Int = {{\n let b = mk ()\n go b b\n}}\n",
             arms(
                 nesting,
                 &kind.view_at("r"),
@@ -268,7 +268,7 @@ fn program(
             )
         ),
         "callee" => format!(
-            "fn clob (c : edit {ty}) -> Int = {{\n {}\n 0\n}}\nfn main () -> Int = {{\n let b = mk ()\n {}\n}}\n",
+            "fn clob (c : mut {ty}) -> Int = {{\n {}\n 0\n}}\nfn main () -> Int = {{\n let b = mk ()\n {}\n}}\n",
             kind.write(write_kind, "c", push),
             arms(nesting, &kind.view_at("b"), "let z = clob b", reference)
         ),
@@ -299,7 +299,7 @@ fn slice_element_program(
             )
         ),
         "alias" => format!(
-            "fn go (a : edit {ty}) (r : view {ty}) -> Int = {{\n let s = {}\n {}\n}}\nfn main () -> Int = {{\n let b = mk ()\n go b b\n}}\n",
+            "fn go (a : mut {ty}) (r : view {ty}) -> Int = {{\n let s = {}\n {}\n}}\nfn main () -> Int = {{\n let b = mk ()\n go b b\n}}\n",
             kind.slice_of("r"),
             arms(
                 nesting,
@@ -314,7 +314,7 @@ fn slice_element_program(
             arms(nesting, "acc s", &kind.write(write_kind, "b", push), base)
         ),
         "callee" => format!(
-            "fn clob (c : edit {ty}) -> Int = {{\n {}\n 0\n}}\nfn main () -> Int = {{\n let b = mk ()\n let s = {}\n {}\n}}\n",
+            "fn clob (c : mut {ty}) -> Int = {{\n {}\n 0\n}}\nfn main () -> Int = {{\n let b = mk ()\n let s = {}\n {}\n}}\n",
             kind.write(write_kind, "c", push),
             kind.slice_of("b"),
             arms(nesting, "slice_at s 0", "let z = clob b", base)
@@ -337,12 +337,12 @@ fn slice_program(kind: Kind, nesting: Nesting, context: &str, write_kind: &str) 
             kind.write(write_kind, "b", push)
         ),
         "alias" => format!(
-            "fn go (a : edit {ty}) (r : view {ty}) -> Int = {{\n let s = {}\n {}\n slice_len s\n}}\nfn main () -> Int = {{\n let b = mk ()\n go b b\n}}\n",
+            "fn go (a : mut {ty}) (r : view {ty}) -> Int = {{\n let s = {}\n {}\n slice_len s\n}}\nfn main () -> Int = {{\n let b = mk ()\n go b b\n}}\n",
             kind.slice_of("r"),
             kind.write(write_kind, "a", push)
         ),
         "callee" => format!(
-            "fn clob (c : edit {ty}) -> Int = {{\n {}\n 0\n}}\nfn main () -> Int = {{\n let b = mk ()\n let s = {}\n let z = clob b\n slice_len s\n}}\n",
+            "fn clob (c : mut {ty}) -> Int = {{\n {}\n 0\n}}\nfn main () -> Int = {{\n let b = mk ()\n let s = {}\n let z = clob b\n slice_len s\n}}\n",
             kind.write(write_kind, "c", push),
             kind.slice_of("b")
         ),
@@ -427,7 +427,7 @@ fn param_program(kind: Kind, nesting: Nesting, write_kind: &str, reference: &str
         _ => unreachable!("a reference of the parameter matrix"),
     };
     let callee = format!(
-        "fn rd (x : view {param}) (c : edit {ty}) -> Int = {{\n {}\n {use_x}\n}}\n",
+        "fn rd (x : view {param}) (c : mut {ty}) -> Int = {{\n {}\n {use_x}\n}}\n",
         kind.write(write_kind, "c", push)
     );
     let body = format!("fn main () -> Int = {{\n let b = mk ()\n {produce}\n}}\n");
@@ -552,9 +552,9 @@ fn a_write_through_an_alias_kills_a_nested_reference_from_a_generic_accessor() {
     let text = format!(
         "{IMPORT}type E {{ | Full Vec[Vec[Int]]
   | Nil }}
-fn zap (e : edit E) -> Int = {{ e := Nil
+fn zap (e : mut E) -> Int = {{ e := Nil
   0 }}
-fn f (a : view Vec[E]) (c : edit Vec[E]) -> Int = match a[0] {{
+fn f (a : view Vec[E]) (c : mut Vec[E]) -> Int = match a[0] {{
   | Some e -> match e {{
       | Full i -> match i[0] {{
           | Some inner -> match c.get_mut 0 {{

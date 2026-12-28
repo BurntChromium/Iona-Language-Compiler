@@ -3,7 +3,7 @@
 data Pt = Pt(x: Int, y: Int)
 intrinsic add(a: Int, b: Int) -> Int
 
-fn bump(p: ref[edit] Pt) -> Int !{} {
+fn bump(p: ref[mut] Pt) -> Int !{} {
   let old: Int;
   replace *p.x, 7 -> old;
   _0 = move old;
@@ -12,10 +12,10 @@ fn bump(p: ref[edit] Pt) -> Int !{} {
 
 fn main() -> Int !{} {
   let p: Pt;
-  let r: ref[edit] Pt of p;
+  let r: ref[mut] Pt of p;
   let s: Int;
   p = construct Pt(3, 4);
-  r = borrow edit p;
+  r = borrow mut p;
   s = call bump(move r);
   _0 = call add(move s, copy p.y);
   drop p;

@@ -86,7 +86,7 @@ impl Range {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RefMode {
     View,
-    Edit,
+    Mut,
 }
 
 impl RefMode {
@@ -94,7 +94,7 @@ impl RefMode {
     pub fn word(self) -> &'static str {
         match self {
             RefMode::View => "view",
-            RefMode::Edit => "edit",
+            RefMode::Mut => "mut",
         }
     }
 }

@@ -444,7 +444,7 @@ fn count(n: Int, acc: Int) -> Int !{} {
     }
   }
 }
-fn bump(p: ref[edit] Pt, k: Int) -> Int !{} {
+fn bump(p: ref[mut] Pt, k: Int) -> Int !{} {
   let old: Int;
   replace *p.x, move k -> old;
   _0 = move old;
@@ -615,7 +615,7 @@ fn generate(seed: u64) -> Program {
                 count(&mut cov, "field reference");
                 count(&mut cov, "field read");
                 for (name, ty) in [
-                    (format!("q{i}"), "ref[edit] Pt of p"),
+                    (format!("q{i}"), "ref[mut] Pt of p"),
                     (format!("o{i}"), "Int"),
                     (format!("r{i}"), "ref[view] Pt of p"),
                     (format!("rr{i}"), "ref[view] Int of p"),
@@ -626,7 +626,7 @@ fn generate(seed: u64) -> Program {
                     temps.push(name);
                 }
                 body.push_str(&format!(
-                    "  q{i} = borrow edit p;\n  o{i} = call bump(move q{i}, {});\n  total = call add(move total, move o{i});\n  r{i} = borrow view p;\n  rr{i} = call pick(move r{i});\n  x{i} = copy *rr{i};\n  total = call add(move total, move x{i});\n  y{i} = copy p.y;\n  total = call add(move total, move y{i});\n",
+                    "  q{i} = borrow mut p;\n  o{i} = call bump(move q{i}, {});\n  total = call add(move total, move o{i});\n  r{i} = borrow view p;\n  rr{i} = call pick(move r{i});\n  x{i} = copy *rr{i};\n  total = call add(move total, move x{i});\n  y{i} = copy p.y;\n  total = call add(move total, move y{i});\n",
                     rng.below(10)
                 ));
             }

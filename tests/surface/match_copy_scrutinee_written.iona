@@ -1,7 +1,7 @@
 // expect: 3
 type Box { | Box Int Int }
 
-fn f (b : edit Box) -> Int = match b {
+fn f (b : mut Box) -> Int = match b {
   | Box x y -> {
     b := Box 5 6
     x + y

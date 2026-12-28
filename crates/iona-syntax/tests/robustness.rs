@@ -38,7 +38,7 @@ const PIECES: &[&str] = &[
     "else",
     "speculate",
     "view",
-    "edit",
+    "mut",
     "once",
     "where",
     "for",

@@ -315,7 +315,7 @@ struct Func {
 const PRELUDE: &str = "type P {\n  n : Int\n\
   \x20 pub fn sum (self : view Self) -> Int = self.n\n\
   \x20 pub fn scale (self : view Self) (k : Int) -> Int = self.n * k\n\
-  \x20 pub fn bump (self : edit Self) -> Int = {\n    self.n := self.n + 1\n    self.n\n  }\n}\n\
+  \x20 pub fn bump (self : mut Self) -> Int = {\n    self.n := self.n + 1\n    self.n\n  }\n}\n\
 type Q {\n  p : P\n}\n\
 type M {\n  | Nothing\n  | Just Int\n}\n\
 type L {\n  | Nil\n  | Cons Int L\n\
@@ -327,7 +327,7 @@ type EC {\n  | Lost\n  | Stale Int\n}\ntype ED {\n  | Ghost\n}\n\
 fn same (e : EA | EB) -> EA | EB = e\n\
 fn lift (r : Result[Int, EA | EB]) -> Result[Int, EA | EB] = r\n\
 fn code (e : view (EA | EB)) -> Int = match e {\n  | Nf -> 0 - 3000\n  | Dn k -> 0 - k\n  | Bad -> 0 - 1000\n  | Gone -> 0 - 2000\n}\n\
-fn code_edit (e : edit (EA | EB)) -> Int = match e {\n  | Nf -> 0 - 3000\n  | Dn k -> 0 - k\n  | Bad -> 0 - 1000\n  | Gone -> 0 - 2000\n}\n\
+fn code_edit (e : mut (EA | EB)) -> Int = match e {\n  | Nf -> 0 - 3000\n  | Dn k -> 0 - k\n  | Bad -> 0 - 1000\n  | Gone -> 0 - 2000\n}\n\
 fn code_all (e : view (EA | EB | EC | ED)) -> Int = match e {\n  | Nf -> 0 - 3000\n  | Dn k -> 0 - k\n  | Bad -> 0 - 1000\n  | Gone -> 0 - 2000\n  | Lost -> 0 - 4000\n  | Stale k -> 0 - 5000 - k\n  | Ghost -> 0 - 6000\n}\n\
 fn rd (p : view P) -> Int = p.n\n\
 fn sel (q : view Q) -> Int = q.p.n\n\
@@ -339,7 +339,7 @@ fn mkm (k : Int) -> M = Just k\n\
 fn mkr (k : Int) -> R = R { l = Cons k Nil, n = k }\n\
 fn wrap[A] (x : A) -> Box[A] = Full x\n\
 fn unwrap[A] (b : Box[A]) (d : A) -> A = match b {\n  | Full x -> x\n  | Empty -> d\n}\n\
-fn setn (p : edit P) (k : Int) -> Int = {\n  p.n := k\n  p.n\n}\n\
+fn setn (p : mut P) (k : Int) -> Int = {\n  p.n := k\n  p.n\n}\n\
 fn sh (k : view Int) -> Int = k\n\
 fn getm (m : view M) (d : Int) -> Int = match m {\n  | Nothing -> d\n  | Just k -> k\n}\n\
 type G[A] {\n  | GNil\n  | GCons A G[A]\n}\n\

@@ -62,8 +62,8 @@ fn value(name: &str, text: &str) -> String {
 fn alias_kill_reaches_a_type_inside_a_buffer_nested_in_a_buffer_element() {
     let text = format!(
         "{IMPORT}type P {{ x : Int, y : Int }}\ntype E {{ v : Int, inner : Buf[P] }}\n\
-fn clobber (a : edit Buf[E]) (p : view P) -> Int = {{\n  let r = buf_pop a\n  p.x\n}}\n\
-fn go (a : edit Buf[E]) -> Int = {{\n  match buf_at a 0 {{\n    | Some e -> match buf_at e.inner 0 {{\n        \
+fn clobber (a : mut Buf[E]) (p : view P) -> Int = {{\n  let r = buf_pop a\n  p.x\n}}\n\
+fn go (a : mut Buf[E]) -> Int = {{\n  match buf_at a 0 {{\n    | Some e -> match buf_at e.inner 0 {{\n        \
 | Some p -> clobber a p\n        | None -> 0\n      }}\n    | None -> 0\n  }}\n}}\n\
 fn main () -> Int = {{\n  let inner = buf_new 2\n  let q = buf_push inner (P {{ x = 3, y = 4 }})\n  \
 let a = buf_new 2\n  let s = buf_push a (E {{ v = 1, inner = inner }})\n  go a\n}}\n"
@@ -79,8 +79,8 @@ let a = buf_new 2\n  let s = buf_push a (E {{ v = 1, inner = inner }})\n  go a\n
 fn control_direct_element_is_rejected() {
     let text = format!(
         "{IMPORT}type P {{ x : Int, y : Int }}\n\
-fn clobber (a : edit Buf[P]) (p : view P) -> Int = {{\n  let r = buf_pop a\n  p.x\n}}\n\
-fn go (a : edit Buf[P]) -> Int = {{\n  match buf_at a 0 {{\n    | Some p -> clobber a p\n    | None -> 0\n  }}\n}}\n\
+fn clobber (a : mut Buf[P]) (p : view P) -> Int = {{\n  let r = buf_pop a\n  p.x\n}}\n\
+fn go (a : mut Buf[P]) -> Int = {{\n  match buf_at a 0 {{\n    | Some p -> clobber a p\n    | None -> 0\n  }}\n}}\n\
 fn main () -> Int = {{\n  let a = buf_new 2\n  let s = buf_push a (P {{ x = 3, y = 4 }})\n  go a\n}}\n"
     );
     let codes = codes("control_direct", &text);
@@ -94,8 +94,8 @@ fn main () -> Int = {{\n  let a = buf_new 2\n  let s = buf_push a (P {{ x = 3, y
 fn a_trait_call_checks_the_disjointness_each_implementation_declares() {
     let text = format!(
         "{IMPORT}type P {{ x : Int, y : Int }}\ntype W {{ k : Int }}\n\
-trait T {{\n  fn m (self : view Self) (a : edit Buf[P]) (b : view Buf[P]) -> Int\n}}\n\
-impl T for W {{\n  fn m (self : view W) (a : edit Buf[P]) (b : view Buf[P]) -> Int where disjoint a b =\n\
+trait T {{\n  fn m (self : view Self) (a : mut Buf[P]) (b : view Buf[P]) -> Int\n}}\n\
+impl T for W {{\n  fn m (self : view W) (a : mut Buf[P]) (b : view Buf[P]) -> Int where disjoint a b =\n\
     match buf_at b 0 {{\n      | Some v -> {{\n          let q = buf_pop a\n          v.x\n        }}\n      | None -> 0\n    }}\n}}\n\
 fn main () -> Int = {{\n  let w = W {{ k = 1 }}\n  let buf = buf_new 2\n  let r = buf_push buf (P {{ x = 3, y = 4 }})\n  \
 w.m buf buf\n}}\n"
@@ -111,9 +111,9 @@ w.m buf buf\n}}\n"
 #[test]
 fn a_result_of_one_arm_is_not_killed_by_another_arms_write() {
     let text = "type P { x : Int, y : Int }
-fn pick (a : edit P) (c : Bool) -> edit Int = if c { a.x } else { a := P { x = 1, y = 2 }
+fn pick (a : mut P) (c : Bool) -> mut Int = if c { a.x } else { a := P { x = 1, y = 2 }
   a.y }
-fn get (a : edit P) (c : Bool) -> Int = pick a c
+fn get (a : mut P) (c : Bool) -> Int = pick a c
 fn main () -> Int = {
   let p = P { x = 3, y = 4 }
   get p True
@@ -126,13 +126,13 @@ fn main () -> Int = {
 #[test]
 fn a_result_of_one_arm_killed_in_that_arm_is_rejected() {
     let text = "type P { x : Int, y : Int }
-fn first (a : edit P) -> edit Int = a.x
-fn pick (a : edit P) (c : Bool) -> edit Int = if c {
+fn first (a : mut P) -> mut Int = a.x
+fn pick (a : mut P) (c : Bool) -> mut Int = if c {
     let r = first a
     a := P { x = 1, y = 2 }
     r
   } else { a.y }
-fn get (a : edit P) (c : Bool) -> Int = pick a c
+fn get (a : mut P) (c : Bool) -> Int = pick a c
 fn main () -> Int = {
   let p = P { x = 3, y = 4 }
   get p True
@@ -147,7 +147,7 @@ fn main () -> Int = {
 #[test]
 fn a_copied_binder_of_a_match_by_reference_survives_a_write_of_the_scrutinee() {
     let text = "type S { | A Int | B }
-fn go (s : edit S) -> Int = {
+fn go (s : mut S) -> Int = {
   match s {
     | A i -> {
         s := B
@@ -169,8 +169,8 @@ fn main () -> Int = {
 #[test]
 fn a_result_rooted_at_two_parameters_dies_with_either() {
     let text = "type P { x : Int, y : Int }
-fn pick (a : edit P) (b : edit P) (c : Bool) -> edit Int = if c { a.x } else { b.x }
-fn bad (a : edit P) (b : edit P) -> Int = {
+fn pick (a : mut P) (b : mut P) (c : Bool) -> mut Int = if c { a.x } else { b.x }
+fn bad (a : mut P) (b : mut P) -> Int = {
   let r = pick a b True
   b := P { x = 1, y = 2 }
   r
@@ -191,8 +191,8 @@ fn main () -> Int = {
 fn a_reference_carried_through_a_recursive_call_dies_with_a_write_of_its_buffer() {
     let text = format!(
         "{IMPORT}type P {{ x : Int, y : Int }}\n\
-fn shrink (b : edit Buf[P]) -> Int = {{\n  let r = buf_pop b\n  0\n}}\n\
-fn go (b : edit Buf[P]) (p : view P) (n : Int) -> Int = if n == 0 {{\n  p.x\n}} else {{\n  let r = shrink b\n  go b p (n - 1)\n}}\n\
+fn shrink (b : mut Buf[P]) -> Int = {{\n  let r = buf_pop b\n  0\n}}\n\
+fn go (b : mut Buf[P]) (p : view P) (n : Int) -> Int = if n == 0 {{\n  p.x\n}} else {{\n  let r = shrink b\n  go b p (n - 1)\n}}\n\
 fn main () -> Int = {{\n  let b = buf_new 2\n  let r = buf_push b (P {{ x = 3, y = 4 }})\n  0\n}}\n"
     );
     let codes = codes("loop_carried", &text);
@@ -205,8 +205,8 @@ fn main () -> Int = {{\n  let b = buf_new 2\n  let r = buf_push b (P {{ x = 3, y
 fn a_write_in_a_mutual_recursion_reaches_the_caller_at_the_fixed_point() {
     let text = format!(
         "{IMPORT}type P {{ x : Int, y : Int }}\n\
-fn ping (b : edit Buf[P]) (p : view P) (n : Int) -> Int = if n == 0 {{\n  p.x\n}} else {{\n  let r = pong b p (n - 1)\n  p.x\n}}\n\
-fn pong (b : edit Buf[P]) (p : view P) (n : Int) -> Int = {{\n  let r = buf_pop b\n  ping b p n\n}}\n\
+fn ping (b : mut Buf[P]) (p : view P) (n : Int) -> Int = if n == 0 {{\n  p.x\n}} else {{\n  let r = pong b p (n - 1)\n  p.x\n}}\n\
+fn pong (b : mut Buf[P]) (p : view P) (n : Int) -> Int = {{\n  let r = buf_pop b\n  ping b p n\n}}\n\
 fn main () -> Int = 0\n"
     );
     let codes = codes("mutual_contract", &text);
@@ -218,13 +218,13 @@ fn main () -> Int = 0\n"
 #[test]
 fn a_disjointness_check_sees_references_returned_by_accessors() {
     let head = "type P { x : Int, y : Int }\ntype W { l : P, r : P }\n\
-fn lft (w : edit W) -> edit P = w.l\n\
-fn rgt (w : edit W) -> edit P = w.r\n\
-fn two (a : edit P) (b : edit P) -> Int where disjoint a b = {\n  a.x := 1\n  b.x\n}\n";
+fn lft (w : mut W) -> mut P = w.l\n\
+fn rgt (w : mut W) -> mut P = w.r\n\
+fn two (a : mut P) (b : mut P) -> Int where disjoint a b = {\n  a.x := 1\n  b.x\n}\n";
     let good =
-        format!("{head}fn ok (w : edit W) -> Int = two (lft w) (rgt w)\nfn main () -> Int = 0\n");
+        format!("{head}fn ok (w : mut W) -> Int = two (lft w) (rgt w)\nfn main () -> Int = 0\n");
     let bad =
-        format!("{head}fn bad (w : edit W) -> Int = two (lft w) (lft w)\nfn main () -> Int = 0\n");
+        format!("{head}fn bad (w : mut W) -> Int = two (lft w) (lft w)\nfn main () -> Int = 0\n");
     assert!(codes("accessor_disjoint_ok", &good).is_empty());
     let codes = codes("accessor_disjoint_bad", &bad);
     assert!(codes.iter().any(|c| c == "not-disjoint"), "got {codes:?}");

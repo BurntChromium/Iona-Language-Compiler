@@ -190,7 +190,7 @@ fn an_overwrite_of_the_buffer_kills_a_reference_to_an_element() {
 #[test]
 fn a_write_through_a_parameter_that_may_alias_kills_it() {
     let text = format!(
-        "{IMPORT}{POINT}fn f (a : edit Buf[P]) (b : view Buf[P]) -> Int =
+        "{IMPORT}{POINT}fn f (a : mut Buf[P]) (b : view Buf[P]) -> Int =
   match buf_at b 0 {{
     | Some v -> {{
         let q = buf_pop a
@@ -206,7 +206,7 @@ fn main () -> Int = 0\n"
 #[test]
 fn a_declared_disjointness_keeps_the_reference() {
     let text = format!(
-        "{IMPORT}{POINT}fn f (a : edit Buf[P]) (b : view Buf[P]) -> Int where disjoint a b =
+        "{IMPORT}{POINT}fn f (a : mut Buf[P]) (b : view Buf[P]) -> Int where disjoint a b =
   match buf_at b 0 {{
     | Some v -> {{
         let q = buf_pop a

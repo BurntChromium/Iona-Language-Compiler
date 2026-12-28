@@ -60,7 +60,7 @@ const KEYWORDS: &[&str] = &[
     "move",
     "copy",
     "view",
-    "edit",
+    "mut",
     "ref",
     "Int",
     "applied",
@@ -450,8 +450,8 @@ impl<'a> Parser<'a> {
     fn ref_mode(&mut self) -> Res<RefMode> {
         match self.word()? {
             "view" => Ok(RefMode::View),
-            "edit" => Ok(RefMode::Edit),
-            other => self.err(format!("expected `view` or `edit`, found `{other}`")),
+            "mut" => Ok(RefMode::Mut),
+            other => self.err(format!("expected `view` or `mut`, found `{other}`")),
         }
     }
 
@@ -1420,11 +1420,9 @@ impl<'a> Parser<'a> {
             let mode = match self.word()? {
                 "move" => MatchMode::Move,
                 "view" => MatchMode::Ref(RefMode::View),
-                "edit" => MatchMode::Ref(RefMode::Edit),
+                "mut" => MatchMode::Ref(RefMode::Mut),
                 other => {
-                    return self.err(format!(
-                        "expected `move`, `view` or `edit`, found `{other}`"
-                    ));
+                    return self.err(format!("expected `move`, `view` or `mut`, found `{other}`"));
                 }
             };
             self.expect_sym("{")?;

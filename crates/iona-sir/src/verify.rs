@@ -166,7 +166,7 @@ impl ShapeTypes for Instances<'_> {
             Ty::Ref(mode, inner) => TyView::Ref(
                 match mode {
                     RefMode::View => iona_core::RefMode::View,
-                    RefMode::Edit => iona_core::RefMode::Edit,
+                    RefMode::Mut => iona_core::RefMode::Mut,
                 },
                 inner,
             ),
@@ -910,7 +910,7 @@ impl<'a> Checker<'a> {
                     let Ty::Ref(src_mode, _) = self.m.ty(self.ty_of(place.local)) else {
                         unreachable!("the parser dereferences only references");
                     };
-                    if mode == RefMode::Edit && src_mode == RefMode::View {
+                    if mode == RefMode::Mut && src_mode == RefMode::View {
                         return Err(self.e(Code::Mode, "an edit borrow through a view reference"));
                     }
                 }
@@ -1552,7 +1552,7 @@ impl<'a> Checker<'a> {
             }
             MatchMode::Ref(want) => {
                 if scrut.deref {
-                    if want == RefMode::Edit && self.states_mode(scrut.local) == Some(RefMode::View)
+                    if want == RefMode::Mut && self.states_mode(scrut.local) == Some(RefMode::View)
                     {
                         return Err(self.e(Code::Mode, "an edit match through a view reference"));
                     }

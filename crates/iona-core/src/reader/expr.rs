@@ -355,7 +355,7 @@ impl<'c, 't, 'a> Checker<'c, 't, 'a> {
             Some("move") => self.occurrence(sx, kids, UseMode::Move, start)?,
             Some("copy") => self.occurrence(sx, kids, UseMode::Copy, start)?,
             Some("view") => self.occurrence(sx, kids, UseMode::View, start)?,
-            Some("edit") => self.occurrence(sx, kids, UseMode::Edit, start)?,
+            Some("mut") => self.occurrence(sx, kids, UseMode::Mut, start)?,
             Some("call") => self.call(sx, kids, start)?,
             Some("new") => self.new_value(sx, kids, start)?,
             Some("let") => {

@@ -74,8 +74,8 @@ fn a_trait_method_that_writes_its_receiver_kills_the_references_into_it() {
     rejected_as_killed(
         "trait_write",
         &format!(
-            "{IMPORT}{POINT}trait Clear {{\n  fn clear (self : edit Self) -> Unit\n}}\n\
-impl Clear for W {{\n  fn clear (self : edit W) -> Unit = {{\n    let p = buf_pop self.buf\n    ()\n  }}\n}}\n\
+            "{IMPORT}{POINT}trait Clear {{\n  fn clear (self : mut Self) -> Unit\n}}\n\
+impl Clear for W {{\n  fn clear (self : mut W) -> Unit = {{\n    let p = buf_pop self.buf\n    ()\n  }}\n}}\n\
 fn main () -> Int = {{\n  let w = W {{ buf = buf_new 2 }}\n  let r = buf_push w.buf (P {{ x = 3, y = 4 }})\n  \
 match buf_at w.buf 0 {{\n    | Some v -> {{\n        w.clear\n        v.x\n      }}\n    | None -> 0\n  }}\n}}\n"
         ),
@@ -87,9 +87,9 @@ fn a_generic_bound_trait_method_that_writes_kills_the_references_into_it() {
     rejected_as_killed(
         "trait_generic_write",
         &format!(
-            "{IMPORT}{POINT}trait Clear {{\n  fn clear (self : edit Self) -> Unit\n}}\n\
-impl Clear for W {{\n  fn clear (self : edit W) -> Unit = {{\n    let p = buf_pop self.buf\n    ()\n  }}\n}}\n\
-fn wipe[T] (x : edit T) -> Unit where T : Clear = x.clear\n\
+            "{IMPORT}{POINT}trait Clear {{\n  fn clear (self : mut Self) -> Unit\n}}\n\
+impl Clear for W {{\n  fn clear (self : mut W) -> Unit = {{\n    let p = buf_pop self.buf\n    ()\n  }}\n}}\n\
+fn wipe[T] (x : mut T) -> Unit where T : Clear = x.clear\n\
 fn main () -> Int = {{\n  let w = W {{ buf = buf_new 2 }}\n  let r = buf_push w.buf (P {{ x = 3, y = 4 }})\n  \
 match buf_at w.buf 0 {{\n    | Some v -> {{\n        wipe w\n        v.x\n      }}\n    | None -> 0\n  }}\n}}\n"
         ),
@@ -130,7 +130,7 @@ fn a_copy_of_an_element_is_a_value_and_survives_a_pop() {
         value(
             "copy",
             &format!(
-                "{IMPORT}{POINT}fn go (b : edit Buf[P]) -> Int = {{\n  match buf_at b 0 {{\n    \
+                "{IMPORT}{POINT}fn go (b : mut Buf[P]) -> Int = {{\n  match buf_at b 0 {{\n    \
 | Some v -> {{\n        let n = v\n        let p = buf_pop b\n        n.x\n      }}\n    | None -> 0\n  }}\n}}\n\
 fn main () -> Int = {{\n  let b = buf_new 2\n  let r = buf_push b (P {{ x = 3, y = 4 }})\n  go b\n}}\n"
             )
@@ -147,7 +147,7 @@ fn a_question_mark_on_an_element_result_gives_a_value_that_survives_a_pop() {
             &format!(
                 "{IMPORT}import std.result with Result, Ok, Err\n{POINT}fn first (b : view Buf[P]) -> Result[view P, Unit] = \
 match buf_at b 0 {{\n  | Some v -> Ok v\n  | None -> Err ()\n}}\n\
-fn go (b : edit Buf[P]) -> Result[Int, Unit] = {{\n  let n = (first b)?\n  let p = buf_pop b\n  Ok n.x\n}}\n\
+fn go (b : mut Buf[P]) -> Result[Int, Unit] = {{\n  let n = (first b)?\n  let p = buf_pop b\n  Ok n.x\n}}\n\
 fn main () -> Int = {{\n  let b = buf_new 2\n  let r = buf_push b (P {{ x = 3, y = 4 }})\n  \
 match go b {{\n    | Ok k -> k\n    | Err u -> 0\n  }}\n}}\n"
             )
@@ -162,7 +162,7 @@ fn a_match_that_joins_element_values_gives_a_value_that_survives_a_pop() {
         value(
             "join",
             &format!(
-                "{IMPORT}{POINT}fn go (b : edit Buf[P]) (c : view P) -> Int = {{\n  let n = match buf_at b 0 {{\n    \
+                "{IMPORT}{POINT}fn go (b : mut Buf[P]) (c : view P) -> Int = {{\n  let n = match buf_at b 0 {{\n    \
 | Some v -> v\n    | None -> c\n  }}\n  let p = buf_pop b\n  n.x\n}}\n\
 fn main () -> Int = {{\n  let b = buf_new 2\n  let r = buf_push b (P {{ x = 3, y = 4 }})\n  \
 let d = buf_new 2\n  let s = buf_push d (P {{ x = 5, y = 6 }})\n  \
