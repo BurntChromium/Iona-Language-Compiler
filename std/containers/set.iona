@@ -27,16 +27,16 @@ pub opaque type HashSet[T] {
   pub fn clear (self : mut Self) -> Unit = self.inner.clear
 
   // Inserts `value`. Returns `True` if the value was newly inserted, `False` if already present.
-  pub fn insert (self : mut Self) (value : T) -> Bool where T : Eq, T : Hash = match self.inner.insert value () {
+  pub partial fn insert (self : mut Self) (value : T) -> Bool where T : Eq, T : Hash = match self.inner.insert value () {
     | None -> True
     | Some u -> False
   }
 
   // Returns whether `value` is present in the set.
-  pub fn contains (self : view Self) (value : view T) -> Bool where T : Eq, T : Hash = self.inner.contains_key value
+  pub partial fn contains (self : view Self) (value : view T) -> Bool where T : Eq, T : Hash = self.inner.contains_key value
 
   // Removes `value`. Returns `True` if it was present and removed, `False` otherwise.
-  pub fn remove (self : mut Self) (value : view T) -> Bool where T : Eq, T : Hash = match self.inner.remove value {
+  pub partial fn remove (self : mut Self) (value : view T) -> Bool where T : Eq, T : Hash = match self.inner.remove value {
     | Some u -> True
     | None -> False
   }

@@ -1,0 +1,17 @@
+// Iteration benchmark: populate a buffer of N integers and run std.iter combinators.
+import std.iter with sum_int, count_slice, map_slice, filter_slice
+import std.internals.buffers with buf_new, buf_push, buf_slice
+
+fn main () -> Int = {
+  let n = 50000
+  let b = buf_new n
+  for i in 0..n {
+    let _ = buf_push b i
+  }
+  let s = buf_slice b
+  let total = sum_int s
+  let evens = count_slice s (fn (x : Int) -> (x % 2) == 0)
+  let doubled = map_slice s (fn (x : Int) -> x * 2)
+  let upper = filter_slice s (fn (x : Int) -> x >= 25000)
+  total + evens + doubled.len + upper.len
+}

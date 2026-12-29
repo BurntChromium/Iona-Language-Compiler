@@ -331,9 +331,22 @@ the features that need both. One item is worked on at a time, in this order.
     `iona-vm`, with end-to-end VM tests in `crates/iona/tests/closures.rs`.
   - *Audit 8 fixed:* `CoveredSet` in `iona-core::effects` makes effect covering O(1) amortized
     per atom, with `EffectRow::union`/`is_covered_by` and equivalence tests (`1461a74`, `640c689`).
-- [ ] **26. Build: the standard library (demo slice).** Fuller methods on the core types; maps and
-  sets; the essential host effects (files, environment, console); and a first iterator library.
-  (Remaining containers, network, randomness, and dense inline arrays in Phase B `26 (rest)`.)
+- [x] **26. Build: the standard library (demo slice).** `U64` plain primitive and bitwise/wrapping
+  intrinsics (`std/internals/bits.iona`, `3cd2c26`), pure seeded WyRand PRNG (`std/prng.iona`) and
+  FoldHash (`std/hash.iona`, `4f70617`), open-addressing `HashMap`/`HashSet` with metadata byte
+  buffer (`std/containers/{map,set}.iona`, `d845e5a`), platform-agnostic host effects (`std/io.iona`,
+  `std/fs.iona`, `std/os.iona`) plus `LinuxHostBackend` / non-Linux `UnsupportedHostBackend` in
+  `iona-vm::host` (`129bd99`), and `RangeIter`/`SliceIter` + counted-loop combinators
+  (`std/iter.iona`, `9d719ef`). (Remaining containers, network, and dense inline arrays in Phase B
+  `26 (rest)`.)
+  - *Open compiler bugs found during Phase 26 (punted — non-trivial):*
+    - `buf_at_edit` + `for` + `match` on a 3-variant generic sum (`S[K, V] { | E | T | O U64 K V }`)
+      writes `O 0 0 0` on the second probe step (`HashMap` uses parallel `states : Buf[Byte]`,
+      `hashes : Buf[U64]`, and `entries : Buf[Option[Entry[K, V]]]` instead).
+    - `Op::CallClo` with a `ref view T` argument (from `slice_at`) faults at runtime with
+      `InvalidAccess(Null)` (`std/iter.iona` pulls owned values via `SliceIter.next` instead).
+    - `iona-resolve`: a module and an imported resource of the same name (`import std.env with env`)
+      resolve `env.get` as a module lookup (`std/os.iona` exports `env` and `rand` instead).
 - [ ] **17a. Build: the optimizer (demo slice)** ([proposed design](iona-optimizer.md), awaiting
   approval). A framework and registry for passes over [MIR](iona-implementation.md#mir): each pass
   declares what it needs and preserves, passes are switched on by level and by name, and each is
@@ -373,7 +386,9 @@ the features that need both. One item is worked on at a time, in this order.
 - [ ] **16 (rest). Remaining effects and resources:** index domains through `Index` with their
   literals parsed at compile time, scoped capability handles (e.g., `fs.dir["./docs"]`),
   dynamic-path sandbox fallback returning `Err Denied`, `commute`, and grants read from the
-  [manifest](iona-implementation.md#manifest-and-grants) and checked at load.
+  [manifest](iona-implementation.md#manifest-and-grants) and checked at load, and wiring
+  `iona-vm::host::HostBackend` (`LinuxHostBackend` / `UnsupportedHostBackend`) as the fallback in
+  `Op::HostCall` via unit `TypeDesc` bindings when no dynamic `with` provider is active.
 - [ ] **17 (rest). Remaining termination:** total-only compile-time evaluation, and Par-style
   deadlock/livelock freedom for tasks holding a live `Chan[S]`.
 - [ ] **17a (rest). Remaining optimizer passes and hints:** common subexpression elimination,

@@ -1,0 +1,39 @@
+// HashMap benchmark: insert N keys, look up all N, overwrite evens, remove every 4th key.
+import std.containers.map with HashMap
+
+partial fn main () -> Int = {
+  let n = 10000
+  let m = HashMap.new ()
+  for i in 0..n {
+    let _ = m.insert i (i * 3 + 1)
+  }
+  let total = 0
+  for i in 0..n {
+    match m.get i {
+      | Some v -> total := total + v
+      | None -> ()
+    }
+  }
+  for i in 0..n {
+    if (i % 2) == 0 {
+      let _ = m.insert i (i * 5)
+    } else {
+      ()
+    }
+  }
+  for i in 0..n {
+    if (i % 4) == 0 {
+      let _ = m.remove i
+    } else {
+      ()
+    }
+  }
+  let after = 0
+  for i in 0..n {
+    match m.get i {
+      | Some v -> after := after + v
+      | None -> ()
+    }
+  }
+  total + after + m.len
+}

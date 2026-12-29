@@ -138,17 +138,17 @@ type FakeRand {
   fn u64 (self : view FakeRand) -> U64 = self.seed
   fn bytes (self : view FakeRand) (len : Int) -> Result[Bytes, IoError] = Ok (\"\".as_bytes)
 }
-fn pure_map () -> Int ! {} = {
+partial fn pure_map () -> Int ! {} = {
   let m = HashMap.new ()
   let _ = m.insert \"k\" 42
   match m.get \"k\" { | Some v -> v | None -> 0 }
 }
-fn seeded_map () -> Int ! {rand.u64} = {
+partial fn seeded_map () -> Int ! {rand.u64} = {
   let m = HashMap.with_seed (rand.u64 ())
   let _ = m.insert \"k\" 99
   match m.get \"k\" { | Some v -> v | None -> 0 }
 }
-fn main () -> Int ! {} = {
+partial fn main () -> Int ! {} = {
   let a = pure_map ()
   let b = with rand = FakeRand { seed = u64_from_int 123 } { seeded_map () }
   a + b

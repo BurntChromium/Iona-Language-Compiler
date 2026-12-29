@@ -36,7 +36,7 @@ fn run_ok(name: &str, text: &str) -> String {
 fn hashmap_insert_overwrite_get_remove() {
     let text = "\
 import std.containers.map with HashMap
-fn main () -> Bool = {
+partial fn main () -> Bool = {
   let m = HashMap.new ()
   let r1 = match m.insert \"a\" 1 { | None -> True | Some x -> False }
   let r2 = match m.insert \"b\" 2 { | None -> True | Some x -> False }
@@ -58,7 +58,7 @@ fn main () -> Bool = {
 fn hashmap_grows_and_preserves_all_entries() {
     let text = "\
 import std.containers.map with HashMap
-fn main () -> Bool = {
+partial fn main () -> Bool = {
   let m = HashMap.new ()
   for i in 0..150 {
     let _ = m.insert i (i * 3 + 1)
@@ -81,7 +81,7 @@ fn hashmap_with_seed_and_tombstone_reuse() {
     let text = "\
 import std.containers.map with HashMap
 import std.internals.bits with u64_from_int
-fn main () -> Bool = {
+partial fn main () -> Bool = {
   let m = HashMap.with_seed (u64_from_int 777)
   for i in 0..40 {
     let _ = m.insert i i
@@ -109,7 +109,7 @@ fn main () -> Bool = {
 fn hashset_deduplicates_and_removes() {
     let text = "\
 import std.containers.set with HashSet
-fn main () -> Bool = {
+partial fn main () -> Bool = {
   let s = HashSet.new ()
   let a = s.insert \"alpha\"
   let b = if s.insert \"alpha\" { False } else { True }
