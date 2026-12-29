@@ -286,9 +286,7 @@ pub fn run(func: &mut Function, trivial_free: &[bool]) -> bool {
         .map(|i| follow(&replace, ValueId(i as u32)))
         .collect();
 
-    for v in &mut func.lists {
-        *v = remap[v.ix()];
-    }
+    super::dce::remap_lists(func, &remap);
     let mut new_insts: Vec<Inst> = Vec::with_capacity(func.insts.len());
     for block_idx in 0..func.blocks.len() {
         let start = new_insts.len() as u32;

@@ -7,6 +7,7 @@
 
 pub mod mir;
 pub mod programs;
+pub mod runtime;
 pub mod sir;
 pub mod surface;
 pub mod vm;

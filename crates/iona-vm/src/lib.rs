@@ -27,7 +27,7 @@ mod heap;
 pub mod host;
 pub mod hotpath;
 mod machine;
-mod pointer;
+pub mod pointer;
 pub mod print;
 pub mod program;
 pub mod remote_free;

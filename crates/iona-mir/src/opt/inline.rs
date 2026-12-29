@@ -549,9 +549,7 @@ fn clone_inst(
 }
 
 fn apply_remap(func: &mut Function, remap: &[ValueId]) {
-    for v in &mut func.lists {
-        *v = remap[v.ix()];
-    }
+    super::dce::remap_lists(func, remap);
     for inst in &mut func.insts {
         super::dce::remap_op(&mut inst.op, remap);
     }

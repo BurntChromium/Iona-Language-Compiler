@@ -166,9 +166,7 @@ pub fn run(func: &mut Function) -> bool {
             func.blocks[b_idx].insts = Range { start, len };
         }
         func.insts = new_insts;
-        for v in &mut func.lists {
-            *v = remap[v.ix()];
-        }
+        super::dce::remap_lists(func, &remap);
         for block in &mut func.blocks {
             match &mut block.term {
                 Term::Branch { cond, .. } => *cond = remap[cond.ix()],

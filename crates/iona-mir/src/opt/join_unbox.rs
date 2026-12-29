@@ -482,9 +482,7 @@ fn rewrite_candidate(
         }
     }
 
-    for v in &mut func.lists {
-        *v = remap[v.ix()];
-    }
+    super::dce::remap_lists(func, &remap);
 
     // Rebuild instruction arrays, inserting any synthesized zero-const ops into their source blocks.
     let mut extra_consts: Vec<Vec<(ValueId, Ty)>> = vec![Vec::new(); func.blocks.len()];

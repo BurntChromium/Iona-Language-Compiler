@@ -85,6 +85,13 @@ pub fn resolve_worker_count(requested: usize) -> usize {
     raw.clamp(1, crate::pointer::MAX_WORKER_ARENA as usize)
 }
 
+struct TaskTable {
+    slots: Vec<Option<Task>>,
+    /// Set when a wakeup arrives while the task is temporarily taken out of `slots` for stepping.
+    /// Prevents lost wakeups between `ChannelRegistry::try_send` and `StepOutcome::Parked`.
+    pending_wakes: Vec<bool>,
+}
+
 /// Unified M:N cooperative work-stealing scheduler.
 pub struct Scheduler {
     worker_count: usize,
@@ -94,7 +101,7 @@ pub struct Scheduler {
     remote_queues: Vec<RemoteFreeQueue>,
     local_deques: Vec<Mutex<VecDeque<TaskId>>>,
     global_queue: Mutex<VecDeque<TaskId>>,
-    tasks: Mutex<Vec<Option<Task>>>,
+    tasks: Mutex<TaskTable>,
     parked_count: AtomicUsize,
     idle_workers: AtomicUsize,
     done: AtomicBool,
@@ -122,7 +129,10 @@ impl Scheduler {
             remote_queues: (0..workers).map(|_| RemoteFreeQueue::new()).collect(),
             local_deques: (0..workers).map(|_| Mutex::new(VecDeque::new())).collect(),
             global_queue: Mutex::new(VecDeque::new()),
-            tasks: Mutex::new(Vec::new()),
+            tasks: Mutex::new(TaskTable {
+                slots: Vec::new(),
+                pending_wakes: Vec::new(),
+            }),
             parked_count: AtomicUsize::new(0),
             idle_workers: AtomicUsize::new(0),
             done: AtomicBool::new(false),
@@ -142,11 +152,12 @@ impl Scheduler {
     /// Registers a task and enqueues it onto the global injector queue.
     pub fn spawn(&self, task: Task) -> TaskId {
         let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
-        let id = TaskId(tasks.len() as u32);
+        let id = TaskId(tasks.slots.len() as u32);
         let mut t = task;
         t.id = id;
         t.state = TaskState::Runnable;
-        tasks.push(Some(t));
+        tasks.slots.push(Some(t));
+        tasks.pending_wakes.push(false);
         drop(tasks);
         self.global_queue
             .lock()
@@ -158,14 +169,34 @@ impl Scheduler {
 
     fn take_task(&self, id: TaskId) -> Option<Task> {
         let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
-        tasks.get_mut(id.0 as usize).and_then(Option::take)
+        tasks.slots.get_mut(id.0 as usize).and_then(Option::take)
     }
 
     fn put_task(&self, task: Task) {
         let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(slot) = tasks.get_mut(task.id.0 as usize) {
+        if let Some(slot) = tasks.slots.get_mut(task.id.0 as usize) {
             *slot = Some(task);
         }
+    }
+
+    /// Stores a task transitioning to `Parked`, returning `true` if a wakeup arrived while it was
+    /// running (in which case it is stored as `Runnable` and NOT counted as parked).
+    fn park_or_consume_wake(&self, mut task: Task) -> bool {
+        let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
+        let idx = task.id.0 as usize;
+        let woken = tasks.pending_wakes.get_mut(idx).is_some_and(std::mem::take);
+        if woken {
+            task.state = TaskState::Runnable;
+        } else {
+            if !matches!(task.state, TaskState::Parked(_)) {
+                task.state = TaskState::Parked(crate::task::ParkReason::ChanRecv(0));
+            }
+            self.parked_count.fetch_add(1, Ordering::AcqRel);
+        }
+        if let Some(slot) = tasks.slots.get_mut(idx) {
+            *slot = Some(task);
+        }
+        woken
     }
 
     fn push_local(&self, worker: usize, id: TaskId) {
@@ -242,14 +273,23 @@ impl Scheduler {
 
     fn wake_task(&self, worker: usize, id: TaskId) {
         let mut tasks = self.tasks.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(Some(task)) = tasks.get_mut(id.0 as usize) else {
+        let idx = id.0 as usize;
+        let Some(slot) = tasks.slots.get_mut(idx) else {
             return;
         };
-        if matches!(task.state, TaskState::Parked(_)) {
-            task.state = TaskState::Runnable;
-            self.parked_count.fetch_sub(1, Ordering::AcqRel);
-            drop(tasks);
-            self.push_local(worker, id);
+        match slot.as_mut() {
+            Some(task) if matches!(task.state, TaskState::Parked(_)) => {
+                task.state = TaskState::Runnable;
+                self.parked_count.fetch_sub(1, Ordering::AcqRel);
+                drop(tasks);
+                self.push_local(worker, id);
+            }
+            Some(_) => {}
+            None => {
+                if let Some(flag) = tasks.pending_wakes.get_mut(idx) {
+                    *flag = true;
+                }
+            }
         }
     }
 
@@ -415,11 +455,9 @@ impl Scheduler {
                     self.push_local_yield(worker_idx, task_id);
                 }
                 StepOutcome::Parked => {
-                    if !matches!(task.state, TaskState::Parked(_)) {
-                        task.state = TaskState::Parked(crate::task::ParkReason::ChanRecv(0));
+                    if self.park_or_consume_wake(task) {
+                        self.push_local_yield(worker_idx, task_id);
                     }
-                    self.parked_count.fetch_add(1, Ordering::AcqRel);
-                    self.put_task(task);
                 }
                 StepOutcome::Finished => {
                     task.state = TaskState::Finished;

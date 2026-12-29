@@ -47,6 +47,11 @@ name = "surface"
 harness = false
 required-features = ["bench"]
 
+[[bench]]
+name = "runtime"
+harness = false
+required-features = ["bench"]
+
 [lib]
 # The library has no benchmarks of its own; the benches are in `benches/`.
 bench = false

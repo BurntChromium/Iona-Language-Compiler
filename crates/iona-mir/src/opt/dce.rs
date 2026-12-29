@@ -155,11 +155,7 @@ pub(super) fn compact_values(func: &mut Function) {
     }
     func.values = new_values;
 
-    for v in &mut func.lists {
-        if defined[v.ix()] {
-            *v = remap[v.ix()];
-        }
-    }
+    remap_lists(func, &remap);
     for inst in &mut func.insts {
         remap_op(&mut inst.op, &remap);
     }
@@ -168,6 +164,51 @@ pub(super) fn compact_values(func: &mut Function) {
             Term::Branch { cond, .. } => *cond = remap[cond.ix()],
             Term::Switch { sel, .. } => *sel = remap[sel.ix()],
             Term::Jump(_) | Term::Return(_) | Term::Tail { .. } | Term::Unreachable => {}
+        }
+    }
+}
+
+/// Remaps only live `ValueId` slices in `func.lists` (at most once per slot), ignoring orphaned
+/// slices left behind by previously deleted instructions.
+pub(super) fn remap_lists(func: &mut Function, remap: &[ValueId]) {
+    let mut remapped = vec![false; func.lists.len()];
+    let mut remap_range = |range: Range, lists: &mut [ValueId]| {
+        for idx in range.ix() {
+            if !remapped[idx] {
+                remapped[idx] = true;
+                lists[idx] = remap[lists[idx].ix()];
+            }
+        }
+    };
+    for block in &func.blocks {
+        remap_range(block.params, &mut func.lists);
+        match &block.term {
+            Term::Jump(t) => remap_range(t.args, &mut func.lists),
+            Term::Branch {
+                then, otherwise, ..
+            } => {
+                remap_range(then.args, &mut func.lists);
+                remap_range(otherwise.args, &mut func.lists);
+            }
+            Term::Switch { cases, default, .. } => {
+                for case in &func.cases[cases.ix()] {
+                    remap_range(case.target.args, &mut func.lists);
+                }
+                remap_range(default.args, &mut func.lists);
+            }
+            Term::Return(args) | Term::Tail { args, .. } => remap_range(*args, &mut func.lists),
+            Term::Unreachable => {}
+        }
+    }
+    for inst in &func.insts {
+        remap_range(inst.results, &mut func.lists);
+        match &inst.op {
+            Op::Call { args, .. }
+            | Op::Intrinsic { args, .. }
+            | Op::HostCall { args, .. }
+            | Op::MakeClosure { captures: args, .. }
+            | Op::CallClo { args, .. } => remap_range(*args, &mut func.lists),
+            _ => {}
         }
     }
 }
