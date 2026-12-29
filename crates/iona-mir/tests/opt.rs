@@ -358,3 +358,50 @@ fn main(%flag: i64, %x: i64) -> (i64) {
     assert_eq!(s0_n.allocations, 1);
     assert_eq!(s1_n.allocations, 0);
 }
+
+#[test]
+fn slot_promote_multi_block_entry_immutable() {
+    let src = "\
+module mbslot
+entry main main
+fn main(%flag: i64, %x: i64) -> (i64) {
+  $s: 8, 8;
+  ^entry():
+    %p = slot $s;
+    store 64 %p+0, %x;
+    branch %flag, ^a(), ^b()
+  ^a():
+    %va: i64 = load 64 %p+0;
+    %one = const i64 1;
+    %ra = add %va, %one;
+    return %ra
+  ^b():
+    %vb: i64 = load 64 %p+0;
+    %two = const i64 2;
+    %rb = add %vb, %two;
+    return %rb
+}
+";
+    assert_same(src, "main", &[1, 41], vec![42]);
+    assert_same(src, "main", &[0, 40], vec![42]);
+}
+
+#[test]
+fn simplify_identity_copy_prop() {
+    let src = "\
+module idprop
+entry main main
+fn main(%x: i64) -> (i64) {
+  ^entry():
+    %z = const i64 0;
+    %one = const i64 1;
+    %a = add %x, %z;
+    %b = mul %a, %one;
+    %c = xor %b, %z;
+    %d = sub %c, %c;
+    %e = or %b, %d;
+    return %e
+}
+";
+    assert_same(src, "main", &[42], vec![42]);
+}

@@ -135,21 +135,52 @@ pub fn run(func: &mut Function) -> bool {
         return false;
     }
 
-    // Also disqualify slots touched across more than one block so stores can be dropped safely.
+    // Partition eligible slots into:
+    // - single-block slots (handled by per-block forwarding below), and
+    // - multi-block immutable slots stored exactly once in entry block 0 (block 0 dominates all
+    //   other blocks, so every load of matching type can be replaced directly with that stored value).
     let mut slot_block: Vec<Option<usize>> = vec![None; n_slots];
+    let mut multi_block = vec![false; n_slots];
+    let mut entry_store: Vec<Option<(usize, ValueId)>> = vec![None; n_slots];
+    let mut store_count = vec![0usize; n_slots];
     for (b_idx, block) in func.blocks.iter().enumerate() {
-        for inst in &func.insts[block.insts.ix()] {
+        for inst_idx in block.insts.ix() {
+            let inst = func.insts[inst_idx];
             let base = match inst.op {
-                Op::Load { base, .. } | Op::Store { base, .. } => base,
+                Op::Load { base, .. } => base,
+                Op::Store { base, value, .. } => {
+                    if let Some(slot) = val_slot[base.ix()] {
+                        store_count[slot] += 1;
+                        if b_idx == 0 && entry_store[slot].is_none() {
+                            entry_store[slot] = Some((inst_idx, value));
+                        }
+                    }
+                    base
+                }
                 _ => continue,
             };
             if let Some(slot) = val_slot[base.ix()] {
                 match slot_block[slot] {
                     None => slot_block[slot] = Some(b_idx),
-                    Some(prev) if prev != b_idx => slot_eligible[slot] = false,
+                    Some(prev) if prev != b_idx => multi_block[slot] = true,
                     Some(_) => {}
                 }
             }
+        }
+    }
+
+    // Track multi-block immutable slots that are stored exactly once in entry block 0.
+    let mut entry_imm = vec![false; n_slots];
+    for slot in 0..n_slots {
+        if slot_eligible[slot]
+            && multi_block[slot]
+            && store_count[slot] == 1
+            && entry_store[slot].is_some()
+        {
+            entry_imm[slot] = true;
+            slot_eligible[slot] = false; // Handled separately below.
+        } else if multi_block[slot] {
+            slot_eligible[slot] = false;
         }
     }
 
@@ -157,6 +188,61 @@ pub fn run(func: &mut Function) -> bool {
     let mut replace: Vec<Option<ValueId>> = vec![None; n_vals];
     let mut remove = vec![false; func.insts.len()];
     let mut changed = false;
+
+    // Validate multi-block entry-immutable slots: every load must have matching type and occur
+    // after the store if it is in block 0.
+    for slot in 0..n_slots {
+        if !entry_imm[slot] {
+            continue;
+        }
+        let Some((store_idx, src)) = entry_store[slot] else {
+            entry_imm[slot] = false;
+            continue;
+        };
+        let src_ty = func.values[src.ix()].ty;
+        let mut ok = true;
+        for (b_idx, block) in func.blocks.iter().enumerate() {
+            for inst_idx in block.insts.ix() {
+                if let Op::Load { base, .. } = func.insts[inst_idx].op
+                    && val_slot[base.ix()] == Some(slot)
+                {
+                    if b_idx == 0 && inst_idx < store_idx {
+                        ok = false;
+                        break;
+                    }
+                    if func.insts[inst_idx].results.count() != 1 {
+                        ok = false;
+                        break;
+                    }
+                    let dst = func.lists[func.insts[inst_idx].results.start as usize];
+                    if func.values[dst.ix()].ty != src_ty {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                break;
+            }
+        }
+        if !ok {
+            entry_imm[slot] = false;
+            continue;
+        }
+        remove[store_idx] = true;
+        changed = true;
+        for block in &func.blocks {
+            for inst_idx in block.insts.ix() {
+                if let Op::Load { base, .. } = func.insts[inst_idx].op
+                    && val_slot[base.ix()] == Some(slot)
+                {
+                    let dst = func.lists[func.insts[inst_idx].results.start as usize];
+                    replace[dst.ix()] = Some(src);
+                    remove[inst_idx] = true;
+                }
+            }
+        }
+    }
 
     for block in &func.blocks {
         let mut current: Vec<Option<ValueId>> = vec![None; n_slots];

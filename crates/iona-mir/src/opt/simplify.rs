@@ -9,14 +9,18 @@ use iona_bc::eval;
 use iona_bc::op::Op as BcOp;
 
 use crate::emit::code::bin_opcode;
-use crate::model::{BinOp, Function, Op, Term, Ty, UnOp};
+use crate::model::{BinOp, Function, Op, Range, Term, Ty, UnOp, ValueId};
 
-/// Runs constant folding and dead constant-branch folding in one linear pass over blocks.
+/// Runs constant folding, integer identity/copy propagation, and dead constant-branch folding
+/// in one linear pass over RPO block order.
 pub fn run(func: &mut Function) -> bool {
     let mut consts: Vec<Option<(Ty, u64)>> = vec![None; func.values.len()];
+    let mut replace: Vec<Option<ValueId>> = vec![None; func.values.len()];
     let mut changed = false;
+    let mut branch_folded = false;
 
-    for block_idx in 0..func.blocks.len() {
+    let rpo = super::dce::block_rpo(func);
+    for &block_idx in &rpo {
         let inst_range = func.blocks[block_idx].insts.ix();
         for inst_idx in inst_range {
             let inst = func.insts[inst_idx];
@@ -28,11 +32,14 @@ pub fn run(func: &mut Function) -> bool {
                     }
                 }
                 Op::Bin { op, a, b } => {
-                    if let (Some((_, x)), Some((_, y))) = (consts[a.ix()], consts[b.ix()])
-                        && inst.results.count() == 1
-                    {
-                        let out = func.lists[inst.results.start as usize];
-                        let out_ty = func.values[out.ix()].ty;
+                    if inst.results.count() != 1 {
+                        continue;
+                    }
+                    let out = func.lists[inst.results.start as usize];
+                    let out_ty = func.values[out.ix()].ty;
+                    let ca = consts[a.ix()].map(|(_, v)| v);
+                    let cb = consts[b.ix()].map(|(_, v)| v);
+                    if let (Some(x), Some(y)) = (ca, cb) {
                         let bc_op = bin_opcode(op);
                         let bits = eval::binary(bc_op, x, y);
                         if is_float_bin_result(op) && f64::from_bits(bits).is_nan() {
@@ -41,6 +48,46 @@ pub fn run(func: &mut Function) -> bool {
                         func.insts[inst_idx].op = Op::Const { ty: out_ty, bits };
                         consts[out.ix()] = Some((out_ty, bits));
                         changed = true;
+                        continue;
+                    }
+                    // Integer identity / absorbing element / self-cancellation rewrites.
+                    if out_ty == Ty::I64 {
+                        let copy_of = match (op, ca, cb) {
+                            (
+                                BinOp::Add
+                                | BinOp::Sub
+                                | BinOp::Or
+                                | BinOp::Xor
+                                | BinOp::Shl
+                                | BinOp::Shr
+                                | BinOp::Sar,
+                                _,
+                                Some(0),
+                            ) => Some(a),
+                            (BinOp::Add | BinOp::Or | BinOp::Xor, Some(0), _) => Some(b),
+                            (BinOp::Mul, _, Some(1)) => Some(a),
+                            (BinOp::Mul, Some(1), _) => Some(b),
+                            (BinOp::And | BinOp::Or, _, _) if a == b => Some(a),
+                            _ => None,
+                        };
+                        if let Some(src) = copy_of {
+                            replace[out.ix()] = Some(src);
+                            changed = true;
+                            continue;
+                        }
+                        let const_zero = matches!(
+                            (op, ca, cb),
+                            (BinOp::Mul | BinOp::And, _, Some(0))
+                                | (BinOp::Mul | BinOp::And, Some(0), _)
+                        ) || (matches!(op, BinOp::Sub | BinOp::Xor) && a == b);
+                        if const_zero {
+                            func.insts[inst_idx].op = Op::Const {
+                                ty: Ty::I64,
+                                bits: 0,
+                            };
+                            consts[out.ix()] = Some((Ty::I64, 0));
+                            changed = true;
+                        }
                     }
                 }
                 Op::Un { op, a } => {
@@ -87,11 +134,52 @@ pub fn run(func: &mut Function) -> bool {
         {
             let target = if bits != 0 { then } else { otherwise };
             func.blocks[block_idx].term = Term::Jump(target);
+            branch_folded = true;
             changed = true;
         }
     }
 
-    if changed {
+    if replace.iter().any(Option::is_some) {
+        let remap: Vec<ValueId> = (0..func.values.len())
+            .map(|i| {
+                let mut v = ValueId(i as u32);
+                while let Some(next) = replace[v.ix()] {
+                    v = next;
+                }
+                v
+            })
+            .collect();
+        let mut new_insts = Vec::with_capacity(func.insts.len());
+        for b_idx in 0..func.blocks.len() {
+            let start = new_insts.len() as u32;
+            for inst_idx in func.blocks[b_idx].insts.ix() {
+                let mut inst = func.insts[inst_idx];
+                if inst.results.count() == 1
+                    && replace[func.lists[inst.results.start as usize].ix()].is_some()
+                {
+                    continue;
+                }
+                super::dce::remap_op(&mut inst.op, &remap);
+                new_insts.push(inst);
+            }
+            let len = new_insts.len() as u32 - start;
+            func.blocks[b_idx].insts = Range { start, len };
+        }
+        func.insts = new_insts;
+        for v in &mut func.lists {
+            *v = remap[v.ix()];
+        }
+        for block in &mut func.blocks {
+            match &mut block.term {
+                Term::Branch { cond, .. } => *cond = remap[cond.ix()],
+                Term::Switch { sel, .. } => *sel = remap[sel.ix()],
+                Term::Jump(_) | Term::Return(_) | Term::Tail { .. } | Term::Unreachable => {}
+            }
+        }
+        super::dce::compact_values(func);
+    }
+
+    if branch_folded {
         compact_unreachable_blocks(func);
     }
 
