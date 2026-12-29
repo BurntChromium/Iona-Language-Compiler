@@ -71,7 +71,7 @@ fn main () -> U64 = {
     let b = a | 15;
     let c = b & 4095;
     let d = c ^ 255;
-    let e = d >> (64 & 63);
+    let e = d.wrapping_shr(64);
     let expected = sub.wrapping_mul(0).wrapping_add(e & !wrapped);
     assert_eq!(run_ok("arith_bits", text), expected.to_string());
 }

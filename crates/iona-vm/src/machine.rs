@@ -1489,7 +1489,11 @@ impl<'p> Machine<'p> {
                             return Err(stop(StopCode::HeapExhausted, "object bytes", limit));
                         }
                         Err(Refused::Objects { limit }) => {
-                            return Err(stop(StopCode::HeapExhausted, "heap objects", limit as u64));
+                            return Err(stop(
+                                StopCode::HeapExhausted,
+                                "heap objects",
+                                limit as u64,
+                            ));
                         }
                     }
                 };

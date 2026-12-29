@@ -111,7 +111,9 @@ pub struct LinuxHostBackend;
 impl HostBackend for LinuxHostBackend {
     fn console_read_line(&mut self) -> Result<String, HostError> {
         let mut line = String::new();
-        let n = std::io::stdin().read_line(&mut line).map_err(map_io_error)?;
+        let n = std::io::stdin()
+            .read_line(&mut line)
+            .map_err(map_io_error)?;
         if n == 0 {
             return Err(HostError::UnexpectedEof);
         }
