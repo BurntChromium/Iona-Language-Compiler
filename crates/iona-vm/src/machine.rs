@@ -17,6 +17,7 @@ use iona_bc::runtime::Runtime;
 use iona_bc::unit::{Function, StopCode};
 
 use crate::heap::{Heap, Lookup, Refused};
+use crate::hotpath::{HotPathConfig, HotPathId, IntrDispatch};
 use crate::pointer::{self, NULL_INDEX, SLOT_INDEX};
 use crate::program::Program;
 use crate::report::{Access, Fault, Limits, Outcome, Run, Stop, TRACE_LIMIT, TraceFrame};
@@ -137,6 +138,22 @@ pub fn run_consuming<T>(
     run_function_consuming(program, function, args, limits, consume)
 }
 
+/// Runs like [`run`], with an explicit [`HotPathConfig`] controlling which intrinsic hot paths
+/// are active.
+pub fn run_with_hot_paths(
+    program: &Program,
+    entry: &str,
+    args: &[u64],
+    limits: &Limits,
+    hot_paths: HotPathConfig,
+) -> Result<Run, RunError> {
+    let function = program
+        .entry(entry)
+        .ok_or_else(|| RunError::NoEntry(entry.to_owned()))?;
+    run_function_consuming_with_hot_paths(program, function, args, limits, hot_paths, |_, _| ())
+        .map(|(run, _)| run)
+}
+
 /// As [`run_consuming`], for a function named by its index in the unit, which a caller that runs
 /// many entries looks up once rather than by name each time.
 pub fn run_function_consuming<T>(
@@ -144,6 +161,36 @@ pub fn run_function_consuming<T>(
     function: u32,
     args: &[u64],
     limits: &Limits,
+    consume: impl FnOnce(&mut Heap, &[u64]) -> T,
+) -> Result<(Run, Option<T>), RunError> {
+    run_function_inner::<true, T>(
+        program,
+        function,
+        args,
+        limits,
+        HotPathConfig::all_enabled(),
+        consume,
+    )
+}
+
+/// As [`run_function_consuming`], with an explicit [`HotPathConfig`].
+pub fn run_function_consuming_with_hot_paths<T>(
+    program: &Program,
+    function: u32,
+    args: &[u64],
+    limits: &Limits,
+    hot_paths: HotPathConfig,
+    consume: impl FnOnce(&mut Heap, &[u64]) -> T,
+) -> Result<(Run, Option<T>), RunError> {
+    run_function_inner::<false, T>(program, function, args, limits, hot_paths, consume)
+}
+
+fn run_function_inner<const ALL_HOT_PATHS: bool, T>(
+    program: &Program,
+    function: u32,
+    args: &[u64],
+    limits: &Limits,
+    hot_paths: HotPathConfig,
     consume: impl FnOnce(&mut Heap, &[u64]) -> T,
 ) -> Result<(Run, Option<T>), RunError> {
     let params = usize::from(program.verified.unit.functions[function as usize].params);
@@ -167,7 +214,7 @@ pub fn run_function_consuming<T>(
     };
     let result = machine.enter(function, 0, None).and_then(|()| {
         machine.regs[..args.len()].copy_from_slice(args);
-        machine.execute()
+        machine.execute::<ALL_HOT_PATHS>(hot_paths)
     });
     let outcome = match result {
         Ok(values) => Outcome::Returned(values),
@@ -465,13 +512,16 @@ impl<'p> Machine<'p> {
     }
 
     /// Runs instructions until the entry frame returns, or the run halts.
-    fn execute(&mut self) -> Result<Vec<u64>, Halt> {
+    fn execute<const ALL_HOT_PATHS: bool>(
+        &mut self,
+        hot_paths: HotPathConfig,
+    ) -> Result<Vec<u64>, Halt> {
         let mut frame = *self
             .frames
             .last()
             .ok_or_else(|| internal("no frame is running"))?;
         loop {
-            match self.step(&mut frame) {
+            match self.step::<ALL_HOT_PATHS>(&mut frame, hot_paths) {
                 Ok(Some(values)) => return Ok(values),
                 Ok(None) => {}
                 Err(halt) => {
@@ -486,7 +536,12 @@ impl<'p> Machine<'p> {
 
     /// Runs one instruction against the cached top `frame`. Returns the entry point's results
     /// when it returns from the entry.
-    fn step(&mut self, frame: &mut Frame) -> Result<Option<Vec<u64>>, Halt> {
+    #[inline(always)]
+    fn step<const ALL_HOT_PATHS: bool>(
+        &mut self,
+        frame: &mut Frame,
+        hot_paths: HotPathConfig,
+    ) -> Result<Option<Vec<u64>>, Halt> {
         let program = self.program;
         let insn: Insn = *program
             .verified
@@ -764,85 +819,115 @@ impl<'p> Machine<'p> {
             }
             Op::Unreachable => return Err(Fault::Unreachable.into()),
             Op::Intr => {
-                let intrinsic = program.verified.unit.intrinsics.get(insn.x as usize);
-                match intrinsic.and_then(|intrinsic| intrinsic.runtime) {
-                    Some(Runtime::IntRetain) => {
-                        let x = self.get(base, insn.a);
-                        if !eval::is_tagged_int(x) {
-                            self.int_retain_slow(x)?;
+                let dispatch = program
+                    .intrinsics
+                    .get(insn.x as usize)
+                    .copied()
+                    .unwrap_or(IntrDispatch::Missing);
+                match dispatch {
+                    IntrDispatch::Hot(id) if ALL_HOT_PATHS || hot_paths.is_enabled(id) => {
+                        match id {
+                            HotPathId::IntRetain => {
+                                let x = self.get(base, insn.a);
+                                if !eval::is_tagged_int(x) {
+                                    self.int_retain_slow(x)?;
+                                }
+                            }
+                            HotPathId::IntRelease => {
+                                let x = self.get(base, insn.a);
+                                if !eval::is_tagged_int(x) {
+                                    self.int_release_slow(x)?;
+                                }
+                            }
+                            HotPathId::IntAdd => {
+                                let x = self.get(base, insn.a);
+                                let y = self.get(base, insn.a + 1);
+                                if let Some(out) = eval::add_i63(x, y) {
+                                    self.set(base, insn.a, out);
+                                } else {
+                                    self.int_bin_slow(base, insn.a, Runtime::IntAdd, x, y)?;
+                                }
+                            }
+                            HotPathId::IntSub => {
+                                let x = self.get(base, insn.a);
+                                let y = self.get(base, insn.a + 1);
+                                if let Some(out) = eval::sub_i63(x, y) {
+                                    self.set(base, insn.a, out);
+                                } else {
+                                    self.int_bin_slow(base, insn.a, Runtime::IntSub, x, y)?;
+                                }
+                            }
+                            HotPathId::IntMul => {
+                                let x = self.get(base, insn.a);
+                                let y = self.get(base, insn.a + 1);
+                                if let Some(out) = eval::mul_i63(x, y) {
+                                    self.set(base, insn.a, out);
+                                } else {
+                                    self.int_bin_slow(base, insn.a, Runtime::IntMul, x, y)?;
+                                }
+                            }
+                            HotPathId::IntNeg => {
+                                let x = self.get(base, insn.a);
+                                if let Some(out) = eval::neg_i63(x) {
+                                    self.set(base, insn.a, out);
+                                } else {
+                                    self.int_neg_slow(base, insn.a, x)?;
+                                }
+                            }
+                            HotPathId::IntEq => {
+                                let x = self.get(base, insn.a);
+                                let y = self.get(base, insn.a + 1);
+                                if let Some(out) = eval::eq_i63(x, y) {
+                                    self.set(base, insn.a, out);
+                                } else {
+                                    self.int_cmp_slow(base, insn.a, Runtime::IntEq, x, y)?;
+                                }
+                            }
+                            HotPathId::IntLt => {
+                                let x = self.get(base, insn.a);
+                                let y = self.get(base, insn.a + 1);
+                                if let Some(out) = eval::lt_i63(x, y) {
+                                    self.set(base, insn.a, out);
+                                } else {
+                                    self.int_cmp_slow(base, insn.a, Runtime::IntLt, x, y)?;
+                                }
+                            }
+                            HotPathId::IntLe => {
+                                let x = self.get(base, insn.a);
+                                let y = self.get(base, insn.a + 1);
+                                if let Some(out) = eval::le_i63(x, y) {
+                                    self.set(base, insn.a, out);
+                                } else {
+                                    self.int_cmp_slow(base, insn.a, Runtime::IntLe, x, y)?;
+                                }
+                            }
+                            HotPathId::U64FoldMul => {
+                                let x = self.get(base, insn.a);
+                                let y = self.get(base, insn.a + 1);
+                                let p = u128::from(x) * u128::from(y);
+                                self.set(base, insn.a, (p as u64) ^ ((p >> 64) as u64));
+                            }
+                            HotPathId::BufPush => {
+                                if !self.buf_push_fast(base, insn.a)? {
+                                    self.intrinsic(base, insn, Runtime::BufPush)?;
+                                }
+                            }
+                            HotPathId::BufAt => {
+                                self.buf_at_fast(base, insn.a)?;
+                            }
                         }
                     }
-                    Some(Runtime::IntRelease) => {
-                        let x = self.get(base, insn.a);
-                        if !eval::is_tagged_int(x) {
-                            self.int_release_slow(x)?;
-                        }
+                    IntrDispatch::Hot(id) => {
+                        self.intrinsic(base, insn, id.info().runtime)?;
                     }
-                    Some(Runtime::IntAdd) => {
-                        let x = self.get(base, insn.a);
-                        let y = self.get(base, insn.a + 1);
-                        if let Some(out) = eval::add_i63(x, y) {
-                            self.set(base, insn.a, out);
-                        } else {
-                            self.int_bin_slow(base, insn.a, Runtime::IntAdd, x, y)?;
-                        }
-                    }
-                    Some(Runtime::IntSub) => {
-                        let x = self.get(base, insn.a);
-                        let y = self.get(base, insn.a + 1);
-                        if let Some(out) = eval::sub_i63(x, y) {
-                            self.set(base, insn.a, out);
-                        } else {
-                            self.int_bin_slow(base, insn.a, Runtime::IntSub, x, y)?;
-                        }
-                    }
-                    Some(Runtime::IntMul) => {
-                        let x = self.get(base, insn.a);
-                        let y = self.get(base, insn.a + 1);
-                        if let Some(out) = eval::mul_i63(x, y) {
-                            self.set(base, insn.a, out);
-                        } else {
-                            self.int_bin_slow(base, insn.a, Runtime::IntMul, x, y)?;
-                        }
-                    }
-                    Some(Runtime::IntNeg) => {
-                        let x = self.get(base, insn.a);
-                        if let Some(out) = eval::neg_i63(x) {
-                            self.set(base, insn.a, out);
-                        } else {
-                            self.int_neg_slow(base, insn.a, x)?;
-                        }
-                    }
-                    Some(Runtime::IntEq) => {
-                        let x = self.get(base, insn.a);
-                        let y = self.get(base, insn.a + 1);
-                        if let Some(out) = eval::eq_i63(x, y) {
-                            self.set(base, insn.a, out);
-                        } else {
-                            self.int_cmp_slow(base, insn.a, Runtime::IntEq, x, y)?;
-                        }
-                    }
-                    Some(Runtime::IntLt) => {
-                        let x = self.get(base, insn.a);
-                        let y = self.get(base, insn.a + 1);
-                        if let Some(out) = eval::lt_i63(x, y) {
-                            self.set(base, insn.a, out);
-                        } else {
-                            self.int_cmp_slow(base, insn.a, Runtime::IntLt, x, y)?;
-                        }
-                    }
-                    Some(Runtime::IntLe) => {
-                        let x = self.get(base, insn.a);
-                        let y = self.get(base, insn.a + 1);
-                        if let Some(out) = eval::le_i63(x, y) {
-                            self.set(base, insn.a, out);
-                        } else {
-                            self.int_cmp_slow(base, insn.a, Runtime::IntLe, x, y)?;
-                        }
-                    }
-                    Some(runtime) => self.intrinsic(base, insn, runtime)?,
-                    None => {
-                        let name = intrinsic.map_or_else(String::new, |i| i.name.clone());
+                    IntrDispatch::Slow(runtime) => self.intrinsic(base, insn, runtime)?,
+                    IntrDispatch::Missing => {
+                        let name = program
+                            .verified
+                            .unit
+                            .intrinsics
+                            .get(insn.x as usize)
+                            .map_or_else(String::new, |i| i.name.clone());
                         return Err(Fault::NoIntrinsic(name).into());
                     }
                 }
@@ -1528,6 +1613,76 @@ impl<'p> Machine<'p> {
                 self.set(base, a + 1, element.unwrap_or(0));
             }
         }
+        Ok(())
+    }
+
+    /// Single-lookup fast path for `Runtime::BufPush`. Returns `Ok(false)` to fall back to the
+    /// slow path when an element offset would overflow or go out of bounds so error reporting
+    /// matches `locate` verbatim.
+    #[inline]
+    fn buf_push_fast(&mut self, base: usize, a: u8) -> Result<bool, Halt> {
+        let pointer = self.get(base, a);
+        let word = self.get(base, a + 1);
+        let (slot, at) = match self.locate(pointer, 0, BUFFER_HEADER_BYTES as usize)? {
+            Place::Object { slot, at } => (slot, at),
+            Place::Slots { .. } => return Err(internal("a buffer is not a heap object")),
+        };
+        let bytes = &mut self.heap.object_mut(slot).bytes;
+        let fill = read_le(&bytes[at..at + 8]);
+        let cap = read_le(&bytes[at + 8..at + 16]);
+        let width = read_le(&bytes[at + 16..at + 24]);
+        if fill < cap {
+            if !(1..=8).contains(&width) {
+                return Ok(false);
+            }
+            let Some(byte_off) = fill
+                .checked_mul(width)
+                .and_then(|d| d.checked_add(BUFFER_HEADER_BYTES))
+                .and_then(|d| (at as u64).checked_add(d))
+            else {
+                return Ok(false);
+            };
+            let w = width as usize;
+            let start = byte_off as usize;
+            let Some(end) = start.checked_add(w) else {
+                return Ok(false);
+            };
+            if end > bytes.len() {
+                return Ok(false);
+            }
+            let encoded = le_bytes(word, w);
+            bytes[start..end].copy_from_slice(&encoded[..w]);
+            bytes[at..at + 8].copy_from_slice(&(fill + 1).to_le_bytes());
+            self.set(base, a, 1);
+        } else {
+            self.set(base, a, 0);
+        }
+        self.set(base, a + 1, word);
+        Ok(true)
+    }
+
+    /// Single-lookup fast path for `Runtime::BufAt`.
+    #[inline]
+    fn buf_at_fast(&mut self, base: usize, a: u8) -> Result<(), Halt> {
+        let pointer = self.get(base, a);
+        let index = self.get(base, a + 1);
+        let (slot, at) = match self.locate(pointer, 0, BUFFER_HEADER_BYTES as usize)? {
+            Place::Object { slot, at } => (slot, at),
+            Place::Slots { .. } => return Err(internal("a buffer is not a heap object")),
+        };
+        let bytes = &self.heap.object(slot).bytes;
+        let fill = read_le(&bytes[at..at + 8]);
+        let width = read_le(&bytes[at + 16..at + 24]);
+        let element = (index < fill)
+            .then(|| {
+                let elem_at = BUFFER_HEADER_BYTES
+                    + index.checked_mul(width)?
+                    + u64::from(pointer::offset(pointer));
+                pointer::with_offset(pointer, elem_at)
+            })
+            .flatten();
+        self.set(base, a, u64::from(element.is_some()));
+        self.set(base, a + 1, element.unwrap_or(0));
         Ok(())
     }
 

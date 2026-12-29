@@ -1,5 +1,6 @@
 //! Loading: verification, and the checks that linking will extend.
 
+use crate::hotpath::{IntrDispatch, resolve_intrinsics};
 use iona_bc::unit::Unit;
 use iona_bc::verify::{Verified, VerifyError, verify};
 
@@ -43,6 +44,8 @@ impl From<VerifyError> for LoadError {
 #[derive(Debug)]
 pub struct Program {
     pub verified: Verified,
+    /// Pre-resolved dispatch targets for `verified.unit.intrinsics`.
+    pub(crate) intrinsics: Vec<IntrDispatch>,
 }
 
 impl Program {
@@ -57,7 +60,7 @@ impl Program {
     }
 }
 
-/// Loads a unit: verifies it and refuses imports.
+/// Loads a unit: verifies it, refuses imports, and pre-resolves intrinsic dispatch.
 pub fn load(unit: Unit) -> Result<Program, LoadError> {
     if let Some(import) = unit.function_imports.first() {
         return Err(LoadError::Unlinked {
@@ -65,7 +68,10 @@ pub fn load(unit: Unit) -> Result<Program, LoadError> {
             name: import.name.clone(),
         });
     }
+    let verified = verify(unit)?;
+    let intrinsics = resolve_intrinsics(&verified.unit);
     Ok(Program {
-        verified: verify(unit)?,
+        verified,
+        intrinsics,
     })
 }

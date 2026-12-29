@@ -24,6 +24,7 @@
 
 mod heap;
 pub mod host;
+pub mod hotpath;
 mod machine;
 mod pointer;
 pub mod print;
@@ -31,7 +32,11 @@ pub mod program;
 pub mod report;
 
 pub use heap::{Heap, HeapStats, Object};
-pub use machine::{RunError, run, run_consuming, run_function_consuming};
+pub use hotpath::{HOT_PATHS, HotPathConfig, HotPathId, HotPathInfo};
+pub use machine::{
+    RunError, run, run_consuming, run_function_consuming, run_function_consuming_with_hot_paths,
+    run_with_hot_paths,
+};
 pub use print::{read_outcome, render};
 pub use program::{LoadError, Program, load};
 pub use report::{Access, Fault, Leak, Limits, Outcome, Run, Stop, TraceFrame};
