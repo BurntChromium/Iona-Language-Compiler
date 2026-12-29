@@ -941,10 +941,11 @@ impl<'p> Machine<'p> {
                 let arg_base = base + usize::from(insn.a);
                 let raw = self.regs[arg_base];
                 let handle = usize::try_from(raw).map_err(|_| Fault::BadCall { value: raw })?;
-                let Some((callee, caps)) = self.closures.get(handle).cloned() else {
-                    return Err(Fault::BadCall { value: raw }.into());
+                let (callee, cap_len) = match self.closures.get(handle) {
+                    Some((callee, caps)) => (*callee, caps.len()),
+                    None => return Err(Fault::BadCall { value: raw }.into()),
                 };
-                let total_params = explicit_argc.checked_add(caps.len()).ok_or_else(|| {
+                let total_params = explicit_argc.checked_add(cap_len).ok_or_else(|| {
                     stop(
                         StopCode::StackExhausted,
                         "registers",
@@ -981,9 +982,11 @@ impl<'p> Machine<'p> {
                 for i in 0..explicit_argc {
                     self.regs[arg_base + i] = self.regs[arg_base + 1 + i];
                 }
-                // Append captured values into trailing parameter slots.
-                for (i, cap) in caps.into_iter().enumerate() {
-                    self.regs[arg_base + explicit_argc + i] = cap;
+                // Append captured values into trailing parameter slots without allocating.
+                if cap_len > 0 {
+                    let caps = &self.closures[handle].1;
+                    self.regs[arg_base + explicit_argc..arg_base + explicit_argc + cap_len]
+                        .copy_from_slice(caps);
                 }
                 if (callee as usize) >= self.program.verified.unit.functions.len() {
                     return Err(Fault::BadCall {
