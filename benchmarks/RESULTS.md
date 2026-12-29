@@ -6,19 +6,20 @@ Times include process start-up and, for Iona, the driver's load and compile. Pea
 
 Machine:
 
-- OS: Linux 6.18.44-fc-v5796 (x86_64)
-- CPU: Intel(R) Xeon(R) Processor @ 2.10GHz, 4 logical cores
-- Memory: 15.7 GiB
-- Python: 3.13.18 (CPython)
-- Rust: rustc 1.100.1 (20ddd0171 2026-11-25)
+- OS: Linux 6.18.65 (x86_64)
+- CPU: INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.10GHz, 4 logical cores
+- Memory: 15.6 GiB
+- Python: 3.12.16 (CPython)
+- Rust: rustc 1.100.0 (0ef1bc386 2026-11-09)
 
 Results:
 
 | program | result | Iona time | Python time | Iona/Python | Iona peak RSS | Python peak RSS | RSS ratio | Iona allocations | Iona peak live objects | Iona peak live bytes | Python peak traced bytes |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| expr | 425012 | 0.256 s | 0.337 s | 0.8x | 24.5 MiB | 39.3 MiB | 0.62x | 393,214 | 262,144 | 5,242,880 | 27,238,081 |
-| fib | 2178309 | 0.621 s | 0.404 s | 1.5x | 4.3 MiB | 10.9 MiB | 0.40x | 0 | 0 | 0 | 971,955 |
-| list | 2000001000000 | 1.374 s | 0.336 s | 4.1x | 157.1 MiB | 87.5 MiB | 1.80x | 4,000,002 | 2,000,002 | 48,000,016 | 82,050,874 |
-| mergesort | 20241589 | 2.017 s | 0.384 s | 5.3x | 26.8 MiB | 18.0 MiB | 1.49x | 5,197,922 | 100,019 | 2,400,168 | 6,658,552 |
-| nbody | 10898583 | 2.691 s | 0.491 s | 5.5x | 4.6 MiB | 14.3 MiB | 0.32x | 3,000,009 | 14 | 512 | 2,162,024 |
-| tree | 137438691328 | 0.507 s | 0.987 s | 0.5x | 92.5 MiB | 78.4 MiB | 1.18x | 1,048,575 | 1,048,575 | 20,971,488 | 69,177,507 |
+| expr | 425012 | 0.215 s | 0.338 s | 0.6x | 24.2 MiB | 33.2 MiB | 0.73x | 393,214 | 262,144 | 5,242,880 | 24,911,127 |
+| fib | 2178309 | 0.992 s | 0.236 s | 4.2x | 4.5 MiB | 7.1 MiB | 0.63x | 0 | 0 | 0 | 970,665 |
+| list | 2000001000000 | 1.092 s | 0.271 s | 4.0x | 172.0 MiB | 83.7 MiB | 2.06x | 4,000,002 | 2,000,002 | 48,000,016 | 82,049,411 |
+| mergesort | 20241589 | 1.361 s | 0.292 s | 4.7x | 28.5 MiB | 14.3 MiB | 1.99x | 5,197,922 | 100,019 | 2,400,168 | 6,657,057 |
+| nbody | 10898583 | 1.637 s | 0.451 s | 3.6x | 4.8 MiB | 10.0 MiB | 0.48x | 3,000,009 | 14 | 512 | 1,850,924 |
+| sieve | 17984 | 0.368 s | 0.038 s | 9.7x | 7.0 MiB | 8.6 MiB | 0.81x | 798,751 | 3 | 2,097,200 | 2,529,511 |
+| tree | 137438691328 | 0.506 s | 0.915 s | 0.6x | 84.2 MiB | 74.3 MiB | 1.13x | 1,048,575 | 1,048,575 | 20,971,488 | 64,711,204 |
