@@ -25,8 +25,127 @@ use std::collections::{HashMap, HashSet};
 
 use iona_base::{Code, Diagnostic, Span};
 use iona_core::{
-    AtomId, Body, CoveredSet, Declared, DefId, DefKind, EffectRow, Kind, Owner, Program,
+    AtomId, Body, CoveredSet, Declared, DefId, DefKind, EffectRow, Kind, Owner, Program, SymbolId,
+    Ty,
 };
+
+/// Resolves the provider type's inherent methods for every `Kind::With` node once, after types are
+/// zonked, and stores them on [`Body::with_methods`]. Reports missing methods or signature
+/// mismatches against the resource's operation declarations.
+pub(crate) fn resolve_with_providers(
+    program: &Program,
+    bodies: &mut [(DefId, Box<Body>)],
+    diags: &mut Vec<Diagnostic>,
+) {
+    for (_, body) in bodies.iter_mut() {
+        let mut resolved_all: Vec<(u32, Vec<DefId>)> = Vec::new();
+        for node in 0..body.len() {
+            if body.kind[node] != Kind::With {
+                continue;
+            }
+            let res_id = body.payload[node] as usize;
+            let Some(resource) = program.resources.get(res_id) else {
+                continue;
+            };
+            let res_name = program.symbols[resource.name.index()].as_str();
+            let kids = body.children(node);
+            let provider_node = kids[0];
+            let provider_span = body.origin[provider_node];
+            let provider_ty = body.ty[provider_node];
+            if program.types.get(provider_ty) == Ty::Unknown {
+                continue;
+            }
+            let Some((provider_data, _)) = program.applied_head(provider_ty) else {
+                diags.push(
+                    Diagnostic::new(
+                        Code::TypeMismatch,
+                        format!("the provider for resource `{res_name}` must be a data type"),
+                    )
+                    .with_primary(provider_span, "this value cannot provide a resource"),
+                );
+                continue;
+            };
+            let provider_name = program.defs[provider_data.index()].name.as_str();
+            let mut methods = Vec::with_capacity(resource.ops.len());
+            let mut ok = true;
+            for &op_def in &resource.ops {
+                let op_info = &program.defs[op_def.index()];
+                let op_name = op_info.name.as_str();
+                let Some(op_sym) = program.find_symbol(op_name) else {
+                    ok = false;
+                    continue;
+                };
+                let Some(&method_def) = program.methods.get(&(provider_data, op_sym)) else {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::UnknownName,
+                            format!(
+                                "`{provider_name}` has no method `{op_name}` required by resource `{res_name}`"
+                            ),
+                        )
+                        .with_primary(
+                            provider_span,
+                            format!("missing method `{op_name}` for resource `{res_name}`"),
+                        )
+                        .with_secondary(
+                            op_info.span,
+                            format!("operation `{res_name}.{op_name}` is declared here"),
+                        ),
+                    );
+                    ok = false;
+                    continue;
+                };
+                let method_info = &program.defs[method_def.index()];
+                if let (
+                    DefKind::Fn {
+                        params: op_params,
+                        ret: op_ret,
+                        ..
+                    },
+                    DefKind::Fn {
+                        params: m_params,
+                        ret: m_ret,
+                        ..
+                    },
+                ) = (&op_info.kind, &method_info.kind)
+                {
+                    let arity_ok = m_params.len() == op_params.len() + 1;
+                    let params_ok = arity_ok
+                        && m_params[1..]
+                            .iter()
+                            .zip(op_params.iter())
+                            .all(|(mp, op)| mp.ty == op.ty);
+                    let ret_ok = m_ret == op_ret;
+                    if !arity_ok || !params_ok || !ret_ok {
+                        diags.push(
+                            Diagnostic::new(
+                                Code::TypeMismatch,
+                                format!(
+                                    "method `{provider_name}.{op_name}` does not match operation `{res_name}.{op_name}`"
+                                ),
+                            )
+                            .with_primary(
+                                method_info.span,
+                                "this method signature does not match the resource operation",
+                            )
+                            .with_secondary(
+                                op_info.span,
+                                format!("operation `{res_name}.{op_name}` is declared here"),
+                            ),
+                        );
+                        ok = false;
+                        continue;
+                    }
+                }
+                methods.push(method_def);
+            }
+            if ok {
+                resolved_all.push((node as u32, methods));
+            }
+        }
+        body.with_methods = resolved_all;
+    }
+}
 
 /// Computes the row of every body and checks the declared ones. `order` lists the bodies with
 /// each component contiguous and its callees first, and `component` and `slot_of` are as Infer
@@ -133,7 +252,79 @@ fn brought<'a>(program: &'a Program, scope: &Scope<'a>, callee: DefId) -> &'a [A
     }
 }
 
-/// The row of a component: the union of the labels its calls bring in.
+/// Event for iterative O(N) top-down traversal of a postorder `Body` tracking enclosing `with`
+/// resource handlers.
+enum WalkEvent {
+    Enter(usize),
+    EnterWith { node: usize, resource: SymbolId },
+    ExitWith(SymbolId),
+}
+
+/// Visits every call site and `with` provider method in `body` in O(N) time, invoking `on_call`
+/// with `(node, callee, handled_resources)`. Provider methods run under the outer handler set.
+fn walk_body_effects(
+    program: &Program,
+    body: &Body,
+    mut on_call: impl FnMut(usize, DefId, &HashMap<SymbolId, u32>),
+) {
+    let Some(root) = body.root() else {
+        return;
+    };
+    let mut handled: HashMap<SymbolId, u32> = HashMap::new();
+    let mut stack = vec![WalkEvent::Enter(root)];
+    while let Some(event) = stack.pop() {
+        match event {
+            WalkEvent::Enter(node) => {
+                if body.kind[node] == Kind::With {
+                    let kids = body.children(node);
+                    let res_id = body.payload[node] as usize;
+                    if let Some(resource) = program.resources.get(res_id) {
+                        let res_sym = resource.name;
+                        stack.push(WalkEvent::ExitWith(res_sym));
+                        stack.push(WalkEvent::Enter(kids[1]));
+                        stack.push(WalkEvent::EnterWith {
+                            node,
+                            resource: res_sym,
+                        });
+                        stack.push(WalkEvent::Enter(kids[0]));
+                        continue;
+                    }
+                }
+                if let Some(callee) = call_of(body, node) {
+                    on_call(node, callee, &handled);
+                }
+                for child in body.children(node).into_iter().rev() {
+                    stack.push(WalkEvent::Enter(child));
+                }
+            }
+            WalkEvent::EnterWith { node, resource } => {
+                if let Some(methods) = body.with_methods_of(node) {
+                    for &method in methods {
+                        on_call(node, method, &handled);
+                    }
+                }
+                *handled.entry(resource).or_insert(0) += 1;
+            }
+            WalkEvent::ExitWith(resource) => {
+                if let Some(count) = handled.get_mut(&resource) {
+                    *count -= 1;
+                    if *count == 0 {
+                        handled.remove(&resource);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whether `atom` is discharged by an enclosing `with resource = ... { ... }` handler.
+#[inline]
+fn is_handled(program: &Program, handled: &HashMap<SymbolId, u32>, atom: AtomId) -> bool {
+    let res_sym = program.atoms[atom.index()].resource;
+    handled.get(&res_sym).copied().unwrap_or(0) > 0
+}
+
+/// The row of a component: the union of the unhandled labels its calls bring in.
 fn component_row(
     program: &Program,
     bodies: &[(DefId, Box<Body>)],
@@ -151,12 +342,13 @@ fn component_row(
     let mut atoms: Vec<AtomId> = Vec::new();
     for &k in members {
         let body = &bodies[k].1;
-        for node in 0..body.len() {
-            let Some(callee) = call_of(body, node) else {
-                continue;
-            };
-            atoms.extend_from_slice(brought(program, &scope, callee));
-        }
+        walk_body_effects(program, body, |_node, callee, handled| {
+            for &atom in brought(program, &scope, callee) {
+                if !is_handled(program, handled, atom) {
+                    atoms.push(atom);
+                }
+            }
+        });
     }
     EffectRow::from_atoms(atoms)
 }
@@ -191,11 +383,11 @@ fn check_members(
             continue;
         }
         let mut reported: HashSet<AtomId> = HashSet::new();
-        for node in 0..body.len() {
-            let Some(callee) = call_of(body, node) else {
-                continue;
-            };
+        walk_body_effects(program, body, |node, callee, handled| {
             for &atom in brought(program, scope, callee) {
+                if is_handled(program, handled, atom) {
+                    continue;
+                }
                 let outside_own = own_set
                     .as_ref()
                     .is_some_and(|set| !set.covers(&program.atoms, atom));
@@ -212,7 +404,7 @@ fn check_members(
                     outside_contract(program, name, definition.span, implements[def], atom)
                 });
             }
-        }
+        });
     }
 }
 

@@ -310,7 +310,14 @@ the features that need both. One item is worked on at a time, in this order.
     rows (needs `Ty::Fn`), generic call rows, and `with` provider overrides.
   - *Second slice done:* `resource` declarations, operations called as `resource.op args`, and a
     trait method's row as its contract ([`iona-desugar/src/effects.rs`](../crates/iona-desugar/src/effects.rs)).
-    Running a resource call reports not-supported-yet.
+  - *Third slice done:* scoped provider overrides (`with clock = FakeClock { ... } { ... }`)
+    end-to-end across syntax, resolve, core (`ResourceDef`/`ResourceOpInfo`/`Kind::With`/
+    `Body::with_methods`), desugar, infer (provider method resolution + signature checking +
+    O(N) effect discharge), own (`Tree::with_methods` remapping), SIR (`Stmt::WithProvider`/
+    `Rvalue::HostCall`), MIR (`Op::PushProv`/`PopProv`/`HostCall` with provider slot window),
+    bytecode (`pushprov`/`popprov`/`hostcall` + `PROVIDERS` section), and VM dynamic provider
+    stack with frame-return unwinding and `Fault::NoProvider`. Generic call row propagation and
+    discharge under `with` are tested. Left: open function-value rows (needs `Ty::Fn` / closures).
   - *Audit 8 fixed:* `CoveredSet` in `iona-core::effects` makes effect covering O(1) amortized
     per atom, with `EffectRow::union`/`is_covered_by` and equivalence tests (`1461a74`, `640c689`).
 - [ ] **26. Build: the standard library (demo slice).** Fuller methods on the core types; maps and

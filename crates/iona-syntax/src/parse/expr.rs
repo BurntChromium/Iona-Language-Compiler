@@ -203,7 +203,7 @@ impl<'a> Parser<'a> {
     }
 
     fn starts_form(&self) -> bool {
-        matches!(self.kind(), K::Match | K::If | K::Fn | K::For)
+        matches!(self.kind(), K::Match | K::If | K::Fn | K::For | K::With)
     }
 
     fn form(&mut self) -> Res {
@@ -212,6 +212,7 @@ impl<'a> Parser<'a> {
             K::If => self.if_expr(),
             K::Fn => self.lambda(),
             K::For => self.for_expr(),
+            K::With => self.with_expr(),
             _ => self.expected("an expression"),
         }
     }
@@ -350,9 +351,10 @@ impl<'a> Parser<'a> {
             // In a condition or a scrutinee the `{` opens a block, unless it is `name =`: no block
             // begins so, which makes this a record written without parentheses. It is read as a
             // record and reported, so the parse goes on past it. `{ }` there is still a block.
+            // In a `with r = Provider { ... } { ... }` header, record literals are allowed directly.
             let bare = self.kind_at(1) == K::Lower;
-            if !self.no_brace || bare {
-                if self.no_brace {
+            if !self.no_brace || self.in_with_header || bare {
+                if self.no_brace && !self.in_with_header {
                     self.report(
                         Code::SyntaxError,
                         "a record literal in an `if` condition or a `match` scrutinee needs parentheses",
@@ -590,6 +592,31 @@ impl<'a> Parser<'a> {
         }
         self.block()?;
         self.finish(N::For, kw, s);
+        Ok(())
+    }
+
+    /// `with resource = provider block`.
+    fn with_expr(&mut self) -> Res {
+        let s = self.start();
+        let kw = self.expect(K::With, "`with`")?;
+        self.leaf(N::Kw, kw);
+        let name = self.expect(K::Lower, "a resource name after `with`")?;
+        self.leaf(N::Name, name);
+        self.expect(K::Assign, "`=` after the resource name")?;
+        let saved = std::mem::replace(&mut self.no_brace, true);
+        let saved_with = std::mem::replace(&mut self.in_with_header, true);
+        let res = self.expr();
+        self.no_brace = saved;
+        self.in_with_header = saved_with;
+        res?;
+        if !self.at(K::LBrace) {
+            return self.fail(
+                "expected `{`",
+                Some("`with` takes a block: write `with r = provider { ... }`"),
+            );
+        }
+        self.block()?;
+        self.finish(N::With, kw, s);
         Ok(())
     }
 

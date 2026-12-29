@@ -527,6 +527,40 @@ impl<'a> Checker<'a> {
                 }
                 Ok(())
             }
+            Op::PushProv { table, provider } => {
+                if (table as usize) >= self.module.providers.len() {
+                    return self.err(
+                        Code::Type,
+                        span,
+                        "provider table index out of bounds".to_string(),
+                    );
+                }
+                let _ = provider;
+                if !results.is_empty() {
+                    return self.err(
+                        Code::Arity,
+                        span,
+                        "pushprov produces no results".to_string(),
+                    );
+                }
+                Ok(())
+            }
+            Op::PopProv => {
+                if !results.is_empty() {
+                    return self.err(Code::Arity, span, "popprov produces no results".to_string());
+                }
+                Ok(())
+            }
+            Op::HostCall { .. } => {
+                if results.len() != 1 {
+                    return self.err(
+                        Code::Arity,
+                        span,
+                        "hostcall produces one result".to_string(),
+                    );
+                }
+                Ok(())
+            }
         }
     }
 

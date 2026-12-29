@@ -61,6 +61,12 @@ pub fn emit(verified: Verified) -> Result<Unit, EmitError> {
             pointers: layout.pointers.clone(),
         });
     }
+    for table in &module.providers {
+        out.providers.push(unit::ProviderTable {
+            resource: table.resource,
+            methods: table.methods.iter().map(|f| f.0).collect(),
+        });
+    }
     for ty in &module.types {
         out.types.push(unit::TypeDesc {
             name: module.name(ty.name).to_owned(),

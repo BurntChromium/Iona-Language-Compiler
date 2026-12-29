@@ -30,8 +30,9 @@ use tailcall::{ArmScope, Callee, Shared};
 
 use crate::model::{
     Arm, ArmKey, Ctor, CtorId, Data, DataId, Field, FnId, Function, Global, GlobalDef, GlobalId,
-    ImplDef, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, Range, RefMode, Region,
-    RegionId, Roots, Rvalue, Span, Stmt, Sym, TraitDef, Ty, TyId, Widening, Witness,
+    ImplDef, Local, LocalId, LocalKind, MatchMode, Module, Operand, Place, ProviderSpec, Range,
+    RefMode, Region, RegionId, Roots, Rvalue, Span, Stmt, Sym, TraitDef, Ty, TyId, Widening,
+    Witness,
 };
 
 /// Why a body could not be lowered.
@@ -190,12 +191,6 @@ fn lower_defs(
     ))
 }
 
-/// Whether a definition is a host operation: a function a resource declares, which has no body.
-/// A trait's required method also has no body, but it has an owner.
-fn is_host_operation(def: &iona_core::Def) -> bool {
-    matches!(def.kind, DefKind::Fn { body: None, .. }) && def.owner.is_none()
-}
-
 fn bug(check: &'static str, detail: impl Into<String>) -> LowerError {
     LowerError::Bug {
         check,
@@ -224,6 +219,8 @@ enum Task {
     MatchScrut(usize),
     /// Opens a `for` loop's body region and declares its loop variable.
     ForStart(usize),
+    /// Opens a `with` override's body region and binds its provider local.
+    WithStart(usize),
 }
 
 /// A region under construction: its locals, and its statements with their spans.
@@ -292,6 +289,11 @@ enum Frame {
     For {
         var: LocalId,
     },
+    With {
+        spec: u32,
+        provider: LocalId,
+        dst: LocalId,
+    },
 }
 
 struct Lowering<'a> {
@@ -346,6 +348,8 @@ struct Lowering<'a> {
     type_args: Vec<TyId>,
     /// The witnesses of calls in the function being lowered, a run per call.
     witnesses: Vec<Witness>,
+    /// Resolved provider tables for `Stmt::WithProvider` in the function being lowered.
+    providers: Vec<ProviderSpec>,
     /// The index in the module's implementations of each implementation definition.
     impl_of: Vec<Option<u32>>,
     /// The index in the module's traits of each trait definition.
@@ -427,6 +431,7 @@ impl<'a> Lowering<'a> {
             group_calls: Vec::new(),
             type_args: Vec::new(),
             witnesses: Vec::new(),
+            providers: Vec::new(),
 
             arm_scopes: Vec::new(),
             lets: Vec::new(),
@@ -962,6 +967,7 @@ impl<'a> Lowering<'a> {
         self.arm_scopes.clear();
         self.type_args.clear();
         self.witnesses.clear();
+        self.providers.clear();
         self.shared.clear();
         self.shared_of.clear();
         self.count_group_calls(body);
@@ -1089,6 +1095,36 @@ impl<'a> Lowering<'a> {
                     let var = self.declare(region, name, int_ty, LocalKind::Decl, Roots::None);
                     self.local_of[core as usize] = Some(var);
                     self.frames.push(Frame::For { var });
+                }
+                Task::WithStart(i) => {
+                    let prov_val = self.pop_val()?;
+                    let provider = self.temp(prov_val.ty, None);
+                    self.emit_here(Stmt::Assign {
+                        dst: whole(provider),
+                        rv: Rvalue::Use(prov_val.op),
+                    });
+                    let res_id = self.body().payload[i];
+                    let method_globals: Vec<GlobalId> = self
+                        .body()
+                        .with_methods_of(i)
+                        .unwrap_or(&[])
+                        .iter()
+                        .filter_map(|def| self.global_of[def.index()])
+                        .collect();
+                    let spec = self.providers.len() as u32;
+                    self.providers.push(ProviderSpec {
+                        resource: res_id,
+                        methods: method_globals,
+                    });
+                    let ty = self.ty(self.body().ty[i])?;
+                    let roots = self.roots_of(i, ty)?;
+                    let dst = self.temp(ty, roots);
+                    self.open_region();
+                    self.frames.push(Frame::With {
+                        spec,
+                        provider,
+                        dst,
+                    });
                 }
             }
         }
@@ -1226,6 +1262,12 @@ impl<'a> Lowering<'a> {
                 self.tasks.push(Task::Visit(kids[1]));
                 self.tasks.push(Task::Visit(kids[0]));
             }
+            Kind::With => {
+                self.tasks.push(Task::Finish(i));
+                self.tasks.push(Task::Visit(kids[1]));
+                self.tasks.push(Task::WithStart(i));
+                self.tasks.push(Task::Visit(kids[0]));
+            }
             Kind::LetIntro | Kind::ArmIntro | Kind::PVar | Kind::PLit | Kind::PCtor => {
                 return Err(bug(
                     "a marker or pattern is visited as a value",
@@ -1257,12 +1299,21 @@ impl<'a> Lowering<'a> {
                 let ty = self.ty(body.ty[i])?;
                 let roots = self.roots_of(i, ty)?;
                 let callee = body.payload[i] as usize;
-                if is_host_operation(&self.program.defs[callee]) {
-                    return Err(LowerError::Unsupported {
-                        what: "a call of a resource operation",
-                        span: body.origin[i],
-                        item: "16",
+                if let Some(&info) = self.program.resource_ops.get(&DefId::new(callee)) {
+                    let range = self.operand_range(&args);
+                    let t = self.temp(ty, roots);
+                    self.emit(
+                        Stmt::Assign {
+                            dst: whole(t),
+                            rv: Rvalue::HostCall(info.resource, info.op, range),
+                        },
+                        i,
+                    );
+                    self.vals.push(Val {
+                        op: Operand::Move(whole(t)),
+                        ty,
                     });
+                    return Ok(());
                 }
                 let global = self.global_of[callee].ok_or_else(|| {
                     bug("a call names a definition with no global", String::new())
@@ -1420,6 +1471,36 @@ impl<'a> Lowering<'a> {
                 self.vals.push(Val {
                     op: Operand::Move(whole(t)),
                     ty: unit_ty,
+                });
+            }
+            Kind::With => {
+                let body_val = self.pop_val()?;
+                let Some(Frame::With {
+                    spec,
+                    provider,
+                    dst,
+                }) = self.frames.pop()
+                else {
+                    return Err(bug("a with block ends without its frame", String::new()));
+                };
+                self.emit_here(Stmt::Assign {
+                    dst: whole(dst),
+                    rv: Rvalue::Use(body_val.op),
+                });
+                let region = self.close_region();
+                self.emit(
+                    Stmt::WithProvider {
+                        spec,
+                        provider,
+                        body: RegionId(region as u32),
+                    },
+                    i,
+                );
+                self.emit_here(Stmt::Release(provider));
+                let ty = self.locals[dst.ix()].ty;
+                self.vals.push(Val {
+                    op: Operand::Move(whole(dst)),
+                    ty,
                 });
             }
             _ => return Err(bug("a node has no effect to finish", String::new())),
@@ -1912,6 +1993,7 @@ impl<'a> Lowering<'a> {
             witnesses: 0,
             witness_pool: std::mem::take(&mut self.witnesses),
             uniq_locals,
+            providers: std::mem::take(&mut self.providers),
         }
     }
 }

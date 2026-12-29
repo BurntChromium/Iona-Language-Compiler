@@ -732,6 +732,11 @@ impl<'a, 'e> Walker<'a, 'e> {
                 let _start = self.pop();
                 self.vals.push(Val::Value);
             }
+            Kind::With => {
+                let body = self.pop();
+                let _provider = self.pop();
+                self.vals.push(body);
+            }
             Kind::Arm => self.arm_end(i),
             Kind::Match => self.match_end(i),
             // Only desugared programs contain these, and inference replaces each before Own runs.

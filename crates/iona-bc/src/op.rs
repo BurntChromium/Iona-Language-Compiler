@@ -58,6 +58,8 @@ pub enum Kind {
     Table,
     /// An index of an intrinsic import.
     Intr,
+    /// An index of a host resource provider table.
+    Prov,
     /// A signed jump offset in words, counted from the next instruction word.
     Jump,
     /// The payload of an `EXT` word. Only `EXT` has it.
@@ -80,6 +82,7 @@ impl Kind {
                 | Kind::Slot
                 | Kind::Table
                 | Kind::Intr
+                | Kind::Prov
                 | Kind::Jump
         )
     }
@@ -198,6 +201,9 @@ opcodes! {
     Ret = "ret", Abc, Reg, UImm, Unused;
     Unreachable = "unreachable", Abx, Unused, Unused, Unused;
     Intr = "intr", Abx, Reg, Unused, Intr;
+    PushProv = "pushprov", Abx, Reg, Unused, Prov;
+    PopProv = "popprov", Abx, Unused, Unused, Unused;
+    HostCall = "hostcall", Abx, Reg, Unused, UImm;
     Ext = "ext", Abx, Unused, Unused, Payload;
 }
 

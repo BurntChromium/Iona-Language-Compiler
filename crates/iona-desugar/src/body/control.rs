@@ -212,6 +212,32 @@ pub(super) fn for_expr(ds: &mut Ds<'_>, node: usize) {
     ]);
 }
 
+/// A `with resource = provider { body }` scoped provider override.
+pub(super) fn with_expr(ds: &mut Ds<'_>, node: usize) {
+    let kids = ds.kids(node);
+    let span = ds.span(node);
+    let (Some(&name), Some(&provider), Some(&body)) = (kids.get(1), kids.get(2), kids.get(3))
+    else {
+        ds.placeholder(span);
+        return;
+    };
+    let sym = ds.symbol(ds.text(name));
+    let Some(&res_id) = ds.program.resource_of.get(&sym) else {
+        ds.placeholder(span);
+        return;
+    };
+    ds.push_seq(vec![
+        Task::Expr(provider),
+        Task::Expr(body),
+        Task::Node {
+            kind: Kind::With,
+            payload: res_id,
+            span,
+            children: 2,
+        },
+    ]);
+}
+
 /// The postfix `?` over a scrutinee of type `Result`: `match scrutinee { | Ok v -> v | Err e -> exit
 /// (Err e) }`. The first arm is the value; the second leaves the function with the error, so the
 /// rest of the function is never copied into a branch. Both arms bind fresh locals.

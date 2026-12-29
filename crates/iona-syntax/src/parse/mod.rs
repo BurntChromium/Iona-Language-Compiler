@@ -99,6 +99,9 @@ pub(crate) struct Parser<'a> {
     /// Set while a scrutinee or condition is parsed: a `{` there ends it rather than starting a
     /// block or a record.
     pub(crate) no_brace: bool,
+    /// Set while the provider expression of a `with r = provider { ... }` header is parsed:
+    /// a record literal (`Upper { field = ... }` or `Upper {}`) is allowed without parens.
+    pub(crate) in_with_header: bool,
     /// The token that may be the magnitude `2^63` of an integer literal: the one right after a
     /// unary minus. Any other use of that literal is a `number-too-large` error.
     pub(crate) min_ok: usize,
@@ -115,6 +118,7 @@ impl<'a> Parser<'a> {
             last_error: None,
             nest: 0,
             no_brace: false,
+            in_with_header: false,
             min_ok: usize::MAX,
         }
     }

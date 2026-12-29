@@ -80,6 +80,8 @@ pub enum Fault {
     DropResurrected,
     /// An `INTR` ran, and this VM has no providers.
     NoIntrinsic(String),
+    /// A `HOSTCALL` ran with no active provider installed for the resource.
+    NoProvider { resource: u32, op: u32 },
     /// A dynamic call's target is not a function, or has the wrong result count.
     BadCall { value: u64 },
     /// The verifier's guarantees were broken. This is a bug in the VM.

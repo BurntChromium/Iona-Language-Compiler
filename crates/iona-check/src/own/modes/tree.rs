@@ -108,6 +108,8 @@ pub(super) struct Tree {
     pub moves: Vec<(u32, MoveWhy)>,
     /// The widenings inference recorded, carried through unchanged. Tree indices.
     pub widen: Vec<(u32, TypeId)>,
+    /// The resolved `with` provider methods inference recorded, carried through unchanged. Tree indices.
+    pub with_methods: Vec<(u32, Vec<iona_core::DefId>)>,
 }
 
 impl Tree {
@@ -187,6 +189,7 @@ impl Tree {
             local_span,
             moves: Vec::new(),
             widen: body.widen.clone(),
+            with_methods: body.with_methods.clone(),
         }
     }
 
@@ -326,6 +329,13 @@ impl Tree {
             .collect();
         widen.sort_unstable_by_key(|w| w.0);
         body.widen = widen;
+        let mut with_methods: Vec<(u32, Vec<iona_core::DefId>)> = self
+            .with_methods
+            .iter()
+            .map(|(node, methods)| (index[*node as usize], methods.clone()))
+            .collect();
+        with_methods.sort_unstable_by_key(|w| w.0);
+        body.with_methods = with_methods;
         body
     }
 }

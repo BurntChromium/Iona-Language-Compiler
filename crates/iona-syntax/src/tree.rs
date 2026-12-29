@@ -202,6 +202,8 @@ pub enum NodeKind {
     Range,
     /// `for pattern in iter block`. Token: the `for`. Children: `Kw` (for), `pattern`, `iter`, `block`.
     For,
+    /// `with resource = provider block`. Token: the `with`. Children: `Kw` (with), `Name`, `provider`, `block`.
+    With,
     /// One lambda parameter. Children: `Bind`, `Wild`, `Unit` or a pattern, then `Ann`?.
     LParam,
     /// `match scrutinee { arms }`. Children: `Kw` (match), the scrutinee, `Arm`s.

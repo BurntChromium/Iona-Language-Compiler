@@ -687,6 +687,9 @@ fn forward(
             );
             st.vars.unify(tv[i], unit_v, false);
         }
+        Kind::With => {
+            st.vars.unify(tv[i], tv[kids[1]], false);
+        }
         Kind::Field | Kind::PVar | Kind::PLit | Kind::PCtor | Kind::PCtorChoice => {
             // Patterns are checked from their roots, and a field read is produced here, so these
             // are not reached from the input.

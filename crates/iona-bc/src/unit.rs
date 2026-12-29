@@ -228,5 +228,16 @@ pub struct Unit {
     pub entries: Vec<Entry>,
     /// The data types, for printing values. A type's index is the `Data` index of its values.
     pub types: Vec<TypeDesc>,
+    /// Host resource provider vtables used by `pushprov`.
+    pub providers: Vec<ProviderTable>,
     pub debug: Vec<DebugEntry>,
+}
+
+/// A host resource provider vtable referenced by `pushprov`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProviderTable {
+    /// Resource identifier matching the upper 16 bits of `hostcall`'s immediate.
+    pub resource: u32,
+    /// Bytecode function indices for each resource operation, in declaration order.
+    pub methods: Vec<u32>,
 }

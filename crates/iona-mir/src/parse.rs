@@ -1179,7 +1179,11 @@ impl<'a> Parser<'a> {
             Op::Ovf { .. } if results.len() != 2 => {
                 return self.error(word.start, "an overflow operation defines two values");
             }
-            Op::Call { .. } | Op::Intrinsic { .. } => {}
+            Op::Call { .. }
+            | Op::Intrinsic { .. }
+            | Op::PushProv { .. }
+            | Op::PopProv
+            | Op::HostCall { .. } => {}
             _ if !defines_value && !results.is_empty() => {
                 return self.error(word.start, "this operation defines no value");
             }

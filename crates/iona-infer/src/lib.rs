@@ -169,6 +169,7 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
 
     check::finish(&mut st, program, &bodies);
     decl::write_results(&mut st, program, &mut bodies);
+    effects::resolve_with_providers(program, &mut bodies, &mut st.diags);
     effects::check(
         program,
         &bodies,

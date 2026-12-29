@@ -292,43 +292,240 @@ fn run_failure(
     (errors, failure)
 }
 
+/// Loads a program and runs `main`, asserting clean check and returning the printed result string.
+fn run_ok(name: &str, text: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("iona-effects-ok-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a writable temporary directory");
+    let path: PathBuf = dir.join("effects.iona");
+    std::fs::write(&path, text).expect("the program is written");
+    let mut map = SourceMap::new();
+    let read = load_program(&mut map, &path).expect("the file reads");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        read.bugs.is_empty(),
+        "{name}: a compiler bug: {:?}",
+        read.bugs
+    );
+    let errors: Vec<_> = read
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .map(|d| format!("{}: {}", d.code.name(), d.message))
+        .collect();
+    assert!(errors.is_empty(), "{name}: unexpected errors: {errors:?}");
+    let limits = Limits::default();
+    let ran = run_main(&read.program, &map, &limits).expect("main runs cleanly");
+    match ran {
+        iona::pipeline::Ran::Value { text, run } => {
+            assert!(
+                run.leaks.is_empty(),
+                "{name}: leaked objects: {:?}",
+                run.leaks
+            );
+            text
+        }
+        iona::pipeline::Ran::Stop { name: stop, .. } => {
+            panic!("{name}: stopped with {stop}");
+        }
+    }
+}
+
+/// Loads a program and runs `main`, expecting a runtime `NoProvider` fault.
+fn run_no_provider(name: &str, text: &str) -> String {
+    let dir =
+        std::env::temp_dir().join(format!("iona-effects-noprov-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a writable temporary directory");
+    let path: PathBuf = dir.join("effects.iona");
+    std::fs::write(&path, text).expect("the program is written");
+    let mut map = SourceMap::new();
+    let read = load_program(&mut map, &path).expect("the file reads");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(read.bugs.is_empty(), "{name}: bugs: {:?}", read.bugs);
+    let errors: Vec<_> = read
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "{name}: errors: {errors:?}");
+    let limits = Limits::default();
+    match run_main(&read.program, &map, &limits) {
+        Err(Failure::Fault(detail)) => detail,
+        Err(other) => panic!("{name}: expected Failure::Fault, got {other:?}"),
+        Ok(_) => panic!("{name}: expected fault for missing provider, got Ok"),
+    }
+}
+
 #[test]
-fn a_resource_call_checks_and_is_reported_as_not_supported_by_run() {
+fn a_resource_call_without_a_provider_faults_at_runtime() {
     let text =
         "resource clock {\n  fn now -> Int\n}\nfn main () -> Int ! {clock.now} = clock.now\n";
-    let (check, run) = run_failure("main", text, false);
-    assert_eq!(check, Vec::<&str>::new(), "`iona check` stays clean");
-    assert_eq!(run, Some(("not-supported-yet", 4, "clock".to_owned())));
+    let detail = run_no_provider("noprov", text);
+    assert!(detail.contains("NoProvider"), "got: {detail}");
 }
 
 #[test]
-fn an_uncalled_function_with_a_resource_call_is_still_reported() {
+fn an_uncalled_function_with_a_resource_call_does_not_fail_run_or_test() {
     let text = "resource clock {\n  fn now -> Int\n}\nfn helper () -> Int ! {clock.now} = clock.now\nfn main () -> Int = 1\n";
-    let (check, run) = run_failure("uncalled", text, false);
-    assert_eq!(check, Vec::<&str>::new());
-    assert_eq!(run, Some(("not-supported-yet", 4, "clock".to_owned())));
+    assert_eq!(run_ok("uncalled", text), "1");
 }
 
 #[test]
-fn a_resource_call_in_an_implementation_is_reported_at_the_call() {
-    let text = "resource clock {\n  fn now -> Int\n}\ntype Point {\n  x : Int\n}\ntrait Store {\n  fn load (self : view Self) -> Int ! {clock.now}\n}\nimpl Store for Point {\n  fn load (self : view Point) -> Int !! = clock.now\n}\nfn main () -> Int = 1\n";
-    let (check, run) = run_failure("impl", text, false);
-    assert_eq!(check, Vec::<&str>::new());
-    assert_eq!(run, Some(("not-supported-yet", 11, "clock".to_owned())));
+fn with_provider_discharges_effect_and_runs_pure() {
+    let text = "resource clock {
+  fn now -> Int
+}
+type FakeClock {
+  t : Int
+  fn now (self : view FakeClock) -> Int = self.t
+}
+fn main () -> Int = with clock = FakeClock { t = 42 } { clock.now }
+";
+    assert_eq!(run_ok("with_pure", text), "42");
 }
 
 #[test]
-fn a_resource_call_in_a_generic_function_is_reported_at_the_call() {
-    let text = "resource clock {\n  fn now -> Int\n}\nfn g[T] (x : T) -> Int ! {clock.now} = clock.now\nfn main () -> Int = 1\n";
-    let (check, run) = run_failure("generic", text, false);
-    assert_eq!(check, Vec::<&str>::new());
-    assert_eq!(run, Some(("not-supported-yet", 4, "clock".to_owned())));
+fn with_provider_dispatches_dynamically_through_helper() {
+    let text = "resource clock {
+  fn now -> Int
+}
+type FakeClock {
+  t : Int
+  fn now (self : view FakeClock) -> Int = self.t
+}
+fn read_time () -> Int ! {clock.now} = clock.now
+fn main () -> Int = with clock = FakeClock { t = 99 } { read_time () }
+";
+    assert_eq!(run_ok("with_helper", text), "99");
 }
 
 #[test]
-fn an_uncalled_resource_call_is_reported_by_iona_test_too() {
+fn with_provider_passes_operation_arguments() {
+    let text = "resource store {
+  fn get (key : Int) -> Int
+}
+type FakeStore {
+  base : Int
+  fn get (self : view FakeStore) (key : Int) -> Int = self.base + key
+}
+fn lookup (k : Int) -> Int ! {store.get} = store.get k
+fn main () -> Int = with store = FakeStore { base = 100 } { lookup 23 }
+";
+    assert_eq!(run_ok("with_args", text), "123");
+}
+
+#[test]
+fn nested_with_providers_shadow_and_restore_cleanly() {
+    let text = "resource clock {
+  fn now -> Int
+}
+type FakeClock {
+  t : Int
+  fn now (self : view FakeClock) -> Int = self.t
+}
+fn main () -> Int =
+  with clock = FakeClock { t = 10 } {
+    let inner = with clock = FakeClock { t = 32 } { clock.now }
+    inner + clock.now
+  }
+";
+    assert_eq!(run_ok("with_shadow", text), "42");
+}
+
+#[test]
+fn with_provider_multiple_distinct_resources() {
+    let text = "resource clock {
+  fn now -> Int
+}
+resource rng {
+  fn next -> Int
+}
+type FakeClock {
+  t : Int
+  fn now (self : view FakeClock) -> Int = self.t
+}
+type FakeRng {
+  v : Int
+  fn next (self : view FakeRng) -> Int = self.v
+}
+fn main () -> Int =
+  with clock = FakeClock { t = 40 } {
+    with rng = FakeRng { v = 2 } {
+      clock.now + rng.next
+    }
+  }
+";
+    assert_eq!(run_ok("with_multi", text), "42");
+}
+
+#[test]
+fn with_provider_propagates_provider_method_effects() {
+    let text = "resource clock {
+  fn now -> Int
+}
+resource logger {
+  fn write (x : Int) -> Int
+}
+type LoggingClock {
+  t : Int
+  fn now (self : view LoggingClock) -> Int ! {logger.write} = logger.write self.t
+}
+fn main () -> Int = with clock = LoggingClock { t = 1 } { clock.now }
+";
+    let (found, bugs) = located("with_leak", text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, [("undeclared-effect", 11)]);
+}
+
+#[test]
+fn with_provider_missing_method_is_reported() {
+    let text = "resource clock {
+  fn now -> Int
+}
+type Empty {
+  x : Int
+}
+fn main () -> Int = with clock = Empty { x = 0 } { clock.now }
+";
+    let (found, bugs) = located("with_missing", text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, [("unknown-name", 7)]);
+}
+
+#[test]
+fn with_provider_signature_mismatch_is_reported() {
+    let text = "resource clock {
+  fn now -> Int
+}
+type BadClock {
+  t : Int
+  fn now (self : view BadClock) (extra : Int) -> Int = self.t + extra
+}
+fn main () -> Int = with clock = BadClock { t = 0 } { clock.now }
+";
+    let (found, bugs) = located("with_sig", text);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, [("type-mismatch", 6)]);
+}
+
+#[test]
+fn generic_call_row_propagates_and_discharges_under_with() {
+    let text = "resource clock {
+  fn now -> Int
+}
+type FakeClock {
+  t : Int
+  fn now (self : view FakeClock) -> Int = self.t
+}
+fn g[T] (x : T) -> Int ! {clock.now} = clock.now
+fn main () -> Int = with clock = FakeClock { t = 77 } { g 0 }
+";
+    assert_eq!(run_ok("with_generic", text), "77");
+}
+
+#[test]
+fn an_uncalled_resource_call_in_iona_test_passes() {
     let text = "resource clock {\n  fn now -> Int\n}\nfn helper () -> Int ! {clock.now} = clock.now\nfn main () -> Int = 1\ntests {\n  test \"t\" {\n    1 == 1\n  }\n}\n";
-    let (check, run) = run_failure("test", text, true);
+    let (check, run) = run_failure("test_ok", text, true);
     assert_eq!(check, Vec::<&str>::new());
-    assert_eq!(run, Some(("not-supported-yet", 4, "clock".to_owned())));
+    assert_eq!(run, None);
 }

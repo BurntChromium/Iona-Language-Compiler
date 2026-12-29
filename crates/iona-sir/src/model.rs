@@ -374,6 +374,16 @@ pub enum Rvalue {
     /// type arguments of the callee, a run of [`Function::type_args`].
     /// The third range is its witnesses, a run of [`Function::witness_pool`].
     Call(GlobalId, Range, Range, Range),
+    /// A call to a declared host resource operation: `(resource, op, args)`.
+    HostCall(u32, u32, Range),
+}
+
+/// A resolved provider vtable for a [`Stmt::WithProvider`]: the resource id and the provider
+/// type's inherent method globals in resource operation order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderSpec {
+    pub resource: u32,
+    pub methods: Vec<GlobalId>,
 }
 
 /// A statement.
@@ -412,6 +422,13 @@ pub enum Stmt {
         var: LocalId,
         start: Operand,
         end: Operand,
+        body: RegionId,
+    },
+    /// Scoped dynamic host provider override: installs `provider` with vtable
+    /// `Function::providers[spec]` for the dynamic extent of `body`.
+    WithProvider {
+        spec: u32,
+        provider: LocalId,
         body: RegionId,
     },
     /// The path ends here, and reaching it is a fault. It ends the innermost arm (or the function):
@@ -459,6 +476,8 @@ pub struct Function {
     /// Per-local static uniqueness carried from V2 `Own` (`Body::local_uniq`). When `true`, MIR
     /// skips the runtime `rc == 1` CoW check on `BufPush`/`BufPop`/`BufGrow`.
     pub uniq_locals: Vec<bool>,
+    /// Resolved provider tables referenced by [`Stmt::WithProvider`].
+    pub providers: Vec<ProviderSpec>,
 }
 
 impl Function {
@@ -489,6 +508,7 @@ impl Function {
             witnesses: 0,
             witness_pool: Vec::new(),
             uniq_locals: Vec::new(),
+            providers: Vec::new(),
         }
     }
 

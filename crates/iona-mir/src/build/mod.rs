@@ -138,6 +138,8 @@ pub struct Ctx<'a> {
     pub glue: Vec<Option<GlueOf>>,
     /// The runtime intrinsics the functions call, each once per name and signature.
     pub intrinsics: Vec<crate::model::IntrinsicDecl>,
+    /// Host resource provider vtables collected from `Stmt::WithProvider`.
+    pub providers: Vec<crate::model::ProviderTable>,
     /// The members of each recursive group, by the representative's id, in SIR order.
     pub members: Vec<Vec<sir::DataId>>,
     /// The position of each data type among the members of its group, by data type id.
@@ -246,6 +248,7 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         ctor_layout: vec![None; src.ctors.len()],
         glue: vec![None; src.datas.len()],
         intrinsics: Vec::new(),
+        providers: Vec::new(),
         members: vec![Vec::new(); src.datas.len()],
         position: vec![0; src.datas.len()],
         shared: vec![None; src.datas.len()],
@@ -484,6 +487,7 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         intrinsics: cx.intrinsics,
         functions,
         entries,
+        providers: cx.providers,
     })
 }
 

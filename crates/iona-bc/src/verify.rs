@@ -201,6 +201,7 @@ fn check_insn(
         Kind::Layout => check_index("layout", insn.x, unit.layouts.len())?,
         Kind::Slot => check_index("slot", insn.x, sig.slots)?,
         Kind::Intr => check_index("intrinsic", insn.x, unit.intrinsics.len())?,
+        Kind::Prov => check_index("provider", insn.x, unit.providers.len())?,
         Kind::Table => {
             check_index("table", insn.x, unit.tables.len())?;
             let owner = unit.tables[insn.x as usize].owner;

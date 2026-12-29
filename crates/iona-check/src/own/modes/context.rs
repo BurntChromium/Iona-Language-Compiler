@@ -300,6 +300,10 @@ fn slot_ctx(tree: &Tree, cx: &Cx<'_>, node: u32, slot: usize) -> Ctx {
             2 => Ctx::Value(MoveWhy::Discarded),
             _ => Ctx::Value(MoveWhy::LetValue),
         },
+        Kind::With => match slot {
+            0 => Ctx::Value(MoveWhy::LetValue),
+            _ => Ctx::Value(MoveWhy::Result),
+        },
         _ => Ctx::Plain,
     }
 }

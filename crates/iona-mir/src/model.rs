@@ -464,6 +464,19 @@ pub enum Op {
         id: IntrinsicId,
         args: Range,
     },
+    /// Installs a host resource provider on the VM's dynamic provider stack.
+    PushProv {
+        table: u32,
+        provider: ValueId,
+    },
+    /// Pops the top provider from the VM's dynamic provider stack.
+    PopProv,
+    /// Dispatches a host resource operation to the active provider on the VM's provider stack.
+    HostCall {
+        resource: u32,
+        op: u32,
+        args: Range,
+    },
 }
 
 /// An instruction: its operation, the values it defines (a run of the value lists), and its span.
@@ -484,6 +497,7 @@ impl Inst {
             Op::Call { args, .. } | Op::Intrinsic { args, .. } => {
                 args.count().max(self.results.count())
             }
+            Op::HostCall { args, .. } => (args.count() + 1).max(self.results.count()),
             _ => 0,
         }
     }
@@ -657,6 +671,13 @@ pub struct Entry {
     pub result: Option<DescTy>,
 }
 
+/// A host resource provider vtable in MIR, emitted to [`iona_bc::unit::ProviderTable`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProviderTable {
+    pub resource: u32,
+    pub methods: Vec<FuncId>,
+}
+
 /// A MIR module.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Module {
@@ -669,6 +690,7 @@ pub struct Module {
     pub intrinsics: Vec<IntrinsicDecl>,
     pub functions: Vec<Function>,
     pub entries: Vec<Entry>,
+    pub providers: Vec<ProviderTable>,
 }
 
 impl Module {
@@ -681,13 +703,13 @@ impl Module {
 /// Pushes the operands of an instruction (not its results) onto `out`.
 pub fn inst_operands(func: &Function, op: &Op, out: &mut Vec<ValueId>) {
     match *op {
-        Op::Const { .. } | Op::FuncAddr(_) | Op::SlotAddr(_) | Op::Alloc(_) => {}
+        Op::Const { .. } | Op::FuncAddr(_) | Op::SlotAddr(_) | Op::Alloc(_) | Op::PopProv => {}
         Op::Bin { a, b, .. } | Op::Ovf { a, b, .. } => out.extend([a, b]),
         Op::Un { a, .. } => out.push(a),
         Op::PtrAdd { p, n } => out.extend([p, n]),
         Op::Load { base, .. } => out.push(base),
         Op::Store { base, value, .. } => out.extend([base, value]),
-        Op::Free(x) | Op::Retain(x) | Op::Cow(x) => out.push(x),
+        Op::Free(x) | Op::Retain(x) | Op::Cow(x) | Op::PushProv { provider: x, .. } => out.push(x),
         Op::Release { value, .. } => out.push(value),
         Op::Call { callee, args, .. } => {
             if let Callee::Indirect { value: v, .. } = callee {
@@ -695,6 +717,8 @@ pub fn inst_operands(func: &Function, op: &Op, out: &mut Vec<ValueId>) {
             }
             out.extend_from_slice(func.list(args));
         }
-        Op::Intrinsic { args, .. } => out.extend_from_slice(func.list(args)),
+        Op::Intrinsic { args, .. } | Op::HostCall { args, .. } => {
+            out.extend_from_slice(func.list(args));
+        }
     }
 }

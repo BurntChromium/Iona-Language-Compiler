@@ -247,6 +247,9 @@ impl<'m> Eval<'m> {
                     }
                 }
             }
+            Rvalue::HostCall(_, _, _) => {
+                return Err("host calls are not modeled by the property interpreter".to_owned());
+            }
         })
     }
 
@@ -340,6 +343,9 @@ impl<'m> Eval<'m> {
                 return self.matched(f, m, fid, *scrut, *mode, *arms);
             }
             Stmt::Unreachable => return Err("an unreachable statement was reached".to_owned()),
+            Stmt::WithProvider { .. } => {
+                return Err("with providers are not modeled by the property interpreter".to_owned());
+            }
         }
         Ok(Flow::Normal)
     }

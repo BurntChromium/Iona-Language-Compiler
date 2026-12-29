@@ -494,6 +494,13 @@ impl Mono<'_> {
         for (l, local) in source.locals.iter().enumerate() {
             func.locals[l].ty = self.conc(local.ty)?;
         }
+        for spec in &mut func.providers {
+            let mut remapped = Vec::with_capacity(spec.methods.len());
+            for &g in &spec.methods {
+                remapped.push(self.call_global(g, Range::default(), Vec::new(), source)?);
+            }
+            spec.methods = remapped;
+        }
         for i in 0..func.stmts.len() {
             match func.stmts[i] {
                 Stmt::Assign {

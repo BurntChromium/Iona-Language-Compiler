@@ -325,6 +325,20 @@ fn print_op(module: &Module, function: &Function, op: &Op, out: &mut String) {
             args(module, function, function.list(a))
         )
         .unwrap(),
+        Op::PushProv { table, provider } => {
+            write!(out, "pushprov {table} v{}", provider.0).unwrap()
+        }
+        Op::PopProv => write!(out, "popprov").unwrap(),
+        Op::HostCall {
+            resource,
+            op,
+            args: a,
+        } => write!(
+            out,
+            "hostcall {resource}.{op}({})",
+            args(module, function, function.list(a))
+        )
+        .unwrap(),
     }
 }
 

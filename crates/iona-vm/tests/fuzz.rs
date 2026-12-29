@@ -48,6 +48,7 @@ fn operand(rng: &mut Rng, kind: Kind, regs: u64, functions: u64) -> i64 {
         Kind::Table => 0,
         Kind::Intr => 0,
         Kind::Jump => rng.below(9) as i64 - 4,
+        Kind::Prov => 0,
     }
 }
 

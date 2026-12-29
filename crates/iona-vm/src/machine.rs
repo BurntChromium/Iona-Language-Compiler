@@ -85,6 +85,14 @@ enum Place {
     Slots { at: usize },
 }
 
+/// One active dynamic host resource provider installed by `pushprov`.
+#[derive(Clone, Copy, Debug)]
+struct ProviderFrame {
+    frame_depth: usize,
+    table: usize,
+    value: u64,
+}
+
 /// The state of one run.
 struct Machine<'p> {
     program: &'p Program,
@@ -93,6 +101,8 @@ struct Machine<'p> {
     regs: Vec<u64>,
     slots: Vec<u8>,
     frames: Vec<Frame>,
+    /// Dynamic stack of active host resource providers installed by `with`.
+    providers: Vec<ProviderFrame>,
     /// The serial the next frame or tail call takes. It wraps, so a stale slot pointer is
     /// detected until 256 further serials have been handed out.
     serial: u8,
@@ -147,6 +157,7 @@ pub fn run_function_consuming<T>(
         regs: Vec::new(),
         slots: Vec::new(),
         frames: Vec::new(),
+        providers: Vec::new(),
         serial: 0,
         budget: limits.budget,
     };
@@ -758,6 +769,69 @@ impl<'p> Machine<'p> {
                     }
                 }
             }
+            Op::PushProv => {
+                let value = self.get(base, insn.a);
+                let table = insn.x as usize;
+                let frame_depth = self.frames.len();
+                self.providers.push(ProviderFrame {
+                    frame_depth,
+                    table,
+                    value,
+                });
+            }
+            Op::PopProv => {
+                self.providers.pop();
+            }
+            Op::HostCall => {
+                let key = insn.x as u32;
+                let resource = key >> 16;
+                let op = key & 0xffff;
+                let Some(prov) = self.providers.iter().rev().find(|p| {
+                    program
+                        .verified
+                        .unit
+                        .providers
+                        .get(p.table)
+                        .is_some_and(|t| t.resource == resource)
+                }) else {
+                    return Err(Fault::NoProvider { resource, op }.into());
+                };
+                let table = &program.verified.unit.providers[prov.table];
+                let Some(&callee) = table.methods.get(op as usize) else {
+                    return Err(Fault::NoProvider { resource, op }.into());
+                };
+                let provider_val = prov.value;
+                let params = usize::from(self.function(callee)?.params);
+                let arg_base = base + usize::from(insn.a);
+                let needed = arg_base.checked_add(params).ok_or_else(|| {
+                    stop(
+                        StopCode::StackExhausted,
+                        "registers",
+                        self.limits.registers as u64,
+                    )
+                })?;
+                if needed > self.limits.registers {
+                    return Err(stop(
+                        StopCode::StackExhausted,
+                        "registers",
+                        self.limits.registers as u64,
+                    ));
+                }
+                if self.regs.len() < needed {
+                    self.regs.resize(needed, 0);
+                }
+                for i in (1..params).rev() {
+                    self.regs[arg_base + i] = self.regs[arg_base + i - 1];
+                }
+                self.regs[arg_base] = provider_val;
+                self.tick()?;
+                self.top()?.pc = frame.pc;
+                self.enter(callee, arg_base, None)?;
+                *frame = *self
+                    .frames
+                    .last()
+                    .ok_or_else(|| internal("no frame is running"))?;
+            }
             Op::Ext => return Err(internal("an extension word reached the interpreter")),
         }
         Ok(None)
@@ -768,6 +842,14 @@ impl<'p> Machine<'p> {
         let count = usize::from(count);
         for i in 0..count {
             self.regs[base + i] = self.regs[base + usize::from(from) + i];
+        }
+        let depth = self.frames.len();
+        while self
+            .providers
+            .last()
+            .is_some_and(|p| p.frame_depth >= depth)
+        {
+            self.providers.pop();
         }
         let frame = self
             .frames

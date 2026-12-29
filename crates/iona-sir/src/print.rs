@@ -450,6 +450,21 @@ fn print_stmt(
                 depth: depth + 1,
             });
         }
+        Stmt::WithProvider {
+            spec,
+            provider,
+            body,
+        } => {
+            let res = func.providers[spec as usize].resource;
+            out.push_str(&format!(
+                "with res#{res} = {} {{\n",
+                m.name(func.locals[provider.ix()].name)
+            ));
+            tasks.push(Task::Region {
+                id: body,
+                depth: depth + 1,
+            });
+        }
         Stmt::Unreachable => {
             out.push_str("unreachable;\n");
         }
@@ -609,6 +624,10 @@ fn print_rvalue(m: &Module, func: &Function, rv: Rvalue, out: &mut String) {
             print_type_args(m, func, targs, out);
             print_operands(m, func, args, out);
             print_witnesses(m, func, witnesses, out);
+        }
+        Rvalue::HostCall(resource, op, args) => {
+            out.push_str(&format!("hostcall {resource}.{op}"));
+            print_operands(m, func, args, out);
         }
     }
 }

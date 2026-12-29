@@ -380,6 +380,37 @@ impl Walker<'_, '_, '_> {
                     self.tasks.push(Task::Visit(iter, Role::Expr));
                 }
             }
+            N::With => {
+                let kids = tree.children(node);
+                if let Some(&name) = kids.get(1) {
+                    let text = self.mx.text(name);
+                    let sym = self.mx.cx.names.intern(text);
+                    let span = self.mx.span(name);
+                    match self.lookup_type(sym) {
+                        Some(def) if self.mx.cx.defs[def.0 as usize].kind == DefKind::Resource => {
+                            self.set(name, Res::Def(def));
+                        }
+                        _ => {
+                            self.report_missing(
+                                Seg {
+                                    node: name,
+                                    sym,
+                                    span,
+                                    upper: false,
+                                },
+                                Ns::Type,
+                                None,
+                            );
+                        }
+                    }
+                }
+                if let Some(&block) = kids.get(3) {
+                    self.tasks.push(Task::Visit(block, Role::Expr));
+                }
+                if let Some(&provider) = kids.get(2) {
+                    self.tasks.push(Task::Visit(provider, Role::Expr));
+                }
+            }
             N::Block => self.scoped(node, Role::Expr, None),
             N::Let => {
                 let kids = tree.children(node);

@@ -994,6 +994,18 @@ impl<'a> Checker<'a> {
                 }
                 Ok(())
             }
+            Rvalue::HostCall(_resource, _op, args) => {
+                for op in self.f.operands_of(args).to_vec() {
+                    if let Operand::Move(place) = op {
+                        if place.deref {
+                            return Err(self.e(Code::Mode, "a move out of a reference"));
+                        }
+                        self.require_full(place)?;
+                        self.consume(place);
+                    }
+                }
+                Ok(())
+            }
             Rvalue::Call(global, targs, args, witnesses) => {
                 let targs = self.f.type_args[targs.ix()].to_vec();
                 let Some(global) = self.call_target(global, witnesses)? else {
@@ -1393,6 +1405,17 @@ impl<'a> Checker<'a> {
                     },
                 );
                 Ok(())
+            }
+            Stmt::WithProvider {
+                spec,
+                provider,
+                body,
+            } => {
+                if (spec as usize) >= self.f.providers.len() {
+                    return Err(self.e(Code::Type, "provider spec index out of bounds"));
+                }
+                let _ = provider;
+                self.enter_region(body)
             }
             Stmt::Exit(id) => self.exit(id),
             Stmt::Match { scrut, mode, arms } => self.match_stmt(scrut, mode, arms),

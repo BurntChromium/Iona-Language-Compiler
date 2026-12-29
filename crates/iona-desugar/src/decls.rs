@@ -54,10 +54,13 @@ pub(crate) fn declare(ds: &mut Ds<'_>) {
 /// declare a label that covers it. Source may declare resources, unlike intrinsics, which only the
 /// standard library may declare. `commute` is not supported yet.
 fn declare_resource(ds: &mut Ds<'_>, decl: usize) {
-    let Some(resource) = ds.child(decl, NodeKind::Name) else {
+    let Some(resource_node) = ds.child(decl, NodeKind::Name) else {
         return;
     };
-    let resource = ds.symbol(ds.text(resource));
+    let resource_span = ds.span(resource_node);
+    let resource = ds.symbol(ds.text(resource_node));
+    let res_id = ds.program.resources.len() as u32;
+    let mut ops = Vec::new();
     for op in ds.kids(decl) {
         if ds.kind(op) == NodeKind::Commute {
             let span = ds.span(op);
@@ -83,6 +86,15 @@ fn declare_resource(ds: &mut Ds<'_>, decl: usize) {
             },
         );
         ds.core[rdef.0 as usize] = Some(def);
+        let op_idx = ops.len() as u32;
+        ops.push(def);
+        ds.program.resource_ops.insert(
+            def,
+            iona_core::ResourceOpInfo {
+                resource: res_id,
+                op: op_idx,
+            },
+        );
         let op_symbol = ds.symbol(&text);
         let label = ds.program.intern_atom(iona_core::Atom {
             resource,
@@ -100,6 +112,12 @@ fn declare_resource(ds: &mut Ds<'_>, decl: usize) {
             def,
         });
     }
+    ds.program.resources.push(iona_core::ResourceDef {
+        name: resource,
+        span: resource_span,
+        ops,
+    });
+    ds.program.resource_of.insert(resource, res_id);
 }
 
 /// The items of a module, in source order: its items and its tests, with the items and tests of

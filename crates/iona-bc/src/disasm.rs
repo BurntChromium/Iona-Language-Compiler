@@ -263,6 +263,8 @@ fn instruction_text(
                 .ok_or_else(|| "an intrinsic is missing".to_owned())?;
             format!("{name} {a}, {}", intrinsic.name)
         }
+        Op::PushProv | Op::HostCall => format!("{name} {a}, {x}"),
+        Op::PopProv => name.to_owned(),
         Op::St8 | Op::St16 | Op::St32 | Op::St64 => format!("{name} {a}[{x}], {b}"),
         Op::Ld8U | Op::Ld8S | Op::Ld16U | Op::Ld16S | Op::Ld32U | Op::Ld32S | Op::Ld64 => {
             format!("{name} {a}, {b}[{x}]")

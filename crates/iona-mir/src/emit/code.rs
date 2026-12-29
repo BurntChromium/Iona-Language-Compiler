@@ -623,6 +623,26 @@ impl<'a> Selector<'a> {
                 self.push(BcOp::Intr, window as u8, 0, i64::from(id.0));
                 self.results_from_window(res, window);
             }
+            Op::PushProv { table, provider } => {
+                let reg = self.operand(provider, self.scratch(0));
+                self.push(BcOp::PushProv, reg, 0, i64::from(table));
+            }
+            Op::PopProv => {
+                self.push(BcOp::PopProv, 0, 0, 0);
+            }
+            Op::HostCall { resource, op, args } => {
+                let window = self.plan.window[index] as usize;
+                let args = func.list(args);
+                let moves: Vec<(Loc, Loc)> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &a)| (self.loc(a), Loc::Reg((window + i) as u8)))
+                    .collect();
+                self.parallel(&moves);
+                let imm = (u64::from(resource) << 16) | u64::from(op & 0xffff);
+                self.push(BcOp::HostCall, window as u8, 0, imm as i64);
+                self.results_from_window(res, window);
+            }
         }
     }
 

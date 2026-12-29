@@ -73,6 +73,10 @@ pub enum Kind {
     /// Payload: the loop variable's local index. Children: `start`, `end`, `body`.
     /// Evaluates to `Unit`.
     For,
+    /// A scoped host resource provider override: `with resource = provider { body }`.
+    /// Payload: the resource's index in [`Program::resources`]. Children: `provider`, `body`.
+    /// Evaluates to `body`'s result with `provider` installed for `resource`.
+    With,
     /// A pattern binding one local. Payload: the local. A `_` pattern is a `PVar` on an
     /// anonymous local, so that Own sees the value it takes.
     PVar,
@@ -261,6 +265,9 @@ pub struct Body {
     /// then one pair of words per term (a tag, then the index or definition), or [`NO_EVIDENCE`]. One
     /// entry per node, written by inference once the types the bounds are at are known.
     pub evid: Vec<u32>,
+    /// For each `Kind::With` node, the provider type's resolved inherent methods matching the
+    /// resource's operations in declaration order. Sorted by node index; decided once by Infer.
+    pub with_methods: Vec<(u32, Vec<DefId>)>,
 }
 
 impl Body {
@@ -268,6 +275,15 @@ impl Body {
     /// temporary value rather than by its name.
     pub fn is_temporary(&self, local: usize) -> bool {
         self.local_temporary.get(local).copied().unwrap_or(false)
+    }
+
+    /// The resolved provider methods for a `Kind::With` node, in the resource's operation order.
+    pub fn with_methods_of(&self, node: usize) -> Option<&[DefId]> {
+        let key = node as u32;
+        self.with_methods
+            .binary_search_by_key(&key, |(n, _)| *n)
+            .ok()
+            .map(|idx| self.with_methods[idx].1.as_slice())
     }
 
     /// Decides each match's route: a match is flat when it lowers as one switch, and a chain
@@ -683,6 +699,23 @@ pub enum Form {
     Textual,
 }
 
+/// One declared host resource and its operations, in declaration order.
+/// Recorded once by desugaring; later layers index by `u32` id, never by name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceDef {
+    pub name: SymbolId,
+    pub span: Span,
+    /// The definitions of the resource's operations (`DefKind::Fn` without body), in order.
+    pub ops: Vec<DefId>,
+}
+
+/// Identifies the resource and operation index of a host operation definition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceOpInfo {
+    pub resource: u32,
+    pub op: u32,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub types: Types,
@@ -731,6 +764,12 @@ pub struct Program {
     pub atoms: Vec<Atom>,
     /// The id of each interned label, so that a label is interned once.
     pub atom_ids: HashMap<Atom, AtomId>,
+    /// Declared host resources, indexed by resource id.
+    pub resources: Vec<ResourceDef>,
+    /// Mapping from each resource operation definition to its `(resource, op)` id pair.
+    pub resource_ops: HashMap<DefId, ResourceOpInfo>,
+    /// Mapping from resource name symbol to its resource id.
+    pub resource_of: HashMap<SymbolId, u32>,
     /// The methods of each data type: a function in its body whose first parameter is `self`, by
     /// its data type and name. Desugar fills it; Infer resolves each method call through it.
     pub methods: HashMap<(DefId, SymbolId), DefId>,

@@ -53,6 +53,7 @@ enum WFrame {
     Arms(ArmsFrame),
     Block(BlockFrame),
     For(ForFrame),
+    With,
 }
 
 struct ForFrame {
@@ -285,6 +286,7 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
             }
             Stmt::Release(l) => released[l.ix()] = true,
             Stmt::For { var, .. } => fills[var.ix()] += 2,
+            Stmt::WithProvider { provider, .. } => borrowed[provider.ix()] = true,
             Stmt::Drop(_)
             | Stmt::Block(_)
             | Stmt::Match { .. }
@@ -307,7 +309,7 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
                     Rvalue::Use(op) => count_use(&mut uses, op),
                     Rvalue::Widen(w) => count_use(&mut uses, w.src),
                     Rvalue::Borrow(_, p) => uses[p.local.ix()] += 1,
-                    Rvalue::Construct(_, _, args) => {
+                    Rvalue::Construct(_, _, args) | Rvalue::HostCall(_, _, args) => {
                         for &op in f.operands_of(args) {
                             count_use(&mut uses, op);
                         }
@@ -345,6 +347,7 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
                 count_use(&mut uses, start);
                 count_use(&mut uses, end);
             }
+            Stmt::WithProvider { provider, .. } => uses[provider.ix()] += 1,
             Stmt::Block(_) | Stmt::Exit(_) | Stmt::Unreachable => {}
         }
     }
@@ -1404,6 +1407,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                     }
                 }
             }
+            Rvalue::HostCall(_, _, _) => {
+                unreachable!("HostCall is lowered in Stmt::Assign with dst type")
+            }
         }
     }
 
@@ -1417,7 +1423,24 @@ impl<'c, 'a> Lower<'c, 'a> {
                 if self.tail[gidx] {
                     return self.tail_call(rv);
                 }
-                let v = self.rvalue(rv)?;
+                let v = if let Rvalue::HostCall(resource, op, args) = rv {
+                    let vals = self.operands(args)?;
+                    let ret = repr(self.sir(), self.place_ty(dst));
+                    let out = self.e.value(ret);
+                    let list = self.e.list(&vals);
+                    self.e.inst(
+                        self.block,
+                        Op::HostCall {
+                            resource,
+                            op,
+                            args: list,
+                        },
+                        &[out],
+                    );
+                    out
+                } else {
+                    self.rvalue(rv)?
+                };
                 if dst.path.len == 0 && !dst.deref {
                     self.fill_local(dst.local, v);
                 } else {
@@ -1499,6 +1522,50 @@ impl<'c, 'a> Lower<'c, 'a> {
                     header,
                     exit_blk,
                 }));
+                self.frames.push(WFrame::Region { id: body, pos: 0 });
+            }
+            Stmt::WithProvider {
+                spec,
+                provider,
+                body,
+            } => {
+                let pspec = &self.f.providers[spec as usize];
+                let methods: Vec<FuncId> = pspec
+                    .methods
+                    .iter()
+                    .map(|g| match self.sir().globals[g.ix()].def {
+                        sir::GlobalDef::Fn(fid) => FuncId(fid.0),
+                        _ => FuncId(0),
+                    })
+                    .collect();
+                let self_is_ref = methods.first().is_some_and(|fid| {
+                    let mf = &self.sir().fns[fid.0 as usize];
+                    mf.params.first().is_some_and(|p| {
+                        matches!(self.sir().ty(mf.locals[p.ix()].ty), sir::Ty::Ref(..))
+                    })
+                });
+                let table = self.cx.providers.len() as u32;
+                self.cx.providers.push(crate::model::ProviderTable {
+                    resource: pspec.resource,
+                    methods,
+                });
+                let loc = self.local_loc(provider)?;
+                let pty = self.ty_of(provider);
+                let pval =
+                    if self_is_ref && let Store::Slot { slot, .. } = self.store[provider.ix()] {
+                        self.slot_addr(slot)
+                    } else {
+                        self.value_of(loc, repr(self.sir(), pty))
+                    };
+                self.e.inst(
+                    self.block,
+                    Op::PushProv {
+                        table,
+                        provider: pval,
+                    },
+                    &[],
+                );
+                self.frames.push(WFrame::With);
                 self.frames.push(WFrame::Region { id: body, pos: 0 });
             }
             Stmt::Exit(id) => self.exit(id)?,
@@ -1784,6 +1851,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                     self.for_end(false);
                     return Ok(());
                 }
+                Some(WFrame::With) => {
+                    self.frames.pop();
+                }
                 None => return Ok(()),
             }
         }
@@ -1929,6 +1999,12 @@ impl<'c, 'a> Lower<'c, 'a> {
                         }
                     }
                     Some(WFrame::For(_)) => self.for_end(true),
+                    Some(WFrame::With) => {
+                        self.frames.pop();
+                        if !self.done {
+                            self.e.inst(self.block, Op::PopProv, &[]);
+                        }
+                    }
                     _ => {}
                 }
             }

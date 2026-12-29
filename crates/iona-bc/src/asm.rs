@@ -559,11 +559,14 @@ impl Reader {
             | Op::Release
             | Op::Call
             | Op::Tail
-            | Op::Intr => {
+            | Op::Intr
+            | Op::PushProv
+            | Op::HostCall => {
                 item.a = self.register(index, c)?;
                 c.expect(",")?;
                 item.x = operand(c)?;
             }
+            Op::PopProv => {}
             Op::St8 | Op::St16 | Op::St32 | Op::St64 => {
                 item.a = self.register(index, c)?;
                 item.x = index_suffix(c)?;

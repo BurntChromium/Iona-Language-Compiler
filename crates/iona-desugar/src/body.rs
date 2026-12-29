@@ -571,6 +571,7 @@ fn expr(ds: &mut Ds<'_>, node: usize) {
         NodeKind::Match => match_expr(ds, node),
         NodeKind::If => if_expr(ds, node),
         NodeKind::For => for_expr(ds, node),
+        NodeKind::With => with_expr(ds, node),
         NodeKind::Write => {
             let kids = ds.kids(node);
             let mut seq: Vec<Task> = kids.iter().map(|&k| Task::Expr(k)).collect();
