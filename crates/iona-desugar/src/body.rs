@@ -561,8 +561,16 @@ fn expr(ds: &mut Ds<'_>, node: usize) {
         NodeKind::Record => record(ds, node),
         NodeKind::Block => block(ds, node),
         NodeKind::Tuple => {
-            ds.unsupported(span, "a tuple", "14");
-            ds.placeholder(span);
+            let kids = ds.kids(node);
+            let (_, ctor) = ds.tuple_def(kids.len(), span);
+            let mut seq: Vec<Task> = kids.iter().map(|&k| Task::Expr(k)).collect();
+            seq.push(Task::Node {
+                kind: Kind::Construct,
+                payload: ctor.raw(),
+                span,
+                children: kids.len(),
+            });
+            ds.push_seq(seq);
         }
         NodeKind::Lambda => lambda(ds, node),
         NodeKind::Match => match_expr(ds, node),

@@ -159,6 +159,8 @@ pub(crate) struct Ds<'r> {
     pub datas: Vec<DataJob>,
     /// The outcome type of comparison tests, created on the first one.
     pub outcome: Option<Outcome>,
+    /// Synthetic structural tuple types keyed by arity `k >= 2`: `(data_def, ctor_def)`.
+    pub tuples: HashMap<usize, (DefId, DefId)>,
     /// The comparison that ends the block of the test being desugared, if it ends in one. Its
     /// block reads it as the block's last item.
     pub test_tail: Option<usize>,
@@ -221,6 +223,7 @@ impl<'r> Ds<'r> {
             tests: Vec::new(),
             datas: Vec::new(),
             outcome: None,
+            tuples: HashMap::new(),
             test_tail: None,
             consts: None,
             module: ModId(0),
@@ -603,5 +606,43 @@ impl<'r> Ds<'r> {
             span,
             qual: iona_core::BoundaryQual::None,
         }
+    }
+
+    /// Returns the canonical synthetic `(data_def, ctor_def)` pair for a tuple of `arity`.
+    ///
+    /// Tuples desugar directly to single-constructor generic data types `__TupleK[T0, ..., T{K-1}]`,
+    /// reusing inference, unification, `Cap::Strict` inheritance, `Own`, layouts, and drop glue.
+    pub(crate) fn tuple_def(&mut self, arity: usize, span: Span) -> (DefId, DefId) {
+        if let Some(&pair) = self.tuples.get(&arity) {
+            return pair;
+        }
+        let name = format!("__Tuple{arity}");
+        let data = self.new_def(&name, span, DefKind::Data { ctors: Vec::new() });
+        let mut params = Vec::with_capacity(arity);
+        let mut fields = Vec::with_capacity(arity);
+        for i in 0..arity {
+            let p_sym = self.symbol(&format!("T{i}"));
+            params.push(p_sym);
+            let p_ty = self.program.types.intern(Ty::Param {
+                index: i as u32,
+                name: p_sym,
+            });
+            fields.push(Ds::named("", Some(p_ty), span));
+        }
+        self.program.defs[data.index()].params = params;
+        let ctor = self.new_def(
+            &name,
+            span,
+            DefKind::Ctor {
+                data,
+                index: 0,
+                fields: fields.into(),
+                field_index: Default::default(),
+            },
+        );
+        self.program.defs[data.index()].kind = DefKind::Data { ctors: vec![ctor] };
+        self.program.defs[ctor.index()].params = self.program.defs[data.index()].params.clone();
+        self.tuples.insert(arity, (data, ctor));
+        (data, ctor)
     }
 }

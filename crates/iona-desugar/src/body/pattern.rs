@@ -52,9 +52,16 @@ pub(super) fn pat(ds: &mut Ds<'_>, node: usize, ann: Option<TypeId>) {
             push_pvar(ds, local, span, None);
         }
         NodeKind::PatTuple => {
-            ds.unsupported(span, "a tuple pattern", "14");
-            let local = ds.new_local("_");
-            push_pvar(ds, local, span, None);
+            let kids = ds.kids(node);
+            let (_, ctor) = ds.tuple_def(kids.len(), span);
+            let mut seq: Vec<Task> = kids.iter().map(|&k| Task::Pat(k, None)).collect();
+            seq.push(Task::Node {
+                kind: Kind::PCtor,
+                payload: ctor.raw(),
+                span,
+                children: kids.len(),
+            });
+            ds.push_seq(seq);
         }
         _ => {
             ds.bug(

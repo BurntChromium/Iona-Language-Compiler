@@ -329,9 +329,15 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                 });
             }
             NodeKind::TyTuple => {
+                let kids = ds.kids(node);
                 let span = ds.span(node);
-                ds.unsupported(span, "a tuple type", "14");
-                return None;
+                let (data, _) = ds.tuple_def(kids.len(), span);
+                let mut ty = ds.program.types.intern(Ty::Data(data));
+                for kid in kids {
+                    let arg = translate(ds, kid)?;
+                    ty = ds.program.types.intern(Ty::Apply(ty, arg));
+                }
+                break ty;
             }
             NodeKind::TyDual => {
                 let span = ds.span(node);
