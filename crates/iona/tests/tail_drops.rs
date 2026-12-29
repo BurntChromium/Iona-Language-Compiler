@@ -42,8 +42,8 @@ const BODY: &str = "type Body { x : Int, y : Int }\n";
 #[test]
 fn a_record_accumulator_is_dropped_before_the_call() {
     let text = format!(
-        "{BODY}fn run (s : Body) (n : Int) -> Int = if n == 0 {{ 0 }} else {{ run (Body {{ x = s.x + 1, y = 2 }}) (n - 1) }}\n\
-         fn main () -> Int = run (Body {{ x = 1, y = 2 }}) 300000\n"
+        "{BODY}partial fn run (s : Body) (n : Int) -> Int = if n == 0 {{ 0 }} else {{ run (Body {{ x = s.x + 1, y = 2 }}) (n - 1) }}\n\
+         partial fn main () -> Int = run (Body {{ x = 1, y = 2 }}) 300000\n"
     );
     check("record", &text, "0", 4);
 }
@@ -51,8 +51,8 @@ fn a_record_accumulator_is_dropped_before_the_call() {
 #[test]
 fn a_list_accumulator_is_dropped_before_the_call() {
     let text = "type L { | Nil | Cons Int L }\n\
-         fn f (n : Int) (l : L) -> Int = if n == 0 { 0 } else { f (n - 1) (Cons n Nil) }\n\
-         fn main () -> Int = f 300000 Nil\n";
+         partial fn f (n : Int) (l : L) -> Int = if n == 0 { 0 } else { f (n - 1) (Cons n Nil) }\n\
+         partial fn main () -> Int = f 300000 Nil\n";
     check("list", text, "0", 6);
 }
 
@@ -60,8 +60,8 @@ fn a_list_accumulator_is_dropped_before_the_call() {
 fn a_nested_sum_accumulator_is_dropped_before_the_call() {
     let text = format!(
         "{BODY}type Opt {{ | None | Some Body }}\n\
-         fn g (n : Int) (o : Opt) -> Int = if n == 0 {{ 0 }} else {{ g (n - 1) (Some (Body {{ x = n, y = 1 }})) }}\n\
-         fn main () -> Int = g 300000 None\n"
+         partial fn g (n : Int) (o : Opt) -> Int = if n == 0 {{ 0 }} else {{ g (n - 1) (Some (Body {{ x = n, y = 1 }})) }}\n\
+         partial fn main () -> Int = g 300000 None\n"
     );
     check("nested", &text, "0", 6);
 }
@@ -69,19 +69,19 @@ fn a_nested_sum_accumulator_is_dropped_before_the_call() {
 #[test]
 fn a_match_binder_not_moved_is_dropped_before_the_call() {
     let text = "type L { | Nil | Cons Int L }\n\
-         fn h (n : Int) (l : L) -> Int = if n == 0 { 0 } else { match l {\n\
+         partial fn h (n : Int) (l : L) -> Int = if n == 0 { 0 } else { match l {\n\
            | Nil -> h (n - 1) Nil\n\
            | Cons x t -> h (n - 1) (Cons (x + 1) Nil)\n\
          } }\n\
-         fn main () -> Int = h 300000 (Cons 1 Nil)\n";
+         partial fn main () -> Int = h 300000 (Cons 1 Nil)\n";
     check("binder", text, "0", 8);
 }
 
 #[test]
 fn a_value_used_in_one_branch_is_dropped_in_the_other() {
     let text = format!(
-        "{BODY}fn k (n : Int) (s : Body) -> Int = if n == 0 {{ s.x }} else {{ k (n - 1) (Body {{ x = n, y = 1 }}) }}\n\
-         fn main () -> Int = k 300000 (Body {{ x = 7, y = 1 }})\n"
+        "{BODY}partial fn k (n : Int) (s : Body) -> Int = if n == 0 {{ s.x }} else {{ k (n - 1) (Body {{ x = n, y = 1 }}) }}\n\
+         partial fn main () -> Int = k 300000 (Body {{ x = 7, y = 1 }})\n"
     );
     // The last body built is the one at n = 1, whose x is 1.
     check("one_branch", &text, "1", 6);
@@ -90,8 +90,8 @@ fn a_value_used_in_one_branch_is_dropped_in_the_other() {
 #[test]
 fn a_let_local_dead_at_the_call_is_dropped_before_it() {
     let text = format!(
-        "{BODY}fn m (n : Int) -> Int = {{\n  let b = Body {{ x = n, y = 2 }}\n  if n == 0 {{ 0 }} else {{ m (n - 1) }}\n}}\n\
-         fn main () -> Int = m 300000\n"
+        "{BODY}partial fn m (n : Int) -> Int = {{\n  let b = Body {{ x = n, y = 2 }}\n  if n == 0 {{ 0 }} else {{ m (n - 1) }}\n}}\n\
+         partial fn main () -> Int = m 300000\n"
     );
     check("let_local", &text, "0", 6);
 }
@@ -99,9 +99,9 @@ fn a_let_local_dead_at_the_call_is_dropped_before_it() {
 #[test]
 fn mutual_recursion_drops_the_frame_before_each_call() {
     let text = format!(
-        "{BODY}fn ev (n : Int) (s : Body) -> Int = if n == 0 {{ s.x }} else {{ od (n - 1) (Body {{ x = s.x + 1, y = 2 }}) }}\n\
-         fn od (n : Int) (s : Body) -> Int = if n == 0 {{ s.x }} else {{ ev (n - 1) (Body {{ x = s.x + 1, y = 2 }}) }}\n\
-         fn main () -> Int = ev 300000 (Body {{ x = 0, y = 1 }})\n"
+        "{BODY}partial fn ev (n : Int) (s : Body) -> Int = if n == 0 {{ s.x }} else {{ od (n - 1) (Body {{ x = s.x + 1, y = 2 }}) }}\n\
+         partial fn od (n : Int) (s : Body) -> Int = if n == 0 {{ s.x }} else {{ ev (n - 1) (Body {{ x = s.x + 1, y = 2 }}) }}\n\
+         partial fn main () -> Int = ev 300000 (Body {{ x = 0, y = 1 }})\n"
     );
     check("mutual", &text, "300000", 6);
 }
@@ -109,8 +109,8 @@ fn mutual_recursion_drops_the_frame_before_each_call() {
 #[test]
 fn a_tail_call_passing_a_reference_parameter_is_a_loop() {
     let text = format!(
-        "{BODY}fn last (b : view Body) (n : Int) -> Int = if n == 0 {{ b.x }} else {{ last b (n - 1) }}\n\
-         fn main () -> Int = {{\n  let b = Body {{ x = 42, y = 0 }}\n  last b 300000\n}}\n"
+        "{BODY}partial fn last (b : view Body) (n : Int) -> Int = if n == 0 {{ b.x }} else {{ last b (n - 1) }}\n\
+         partial fn main () -> Int = {{\n  let b = Body {{ x = 42, y = 0 }}\n  last b 300000\n}}\n"
     );
     check("ref_param", &text, "42", 6);
 }
@@ -120,17 +120,17 @@ fn a_tail_call_passing_a_reference_to_a_local_is_not_made_early() {
     // The call borrows the local `b`, so `b` outlives the call: the value is read before the frame
     // is gone, and the result is still the local's field.
     let text = format!(
-        "{BODY}fn last (b : view Body) (n : Int) -> Int = if n == 0 {{ b.x }} else {{ last b (n - 1) }}\n\
-         fn w (n : Int) -> Int = {{\n  let b = Body {{ x = n, y = 2 }}\n  last b 5\n}}\n\
-         fn main () -> Int = w 7 + w 1\n"
+        "{BODY}partial fn last (b : view Body) (n : Int) -> Int = if n == 0 {{ b.x }} else {{ last b (n - 1) }}\n\
+         partial fn w (n : Int) -> Int = {{\n  let b = Body {{ x = n, y = 2 }}\n  last b 5\n}}\n\
+         partial fn main () -> Int = w 7 + w 1\n"
     );
     check("ref_local", &text, "8", 1000);
 }
 
 #[test]
 fn a_self_tail_loop_allocates_nothing() {
-    let text = "fn loop (n : Int) (a : Int) -> Int = if n == 0 { a } else { loop (n - 1) (a + n) }\n\
-         fn main () -> Int = loop 1000 0\n";
+    let text = "partial fn loop (n : Int) (a : Int) -> Int = if n == 0 { a } else { loop (n - 1) (a + n) }\n\
+         partial fn main () -> Int = loop 1000 0\n";
     let (got, heap) = run("loop", text);
     assert_eq!(got, "500500");
     assert_eq!(heap.allocations, 0);
@@ -140,14 +140,14 @@ fn a_self_tail_loop_allocates_nothing() {
 fn a_block_let_at_one_tail_site_is_released_there() {
     // The block's `z` is in scope at one site only: the shared block of `f` must not release it.
     let text = "type L { | Nil | Cons Int L }\n\
-         fn f (k : Int) -> Int = if k == 0 { 0 } else {\n\
+         partial fn f (k : Int) -> Int = if k == 0 { 0 } else {\n\
            let v = Cons 1 Nil\n\
            match k % 2 {\n\
              | 0 -> { let z = 5; f (k - z + 4) }\n\
              | _ -> f (k - 1)\n\
            }\n\
          }\n\
-         fn main () -> Int = f 10\n";
+         partial fn main () -> Int = f 10\n";
     check("block_let_site", text, "0", 8);
 }
 
@@ -158,8 +158,8 @@ fn a_tail_call_whose_value_argument_borrows_a_temporary_stays_a_tail_call() {
     let text = "type P { x : Int, y : Int }\n\
          fn fst (p : view P) -> view Int = p.x\n\
          fn show (n : view Int) -> Int = n + 0\n\
-         fn f (n : Int) -> Int = if n == 0 { 0 } else { f (n - 1 + show (fst (P { x = 0, y = 0 }))) }\n\
-         fn main () -> Int = f 1100000\n";
+         partial fn f (n : Int) -> Int = if n == 0 { 0 } else { f (n - 1 + show (fst (P { x = 0, y = 0 }))) }\n\
+         partial fn main () -> Int = f 1100000\n";
     check("tail_value_argument", text, "0", 8);
 }
 
@@ -169,9 +169,9 @@ fn a_tail_call_that_borrows_a_temporary_keeps_its_frame_and_its_value() {
     // keeps its record alive until it returns, so the peak grows with the iterations, as it should.
     // The frames of the recursion are still within the limit, so the value is the one the loop gives.
     let text = "type P { x : Int, y : Int }\n\
-         fn pass (p : view P) -> Int = h (p.x - 1)\n\
-         fn h (n : Int) -> Int = if n == 0 { 0 } else { pass (P { x = n, y = 0 }) }\n\
-         fn main () -> Int = h 300000\n";
+         partial fn pass (p : view P) -> Int = h (p.x - 1)\n\
+         partial fn h (n : Int) -> Int = if n == 0 { 0 } else { pass (P { x = n, y = 0 }) }\n\
+         partial fn main () -> Int = h 300000\n";
     let (got, heap) = run("tail_borrowed_temporary", text);
     assert_eq!(got, "0");
     assert!(

@@ -79,15 +79,15 @@ pub fn long_line_errors(n: usize) -> String {
 pub fn owned_list(n: usize) -> String {
     format!(
         "(data List (Nil) (Cons (head Int) (tail List)))
-(fn build ((n Int)) List
+(partial (fn build ((n Int)) List
   (match (call eq (copy n) 0)
     ((True) (new Nil))
-    ((False) (new Cons (copy n) (call build (call sub (copy n) 1))))))
+    ((False) (new Cons (copy n) (call build (call sub (copy n) 1)))))))
 (fn sum ((l List)) Int
   (match (move l)
     ((Nil) 0)
     ((Cons (bind h Int) (bind t List)) (call add (move h) (call sum (move t))))))
-(fn main () Int (call sum (call build {n})))
+(partial (fn main () Int (call sum (call build {n}))))
 "
     )
 }

@@ -243,8 +243,8 @@ fn generate(rng: &mut Rng) -> Program {
         "type L { | Nil | Cons Int L }\n\
          fn sum (l : view L) -> Int = match l { | Nil -> 0 | Cons h t -> h + sum t }\n\
          fn len (l : view L) (j : Int) (acc : Int) -> Int = match l { | Nil -> acc + j | Cons h t -> len t j (acc + h) }\n\
-         fn g (m : Int) (v : L) -> Int = if m == 0 { sum v } else { f (m - 1) (sum v) }\n\
-         fn f (n : Int) (k : Int) -> Int = if n == 0 { k } else {\n",
+         partial fn g (m : Int) (v : L) -> Int = if m == 0 { sum v } else { f (m - 1) (sum v) }\n\
+         partial fn f (n : Int) (k : Int) -> Int = if n == 0 { k } else {\n",
     );
     for i in 0..lets {
         text.push_str(&format!("  let v{i} = Cons {i} Nil\n"));
@@ -369,7 +369,10 @@ fn random_tail_programs_agree_with_rust_and_stay_bounded() {
     for seed in 0..seeds {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32);
         let program = generate(&mut rng);
-        let text = format!("{}fn main () -> Int = f {ITERATIONS} 0\n", program.text);
+        let text = format!(
+            "{}partial fn main () -> Int = f {ITERATIONS} 0\n",
+            program.text
+        );
         let (got, heap) = run(&format!("seed{seed}"), &text);
         let want = program.expected(ITERATIONS);
         assert_eq!(got, want.to_string(), "seed {seed}: wrong result\n{text}");

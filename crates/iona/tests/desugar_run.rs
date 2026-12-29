@@ -111,7 +111,8 @@ fn or_evaluates_its_right_operand_when_the_left_is_false() {
 fn if_evaluates_only_the_branch_its_condition_chooses() {
     let taken = with_deep("partial fn main () -> Int = if True { 1 } else { deep(1000000000) }\n");
     assert_eq!(outcome("if_true", &taken), Outcome::Value("1".into()));
-    let not_taken = with_deep("partial fn main () -> Int = if False { deep(1000000000) } else { 2 }\n");
+    let not_taken =
+        with_deep("partial fn main () -> Int = if False { deep(1000000000) } else { 2 }\n");
     assert_eq!(outcome("if_false", &not_taken), Outcome::Value("2".into()));
 }
 

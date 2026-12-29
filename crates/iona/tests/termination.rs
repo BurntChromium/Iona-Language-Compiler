@@ -214,17 +214,19 @@ fn the_check_is_enforced_by_default() {
 }
 
 fn rejected_surface(name: &str, text: &str) -> Vec<String> {
-    let dir: PathBuf = std::env::temp_dir().join(format!(
-        "iona-termination-{name}-{}",
-        std::process::id()
-    ));
+    let dir: PathBuf =
+        std::env::temp_dir().join(format!("iona-termination-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("input.iona");
     std::fs::write(&path, text).unwrap();
     let mut map = SourceMap::new();
     let read = load_program(&mut map, &path).expect("the file reads");
     std::fs::remove_dir_all(&dir).ok();
-    assert!(read.bugs.is_empty(), "{name}: a compiler bug: {:?}", read.bugs);
+    assert!(
+        read.bugs.is_empty(),
+        "{name}: a compiler bug: {:?}",
+        read.bugs
+    );
     assert!(
         read.diagnostics.iter().all(|d| d.code != Code::SyntaxError),
         "{name}: syntax error: {:?}",
@@ -257,7 +259,10 @@ partial fn a (n : Int) -> Int = if n <= 0 { 0 } else { b (n - 1) }
 partial fn b (n : Int) -> Int = inc (a n)
 partial fn main () -> Int = a 3
 ";
-    assert_eq!(rejected_surface("partial-calls-both", text), Vec::<String>::new());
+    assert_eq!(
+        rejected_surface("partial-calls-both", text),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -274,10 +279,8 @@ fn fill_n (n : Int) -> Int = {
 fn main () -> Int = fill_n 5
 ";
     assert_eq!(rejected_surface("for-total", text), Vec::<String>::new());
-    let dir: PathBuf = std::env::temp_dir().join(format!(
-        "iona-termination-for-run-{}",
-        std::process::id()
-    ));
+    let dir: PathBuf =
+        std::env::temp_dir().join(format!("iona-termination-for-run-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("input.iona");
     std::fs::write(&path, text).unwrap();

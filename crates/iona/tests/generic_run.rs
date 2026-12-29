@@ -83,8 +83,8 @@ fn a_binder_copied_out_of_a_generic_match_is_leak_free_at_both_instances() {
 
 #[test]
 fn a_generic_self_tail_call_runs_a_million_iterations_at_two_instances() {
-    let text = "fn count[A] (n : Int) (acc : Int) (x : A) -> Int = if n == 0 { acc } else { count (n - 1) (acc + 1) x }\n\
-                fn main () -> Int = count 1000000 0 True + count 1000000 0 (1 + 1)\n";
+    let text = "partial fn count[A] (n : Int) (acc : Int) (x : A) -> Int = if n == 0 { acc } else { count (n - 1) (acc + 1) x }\n\
+                partial fn main () -> Int = count 1000000 0 True + count 1000000 0 (1 + 1)\n";
     assert_eq!(run_value("self_tail", text), "2000000");
 }
 
@@ -92,9 +92,9 @@ fn a_generic_self_tail_call_runs_a_million_iterations_at_two_instances() {
 fn a_generic_mutual_tail_call_runs_a_million_iterations() {
     let text = "type Box[A] {\n  | Full A\n  | Empty\n}\n\
                 fn ignore[A] (x : A) -> Int = 0\n\
-                fn ev[A] (n : Int) (d : A) -> Int = if n == 0 { ignore d + 1 } else { od (n - 1) d }\n\
-                fn od[A] (n : Int) (d : A) -> Int = if n == 0 { 0 } else { ev (n - 1) d }\n\
-                fn main () -> Int = ev 1000000 True + od 1000001 (Full 2)\n";
+                partial fn ev[A] (n : Int) (d : A) -> Int = if n == 0 { ignore d + 1 } else { od (n - 1) d }\n\
+                partial fn od[A] (n : Int) (d : A) -> Int = if n == 0 { 0 } else { ev (n - 1) d }\n\
+                partial fn main () -> Int = ev 1000000 True + od 1000001 (Full 2)\n";
     assert_eq!(run_value("mutual_tail", text), "2");
 }
 

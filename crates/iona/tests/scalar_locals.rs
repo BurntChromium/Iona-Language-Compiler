@@ -68,8 +68,8 @@ fn an_int_match_binder_and_a_tag_local_need_no_release() {
 
 #[test]
 fn a_scalar_tail_loop_runs_in_constant_stack() {
-    let text = "fn sum (n : Int) (acc : Int) -> Int = if n == 0 { acc } else {\n  let k = n - 1\n  let s = acc + n\n  sum k s\n}\n\
-         fn main () -> Int = sum 300000 0\n";
+    let text = "partial fn sum (n : Int) (acc : Int) -> Int = if n == 0 { acc } else {\n  let k = n - 1\n  let s = acc + n\n  sum k s\n}\n\
+         partial fn main () -> Int = sum 300000 0\n";
     // 1 + 2 + ... + 300000.
     assert_eq!(run_value("scalar_loop", text), "45000150000");
 }
@@ -78,8 +78,8 @@ fn a_scalar_tail_loop_runs_in_constant_stack() {
 fn a_scalar_tail_loop_with_a_tag_local_runs_in_constant_stack() {
     let text = "type Color { | Red | Green }\n\
          fn step (c : Color) -> Int = match c {\n  | Red -> 1\n  | Green -> 2\n}\n\
-         fn count (n : Int) (acc : Int) -> Int = if n == 0 { acc } else {\n  let c = if n - (n / 2) * 2 == 0 { Red } else { Green }\n  let d = step c\n  count (n - 1) (acc + d)\n}\n\
-         fn main () -> Int = count 300000 0\n";
+         partial fn count (n : Int) (acc : Int) -> Int = if n == 0 { acc } else {\n  let c = if n - (n / 2) * 2 == 0 { Red } else { Green }\n  let d = step c\n  count (n - 1) (acc + d)\n}\n\
+         partial fn main () -> Int = count 300000 0\n";
     // Half the iterations add 1 and half add 2: 150000 + 300000.
     assert_eq!(run_value("tag_loop", text), "450000");
 }
@@ -87,8 +87,8 @@ fn a_scalar_tail_loop_with_a_tag_local_runs_in_constant_stack() {
 #[test]
 fn a_heap_local_beside_scalars_is_still_released_in_a_tail_loop() {
     let text = "type Body { x : Int, y : Int }\n\
-         fn run (n : Int) (acc : Int) -> Int = if n == 0 { acc } else {\n  let b = Body { x = n, y = 1 }\n  let k = n - 1\n  let s = acc + b.x\n  run k s\n}\n\
-         fn main () -> Int = run 300000 0\n";
+         partial fn run (n : Int) (acc : Int) -> Int = if n == 0 { acc } else {\n  let b = Body { x = n, y = 1 }\n  let k = n - 1\n  let s = acc + b.x\n  run k s\n}\n\
+         partial fn main () -> Int = run 300000 0\n";
     assert_eq!(run_value("heap_beside_scalars", text), "45000150000");
 }
 
@@ -105,8 +105,8 @@ fn a_record_of_only_scalars_is_still_a_heap_value_and_is_released() {
 fn a_scalar_moved_out_of_a_match_arm_is_correct() {
     let text = "type L { | Nil | Cons Int L }\n\
          fn total (l : L) (acc : Int) -> Int = match l {\n  | Nil -> acc\n  | Cons x t -> total t (acc + x)\n}\n\
-         fn build (n : Int) (acc : L) -> L = if n == 0 { acc } else { build (n - 1) (Cons n acc) }\n\
-         fn main () -> Int = total (build 1000 Nil) 0\n";
+         partial fn build (n : Int) (acc : L) -> L = if n == 0 { acc } else { build (n - 1) (Cons n acc) }\n\
+         partial fn main () -> Int = total (build 1000 Nil) 0\n";
     // 1 + 2 + ... + 1000.
     assert_eq!(run_value("scalar_match_binder", text), "500500");
 }

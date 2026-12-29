@@ -140,9 +140,9 @@ fn methods_call_one_another_and_read_their_receiver() {
     value(
         "calls_between_methods",
         "type Node {\n  v : Int\n\
-         \x20 pub fn total (self : view Self) (n : Int) -> Int = if n == 0 { self.v } else { self.step n }\n\
-         \x20 fn step (self : view Self) (n : Int) = self.total (n - 1) + self.v\n}\n\
-         fn main () -> Int = (Node { v = 5 }).total 3\n",
+         \x20 pub partial fn total (self : view Self) (n : Int) -> Int = if n == 0 { self.v } else { self.step n }\n\
+         \x20 partial fn step (self : view Self) (n : Int) = self.total (n - 1) + self.v\n}\n\
+         partial fn main () -> Int = (Node { v = 5 }).total 3\n",
         "20",
     );
 }
@@ -152,8 +152,8 @@ fn a_method_that_tail_calls_itself_runs_a_million_iterations_in_constant_stack()
     value(
         "method_tail_loop",
         "type Loop {\n  step : Int\n\
-         \x20 pub fn count (self : view Self) (n : Int) (acc : Int) -> Int = if n == 0 { acc } else { self.count (n - 1) (acc + self.step) }\n}\n\
-         fn main () -> Int = (Loop { step = 2 }).count 1000000 0\n",
+         \x20 pub partial fn count (self : view Self) (n : Int) (acc : Int) -> Int = if n == 0 { acc } else { self.count (n - 1) (acc + self.step) }\n}\n\
+         partial fn main () -> Int = (Loop { step = 2 }).count 1000000 0\n",
         "2000000",
     );
 }
@@ -163,9 +163,9 @@ fn mutually_recursive_methods_run_to_their_value() {
     value(
         "mutual_methods",
         "type Parity {\n  seed : Int\n\
-         \x20 pub fn even (self : view Self) (n : Int) -> Int = if n == 0 { 1 } else { self.odd (n - 1) }\n\
-         \x20 pub fn odd (self : view Self) (n : Int) -> Int = if n == 0 { 0 } else { self.even (n - 1) }\n}\n\
-         fn main () -> Int = (Parity { seed = 0 }).even 1000001 + (Parity { seed = 0 }).odd 7\n",
+         \x20 pub partial fn even (self : view Self) (n : Int) -> Int = if n == 0 { 1 } else { self.odd (n - 1) }\n\
+         \x20 pub partial fn odd (self : view Self) (n : Int) -> Int = if n == 0 { 0 } else { self.even (n - 1) }\n}\n\
+         partial fn main () -> Int = (Parity { seed = 0 }).even 1000001 + (Parity { seed = 0 }).odd 7\n",
         "1",
     );
 }

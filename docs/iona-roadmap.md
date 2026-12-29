@@ -278,19 +278,25 @@ the features that need both. One item is worked on at a time, in this order.
      `NonZeroInt.new`/`get`), and nonzero integer literal typing for `Lang::NonZeroInt` (`362887d`).
      `Float` NaN comparisons return `0` in `iona_bc::eval`. Left: whole-VM tagged `i63`
      representation cutover (literals, comparisons, indices, printing).
-- [ ] **17. Build: termination (demo slice).** Stratified termination
+- [x] **17. Build: termination (demo slice).** Stratified termination
   ([design revisions](iona-design-revisions.md#totality-termination-concurrency-and-failure)):
   built-in total iteration over finite ranges and collections (`for`/`fold`/ranges, replacing
   `int_pred` boilerplate), structural recursion on ADTs (with non-recursive `Vec.push`), and
-  `partial fn` as an orthogonal qualifier (not a host effect) for general recursion. Until it runs,
-  totality is assumed rather than checked. (Comptime and `Chan[S]` parts in Phase B `17 (rest)`.)
-  - *First slice done, switched off:* the size-change check for structural descent
-    ([`terminate::ENFORCED`](../crates/iona-check/src/terminate.rs)). It flags 29 of 220
-    programs, mostly `Int` countdowns (to be handled by total `for`/`fold`/ranges and `partial fn`).
-  - *`Def::partial` column done:* `iona_core::Def::partial` (orthogonal to host effect rows) and
-    `terminate::check_component` skipping `partial` defs while rejecting total calls to `partial`
-    callees (`eeecb2e`). Left: surface `partial fn` / `for` / range syntax, migrating countdowns,
-    and flipping `ENFORCED = true`.
+  `partial fn` as an orthogonal qualifier (not a host effect) for general recursion. (Comptime and
+  `Chan[S]` parts in Phase B `17 (rest)`.)
+  - *`partial fn` & cross-SCC checking done:* contextual `partial fn` in surface syntax
+    (top-level, type members, traits, impls), `(partial (fn ...))` in the textual core reader,
+    `Def::partial` lowered in `iona-desugar` (with test wrappers marked `partial`), and
+    `iona-check` rejecting total-calls-partial both within and across SCCs.
+  - *Evidence & Paterson precision done:* `Own` resolves concrete trait method calls using carried
+    `Evidence::Impl` (fixing false cycles in `std/string.iona`) and skips cycle edges for
+    `Evidence::Param` per the Paterson conditions.
+  - *Total `for` / range loops done:* `..` (`TokenKind::DotDot`) and `for p in start..end { body }`
+    across `iona-syntax`, `iona-core`, `iona-resolve`, `iona-desugar`, `iona-infer`, `iona-check`,
+    `iona-sir`, and `iona-mir` (counted loop, O(1) stack, terminating by construction).
+  - *Library migration & enforcement done:* `std/vec.iona` `Vec.push` and `std/string.iona`
+    `string_push` are non-recursive, `std/string.iona` `copy_run` uses `for k in i..n`, test
+    countdown helpers are marked `partial fn`, and `terminate::ENFORCED = true`.
 - [ ] **16. Build: effects and resources (demo slice).** Host-only effect rows (`! { ... }`, no
   `host.` prefix and no `Div` or internal path effects mixed in), `!!` inferred per strongly
   connected component, Koka-style open function values (`{ℓ₁ | ?r}` on callback values while

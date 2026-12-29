@@ -279,9 +279,9 @@ const SQUARE: &str = "type Sq {\n  s : Int\n}\n\
 #[test]
 fn a_self_tail_call_with_evidence_runs_in_constant_stack() {
     let text = format!(
-        "{AREA}{SQUARE}fn loop[T] (x : view T) (n : Int) (acc : Int) -> Int where T : Area = \
+        "{AREA}{SQUARE}partial fn loop[T] (x : view T) (n : Int) (acc : Int) -> Int where T : Area = \
          if n == 0 {{ acc }} else {{ loop x (n - 1) (acc + x.area) }}\n\
-         fn main () -> Int = loop (Sq {{ s = 1 }}) 3000000 0\n"
+         partial fn main () -> Int = loop (Sq {{ s = 1 }}) 3000000 0\n"
     );
     assert_eq!(run_value("self_evidence", &text), "3000000");
 }
@@ -289,32 +289,32 @@ fn a_self_tail_call_with_evidence_runs_in_constant_stack() {
 #[test]
 fn a_mutual_tail_call_with_evidence_runs_in_constant_stack() {
     let text = format!(
-        "{AREA}{SQUARE}fn ev[T] (x : view T) (n : Int) (acc : Int) -> Int where T : Area = \
+        "{AREA}{SQUARE}partial fn ev[T] (x : view T) (n : Int) (acc : Int) -> Int where T : Area = \
          if n == 0 {{ acc }} else {{ od x (n - 1) (acc + x.area) }}\n\
-         fn od[T] (x : view T) (n : Int) (acc : Int) -> Int where T : Area = \
+         partial fn od[T] (x : view T) (n : Int) (acc : Int) -> Int where T : Area = \
          if n == 0 {{ acc }} else {{ ev x (n - 1) (acc + x.area) }}\n\
-         fn main () -> Int = ev (Sq {{ s = 1 }}) 3000000 0\n"
+         partial fn main () -> Int = ev (Sq {{ s = 1 }}) 3000000 0\n"
     );
     assert_eq!(run_value("mutual_evidence", &text), "3000000");
 }
 
 #[test]
 fn a_method_that_recurses_through_its_trait_runs_in_constant_stack() {
-    let text = "trait Walk {\n  fn walk (self : view Self) (n : Int) (acc : Int) -> Int\n}\n\
+    let text = "trait Walk {\n  partial fn walk (self : view Self) (n : Int) (acc : Int) -> Int\n}\n\
                 type Sq {\n  s : Int\n}\n\
-                impl Walk for Sq {\n  fn walk (self : view Sq) (n : Int) (acc : Int) -> Int = \
+                impl Walk for Sq {\n  partial fn walk (self : view Sq) (n : Int) (acc : Int) -> Int = \
                 if n == 0 { acc } else { self.walk (n - 1) (acc + self.s) }\n}\n\
-                fn main () -> Int = (Sq { s = 1 }).walk 3000000 0\n";
+                partial fn main () -> Int = (Sq { s = 1 }).walk 3000000 0\n";
     assert_eq!(run_value("through_trait", text), "3000000");
 }
 
 #[test]
 fn a_tail_call_with_evidence_at_several_sites_runs_in_constant_stack() {
     let text = format!(
-        "{AREA}{SQUARE}fn walk[T] (x : view T) (n : Int) (acc : Int) -> Int where T : Area = \
+        "{AREA}{SQUARE}partial fn walk[T] (x : view T) (n : Int) (acc : Int) -> Int where T : Area = \
          if n == 0 {{ acc }} else {{ if n == 1 {{ walk x (n - 1) (acc + 1) }} else {{ \
          walk x (n - 1) (acc + x.area) }} }}\n\
-         fn main () -> Int = walk (Sq {{ s = 1 }}) 3000000 0\n"
+         partial fn main () -> Int = walk (Sq {{ s = 1 }}) 3000000 0\n"
     );
     assert_eq!(run_value("several_sites", &text), "3000000");
 }
@@ -668,9 +668,9 @@ fn a_tail_loop_over_a_generic_implementation_runs_three_million_steps() {
         run_value(
             "self_tail_loop",
             &format!(
-                "{AREA_SELF}fn spin[A] (x : view A) (n : Int) -> Int where A : Area = \
+                "{AREA_SELF}partial fn spin[A] (x : view A) (n : Int) -> Int where A : Area = \
                  if n == 0 {{ x.area }} else {{ spin x (n - 1) }}\n\
-                 fn main () -> Int = spin (Box {{ v = Box {{ v = Box {{ v = Sq {{ s = 3 }} }} }} }}) 3000000\n"
+                 partial fn main () -> Int = spin (Box {{ v = Box {{ v = Box {{ v = Sq {{ s = 3 }} }} }} }}) 3000000\n"
             ),
         ),
         "12"

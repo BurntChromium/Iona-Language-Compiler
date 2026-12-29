@@ -181,9 +181,9 @@ fn many_fields(n: usize) -> String {
 fn long_arm(n: usize) -> String {
     let body = format!("{}(copy n){}", "(call add ".repeat(n), " 1)".repeat(n));
     format!(
-        "(fn loop ((n Int) (acc Int)) Int (match (call eq (copy n) 0) \
-         ((True) (copy acc)) ((False) (call loop (call sub (copy n) 1) {body}))))\n\
-         (fn main () Int (call loop 2 0))\n"
+        "(partial (fn loop ((n Int) (acc Int)) Int (match (call eq (copy n) 0) \
+         ((True) (copy acc)) ((False) (call loop (call sub (copy n) 1) {body})))))\n\
+         (partial (fn main () Int (call loop 2 0)))\n"
     )
 }
 

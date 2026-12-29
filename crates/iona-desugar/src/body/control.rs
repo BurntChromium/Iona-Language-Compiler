@@ -194,11 +194,7 @@ pub(super) fn for_expr(ds: &mut Ds<'_>, node: usize) {
             }
         },
         _ => {
-            ds.unsupported(
-                ds.span(pattern),
-                "a non-name pattern in a `for` loop",
-                "17",
-            );
+            ds.unsupported(ds.span(pattern), "a non-name pattern in a `for` loop", "17");
             ds.placeholder(span);
             return;
         }

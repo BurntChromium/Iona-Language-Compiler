@@ -20,12 +20,7 @@ use crate::terminate::{self, Matrix};
 
 /// If `callee` is a trait method and `body.evidence(node)` names a concrete `impl`, return that
 /// implementation's method definition index; otherwise return `callee`.
-pub(crate) fn resolved_callee(
-    program: &Program,
-    body: &Body,
-    node: usize,
-    callee: usize,
-) -> usize {
+pub(crate) fn resolved_callee(program: &Program, body: &Body, node: usize, callee: usize) -> usize {
     if let Some(Owner::Trait { slot, .. }) = program.defs.get(callee).and_then(|d| d.owner)
         && let Some(Evidence::Impl { implementation, .. }) = body.evidence(node).first()
         && let Some(DefKind::Impl { methods, .. }) =
