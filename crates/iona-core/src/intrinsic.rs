@@ -53,6 +53,8 @@ pub enum Primitive {
     SliceCopy,
     BytesCompare,
     SliceSplitMut,
+    ByteToInt,
+    ByteFromInt,
 }
 
 /// The shape of a type an intrinsic takes or returns. A scalar is what the runtime computes on
@@ -86,6 +88,8 @@ pub enum Shape {
     ByteSliceRef(RefMode),
     /// `Split[T]`: two disjoint slices produced by `slice_split_mut`.
     Split,
+    /// `Byte`: an 8-bit unsigned integer value.
+    Byte,
 }
 
 /// One row of the table: an intrinsic's identity, name and signature.
@@ -237,6 +241,18 @@ pub const TABLE: &[Row] = &[
         name: "slice_split_mut",
         params: SLICE_EDIT_INDEX,
         ret: Shape::Split,
+    },
+    Row {
+        prim: Primitive::ByteToInt,
+        name: "byte_to_int",
+        params: &[Shape::Byte],
+        ret: Shape::Scalar(Int),
+    },
+    Row {
+        prim: Primitive::ByteFromInt,
+        name: "byte_from_int",
+        params: &[Shape::Scalar(Int)],
+        ret: Shape::Byte,
     },
     Row {
         prim: Primitive::Add,
@@ -521,6 +537,7 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
                 }
                 _ => false,
             },
+            Shape::Byte => types.is_role(ty, Lang::Byte),
         }
     }
 
@@ -688,6 +705,7 @@ fn shape_name(shape: Shape) -> &'static str {
         Shape::ResultElem => "Result[Unit, T]",
         Shape::ResultBuf => "Result[Unit, Buf[T]]",
         Shape::Split => "Split[T]",
+        Shape::Byte => "Byte",
     }
 }
 

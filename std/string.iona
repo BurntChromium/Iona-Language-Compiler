@@ -14,6 +14,18 @@ pub opaque type Bytes {
   data : Buf[Byte]
   start : Int
   len : Int
+
+  // The number of bytes in the run.
+  pub fn length (self : view Self) -> Int = self.len
+
+  // The byte at an index below the length, if there is one.
+  pub fn byte_at (self : view Self) (i : Int) -> Option[Byte] = {
+    let s = buf_slice self.data
+    match slice_at s (self.start + i) {
+      | Some v -> Some v
+      | None -> None
+    }
+  }
 }
 
 // A string: a run of bytes that is valid UTF-8. A string literal has this type.
@@ -38,6 +50,23 @@ lang "string" pub opaque type String {
 
   // The string of this string's bytes, then the other's. Its cost is linear in the result.
   pub fn concat (self : view Self) (other : view Self) -> Self = string_finish (copy_run (copy_run (string_new (self.bytes.len + other.bytes.len)) (buf_slice self.bytes.data) 0 self.bytes.len) (buf_slice other.bytes.data) 0 other.bytes.len)
+
+  // The substring starting at byte offset `start` with up to `len` bytes, clamped to bounds.
+  // Copies into a fresh buffer so `compare` and `concat` keep their zero-start invariant.
+  pub fn substring (self : view Self) (start : Int) (len : Int) -> Self = {
+    let from = if start < 0 { 0 } else if start > self.bytes.len { self.bytes.len } else { start }
+    let avail = self.bytes.len - from
+    let take = if len < 0 { 0 } else if len > avail { avail } else { len }
+    let out = string_new take
+    string_finish (copy_run out (buf_slice self.bytes.data) (self.bytes.start + from) (self.bytes.start + from + take))
+  }
+
+  // The underlying bytes of this string.
+  pub fn as_bytes (self : view Self) -> Bytes = Bytes {
+    data = self.bytes.data,
+    start = self.bytes.start,
+    len = self.bytes.len,
+  }
 }
 
 // Equality and order are `compare`'s: two strings are equal when it says zero, and the order is its

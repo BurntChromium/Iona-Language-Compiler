@@ -150,7 +150,9 @@ fn intrinsic_op(prim: Primitive, args: &[ValueId]) -> Option<Op> {
         | Primitive::SliceSwap
         | Primitive::SliceCopy
         | Primitive::SliceSplitMut
-        | Primitive::BytesCompare => None,
+        | Primitive::BytesCompare
+        | Primitive::ByteToInt
+        | Primitive::ByteFromInt => None,
     }
 }
 
@@ -1390,6 +1392,19 @@ impl<'c, 'a> Lower<'c, 'a> {
                         }
                         if prim == Primitive::BytesCompare {
                             return Ok(self.bytes_compare_call(&vals));
+                        }
+                        if matches!(prim, Primitive::ByteToInt | Primitive::ByteFromInt) {
+                            let mask = self.const_i64(0xff);
+                            let out = self.e.op1(
+                                self.block,
+                                Ty::I64,
+                                Op::Bin {
+                                    op: BinOp::And,
+                                    a: vals[0],
+                                    b: mask,
+                                },
+                            );
+                            return Ok(out);
                         }
                         let out = self.e.value(Ty::I64);
                         let Some(op) = intrinsic_op(prim, &vals) else {

@@ -276,3 +276,25 @@ fn a_generic_add_bound_runs_at_string() {
     let (d, p) = check_and_run("generic_add", &text);
     assert_eq!(p.as_deref(), Some("321"), "{d}");
 }
+
+#[test]
+fn string_is_in_the_prelude_without_importing() {
+    let text = "fn main () -> String = \"hello\"\n";
+    assert_eq!(printed("prelude_string", text), "hello");
+}
+
+#[test]
+fn substring_slices_and_clamps_bounds() {
+    let text = "fn main () -> String = {\n\
+      let s = \"abcdef\"\n\
+      s.substring 1 3 + \"-\" + s.substring 4 10 + \"-\" + s.substring (-2) 2 + \"-\" + s.substring 9 3\n\
+    }\n";
+    assert_eq!(printed("substring", text), "bcd-ef-ab-");
+}
+
+#[test]
+fn as_bytes_preserves_length() {
+    let text = "fn main () -> Int = \"hello\".as_bytes.length\n";
+    let (d, p) = check_and_run("as_bytes", text);
+    assert_eq!(p.as_deref(), Some("5"), "{d}");
+}

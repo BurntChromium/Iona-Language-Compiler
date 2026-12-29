@@ -160,3 +160,17 @@ fn main () -> Int = {\n  let a : Buf[Int] = buf_new 1\n  let r = buf_push a 1\n 
     assert!(diagnostics > 0, "a slice of Int is not a slice of bytes");
     assert_eq!(printed, None);
 }
+
+#[test]
+fn byte_converts_to_and_from_int() {
+    let text = "import std.internals.buffers with Byte, byte_to_int, byte_from_int\n\
+fn main () -> Int = {\n\
+  let a : Byte = byte_from_int 65\n\
+  let b : Byte = byte_from_int 300\n\
+  byte_to_int a * 1000 + byte_to_int b\n\
+}\n";
+    assert_eq!(
+        check_and_run("byte_conv", text),
+        (0, Some("65044".to_string()))
+    );
+}
