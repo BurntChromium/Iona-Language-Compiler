@@ -87,6 +87,9 @@ impl<'a> Lowering<'a> {
                     item: "15",
                 });
             }
+            CoreTy::Fn(_) => {
+                return Err(bug("a match on a function value", String::new()));
+            }
             CoreTy::Unknown => {
                 return Err(bug(
                     "a type was not inferred before lowering",

@@ -62,6 +62,66 @@ impl AtomId {
     }
 }
 
+/// The id of an interned effect row, an index into [`crate::Types`]'s row table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RowId(u32);
+
+impl RowId {
+    pub fn new(index: usize) -> Self {
+        RowId(u32::try_from(index).expect("row index fits in u32"))
+    }
+
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// The tail of an effect row: closed (`{ ℓ̄ }`) or open with a row parameter (`{ ℓ̄ | e }`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RowTail {
+    Closed,
+    Param { index: u32, name: SymbolId },
+}
+
+/// An interned effect row: a sorted, deduplicated set of host atoms plus a tail.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EffRow {
+    /// Sorted, deduplicated host labels.
+    pub atoms: Box<[AtomId]>,
+    pub tail: RowTail,
+}
+
+impl EffRow {
+    pub fn is_closed(&self) -> bool {
+        matches!(self.tail, RowTail::Closed)
+    }
+
+    pub fn is_empty_closed(&self) -> bool {
+        self.atoms.is_empty() && self.is_closed()
+    }
+
+    /// Formats the row for diagnostics, e.g. `{}` or `{fs.read, net.send | e}`.
+    pub fn show(&self, atoms: &[Atom], symbols: &[String]) -> String {
+        let mut out = String::from("{");
+        for (k, &atom) in self.atoms.iter().enumerate() {
+            if k > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&atoms[atom.index()].show(symbols));
+        }
+        if let RowTail::Param { name, .. } = self.tail {
+            if !self.atoms.is_empty() {
+                out.push_str(" | ");
+            } else {
+                out.push_str("| ");
+            }
+            out.push_str(&symbols[name.index()]);
+        }
+        out.push('}');
+        out
+    }
+}
+
 /// A set of atoms, sorted and without repeats.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EffectRow(Vec<AtomId>);

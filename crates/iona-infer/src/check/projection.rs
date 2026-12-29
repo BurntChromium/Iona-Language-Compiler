@@ -57,6 +57,7 @@ pub(super) fn wake(st: &mut State, program: &Program, index: usize) {
                     _ => return finish(st, index),
                 }
             }
+            Some(Term::Fn(_)) => return finish(st, index),
         }
     };
     if depth as usize >= MAX_PROJECTION_DEPTH {

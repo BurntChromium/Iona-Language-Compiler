@@ -371,6 +371,14 @@ fn cap_of(
         Ty::Int | Ty::Ref(..) | Ty::Unknown => Cap::Plain,
         // Unbounded type parameters and rigid projections default to `Value` (non-strict).
         Ty::Param { .. } | Ty::Proj { .. } => Cap::Value,
+        // Per V2/Syntax.lean: reusable closures are `Value`; `once` closures are `Strict`.
+        Ty::Fn(sig_id) => {
+            if types.fn_sig(sig_id).once {
+                Cap::Strict
+            } else {
+                Cap::Value
+            }
+        }
         Ty::Data(d) => cap_data(d, types, defs, instances, recursive, owners, memo, visiting),
         // An error union's capability is the join of its members'.
         Ty::Union(index) => types
@@ -519,6 +527,29 @@ fn subst(types: &mut Types, ty: TypeId, args: &[TypeId], unknown: TypeId) -> Typ
                 stack.push((t, true));
                 stack.push((inner, false));
             }
+            Ty::Fn(sig_id) if ready => {
+                let sig = types.fn_sig(sig_id).clone();
+                let params = sig.params.iter().map(|p| memo[p]).collect();
+                let ret = memo[&sig.ret];
+                let out = types.intern_fn(crate::types::FnSig {
+                    params,
+                    ret,
+                    row: sig.row,
+                    once: sig.once,
+                    partial: sig.partial,
+                });
+                memo.insert(t, out);
+            }
+            Ty::Fn(sig_id) => {
+                let sig = types.fn_sig(sig_id);
+                let ret = sig.ret;
+                let params: Vec<TypeId> = sig.params.to_vec();
+                stack.push((t, true));
+                stack.push((ret, false));
+                for p in params {
+                    stack.push((p, false));
+                }
+            }
             _ => {
                 memo.insert(t, t);
             }
@@ -539,6 +570,11 @@ pub fn has_param(types: &Types, ty: TypeId) -> bool {
             }
             Ty::Ref(_, inner) => stack.push(inner),
             Ty::Proj { of, .. } => stack.push(of),
+            Ty::Fn(sig_id) => {
+                let sig = types.fn_sig(sig_id);
+                stack.extend(sig.params.iter().copied());
+                stack.push(sig.ret);
+            }
             Ty::Int | Ty::Data(_) | Ty::Union(_) | Ty::Unknown => {}
         }
     }
@@ -570,6 +606,8 @@ fn mentions(types: &Types, root: TypeId, from: usize, edges: &mut [Vec<(usize, b
                 stack.extend(args);
             }
             Ty::Proj { of, .. } => stack.push(of),
+            // Function types break recursive data-type cycles; they are always Cap::Value/Strict.
+            Ty::Fn(_) => {}
             Ty::Int | Ty::Param { .. } | Ty::Unknown => {}
         }
     }

@@ -12,7 +12,23 @@ use std::collections::{HashMap, HashSet};
 
 use iona_base::Span;
 use iona_base::limits::MAX_SYNTAX_NESTING;
-use iona_core::{DefId, Program, RefMode, SymbolId, Ty, TypeId, Types};
+use iona_core::{DefId, FnSig, Program, RefMode, SymbolId, Ty, TypeId, Types};
+
+use crate::rows::{FrozenRow, RowFreezeMemo, RowVar, RowVars};
+
+/// Index into [`Vars::fns`], keeping [`Term`] small and `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FnTermId(u32);
+
+/// A function type inside inference: parameter vars, return var, effect row var, and flags.
+#[derive(Clone, Debug)]
+pub struct FnTerm {
+    pub params: Vec<Var>,
+    pub ret: Var,
+    pub row: RowVar,
+    pub once: bool,
+    pub partial: bool,
+}
 
 /// The tag of a waiting item that is a projection, by its index in [`Vars::projs`]. A projection
 /// waits on the variable of the type it projects from; the tag sits above the index of a field read
@@ -67,6 +83,8 @@ pub enum Term {
         of: Var,
         span: Option<Span>,
     },
+    /// A first-class function type `(params) -> ret ! row`, indexed into [`Vars::fns`].
+    Fn(FnTermId),
     /// The type of something that already has an error. It unifies with everything, so one
     /// mistake gives one diagnostic.
     Err,
@@ -100,6 +118,10 @@ pub struct Vars {
     /// loose unification is off, and the mode of a reference is compared. Set once, before any
     /// unification.
     pub exact: bool,
+    /// Effect row variables unified alongside type variables.
+    pub rows: RowVars,
+    /// Side table of function terms referenced by [`Term::Fn`].
+    pub fns: Vec<FnTerm>,
     parent: Vec<u32>,
     term: Vec<Option<Term>>,
     /// The deferred items waiting for each representative to be bound, by item index.
@@ -207,6 +229,18 @@ impl Vars {
         self.waiting[root as usize].push(item);
     }
 
+    /// Allocates a variable bound to a function term `(params) -> ret ! row`.
+    pub fn fn_term(&mut self, sig: FnTerm) -> Var {
+        let id = FnTermId(u32::try_from(self.fns.len()).expect("fn term index fits in u32"));
+        self.fns.push(sig);
+        self.with_term(Term::Fn(id))
+    }
+
+    /// Returns the function term for `id`.
+    pub fn get_fn(&self, id: FnTermId) -> &FnTerm {
+        &self.fns[id.0 as usize]
+    }
+
     /// Binds every unbound variable reachable from `var` to `default`. A variable reached twice is
     /// read once, through `seen`, so the walk costs the size of the terms it reads.
     pub fn default_unbound(&mut self, var: Var, default: Term, seen: &mut HashSet<u32>) {
@@ -220,6 +254,12 @@ impl Vars {
                 None => self.bind(root, default),
                 Some(Term::Apply(a, b)) => todo.extend([a, b]),
                 Some(Term::Ref(_, a) | Term::Proj { of: a, .. }) => todo.push(a),
+                Some(Term::Fn(id)) => {
+                    let sig = self.fns[id.0 as usize].clone();
+                    todo.extend(sig.params);
+                    todo.push(sig.ret);
+                    self.rows.default_unbound(sig.row);
+                }
                 Some(_) => {}
             }
         }
@@ -338,6 +378,21 @@ impl Vars {
                         self.set_parent(rx, ry);
                         self.stack.push((p, q, false));
                     }
+                    (Term::Fn(a_id), Term::Fn(b_id)) => {
+                        let fa = self.fns[a_id.0 as usize].clone();
+                        let fb = self.fns[b_id.0 as usize].clone();
+                        if fa.params.len() != fb.params.len() || fa.once != fb.once {
+                            ok = false;
+                        } else {
+                            self.set_parent(rx, ry);
+                            // Unify effect rows via Rémy–Leijen row rewriting.
+                            ok &= self.rows.unify(fa.row, fb.row);
+                            for (pa, pb) in fa.params.into_iter().zip(fb.params) {
+                                self.stack.push((pa, pb, false));
+                            }
+                            self.stack.push((fa.ret, fb.ret, false));
+                        }
+                    }
                     (Term::Ref(m, p), Term::Ref(n, q)) => {
                         ok &= !self.exact || m == n;
                         self.set_parent(rx, ry);
@@ -365,10 +420,12 @@ impl Vars {
     ) -> Option<(String, String)> {
         self.trail.clear();
         self.trailing = true;
+        self.rows.begin_trail();
         let ok = self.unify(actual, expected, loose);
         self.trailing = false;
         if ok {
             self.trail.clear();
+            self.rows.commit_trail();
             return None;
         }
         let trail = std::mem::take(&mut self.trail);
@@ -378,6 +435,7 @@ impl Vars {
                 Undo::Term(root) => self.term[root as usize] = None,
             }
         }
+        self.rows.rollback_trail();
         let shown = (self.show(expected, program), self.show(actual, program));
         self.unify(actual, expected, loose);
         Some(shown)
@@ -455,6 +513,35 @@ impl Vars {
             Some(Term::Param { name, .. } | Term::Proj { name, .. }) => {
                 out.push_str(&program.symbols[name.index()])
             }
+            Some(Term::Fn(id)) => {
+                let sig = self.fns[id.0 as usize].clone();
+                if sig.once {
+                    out.push_str("once ");
+                }
+                if sig.partial {
+                    out.push_str("partial ");
+                }
+                out.push_str("fn ");
+                if sig.params.is_empty() {
+                    out.push_str("()");
+                } else {
+                    for (k, param) in sig.params.into_iter().enumerate() {
+                        if k > 0 {
+                            out.push(' ');
+                        }
+                        out.push('(');
+                        self.show_into(param, program, depth + 1, out);
+                        out.push(')');
+                    }
+                }
+                out.push_str(" -> ");
+                self.show_into(sig.ret, program, depth + 1, out);
+                let row_str = self.rows.show(sig.row, program);
+                if row_str != "{}" {
+                    out.push_str(" ! ");
+                    out.push_str(&row_str);
+                }
+            }
             Some(Term::Err) => out.push('?'),
             Some(Term::Apply(..) | Term::Ref(..)) => out.push('…'),
             None => out.push('_'),
@@ -504,6 +591,21 @@ impl Vars {
                         Term::Apply(f, a)
                     }
                     Some(Term::Ref(mode, inner)) => Term::Ref(mode, copies[&self.find(inner)]),
+                    Some(Term::Fn(id)) => {
+                        let sig = self.fns[id.0 as usize].clone();
+                        let params = sig.params.iter().map(|&p| copies[&self.find(p)]).collect();
+                        let ret = copies[&self.find(sig.ret)];
+                        let new_id =
+                            FnTermId(u32::try_from(self.fns.len()).expect("fn term index fits"));
+                        self.fns.push(FnTerm {
+                            params,
+                            ret,
+                            row: sig.row,
+                            once: sig.once,
+                            partial: sig.partial,
+                        });
+                        Term::Fn(new_id)
+                    }
                     _ => continue,
                 };
                 self.term[copy.0 as usize] = Some(built);
@@ -534,6 +636,18 @@ impl Vars {
                     copies.insert(r, copy);
                     stack.push((r, true));
                     for child in [f, a] {
+                        let child = self.find(child);
+                        if !copies.contains_key(&child) {
+                            stack.push((child, false));
+                        }
+                    }
+                }
+                Some(Term::Fn(id)) => {
+                    let copy = self.new_var();
+                    copies.insert(r, copy);
+                    stack.push((r, true));
+                    let sig = self.fns[id.0 as usize].clone();
+                    for child in sig.params.into_iter().chain(std::iter::once(sig.ret)) {
                         let child = self.find(child);
                         if !copies.contains_key(&child) {
                             stack.push((child, false));
@@ -587,6 +701,15 @@ impl Vars {
                         stack.push((child, false));
                     }
                 }
+                Some(Term::Fn(id)) => {
+                    memo.insert(r, Walk::Open);
+                    stack.push((r, true));
+                    let sig = self.fns[id.0 as usize].clone();
+                    stack.push((self.find(sig.ret), false));
+                    for child in sig.params.into_iter().rev() {
+                        stack.push((self.find(child), false));
+                    }
+                }
             }
         }
         match memo.get(&start) {
@@ -600,6 +723,12 @@ impl Vars {
         let parts: Vec<Var> = match self.term[r as usize] {
             Some(Term::Ref(_, inner) | Term::Proj { of: inner, .. }) => vec![inner],
             Some(Term::Apply(f, a)) => vec![f, a],
+            Some(Term::Fn(id)) => {
+                let sig = &self.fns[id.0 as usize];
+                let mut v = sig.params.clone();
+                v.push(sig.ret);
+                v
+            }
             _ => Vec::new(),
         };
         let mut children = Vec::with_capacity(parts.len());
@@ -636,6 +765,29 @@ impl Vars {
                 name,
                 of: *of,
             },
+            (Some(Term::Fn(id)), slice) => {
+                let sig = self.fns[id.0 as usize].clone();
+                let Some((&ret, params)) = slice.split_last() else {
+                    return (Frozen::Unknown, 0);
+                };
+                let mut row_memo = RowFreezeMemo::new();
+                let row = match self.rows.freeze(sig.row, types, &mut row_memo) {
+                    FrozenRow::Row(row_id) => row_id,
+                    FrozenRow::Cycle => return (Frozen::Cycle, 0),
+                };
+                let depth = deepest + 1;
+                if depth as usize > MAX_SYNTAX_NESTING {
+                    return (Frozen::TooDeep, depth);
+                }
+                let ty_id = types.intern_fn(FnSig {
+                    params: params.into(),
+                    ret,
+                    row,
+                    once: sig.once,
+                    partial: sig.partial,
+                });
+                return (Frozen::Ty(ty_id), depth);
+            }
             _ => return (Frozen::Unknown, 0),
         };
         let depth = deepest + 1;

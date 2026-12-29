@@ -150,6 +150,9 @@ pub(crate) struct Ds<'r> {
     pub method_names: HashSet<SymbolId>,
     /// The core local of each resolver local, per module: indices are resolver local ids.
     pub locals: Vec<Vec<u32>>,
+    /// Active lambda capture frames, innermost last. Each frame records which outer locals have
+    /// been captured by the lambda body currently being desugared.
+    pub(crate) capture_frames: Vec<CaptureFrame>,
     pub fns: Vec<FnJob>,
     /// The `test` declarations, whose bodies are desugared once the constants exist.
     pub tests: Vec<tests::TestJob>,
@@ -184,6 +187,17 @@ pub(crate) struct Ds<'r> {
     pub param_bounds: HashMap<RDefId, Vec<DefId>>,
 }
 
+/// Tracks outer locals captured by the lambda currently being desugared.
+#[derive(Default)]
+pub(crate) struct CaptureFrame {
+    /// Snapshot of the enclosing scope's resolver-local -> core-local table.
+    pub outer_locals: Vec<u32>,
+    /// Captured locals in discovery order: `(outer_core_local, inner_core_local)`.
+    pub captures: Vec<(u32, u32)>,
+    /// Resolver local -> inner core local for already-captured outer locals.
+    pub captured: HashMap<u32, u32>,
+}
+
 impl<'r> Ds<'r> {
     fn new(map: &'r SourceMap, res: &'r Resolution) -> Self {
         let locals = res
@@ -202,6 +216,7 @@ impl<'r> Ds<'r> {
             tparams: HashMap::new(),
             method_names: HashSet::new(),
             locals,
+            capture_frames: Vec::new(),
             fns: Vec::new(),
             tests: Vec::new(),
             datas: Vec::new(),
@@ -481,12 +496,32 @@ impl<'r> Ds<'r> {
     /// The core local of a resolver local of the current module. It was bound earlier in the
     /// body, so a missing entry is a compiler bug.
     pub fn local_of(&mut self, local: iona_resolve::LocalId) -> Option<u32> {
-        let mapped = self.locals[self.module.index()]
+        let mod_idx = self.module.index();
+        let mapped = self.locals[mod_idx]
             .get(local.0 as usize)
             .copied()
             .unwrap_or(u32::MAX);
         if mapped != u32::MAX {
             return Some(mapped);
+        }
+        // If inside a lambda, check whether this local comes from an enclosing scope and capture it.
+        if let Some(frame) = self.capture_frames.last() {
+            if let Some(&inner) = frame.captured.get(&local.0) {
+                return Some(inner);
+            }
+            let outer_core = frame
+                .outer_locals
+                .get(local.0 as usize)
+                .copied()
+                .unwrap_or(u32::MAX);
+            if outer_core != u32::MAX {
+                let inner_core = self.new_local(&format!("cap_{}", local.0));
+                self.locals[mod_idx][local.0 as usize] = inner_core;
+                let frame = self.capture_frames.last_mut().expect("frame exists");
+                frame.captured.insert(local.0, inner_core);
+                frame.captures.push((outer_core, inner_core));
+                return Some(inner_core);
+            }
         }
         // A construct that is not supported, or is in error, may leave its binders unbound, since
         // it reports its own diagnostic and does not desugar its parts. Its uses then get a local

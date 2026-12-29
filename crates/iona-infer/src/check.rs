@@ -690,6 +690,114 @@ fn forward(
         Kind::With => {
             st.vars.unify(tv[i], tv[kids[1]], false);
         }
+        Kind::FnRef => {
+            let target = DefId::new(body.payload[i] as usize);
+            let Some(sig) = st.sigs.get(target.index()).and_then(|s| s.clone()) else {
+                let error = st.vars.with_term(Term::Err);
+                st.vars.unify(tv[i], error, false);
+                return;
+            };
+            let tdef = &program.defs[target.index()];
+            let (params, ret) = if tdef.params.is_empty() {
+                (sig.params, sig.ret)
+            } else {
+                let fresh: Vec<Var> = (0..tdef.params.len()).map(|_| st.vars.new_var()).collect();
+                let params = sig
+                    .params
+                    .iter()
+                    .map(|&p| st.vars.instantiate(p, &fresh))
+                    .collect();
+                let ret = st.vars.instantiate(sig.ret, &fresh);
+                (params, ret)
+            };
+            // Koka-style open function-value instantiation: closed `! {ℓ̄}` becomes `{ℓ̄ | ?e}`.
+            let closed_atoms = match &tdef.effects.declared {
+                iona_core::Declared::Written(row) => row.atoms().to_vec(),
+                iona_core::Declared::Empty => tdef.effects.row.atoms().to_vec(),
+                iona_core::Declared::Inferred => tdef.effects.row.atoms().to_vec(),
+            };
+            let (row, _tail) = st.vars.rows.open(closed_atoms);
+            let fn_var = st.vars.fn_term(crate::vars::FnTerm {
+                params,
+                ret,
+                row,
+                once: false,
+                partial: tdef.partial,
+            });
+            expect_type(
+                st,
+                program,
+                tv[i],
+                fn_var,
+                span,
+                None,
+                false,
+                Some("this function value has a different type or effect row than expected".into()),
+            );
+        }
+        Kind::Closure => {
+            let target = DefId::new(body.payload[i] as usize);
+            let Some(sig) = st.sigs.get(target.index()).and_then(|s| s.clone()) else {
+                let error = st.vars.with_term(Term::Err);
+                st.vars.unify(tv[i], error, false);
+                return;
+            };
+            let cap_count = kids.len();
+            let explicit_count = sig.params.len().saturating_sub(cap_count);
+            for (c, &cap_node) in kids.iter().enumerate() {
+                if let Some(&cap_param) = sig.params.get(explicit_count + c) {
+                    st.vars.unify(tv[cap_node], cap_param, true);
+                }
+            }
+            let explicit_params = sig.params[..explicit_count].to_vec();
+            let (row, _tail) = st.vars.rows.open(Vec::new());
+            let fn_var = st.vars.fn_term(crate::vars::FnTerm {
+                params: explicit_params,
+                ret: sig.ret,
+                row,
+                once: false,
+                partial: program.defs[target.index()].partial,
+            });
+            expect_type(
+                st,
+                program,
+                tv[i],
+                fn_var,
+                span,
+                None,
+                false,
+                Some("this closure has a different type or effect row than expected".into()),
+            );
+        }
+        Kind::CallValue => {
+            let callee_node = kids[0];
+            let arg_nodes = &kids[1..];
+            let (once, partial) = match st.vars.term(tv[callee_node]) {
+                Some(Term::Fn(id)) => {
+                    let ft = st.vars.get_fn(id);
+                    (ft.once, ft.partial)
+                }
+                _ => (false, false),
+            };
+            let (row, _tail) = st.vars.rows.open(Vec::new());
+            let expected_fn = st.vars.fn_term(crate::vars::FnTerm {
+                params: arg_nodes.iter().map(|&a| tv[a]).collect(),
+                ret: tv[i],
+                row,
+                once,
+                partial,
+            });
+            expect_type(
+                st,
+                program,
+                tv[callee_node],
+                expected_fn,
+                span,
+                None,
+                false,
+                Some("expected a function value with matching arguments and result".into()),
+            );
+        }
         Kind::Field | Kind::PVar | Kind::PLit | Kind::PCtor | Kind::PCtorChoice => {
             // Patterns are checked from their roots, and a field read is produced here, so these
             // are not reached from the input.

@@ -287,9 +287,46 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                 break union(ds, node)?;
             }
             NodeKind::TyFn => {
-                let span = ds.span(node);
-                ds.unsupported(span, "a function type", "10f");
-                return None;
+                let mut once = false;
+                let mut type_kids = Vec::new();
+                let mut row_node = None;
+                for child in ds.kids(node) {
+                    match ds.kind(child) {
+                        NodeKind::Kw if ds.text(child) == "once" => once = true,
+                        NodeKind::Kw => {}
+                        NodeKind::Effects => {
+                            if let Some(row) = ds.child(child, NodeKind::Row) {
+                                row_node = Some(row);
+                            }
+                        }
+                        _ => type_kids.push(child),
+                    }
+                }
+                let (&ret_node, param_nodes) = type_kids.split_last()?;
+                let mut params = Vec::with_capacity(param_nodes.len());
+                for &p in param_nodes {
+                    params.push(translate(ds, p)?);
+                }
+                let ret = translate(ds, ret_node)?;
+                let (atoms, tail) = match row_node {
+                    Some(row) if ds.token_kind(row) == iona_syntax::TokenKind::LBrace => {
+                        crate::effects::row_of(ds, row)
+                    }
+                    Some(row) => {
+                        let span = ds.span(row);
+                        ds.unsupported(span, "a row alias", "16");
+                        (Vec::new(), iona_core::RowTail::Closed)
+                    }
+                    None => (Vec::new(), iona_core::RowTail::Closed),
+                };
+                let row = ds.program.types.intern_row(atoms, tail);
+                break ds.program.types.intern_fn(iona_core::FnSig {
+                    params: params.into_boxed_slice(),
+                    ret,
+                    row,
+                    once,
+                    partial: false,
+                });
             }
             NodeKind::TyTuple => {
                 let span = ds.span(node);

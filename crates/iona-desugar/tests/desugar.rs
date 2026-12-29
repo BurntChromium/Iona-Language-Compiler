@@ -155,11 +155,10 @@ fn a_call_with_the_wrong_number_of_arguments_is_reported_at_the_call() {
 }
 
 #[test]
-fn a_lambda_is_not_supported_yet() {
+fn a_lambda_desugars_cleanly() {
     let text = "fn f (a : Int) -> Int = (fn x -> x) a\n";
     let found = diagnostics(text);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].starts_with("not-supported-yet "), "{found:?}");
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]

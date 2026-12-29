@@ -40,6 +40,7 @@ mod check;
 mod decl;
 mod effects;
 mod order;
+mod rows;
 mod vars;
 
 use iona_base::{Diagnostic, FileId, SourceMap, Span};

@@ -72,13 +72,15 @@ pub enum NodeKind {
     Result,
     /// `!` or `!!`. Token: the bang. Children: `Row`? (absent for `!!`).
     Effects,
-    /// A row: `{ entry, ... }` (children: `RowOp`, `RowAll`, or `Path` for an UPPER entry) or a
+    /// A row: `{ entry, ... [| e] }` (children: `RowOp`, `RowAll`, `Path` for an UPPER entry, and optional `RowTail`) or a
     /// bare UPPER alias (child: `Path`). Token: the `{` or the UPPER name.
     Row,
     /// `resource.op["index"]`. Children: `Name` (resource), `Name` (operation), `Str`?.
     RowOp,
     /// `resource.*`. Children: `Name` (resource).
     RowAll,
+    /// Open row tail `| e`. Token: the tail name (`e`). No children.
+    RowTail,
     /// `where constraint, ...`. Children: constraints (`ConstraintBound`, `ConstraintEq`).
     Where,
     /// `type : bound + bound`. Children: the type, then `Path`s (bounds).

@@ -33,7 +33,9 @@ mod sexp;
 mod types;
 
 pub use capability::{BoundaryQual, Cap, CapBound, Uniq};
-pub use effects::{Atom, AtomId, CoveredSet, Declared, EffectRow, Effects, covers_atom};
+pub use effects::{
+    Atom, AtomId, CoveredSet, Declared, EffRow, EffectRow, Effects, RowId, RowTail, covers_atom,
+};
 pub use ids::{DefId, LocalId, NodeId, SymbolId, TypeId};
 pub use intrinsic::{
     Matcher, Primitive, Row, Scalar, Shape, ShapeTypes, TABLE as INTRINSICS, TyView,
@@ -48,4 +50,4 @@ pub use program::{
     read_list,
 };
 pub use reader::{Read, read};
-pub use types::{RefMode, Ty, Types};
+pub use types::{FnSig, FnSigId, RefMode, Ty, Types};

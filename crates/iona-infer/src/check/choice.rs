@@ -43,6 +43,7 @@ pub(super) fn expected_of(st: &mut State, program: &Program, expected: Option<Va
                 return Expected::Other(crate::symbol_name(program, name).to_string());
             }
             Some(Term::Err) => return Expected::Error,
+            Some(Term::Fn(_)) => return Expected::Other("a function value".to_string()),
         }
     }
 }

@@ -127,6 +127,10 @@ pub(super) fn try_member(st: &mut State, program: &Program, index: usize) {
                 read_field(st, program, index, data, Vec::new());
                 return;
             }
+            Some(Term::Fn(_)) => {
+                fail_member(st, index);
+                return;
+            }
         }
     }
 }

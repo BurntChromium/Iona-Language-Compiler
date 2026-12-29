@@ -280,11 +280,12 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// `{ entry, ... }`, where an entry is a row name, `resource.op["index"]` or `resource.*`.
+    /// `{ entry, ... [| e] }`, where an entry is a row name, `resource.op["index"]` or `resource.*`,
+    /// and an optional tail `| e` makes the row open.
     pub(crate) fn row(&mut self) -> Res {
         let s = self.start();
         let open = self.expect(K::LBrace, "`{`")?;
-        if !self.at(K::RBrace) {
+        if !self.at(K::RBrace) && !self.at(K::Pipe) {
             loop {
                 match self.kind() {
                     K::Upper => self.path(PathMode::Type)?,
@@ -312,7 +313,18 @@ impl<'a> Parser<'a> {
                 if self.eat(K::Comma).is_none() {
                     break;
                 }
+                if self.at(K::Pipe) || self.at(K::RBrace) {
+                    break;
+                }
             }
+        }
+        if self.eat(K::Pipe).is_some() {
+            let tail = if self.at(K::Lower) || self.at(K::Upper) {
+                self.bump()
+            } else {
+                return self.expected("an effect row variable after `|`");
+            };
+            self.leaf(N::RowTail, tail);
         }
         self.expect(K::RBrace, "`}`")?;
         self.finish(N::Row, open, s);

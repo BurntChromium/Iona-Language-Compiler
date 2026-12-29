@@ -114,6 +114,15 @@ fn show(c: &Checked, ty: Ty) -> String {
         Ty::Proj { name, of, .. } => {
             format!("{}.{}", show_id(c, of), c.program.symbols[name.index()])
         }
+        Ty::Fn(sig_id) => {
+            let id = c.program.types.lookup(&Ty::Fn(sig_id)).unwrap();
+            c.program.types.show_with_atoms(
+                id,
+                &c.program.defs,
+                &c.program.symbols,
+                &c.program.atoms,
+            )
+        }
     }
 }
 

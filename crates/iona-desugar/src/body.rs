@@ -564,10 +564,7 @@ fn expr(ds: &mut Ds<'_>, node: usize) {
             ds.unsupported(span, "a tuple", "14");
             ds.placeholder(span);
         }
-        NodeKind::Lambda => {
-            ds.unsupported(span, "a lambda", "10f");
-            ds.placeholder(span);
-        }
+        NodeKind::Lambda => lambda(ds, node),
         NodeKind::Match => match_expr(ds, node),
         NodeKind::If => if_expr(ds, node),
         NodeKind::For => for_expr(ds, node),
@@ -591,6 +588,174 @@ fn expr(ds: &mut Ds<'_>, node: usize) {
             ds.placeholder(span);
         }
     }
+}
+
+/// Lifts a lambda `fn p1 p2 -> body` into a synthetic `DefKind::Fn` with `Declared::Inferred`
+/// effects and emits `Kind::Local(cap)...` followed by `Kind::Closure`.
+///
+/// Explicit parameters occupy local slots `0..p`; captured outer locals occupy `p..p+c` (remapped
+/// in a single linear pass after desugaring the lambda body).
+fn lambda(ds: &mut Ds<'_>, node: usize) {
+    let span = ds.span(node);
+    let kids = ds.kids(node);
+    let Some((&body_expr, rest)) = kids.split_last() else {
+        ds.placeholder(span);
+        return;
+    };
+    let param_nodes: Vec<usize> = rest
+        .iter()
+        .copied()
+        .filter(|&k| ds.kind(k) == NodeKind::LParam)
+        .collect();
+
+    let saved_body = std::mem::take(&mut ds.body);
+    let saved_tasks = std::mem::take(&mut ds.tasks);
+    let mod_idx = ds.module.index();
+    let outer_locals = ds.locals[mod_idx].clone();
+
+    ds.body = Body::default();
+    ds.body.module = ds.module.0;
+    let mut fn_params = Vec::with_capacity(param_nodes.len());
+    for lp in param_nodes {
+        let lp_kids = ds.kids(lp);
+        let lp_span = ds.span(lp);
+        let mut p_name = "_".to_string();
+        let mut p_ty = None;
+        let mut bound = false;
+        for k in lp_kids {
+            match ds.kind(k) {
+                NodeKind::Bind => {
+                    p_name = ds.text(k).to_string();
+                    if let Res::Local(local) = ds.res_of(k) {
+                        ds.bind_local(local, &p_name);
+                        bound = true;
+                    }
+                }
+                NodeKind::Ann => {
+                    if let Some(ty_node) = ds.kids(k).first().copied() {
+                        p_ty = translate(ds, ty_node);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !bound {
+            ds.new_local(&p_name);
+        }
+        fn_params.push(iona_core::Named {
+            name: p_name,
+            ty: p_ty,
+            span: lp_span,
+            qual: iona_core::BoundaryQual::None,
+            hidden: None,
+        });
+    }
+    let explicit_count = fn_params.len() as u32;
+
+    ds.capture_frames.push(crate::CaptureFrame {
+        outer_locals,
+        captures: Vec::new(),
+        captured: std::collections::HashMap::new(),
+    });
+    ds.tasks.push(Task::Expr(body_expr));
+    run(ds);
+    let frame = ds.capture_frames.pop().expect("capture frame exists");
+    let mut lambda_body = std::mem::replace(&mut ds.body, saved_body);
+    ds.tasks = saved_tasks;
+    ds.locals[mod_idx] = frame.outer_locals;
+
+    // Move captured locals into contiguous parameter slots `explicit_count..explicit_count+c`
+    // in a single linear pass so `param_count = explicit_count + captures.len()`.
+    let cap_count = frame.captures.len() as u32;
+    let total_params = explicit_count + cap_count;
+    if cap_count > 0 {
+        let nlocals = lambda_body.local_names.len();
+        let mut perm: Vec<u32> = vec![u32::MAX; nlocals];
+        for (i, slot) in perm.iter_mut().enumerate().take(explicit_count as usize) {
+            *slot = i as u32;
+        }
+        for (idx, &(_, inner_core)) in frame.captures.iter().enumerate() {
+            perm[inner_core as usize] = explicit_count + idx as u32;
+        }
+        let mut next = total_params;
+        for slot in &mut perm {
+            if *slot == u32::MAX {
+                *slot = next;
+                next += 1;
+            }
+        }
+        let old_names = std::mem::take(&mut lambda_body.local_names);
+        let mut new_names = vec![String::new(); old_names.len()];
+        for (old, name) in old_names.into_iter().enumerate() {
+            new_names[perm[old] as usize] = name;
+        }
+        lambda_body.local_names = new_names;
+        for i in 0..lambda_body.len() {
+            match lambda_body.kind[i] {
+                Kind::Local | Kind::PVar | Kind::For => {
+                    let old = lambda_body.payload[i] as usize;
+                    if old < perm.len() {
+                        lambda_body.payload[i] = perm[old];
+                    }
+                }
+                Kind::Let | Kind::Arm => {
+                    let off = lambda_body.payload[i] as usize;
+                    if off < lambda_body.extra.len() {
+                        let count = lambda_body.extra[off] as usize;
+                        for j in 0..count {
+                            let idx = off + 1 + j;
+                            if idx < lambda_body.extra.len() {
+                                let old = lambda_body.extra[idx] as usize;
+                                if old < perm.len() {
+                                    lambda_body.extra[idx] = perm[old];
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    lambda_body.param_count = total_params;
+    lambda_body.local_count = lambda_body.local_names.len() as u32;
+
+    for cap_idx in 0..frame.captures.len() {
+        fn_params.push(iona_core::Named {
+            name: format!("cap_{cap_idx}"),
+            ty: None,
+            span,
+            qual: iona_core::BoundaryQual::None,
+            hidden: None,
+        });
+    }
+
+    let closure_id = DefId::new(ds.program.defs.len());
+    ds.program.defs.push(iona_core::Def {
+        name: format!("$closure_{}", closure_id.index()),
+        span,
+        kind: DefKind::Fn {
+            params: fn_params.into(),
+            ret: None,
+            ret_span: span,
+            body: Some(Box::new(lambda_body)),
+        },
+        params: Vec::new(),
+        test_only: false,
+        owner: None,
+        bounds: Vec::new(),
+        cap_bounds: Vec::new(),
+        effects: iona_core::Effects {
+            declared: iona_core::Declared::Inferred,
+            row: iona_core::EffectRow::default(),
+        },
+        partial: false,
+    });
+
+    for &(outer_cap, _) in &frame.captures {
+        ds.push_node(Kind::Local, outer_cap, span, 0);
+    }
+    ds.push_node(Kind::Closure, closure_id.raw(), span, frame.captures.len());
 }
 
 impl Ds<'_> {

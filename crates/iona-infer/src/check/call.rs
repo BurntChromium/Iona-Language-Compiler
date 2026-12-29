@@ -659,6 +659,7 @@ fn receiver_head(st: &mut State, program: &Program, receiver: Var, index: usize)
             // A projection of a parameter has no fields and no methods of its own: its bounds are not
             // yet read for it.
             Some(Term::Proj { .. }) => return Receiver::Other("this projection".to_string()),
+            Some(Term::Fn(_)) => return Receiver::Other("a function value".to_string()),
         }
     }
 }

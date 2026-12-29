@@ -260,12 +260,19 @@ enum WalkEvent {
     ExitWith(SymbolId),
 }
 
-/// Visits every call site and `with` provider method in `body` in O(N) time, invoking `on_call`
-/// with `(node, callee, handled_resources)`. Provider methods run under the outer handler set.
+/// What a call site invokes for effect propagation.
+enum CallSite {
+    Direct(DefId),
+    Indirect(usize),
+}
+
+/// Visits every call site (direct `Kind::Call`, indirect `Kind::CallValue`, and `with` provider
+/// methods) in `body` in O(N) time, invoking `on_call` with `(node, site, handled_resources)`.
+/// Provider methods run under the outer handler set.
 fn walk_body_effects(
     program: &Program,
     body: &Body,
-    mut on_call: impl FnMut(usize, DefId, &HashMap<SymbolId, u32>),
+    mut on_call: impl FnMut(usize, CallSite, &HashMap<SymbolId, u32>),
 ) {
     let Some(root) = body.root() else {
         return;
@@ -291,7 +298,12 @@ fn walk_body_effects(
                     }
                 }
                 if let Some(callee) = call_of(body, node) {
-                    on_call(node, callee, &handled);
+                    on_call(node, CallSite::Direct(callee), &handled);
+                } else if body.kind[node] == Kind::CallValue {
+                    let kids = body.children(node);
+                    if let Some(&callee_node) = kids.first() {
+                        on_call(node, CallSite::Indirect(callee_node), &handled);
+                    }
                 }
                 for child in body.children(node).into_iter().rev() {
                     stack.push(WalkEvent::Enter(child));
@@ -300,7 +312,7 @@ fn walk_body_effects(
             WalkEvent::EnterWith { node, resource } => {
                 if let Some(methods) = body.with_methods_of(node) {
                     for &method in methods {
-                        on_call(node, method, &handled);
+                        on_call(node, CallSite::Direct(method), &handled);
                     }
                 }
                 *handled.entry(resource).or_insert(0) += 1;
@@ -324,6 +336,25 @@ fn is_handled(program: &Program, handled: &HashMap<SymbolId, u32>, atom: AtomId)
     handled.get(&res_sym).copied().unwrap_or(0) > 0
 }
 
+/// The host atoms brought by a direct or indirect call site.
+fn site_atoms<'a>(
+    program: &'a Program,
+    body: &Body,
+    scope: &Scope<'a>,
+    site: CallSite,
+) -> &'a [AtomId] {
+    match site {
+        CallSite::Direct(callee) => brought(program, scope, callee),
+        CallSite::Indirect(callee_node) => match program.types.get(body.ty[callee_node]) {
+            Ty::Fn(sig_id) => {
+                let row_id = program.types.fn_sig(sig_id).row;
+                &program.types.row(row_id).atoms
+            }
+            _ => &[],
+        },
+    }
+}
+
 /// The row of a component: the union of the unhandled labels its calls bring in.
 fn component_row(
     program: &Program,
@@ -342,8 +373,8 @@ fn component_row(
     let mut atoms: Vec<AtomId> = Vec::new();
     for &k in members {
         let body = &bodies[k].1;
-        walk_body_effects(program, body, |_node, callee, handled| {
-            for &atom in brought(program, &scope, callee) {
+        walk_body_effects(program, body, |_node, site, handled| {
+            for &atom in site_atoms(program, body, &scope, site) {
                 if !is_handled(program, handled, atom) {
                     atoms.push(atom);
                 }
@@ -383,8 +414,8 @@ fn check_members(
             continue;
         }
         let mut reported: HashSet<AtomId> = HashSet::new();
-        walk_body_effects(program, body, |node, callee, handled| {
-            for &atom in brought(program, scope, callee) {
+        walk_body_effects(program, body, |node, site, handled| {
+            for &atom in site_atoms(program, body, scope, site) {
                 if is_handled(program, handled, atom) {
                     continue;
                 }

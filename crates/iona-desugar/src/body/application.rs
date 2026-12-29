@@ -18,10 +18,12 @@ pub(super) fn path_value(ds: &mut Ds<'_>, path: usize) {
         },
         Head::Def(def) => match ds.callee(def, span) {
             Some(Callee::Fun(f)) => {
-                if ds.arity_check(f, 0, span) {
+                if ds.arity_of(f) > 0 {
+                    ds.push_node(Kind::FnRef, f.raw(), span, 0);
+                } else {
                     ds.frame_check(0, span);
+                    ds.push_node(Kind::Call, f.raw(), span, 0);
                 }
-                ds.push_node(Kind::Call, f.raw(), span, 0);
             }
             Some(Callee::Ctor(c)) => {
                 ds.arity_check(c, 0, span);
@@ -68,8 +70,25 @@ pub(super) fn app(ds: &mut Ds<'_>, node: usize) {
             match info.head {
                 Head::Local(local) => {
                     if info.members.is_empty() {
-                        ds.unsupported(callee_span, "calling a function value", "10f");
-                        ds.placeholder(span);
+                        let Some(core) = ds.local_of(local) else {
+                            ds.placeholder(span);
+                            return;
+                        };
+                        let mut seq = Vec::with_capacity(1 + args.len());
+                        seq.push(Task::Node {
+                            kind: Kind::Local,
+                            payload: core,
+                            span: callee_span,
+                            children: 0,
+                        });
+                        seq.extend(arg_tasks);
+                        seq.push(Task::Node {
+                            kind: Kind::CallValue,
+                            payload: 0,
+                            span,
+                            children: 1 + args.len(),
+                        });
+                        ds.push_seq(seq);
                         return;
                     }
                     match ds.local_of(local) {
@@ -181,8 +200,16 @@ pub(super) fn app(ds: &mut Ds<'_>, node: usize) {
             ds.push_seq(seq);
         }
         _ => {
-            ds.unsupported(span, "applying a value that is not a function name", "10f");
-            ds.placeholder(span);
+            let mut seq = Vec::with_capacity(1 + args.len());
+            seq.push(Task::Expr(callee));
+            seq.extend(arg_tasks);
+            seq.push(Task::Node {
+                kind: Kind::CallValue,
+                payload: 0,
+                span,
+                children: 1 + args.len(),
+            });
+            ds.push_seq(seq);
         }
     }
 }

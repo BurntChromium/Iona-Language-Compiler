@@ -909,6 +909,12 @@ impl<'a> Lowering<'a> {
                         .ok_or_else(|| bug("a type names a non-data definition", String::new()))?;
                     break self.m.intern(Ty::Data(data));
                 }
+                CoreTy::Fn(_) => {
+                    return Err(bug(
+                        "a function value type reached SIR lowering before Phase 2",
+                        String::new(),
+                    ));
+                }
             }
         };
         // Each reference, innermost first, wraps the type below it.
@@ -1267,6 +1273,13 @@ impl<'a> Lowering<'a> {
                 self.tasks.push(Task::Visit(kids[1]));
                 self.tasks.push(Task::WithStart(i));
                 self.tasks.push(Task::Visit(kids[0]));
+            }
+            Kind::FnRef | Kind::Closure | Kind::CallValue => {
+                return Err(LowerError::Unsupported {
+                    what: "a first-class function value or closure",
+                    span: body.origin[i],
+                    item: "10f",
+                });
             }
             Kind::LetIntro | Kind::ArmIntro | Kind::PVar | Kind::PLit | Kind::PCtor => {
                 return Err(bug(

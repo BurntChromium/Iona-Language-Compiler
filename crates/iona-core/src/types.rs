@@ -6,8 +6,33 @@
 
 use std::collections::HashMap;
 
+use crate::effects::{Atom, AtomId, EffRow, RowId, RowTail};
 use crate::ids::{DefId, SymbolId, TypeId};
 use crate::program::Def;
+
+/// The id of an interned function signature, an index into [`Types::fns`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FnSigId(u32);
+
+impl FnSigId {
+    pub fn new(index: usize) -> Self {
+        FnSigId(u32::try_from(index).expect("function signature index fits in u32"))
+    }
+
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// A function value type signature: `(params) -> ret ! row`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FnSig {
+    pub params: Box<[TypeId]>,
+    pub ret: TypeId,
+    pub row: RowId,
+    pub once: bool,
+    pub partial: bool,
+}
 
 /// Whether a reference may only be read or may also be written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -55,6 +80,8 @@ pub enum Ty {
     /// An error union `A | B`: its members are data types, two or more, by index into
     /// [`Types::unions`]. Only [`Types::union`] builds one, so equal unions share an index.
     Union(u32),
+    /// A first-class function type `(T1) (T2) -> R ! row`, by index into [`Types::fns`].
+    Fn(FnSigId),
     /// The type of a node that no pass has decided yet. Desugaring leaves each node it cannot
     /// type for inference, which replaces it; no later pass may read it.
     Unknown,
@@ -72,6 +99,12 @@ pub struct Types {
     /// a union's constructors are its members' constructors in canonical member order, then in
     /// declaration order. Set by [`Types::number_unions`].
     union_tags: Vec<Box<[u32]>>,
+    /// Interned effect rows (closed and open), indexed by [`RowId`].
+    rows: Vec<EffRow>,
+    row_map: HashMap<EffRow, RowId>,
+    /// Interned function type signatures, indexed by [`FnSigId`].
+    fns: Vec<FnSig>,
+    fn_map: HashMap<FnSig, FnSigId>,
 }
 
 impl Types {
@@ -164,6 +197,46 @@ impl Types {
         self.unions.len()
     }
 
+    /// Interns an effect row (sorting and deduplicating `atoms` for canonical identity).
+    pub fn intern_row(&mut self, mut atoms: Vec<AtomId>, tail: RowTail) -> RowId {
+        atoms.sort_unstable();
+        atoms.dedup();
+        let row = EffRow {
+            atoms: atoms.into_boxed_slice(),
+            tail,
+        };
+        if let Some(&id) = self.row_map.get(&row) {
+            return id;
+        }
+        let id = RowId::new(self.rows.len());
+        self.rows.push(row.clone());
+        self.row_map.insert(row, id);
+        id
+    }
+
+    /// The interned effect row for `id`.
+    pub fn row(&self, id: RowId) -> &EffRow {
+        &self.rows[id.index()]
+    }
+
+    /// Interns a function signature and returns its [`TypeId`].
+    pub fn intern_fn(&mut self, sig: FnSig) -> TypeId {
+        let sig_id = if let Some(&id) = self.fn_map.get(&sig) {
+            id
+        } else {
+            let id = FnSigId::new(self.fns.len());
+            self.fns.push(sig.clone());
+            self.fn_map.insert(sig, id);
+            id
+        };
+        self.intern(Ty::Fn(sig_id))
+    }
+
+    /// The interned function signature for `id`.
+    pub fn fn_sig(&self, id: FnSigId) -> &FnSig {
+        &self.fns[id.index()]
+    }
+
     /// The id of a type that is already interned, without interning it.
     pub fn lookup(&self, ty: &Ty) -> Option<TypeId> {
         self.map.get(ty).copied()
@@ -184,11 +257,31 @@ impl Types {
     /// of an application recurse, and their depth is the nesting of the written type.
     pub fn show(&self, id: TypeId, defs: &[Def], symbols: &[String]) -> String {
         let mut out = String::new();
-        self.show_into(id, defs, symbols, &mut out);
+        self.show_into(id, defs, symbols, None, &mut out);
         out
     }
 
-    fn show_into(&self, id: TypeId, defs: &[Def], symbols: &[String], out: &mut String) {
+    /// Renders a type for a message, including effect-row atoms inside function types.
+    pub fn show_with_atoms(
+        &self,
+        id: TypeId,
+        defs: &[Def],
+        symbols: &[String],
+        atoms: &[Atom],
+    ) -> String {
+        let mut out = String::new();
+        self.show_into(id, defs, symbols, Some(atoms), &mut out);
+        out
+    }
+
+    fn show_into(
+        &self,
+        id: TypeId,
+        defs: &[Def],
+        symbols: &[String],
+        atoms: Option<&[Atom]>,
+        out: &mut String,
+    ) {
         let mut refs = Vec::new();
         let mut current = id;
         while let Ty::Ref(mode, inner) = self.get(current) {
@@ -201,9 +294,41 @@ impl Types {
             out.push(' ');
         }
         if let Ty::Proj { name, of, .. } = self.get(current) {
-            self.show_into(of, defs, symbols, out);
+            self.show_into(of, defs, symbols, atoms, out);
             out.push('.');
             out.push_str(&symbols[name.index()]);
+            return;
+        }
+        if let Ty::Fn(sig_id) = self.get(current) {
+            let sig = self.fn_sig(sig_id);
+            if sig.once {
+                out.push_str("once ");
+            }
+            if sig.partial {
+                out.push_str("partial ");
+            }
+            out.push_str("fn ");
+            if sig.params.is_empty() {
+                out.push_str("()");
+            } else {
+                for (k, &param) in sig.params.iter().enumerate() {
+                    if k > 0 {
+                        out.push(' ');
+                    }
+                    out.push('(');
+                    self.show_into(param, defs, symbols, atoms, out);
+                    out.push(')');
+                }
+            }
+            out.push_str(" -> ");
+            self.show_into(sig.ret, defs, symbols, atoms, out);
+            let row = self.row(sig.row);
+            if !row.is_empty_closed()
+                && let Some(atom_table) = atoms
+            {
+                out.push_str(" ! ");
+                out.push_str(&row.show(atom_table, symbols));
+            }
             return;
         }
         // The spine of an application: its head, then its arguments from the left.
@@ -226,8 +351,8 @@ impl Types {
                 }
             }
             Ty::Param { name, .. } => out.push_str(&symbols[name.index()]),
-            Ty::Apply(..) | Ty::Ref(..) | Ty::Proj { .. } => {
-                unreachable!("the spine, the references and the projections are unwound")
+            Ty::Apply(..) | Ty::Ref(..) | Ty::Proj { .. } | Ty::Fn(..) => {
+                unreachable!("the spine, references, projections, and functions are unwound")
             }
         }
         if !args.is_empty() {
@@ -236,7 +361,7 @@ impl Types {
                 if k > 0 {
                     out.push_str(", ");
                 }
-                self.show_into(arg, defs, symbols, out);
+                self.show_into(arg, defs, symbols, atoms, out);
             }
             out.push(']');
         }

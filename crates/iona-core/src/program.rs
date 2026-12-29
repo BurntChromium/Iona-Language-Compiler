@@ -77,6 +77,15 @@ pub enum Kind {
     /// Payload: the resource's index in [`Program::resources`]. Children: `provider`, `body`.
     /// Evaluates to `body`'s result with `provider` installed for `resource`.
     With,
+    /// A top-level function referenced as a first-class value (callback argument, branch arm, etc.).
+    /// Payload: the function's [`DefId`]. No children.
+    FnRef,
+    /// A closure value instantiating a lifted lambda [`DefId`] with its captured locals.
+    /// Payload: the lifted closure [`DefId`]. Children: the captured values in capture order.
+    Closure,
+    /// An indirect call through a value of type [`Ty::Fn`].
+    /// Payload: 0. Children: the callee expression, followed by its arguments.
+    CallValue,
     /// A pattern binding one local. Payload: the local. A `_` pattern is a `PVar` on an
     /// anonymous local, so that Own sees the value it takes.
     PVar,
@@ -620,12 +629,14 @@ pub struct Def {
     pub partial: bool,
 }
 
-/// The trait or implementation a method belongs to. A trait method names its trait and its position
-/// in the trait; an implementation method names its implementation.
+/// The trait, implementation, or enclosing function a definition belongs to. A trait method names
+/// its trait and its position in the trait; an implementation method names its implementation;
+/// a lifted closure names the function whose body defines it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Owner {
     Trait { of: DefId, slot: u32 },
     Impl(DefId),
+    Closure { parent: DefId },
 }
 
 /// How many associated types a walk may expand, one inside another, before it gives up: an associated
@@ -963,6 +974,22 @@ impl Program {
                     slot,
                     name,
                     of,
+                })
+            }
+            Ty::Fn(sig_id) => {
+                let sig = self.types.fn_sig(sig_id).clone();
+                let params = sig
+                    .params
+                    .iter()
+                    .map(|&p| self.substitute_params(p, subst))
+                    .collect();
+                let ret = self.substitute_params(sig.ret, subst);
+                self.types.intern_fn(crate::types::FnSig {
+                    params,
+                    ret,
+                    row: sig.row,
+                    once: sig.once,
+                    partial: sig.partial,
                 })
             }
             _ => ty,

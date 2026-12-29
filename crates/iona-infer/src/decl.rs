@@ -143,6 +143,28 @@ pub(crate) fn var_of(program: &Program, vars: &mut Vars, ty: Option<TypeId>) -> 
             Ty::Data(def) => vars.with_term(Term::Data(def)),
             Ty::Union(index) => vars.with_term(Term::Union(index)),
             Ty::Param { index, name } => vars.with_term(Term::Param { index, name }),
+            Ty::Fn(sig_id) if ready => {
+                let sig = program.types.fn_sig(sig_id);
+                let params = sig.params.iter().map(|p| memo[p]).collect();
+                let ret = memo[&sig.ret];
+                let row = vars.rows.intern_eff_row(program.types.row(sig.row));
+                vars.fn_term(crate::vars::FnTerm {
+                    params,
+                    ret,
+                    row,
+                    once: sig.once,
+                    partial: sig.partial,
+                })
+            }
+            Ty::Fn(sig_id) => {
+                let sig = program.types.fn_sig(sig_id);
+                stack.push((t, true));
+                stack.push((sig.ret, false));
+                for &p in sig.params.iter().rev() {
+                    stack.push((p, false));
+                }
+                continue;
+            }
             Ty::Unknown => vars.with_term(Term::Err),
         };
         memo.insert(t, var);
