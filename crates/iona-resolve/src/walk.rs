@@ -360,9 +360,25 @@ impl Walker<'_, '_, '_> {
             | N::Index
             | N::Record
             | N::FieldInit
+            | N::Range
             | N::If
             | N::Match => {
                 self.push_children(node, Role::Expr);
+            }
+            N::For => {
+                let kids = tree.children(node);
+                let mark = self.mark();
+                self.tasks.push(Task::Pop(mark));
+                if let Some(&block) = kids.get(3) {
+                    self.tasks.push(Task::Visit(block, Role::Expr));
+                }
+                if let Some(&pattern) = kids.get(1) {
+                    self.tasks.push(Task::Visit(pattern, Role::Pattern));
+                }
+                self.tasks.push(Task::GroupStart);
+                if let Some(&iter) = kids.get(2) {
+                    self.tasks.push(Task::Visit(iter, Role::Expr));
+                }
             }
             N::Block => self.scoped(node, Role::Expr, None),
             N::Let => {

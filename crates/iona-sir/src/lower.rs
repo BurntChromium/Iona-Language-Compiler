@@ -222,6 +222,8 @@ enum Task {
     Discard,
     /// Turns a match's scrutinee value into the place the match reads.
     MatchScrut(usize),
+    /// Opens a `for` loop's body region and declares its loop variable.
+    ForStart(usize),
 }
 
 /// A region under construction: its locals, and its statements with their spans.
@@ -287,6 +289,9 @@ enum Frame {
         binders: Vec<LocalId>,
     },
     ChainArm(ChainArm),
+    For {
+        var: LocalId,
+    },
 }
 
 struct Lowering<'a> {
@@ -1076,6 +1081,15 @@ impl<'a> Lowering<'a> {
                     self.emit_here(Stmt::Release(t));
                 }
                 Task::MatchScrut(i) => self.match_scrut(i)?,
+                Task::ForStart(i) => {
+                    let core = self.body().payload[i];
+                    let name = self.core_local_name(core);
+                    let region = self.open_region();
+                    let int_ty = self.m.intern(Ty::Int);
+                    let var = self.declare(region, name, int_ty, LocalKind::Decl, Roots::None);
+                    self.local_of[core as usize] = Some(var);
+                    self.frames.push(Frame::For { var });
+                }
             }
         }
         Ok(())
@@ -1203,6 +1217,13 @@ impl<'a> Lowering<'a> {
             Kind::Arm => self.start_arm(i, &kids)?,
             Kind::Exit => {
                 self.tasks.push(Task::Finish(i));
+                self.tasks.push(Task::Visit(kids[0]));
+            }
+            Kind::For => {
+                self.tasks.push(Task::Finish(i));
+                self.tasks.push(Task::Visit(kids[2]));
+                self.tasks.push(Task::ForStart(i));
+                self.tasks.push(Task::Visit(kids[1]));
                 self.tasks.push(Task::Visit(kids[0]));
             }
             Kind::LetIntro | Kind::ArmIntro | Kind::PVar | Kind::PLit | Kind::PCtor => {
@@ -1354,6 +1375,51 @@ impl<'a> Lowering<'a> {
                 self.vals.push(Val {
                     op: Operand::Const(0),
                     ty,
+                });
+            }
+            Kind::For => {
+                let body_val = self.pop_val()?;
+                if !matches!(body_val.op, Operand::Const(_)) {
+                    let t = self.temp(body_val.ty, None);
+                    self.emit_here(Stmt::Assign {
+                        dst: whole(t),
+                        rv: Rvalue::Use(body_val.op),
+                    });
+                    self.emit_here(Stmt::Release(t));
+                }
+                let end_val = self.pop_val()?;
+                let start_val = self.pop_val()?;
+                let Some(Frame::For { var }) = self.frames.pop() else {
+                    return Err(bug("a for loop ends without its frame", String::new()));
+                };
+                self.emit_here(Stmt::Release(var));
+                let region = self.close_region();
+                self.emit(
+                    Stmt::For {
+                        var,
+                        start: start_val.op,
+                        end: end_val.op,
+                        body: RegionId(region as u32),
+                    },
+                    i,
+                );
+                let unit_ty = self
+                    .unit_ty
+                    .ok_or_else(|| bug("a for loop needs the Unit type", String::new()))?;
+                let unit_ctor = self
+                    .unit_ctor
+                    .ok_or_else(|| bug("a for loop needs the Unit constructor", String::new()))?;
+                let t = self.temp(unit_ty, None);
+                self.emit(
+                    Stmt::Assign {
+                        dst: whole(t),
+                        rv: Rvalue::Construct(unit_ctor, Range::default(), Range::default()),
+                    },
+                    i,
+                );
+                self.vals.push(Val {
+                    op: Operand::Move(whole(t)),
+                    ty: unit_ty,
                 });
             }
             _ => return Err(bug("a node has no effect to finish", String::new())),

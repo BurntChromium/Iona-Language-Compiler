@@ -407,6 +407,13 @@ pub enum Stmt {
         mode: MatchMode,
         arms: Range,
     },
+    /// A total counted loop over `[start, end)`. Binds `var : Int` inside `body`.
+    For {
+        var: LocalId,
+        start: Operand,
+        end: Operand,
+        body: RegionId,
+    },
     /// The path ends here, and reaching it is a fault. It ends the innermost arm (or the function):
     /// the regions it ends are not checked to be empty, and the arm contributes nothing to the
     /// states its match leaves. A match whose constructor is not covered by an arm uses it.

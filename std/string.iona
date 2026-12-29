@@ -83,10 +83,21 @@ lang "string_finish" pub fn string_finish (b : Buf[Byte]) -> String = {
 }
 
 // Pushes the bytes of a slice from index `i` up to `n` onto a buffer.
-fn copy_run (out : Buf[Byte]) (s : view Slice[Byte]) (i : Int) (n : Int) -> Buf[Byte] = match i < n {
-  | True -> match slice_at s i {
-      | Some v -> copy_run (string_push out v) s (i + 1) n
-      | None -> out
+fn copy_run (out : Buf[Byte]) (s : view Slice[Byte]) (i : Int) (n : Int) -> Buf[Byte] = {
+  for k in i..n {
+    match slice_at s k {
+      | Some v -> match buf_push out v {
+          | Ok u -> ()
+          | Err y -> {
+              buf_grow out (2 * buf_capacity out + 1)
+              match buf_push out y {
+                | Ok u -> ()
+                | Err z -> ()
+              }
+            }
+        }
+      | None -> ()
     }
-  | False -> out
+  }
+  out
 }

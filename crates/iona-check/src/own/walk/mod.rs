@@ -553,6 +553,14 @@ impl<'a, 'e> Walker<'a, 'e> {
 
     fn run(&mut self) {
         for i in 0..self.body.len() {
+            if self.body.kind[i] == Kind::For {
+                let local = self.body.payload[i] as usize;
+                if local < self.store.locals.len() {
+                    self.store.locals[local] = Some(Entry::Owned);
+                }
+            }
+        }
+        for i in 0..self.body.len() {
             match self.roles[i] {
                 Role::Skip => {}
                 Role::FirstArm => self.open_match(i),
@@ -716,6 +724,12 @@ impl<'a, 'e> Walker<'a, 'e> {
                 let value = self.pop();
                 self.check_return(value);
                 self.exited = true;
+                self.vals.push(Val::Value);
+            }
+            Kind::For => {
+                let _body = self.pop();
+                let _end = self.pop();
+                let _start = self.pop();
                 self.vals.push(Val::Value);
             }
             Kind::Arm => self.arm_end(i),

@@ -69,6 +69,17 @@ pub(crate) fn body(st: &mut State, program: &Program, body: &mut Body, def: DefI
     for i in 0..n {
         if body.kind[i] == Kind::Exit {
             frame.exp[body.children(i)[0]] = Some(sig.ret);
+        } else if body.kind[i] == Kind::For {
+            let kids = body.children(i);
+            let local = body.payload[i] as usize;
+            let int_v = st.vars.with_term(Term::Int);
+            let unit_v = unit_var(st, program);
+            if local < locals.len() {
+                locals[local] = Some(int_v);
+            }
+            frame.exp[kids[0]] = Some(int_v);
+            frame.exp[kids[1]] = Some(int_v);
+            frame.exp[kids[2]] = Some(unit_v);
         }
     }
     // The arguments widened to a union, as (node, the union's variable), in node order.
@@ -641,6 +652,41 @@ fn forward(
         }
         // Checked against the function's result in [`body`], which has the result type.
         Kind::Exit => {}
+        Kind::For => {
+            let int_v = st.vars.with_term(Term::Int);
+            let unit_v = unit_var(st, program);
+            expect_type(
+                st,
+                program,
+                tv[kids[0]],
+                int_v,
+                body.origin[kids[0]],
+                None,
+                false,
+                Some("the start of a range must have type `Int`".to_string()),
+            );
+            expect_type(
+                st,
+                program,
+                tv[kids[1]],
+                int_v,
+                body.origin[kids[1]],
+                None,
+                false,
+                Some("the end of a range must have type `Int`".to_string()),
+            );
+            expect_type(
+                st,
+                program,
+                tv[kids[2]],
+                unit_v,
+                body.origin[kids[2]],
+                None,
+                false,
+                Some("the body of a `for` loop must have type `()`".to_string()),
+            );
+            st.vars.unify(tv[i], unit_v, false);
+        }
         Kind::Field | Kind::PVar | Kind::PLit | Kind::PCtor | Kind::PCtorChoice => {
             // Patterns are checked from their roots, and a field read is produced here, so these
             // are not reached from the input.

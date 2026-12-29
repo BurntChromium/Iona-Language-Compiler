@@ -52,6 +52,13 @@ enum WFrame {
     Region { id: sir::RegionId, pos: u32 },
     Arms(ArmsFrame),
     Block(BlockFrame),
+    For(ForFrame),
+}
+
+struct ForFrame {
+    i_val: ValueId,
+    header: BlockId,
+    exit_blk: BlockId,
 }
 
 /// A labelled block: the join its paths reach, made by the first path that reaches it. A join no
@@ -218,6 +225,7 @@ fn forced_slots(f: &sir::Function) -> Vec<bool> {
         for stmt in f.region_stmts(id) {
             match *stmt {
                 Stmt::Block(b) => work.push(b),
+                Stmt::For { body, .. } => work.push(body),
                 Stmt::Match { arms, .. } => work.extend(f.arms_of(arms).iter().map(|a| a.body)),
                 _ => {}
             }
@@ -276,6 +284,7 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
                 fills[old.ix()] += 1;
             }
             Stmt::Release(l) => released[l.ix()] = true,
+            Stmt::For { var, .. } => fills[var.ix()] += 2,
             Stmt::Drop(_)
             | Stmt::Block(_)
             | Stmt::Match { .. }
@@ -332,6 +341,10 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
             Stmt::Drop(p) => uses[p.local.ix()] += 1,
             Stmt::Release(l) => uses[l.ix()] += 1,
             Stmt::Match { scrut, .. } => uses[scrut.local.ix()] += 1,
+            Stmt::For { start, end, .. } => {
+                count_use(&mut uses, start);
+                count_use(&mut uses, end);
+            }
             Stmt::Block(_) | Stmt::Exit(_) | Stmt::Unreachable => {}
         }
     }
@@ -1441,6 +1454,53 @@ impl<'c, 'a> Lower<'c, 'a> {
                 }
                 self.frames.push(WFrame::Region { id, pos: 0 });
             }
+            Stmt::For {
+                var,
+                start,
+                end,
+                body,
+            } => {
+                let start_v = self.operand(start)?;
+                let end_v = self.operand(end)?;
+                let header = self.e.block();
+                let body_blk = self.e.block();
+                let exit_blk = self.e.block();
+                let i_val = self.e.param(header, Ty::I64);
+                self.e.jump(self.block, header, &[start_v]);
+                let cond = self.e.op1(
+                    header,
+                    Ty::I64,
+                    Op::Bin {
+                        op: BinOp::Lt,
+                        a: i_val,
+                        b: end_v,
+                    },
+                );
+                self.e.term(
+                    header,
+                    Term::Branch {
+                        cond,
+                        then: crate::model::Target {
+                            block: body_blk,
+                            args: crate::model::Range::default(),
+                        },
+                        otherwise: crate::model::Target {
+                            block: exit_blk,
+                            args: crate::model::Range::default(),
+                        },
+                    },
+                );
+                self.block = body_blk;
+                let loc = self.local_loc(var)?;
+                let var_ty = self.ty_of(var);
+                self.store_at(loc, var_ty, i_val)?;
+                self.frames.push(WFrame::For(ForFrame {
+                    i_val,
+                    header,
+                    exit_blk,
+                }));
+                self.frames.push(WFrame::Region { id: body, pos: 0 });
+            }
             Stmt::Exit(id) => self.exit(id)?,
             Stmt::Match { scrut, mode, arms } => self.start_match(gidx, scrut, mode, arms)?,
             Stmt::Unreachable => {
@@ -1720,9 +1780,41 @@ impl<'c, 'a> Lower<'c, 'a> {
                         return Ok(());
                     }
                 }
+                Some(WFrame::For(_)) => {
+                    self.for_end(false);
+                    return Ok(());
+                }
                 None => return Ok(()),
             }
         }
+    }
+
+    fn for_end(&mut self, live: bool) {
+        let Some(WFrame::For(frame)) = self.frames.pop() else {
+            return;
+        };
+        if live && !self.done {
+            let one = self.e.op1(
+                self.block,
+                Ty::I64,
+                Op::Const {
+                    ty: Ty::I64,
+                    bits: 1,
+                },
+            );
+            let next = self.e.op1(
+                self.block,
+                Ty::I64,
+                Op::Bin {
+                    op: BinOp::Add,
+                    a: frame.i_val,
+                    b: one,
+                },
+            );
+            self.e.jump(self.block, frame.header, &[next]);
+        }
+        self.block = frame.exit_blk;
+        self.done = false;
     }
 
     /// A path leaves the labelled block `target`: it jumps to the block's join, and its path is
@@ -1836,6 +1928,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                             self.unwind_dead()?;
                         }
                     }
+                    Some(WFrame::For(_)) => self.for_end(true),
                     _ => {}
                 }
             }

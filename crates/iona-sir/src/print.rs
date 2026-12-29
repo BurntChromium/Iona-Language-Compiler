@@ -432,6 +432,24 @@ fn print_stmt(
                 depth: depth + 1,
             });
         }
+        Stmt::For {
+            var,
+            start,
+            end,
+            body,
+        } => {
+            out.push_str("for ");
+            out.push_str(m.name(func.locals[var.ix()].name));
+            out.push_str(" = ");
+            print_operand(m, func, start, out);
+            out.push_str("..");
+            print_operand(m, func, end, out);
+            out.push_str(" {\n");
+            tasks.push(Task::Region {
+                id: body,
+                depth: depth + 1,
+            });
+        }
         Stmt::Unreachable => {
             out.push_str("unreachable;\n");
         }

@@ -59,6 +59,7 @@ pub enum TokenKind {
     RBrace,
     Comma,
     Dot,
+    DotDot,
     Colon,
     Question,
     Bang,

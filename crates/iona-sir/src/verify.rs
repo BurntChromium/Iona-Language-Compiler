@@ -1369,6 +1369,31 @@ impl<'a> Checker<'a> {
                 }
                 self.enter_region(id)
             }
+            Stmt::For {
+                var,
+                start,
+                end,
+                body,
+            } => {
+                let int_ty = self.ty_of(var);
+                if !matches!(self.m.ty(int_ty), Ty::Int) {
+                    return Err(self.e(Code::Type, "a `for` loop variable must have type `Int`"));
+                }
+                self.operand(start, int_ty, &[])?;
+                self.operand(end, int_ty, &[])?;
+                self.enter_region(body)?;
+                self.clock += 1;
+                let made = self.clock;
+                self.set(
+                    var,
+                    LState {
+                        st: St::Full,
+                        consumed: 0,
+                        made,
+                    },
+                );
+                Ok(())
+            }
             Stmt::Exit(id) => self.exit(id),
             Stmt::Match { scrut, mode, arms } => self.match_stmt(scrut, mode, arms),
             Stmt::Unreachable => self.dead_path(),

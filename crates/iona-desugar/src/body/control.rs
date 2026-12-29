@@ -157,6 +157,65 @@ pub(super) fn if_expr(ds: &mut Ds<'_>, node: usize) {
     ds.push_seq(seq);
 }
 
+/// `for p in start..end { body }`: a total counted loop over `[start, end)`.
+pub(super) fn for_expr(ds: &mut Ds<'_>, node: usize) {
+    let kids = ds.kids(node);
+    let span = ds.span(node);
+    let (Some(&pattern), Some(&iter), Some(&body)) = (kids.get(1), kids.get(2), kids.get(3)) else {
+        return;
+    };
+    if ds.kind(iter) != NodeKind::Range {
+        ds.unsupported(
+            ds.span(iter),
+            "a `for` loop over a non-range iterable",
+            "17",
+        );
+        ds.placeholder(span);
+        return;
+    }
+    let iter_kids = ds.kids(iter);
+    let (Some(&start), Some(&end)) = (iter_kids.first(), iter_kids.get(1)) else {
+        ds.placeholder(span);
+        return;
+    };
+    let local = match ds.kind(pattern) {
+        NodeKind::Wild => ds.new_local("_"),
+        NodeKind::Bind => match ds.res_of(pattern) {
+            Res::Local(rlocal) => {
+                let name = ds.text(pattern);
+                ds.bind_local(rlocal, name)
+            }
+            _ => {
+                ds.bug(
+                    "a `for` binder without a local",
+                    "resolution declares every binder",
+                );
+                ds.new_local("_")
+            }
+        },
+        _ => {
+            ds.unsupported(
+                ds.span(pattern),
+                "a non-name pattern in a `for` loop",
+                "17",
+            );
+            ds.placeholder(span);
+            return;
+        }
+    };
+    ds.push_seq(vec![
+        Task::Expr(start),
+        Task::Expr(end),
+        Task::Expr(body),
+        Task::Node {
+            kind: Kind::For,
+            payload: local,
+            span,
+            children: 3,
+        },
+    ]);
+}
+
 /// The postfix `?` over a scrutinee of type `Result`: `match scrutinee { | Ok v -> v | Err e -> exit
 /// (Err e) }`. The first arm is the value; the second leaves the function with the error, so the
 /// rest of the function is never copied into a branch. Both arms bind fresh locals.

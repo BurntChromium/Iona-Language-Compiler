@@ -198,6 +198,10 @@ pub enum NodeKind {
     Tuple,
     /// `fn params -> body`. Children: `Kw` (fn), `LParam`s, the body.
     Lambda,
+    /// `start .. end`. Token: the `..`. Children: `start`, `end`.
+    Range,
+    /// `for pattern in iter block`. Token: the `for`. Children: `Kw` (for), `pattern`, `iter`, `block`.
+    For,
     /// One lambda parameter. Children: `Bind`, `Wild`, `Unit` or a pattern, then `Ann`?.
     LParam,
     /// `match scrutinee { arms }`. Children: `Kw` (match), the scrutinee, `Arm`s.

@@ -203,7 +203,7 @@ impl<'a> Parser<'a> {
     }
 
     fn starts_form(&self) -> bool {
-        matches!(self.kind(), K::Match | K::If | K::Fn)
+        matches!(self.kind(), K::Match | K::If | K::Fn | K::For)
     }
 
     fn form(&mut self) -> Res {
@@ -211,6 +211,7 @@ impl<'a> Parser<'a> {
             K::Match => self.match_expr(),
             K::If => self.if_expr(),
             K::Fn => self.lambda(),
+            K::For => self.for_expr(),
             _ => self.expected("an expression"),
         }
     }
@@ -555,6 +556,40 @@ impl<'a> Parser<'a> {
         while let Some((s, kw)) = pending.pop() {
             self.finish(N::If, kw, s);
         }
+        Ok(())
+    }
+
+    /// `for pattern in iter block`, where `iter` is `disj [.. disj]`.
+    fn for_expr(&mut self) -> Res {
+        let s = self.start();
+        let kw = self.expect(K::For, "`for`")?;
+        self.leaf(N::Kw, kw);
+        self.pattern()?;
+        if !self.word("in") {
+            return self.expected("`in` after the `for` pattern");
+        }
+        self.bump();
+        let saved = std::mem::replace(&mut self.no_brace, true);
+        let iter_res = (|| {
+            let rs = self.start();
+            self.disj()?;
+            if self.at(K::DotDot) {
+                let dotdot = self.bump();
+                self.disj()?;
+                self.finish(N::Range, dotdot, rs);
+            }
+            Ok(())
+        })();
+        self.no_brace = saved;
+        iter_res?;
+        if !self.at(K::LBrace) {
+            return self.fail(
+                "expected `{`",
+                Some("`for` takes a block: write `for i in 0..n { ... }`"),
+            );
+        }
+        self.block()?;
+        self.finish(N::For, kw, s);
         Ok(())
     }
 

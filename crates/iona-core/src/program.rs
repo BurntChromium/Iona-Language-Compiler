@@ -69,6 +69,10 @@ pub enum Kind {
     /// the state after its match, and the locals the path still holds are released by the back end
     /// before it exits, as at a tail call.
     Exit,
+    /// A total counted loop over a half-open integer range `[start, end)`.
+    /// Payload: the loop variable's local index. Children: `start`, `end`, `body`.
+    /// Evaluates to `Unit`.
+    For,
     /// A pattern binding one local. Payload: the local. A `_` pattern is a `PVar` on an
     /// anonymous local, so that Own sees the value it takes.
     PVar,

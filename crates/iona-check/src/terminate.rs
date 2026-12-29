@@ -21,7 +21,7 @@ use iona_core::Program;
 /// [`crate::termination`] reports its diagnostics, but a program is not rejected for them until
 /// the check stops rejecting programs that terminate. Counting down an `Int` is rejected, since
 /// the check has no `Int` measure yet, and so is recursion that alternates which argument shrinks.
-pub const ENFORCED: bool = false;
+pub const ENFORCED: bool = true;
 
 /// Whether a diagnostic code is one of the termination check's.
 pub fn is_termination(code: Code) -> bool {

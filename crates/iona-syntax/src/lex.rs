@@ -390,6 +390,7 @@ impl<'a> Lexer<'a> {
             b'{' => (TokenKind::LBrace, 1),
             b'}' => (TokenKind::RBrace, 1),
             b',' => (TokenKind::Comma, 1),
+            b'.' if next(1) == Some(b'.') => (TokenKind::DotDot, 2),
             b'.' => (TokenKind::Dot, 1),
             b'?' => (TokenKind::Question, 1),
             b';' => (TokenKind::Sep, 1),

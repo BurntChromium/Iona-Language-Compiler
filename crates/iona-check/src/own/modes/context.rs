@@ -296,6 +296,10 @@ fn slot_ctx(tree: &Tree, cx: &Cx<'_>, node: u32, slot: usize) -> Ctx {
         Kind::Field => Ctx::Chain,
         // The value of an early exit is the function's result.
         Kind::Exit => Ctx::Value(MoveWhy::Result),
+        Kind::For => match slot {
+            2 => Ctx::Value(MoveWhy::Discarded),
+            _ => Ctx::Value(MoveWhy::LetValue),
+        },
         _ => Ctx::Plain,
     }
 }

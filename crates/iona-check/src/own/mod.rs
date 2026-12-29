@@ -30,7 +30,7 @@ pub(crate) fn resolved_callee(
         && let Some(Evidence::Impl { implementation, .. }) = body.evidence(node).first()
         && let Some(DefKind::Impl { methods, .. }) =
             program.defs.get(implementation.index()).map(|d| &d.kind)
-        && let Some(&method) = methods.get(slot as usize)
+        && let Some(&Some(method)) = methods.get(slot as usize)
     {
         return method.index();
     }
