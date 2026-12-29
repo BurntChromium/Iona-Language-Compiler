@@ -67,6 +67,13 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
             }
         }
     }
+    // Record matches whose whole owned `Cap::Value` scrutinee is dead after the match (and unused
+    // inside its arms), so `match_decide` moves it instead of viewing + deep-copying every binder.
+    let dead_matches = if let Some(&root) = post.last() {
+        find_dead_value_match_scrutinees(tree, cx, root)
+    } else {
+        vec![false; tree.nodes.len()]
+    };
     for &node in &post {
         let entry = &tree.nodes[node as usize];
         match (entry.kind, entry.ctx) {
@@ -103,7 +110,9 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
                     tree.nodes[node as usize].ty = place_type(tree, cx, node);
                 }
             }
-            (Kind::Match, _) => match_decide(tree, cx, &mut facts, node),
+            (Kind::Match, _) => {
+                match_decide(tree, cx, &mut facts, node, dead_matches[node as usize])
+            }
             _ => {}
         }
     }
@@ -115,6 +124,129 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
         promote_last_use_copies(tree, cx, root);
     }
     true
+}
+
+/// Records every `Kind::Match` whose scrutinee is a whole owned `Cap::Value` local that is dead
+/// after the match and never referenced inside its arms.
+///
+/// Moving such a scrutinee lets `match_decide` bind its fields directly instead of viewing the
+/// scrutinee and wrapping every arm in `bind_copies`, which otherwise deep-copies recursive ADTs
+/// (`Tree`, `List`, etc.) at every recursive step.
+fn find_dead_value_match_scrutinees(tree: &Tree, cx: &Cx<'_>, root: u32) -> Vec<bool> {
+    enum Step {
+        Visit(u32),
+        MatchArms {
+            node: u32,
+            scrut: Option<u32>,
+            arms: Vec<u32>,
+            next: usize,
+            after: Vec<bool>,
+            joined: Vec<bool>,
+        },
+        MergeArm {
+            node: u32,
+            scrut: Option<u32>,
+            arms: Vec<u32>,
+            next: usize,
+            after: Vec<bool>,
+            joined: Vec<bool>,
+        },
+    }
+    let mut dead_matches = vec![false; tree.nodes.len()];
+    let mut live = vec![false; tree.local_count as usize];
+    let mut stack = vec![Step::Visit(root)];
+    while let Some(step) = stack.pop() {
+        match step {
+            Step::Visit(node) => match tree.nodes[node as usize].kind {
+                Kind::Local => {
+                    let l = tree.nodes[node as usize].payload as usize;
+                    if l < live.len() {
+                        live[l] = true;
+                    }
+                }
+                Kind::Field => {
+                    let r = tree.path_root(node);
+                    let l = tree.nodes[r as usize].payload as usize;
+                    if l < live.len() {
+                        live[l] = true;
+                    }
+                }
+                Kind::Match => {
+                    let kids = tree.nodes[node as usize].kids.clone();
+                    let scrut = kids.first().copied();
+                    let arms = kids[1..].to_vec();
+                    let after = live.clone();
+                    let joined = vec![false; live.len()];
+                    stack.push(Step::MatchArms {
+                        node,
+                        scrut,
+                        arms,
+                        next: 0,
+                        after,
+                        joined,
+                    });
+                }
+                _ => {
+                    for &kid in &tree.nodes[node as usize].kids {
+                        stack.push(Step::Visit(kid));
+                    }
+                }
+            },
+            Step::MatchArms {
+                node,
+                scrut,
+                arms,
+                next,
+                after,
+                joined,
+            } => {
+                if let Some(&arm) = arms.get(next) {
+                    live.copy_from_slice(&after);
+                    stack.push(Step::MergeArm {
+                        node,
+                        scrut,
+                        arms,
+                        next: next + 1,
+                        after,
+                        joined,
+                    });
+                    stack.push(Step::Visit(arm));
+                } else {
+                    live.copy_from_slice(&joined);
+                    if let Some(s) = scrut {
+                        if tree.nodes[s as usize].kind == Kind::Local {
+                            let l = tree.nodes[s as usize].payload as usize;
+                            if l < live.len() && !live[l] && is_value_owned_local(tree, cx, l) {
+                                dead_matches[node as usize] = true;
+                            }
+                        }
+                        stack.push(Step::Visit(s));
+                    }
+                }
+            }
+            Step::MergeArm {
+                node,
+                scrut,
+                arms,
+                next,
+                after,
+                mut joined,
+            } => {
+                for (j, a) in joined.iter_mut().zip(live.iter()) {
+                    *j |= *a;
+                }
+                stack.push(Step::MatchArms {
+                    node,
+                    scrut,
+                    arms,
+                    next,
+                    after,
+                    joined,
+                });
+            }
+        }
+    }
+    dead_matches
 }
 
 /// Promotes the last use of a whole `Cap::Value` local from `UseMode::Copy` to `UseMode::Move`.
@@ -448,7 +580,7 @@ fn settle_root_type(tree: &mut Tree, facts: &mut Facts, node: u32, root: u32) {
 
 /// Decides a match on a place: the mode of the place, from the uses its arms make of the binders,
 /// and the binders' types when the match is by reference.
-fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) {
+fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32, scrut_dead: bool) {
     let kids = tree.nodes[node as usize].kids.clone();
     let scrutinee = kids[0];
     let is_place = tree.nodes[scrutinee as usize].kind.is_place();
@@ -474,7 +606,7 @@ fn match_decide(tree: &mut Tree, cx: &mut Cx<'_>, facts: &mut Facts, node: u32) 
     }
     let moved = binders.iter().any(|&b| facts.moved[b as usize]);
     let written = binders.iter().any(|&b| facts.written[b as usize]);
-    let mode = if moved {
+    let mode = if moved || (scrut_dead && !written) {
         UseMode::Move
     } else if written {
         UseMode::Mut
