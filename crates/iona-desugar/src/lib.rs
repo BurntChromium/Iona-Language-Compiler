@@ -302,6 +302,7 @@ impl<'r> Ds<'r> {
         let string = found(iona_resolve::Lang::String);
         let nonzero = found(iona_resolve::Lang::NonZeroInt);
         let split = found(iona_resolve::Lang::Split);
+        let chan = found(iona_resolve::Lang::Chan);
         self.program.lang.set(CoreLang::Bool, boolean);
         self.program.lang.set(CoreLang::Unit, unit);
         self.program.lang.set(CoreLang::Never, never);
@@ -329,6 +330,9 @@ impl<'r> Ds<'r> {
         }
         if let Some(split) = split {
             self.program.lang.set(CoreLang::Split, split);
+        }
+        if let Some(chan) = chan {
+            self.program.lang.set(CoreLang::Chan, chan);
         }
         let ctors = |def: DefId| match &self.program.defs[def.index()].kind {
             DefKind::Data { ctors } => ctors.clone(),

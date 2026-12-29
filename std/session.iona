@@ -10,7 +10,8 @@ import std.unit with Unit
 lang "chan" pub type Chan[S] {}
 
 // Spawns a child task executing `f` with the dual endpoint, returning the parent endpoint.
-pub fn chan_spawn[S] (f : once fn (Chan[dual S]) -> Unit) -> Chan[S]
+// Uses a separate parameter `D` until session-kinded type-level `dual` parameters exist.
+pub fn chan_spawn[S, D] (f : once fn (Chan[D]) -> Unit) -> Chan[S]
 
 // Sends a value over a channel endpoint, returning the continuation endpoint.
 pub fn chan_send[T, S] (ch : Chan[S]) (value : T) -> Chan[S]

@@ -37,7 +37,7 @@ impl Default for Limits {
             slot_bytes: 1 << 24,
             budget: 1 << 40,
             objects: (1 << 24) - 2,
-            workers: 1,
+            workers: 0,
             chan_capacity: 64,
             yield_quantum: 4096,
         }

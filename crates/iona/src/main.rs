@@ -11,7 +11,7 @@ use iona_base::{
 use iona_mir::opt::{OptLevel, OptSettings};
 use iona_vm::Limits;
 
-const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona resolve <file>\n       iona desugar <file>\n       iona check <file>\n       iona run [--stats] [-O0|-O1|-O2] <file>\n       iona test [-O0|-O1|-O2] <file>";
+const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona resolve <file>\n       iona desugar <file>\n       iona check <file>\n       iona run [--stats] [--workers <N>] [-O0|-O1|-O2] <file>\n       iona test [--workers <N>] [-O0|-O1|-O2] <file>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -25,10 +25,28 @@ fn main() -> ExitCode {
         ["run", rest @ ..] => {
             let mut stats = false;
             let mut level = OptLevel::O1;
+            let mut workers = Limits::default().workers;
             let mut path: Option<&str> = None;
-            for &arg in rest {
-                match arg {
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i] {
                     "--stats" => stats = true,
+                    "--workers" => {
+                        let Some(val) = rest.get(i + 1).and_then(|s| s.parse::<usize>().ok())
+                        else {
+                            eprintln!("{USAGE}");
+                            return ExitCode::from(1);
+                        };
+                        workers = val;
+                        i += 1;
+                    }
+                    other if other.starts_with("--workers=") => {
+                        let Some(val) = other["--workers=".len()..].parse::<usize>().ok() else {
+                            eprintln!("{USAGE}");
+                            return ExitCode::from(1);
+                        };
+                        workers = val;
+                    }
                     "-O0" => level = OptLevel::O0,
                     "-O1" => level = OptLevel::O1,
                     "-O2" => level = OptLevel::O2,
@@ -38,9 +56,14 @@ fn main() -> ExitCode {
                         return ExitCode::from(1);
                     }
                 }
+                i += 1;
             }
+            let limits = Limits {
+                workers,
+                ..Limits::default()
+            };
             match path {
-                Some(path) => run_file(path, stats, &OptSettings::with_level(level)),
+                Some(path) => run_file(path, stats, &limits, &OptSettings::with_level(level)),
                 None => {
                     eprintln!("{USAGE}");
                     ExitCode::from(1)
@@ -49,9 +72,27 @@ fn main() -> ExitCode {
         }
         ["test", rest @ ..] => {
             let mut level = OptLevel::O1;
+            let mut workers = Limits::default().workers;
             let mut path: Option<&str> = None;
-            for &arg in rest {
-                match arg {
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i] {
+                    "--workers" => {
+                        let Some(val) = rest.get(i + 1).and_then(|s| s.parse::<usize>().ok())
+                        else {
+                            eprintln!("{USAGE}");
+                            return ExitCode::from(1);
+                        };
+                        workers = val;
+                        i += 1;
+                    }
+                    other if other.starts_with("--workers=") => {
+                        let Some(val) = other["--workers=".len()..].parse::<usize>().ok() else {
+                            eprintln!("{USAGE}");
+                            return ExitCode::from(1);
+                        };
+                        workers = val;
+                    }
                     "-O0" => level = OptLevel::O0,
                     "-O1" => level = OptLevel::O1,
                     "-O2" => level = OptLevel::O2,
@@ -61,9 +102,14 @@ fn main() -> ExitCode {
                         return ExitCode::from(1);
                     }
                 }
+                i += 1;
             }
+            let limits = Limits {
+                workers,
+                ..Limits::default()
+            };
             match path {
-                Some(path) => test_file(path, &OptSettings::with_level(level)),
+                Some(path) => test_file(path, &limits, &OptSettings::with_level(level)),
                 None => {
                     eprintln!("{USAGE}");
                     ExitCode::from(1)
@@ -193,7 +239,7 @@ fn check_file(path: &str) -> ExitCode {
 ///
 /// Exit status: 0 when `main` returns, 1 when the program has errors, 2 when the run stops,
 /// and 101 for a compiler bug, as [`iona_base::exit_status`] gives.
-fn run_file(path: &str, stats: bool, opt: &OptSettings) -> ExitCode {
+fn run_file(path: &str, stats: bool, limits: &Limits, opt: &OptSettings) -> ExitCode {
     let mut map = SourceMap::new();
     let read = match pipeline::load_program(&mut map, std::path::Path::new(path)) {
         Ok(read) => read,
@@ -217,7 +263,7 @@ fn run_file(path: &str, stats: bool, opt: &OptSettings) -> ExitCode {
         return ExitCode::from(exit_status(&diagnostics, false));
     }
 
-    match pipeline::run_main_with_opt(&read.program, &map, &Limits::default(), opt) {
+    match pipeline::run_main_with_opt(&read.program, &map, limits, opt) {
         Ok(Ran::Value { text, run }) => {
             println!("{text}");
             if stats {
@@ -253,7 +299,7 @@ fn run_file(path: &str, stats: bool, opt: &OptSettings) -> ExitCode {
 ///
 /// Exit status: 0 when every test passes, 1 when a test fails or stops or the program has errors,
 /// and 101 for a compiler bug, which a fault of a test is.
-fn test_file(path: &str, opt: &OptSettings) -> ExitCode {
+fn test_file(path: &str, limits: &Limits, opt: &OptSettings) -> ExitCode {
     let mut map = SourceMap::new();
     let read = match pipeline::load_program(&mut map, std::path::Path::new(path)) {
         Ok(read) => read,
@@ -271,19 +317,18 @@ fn test_file(path: &str, opt: &OptSettings) -> ExitCode {
     {
         return ExitCode::from(exit_status(&read.diagnostics, !read.bugs.is_empty()));
     }
-    let runs =
-        match pipeline::run_tests_with_opt(&read.program, &map, &Limits::default(), true, opt) {
-            Ok(runs) => runs,
-            Err(Failure::Unsupported { what, span, item }) => {
-                let diagnostic = pipeline::unsupported_diagnostic(what, item, span);
-                report(&map, std::slice::from_ref(&diagnostic), &[]);
-                return ExitCode::from(exit_status(std::slice::from_ref(&diagnostic), false));
-            }
-            Err(Failure::Fault(message) | Failure::Bug(message)) => {
-                eprintln!("iona: compiler bug: {message}");
-                return ExitCode::from(101);
-            }
-        };
+    let runs = match pipeline::run_tests_with_opt(&read.program, &map, limits, true, opt) {
+        Ok(runs) => runs,
+        Err(Failure::Unsupported { what, span, item }) => {
+            let diagnostic = pipeline::unsupported_diagnostic(what, item, span);
+            report(&map, std::slice::from_ref(&diagnostic), &[]);
+            return ExitCode::from(exit_status(std::slice::from_ref(&diagnostic), false));
+        }
+        Err(Failure::Fault(message) | Failure::Bug(message)) => {
+            eprintln!("iona: compiler bug: {message}");
+            return ExitCode::from(101);
+        }
+    };
     let (mut passed, mut failed, mut stopped, mut bugs) = (0, 0, 0, 0);
     for run in &runs {
         let at = map.line_col(run.span.file, run.span.start);

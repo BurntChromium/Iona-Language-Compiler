@@ -29,6 +29,7 @@ impl<'a> Parser<'a> {
             let is_upper = self.kind() == K::Upper;
             match self.kind() {
                 K::Lower | K::Upper => {}
+                K::Session if mode == PathMode::Import => {}
                 _ => {
                     return self.expected(match mode {
                         PathMode::Import => "a module name",
@@ -76,7 +77,7 @@ impl<'a> Parser<'a> {
                             matches!(next, K::Lower | K::Upper)
                         }
                 }
-                PathMode::Import => next == K::Lower,
+                PathMode::Import => matches!(next, K::Lower | K::Session),
             };
             if !continues {
                 break;
