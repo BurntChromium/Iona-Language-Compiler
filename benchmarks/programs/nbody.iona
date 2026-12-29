@@ -22,11 +22,11 @@ fn advance (s : Sys) -> Sys = match s {
   }
 }
 
-fn run (s : Sys) (n : Int) -> Sys = if n == 0 { s } else { run (advance s) (n - 1) }
+partial fn run (s : Sys) (n : Int) -> Sys = if n == 0 { s } else { run (advance s) (n - 1) }
 
 fn energy (s : view Sys) -> Int = s.a.x + s.a.y * 3 + s.b.x * 5 + s.b.y * 7 + s.a.vx * 11 + s.a.vy + s.b.vx * 13 + s.b.vy
 
-fn main () -> Int = {
+partial fn main () -> Int = {
   let start = Sys { a = Body { x = 10, y = 20, vx = 1, vy = 0 }, b = Body { x = 999000, y = 500, vx = 0, vy = 2 } }
   energy (run start 300000)
 }

@@ -1,7 +1,7 @@
 // An expression tree built from a depth and a seed, then evaluated modulo a prime.
 type Expr { | Lit Int | Add Expr Expr | Mul Expr Expr }
 
-fn build (depth : Int) (seed : Int) -> Expr =
+partial fn build (depth : Int) (seed : Int) -> Expr =
   if depth == 0 { Lit (seed % 1000) } else {
     if seed % 2 == 0 {
       Add (build (depth - 1) (seed * 3 + 1)) (build (depth - 1) (seed + 7))
@@ -16,4 +16,4 @@ fn eval (e : view Expr) -> Int = match e {
   | Mul a b -> (eval a * eval b) % 1000003
 }
 
-fn main () -> Int = eval (build 17 1)
+partial fn main () -> Int = eval (build 17 1)

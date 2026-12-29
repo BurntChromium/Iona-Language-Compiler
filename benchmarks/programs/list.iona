@@ -2,7 +2,7 @@
 // type, applied to Int, and reverse is one generic function, copied for Int by monomorphization.
 type List[A] { | Nil | Cons A List[A] }
 
-fn upto (n : Int) (acc : List[Int]) -> List[Int] = if n == 0 { acc } else { upto (n - 1) (Cons n acc) }
+partial fn upto (n : Int) (acc : List[Int]) -> List[Int] = if n == 0 { acc } else { upto (n - 1) (Cons n acc) }
 
 fn reverse[A] (xs : List[A]) (acc : List[A]) -> List[A] = match xs {
   | Nil -> acc
@@ -14,4 +14,4 @@ fn total (xs : List[Int]) (acc : Int) -> Int = match xs {
   | Cons h t -> total t (acc + h)
 }
 
-fn main () -> Int = total (reverse (upto 2000000 Nil) Nil) 0
+partial fn main () -> Int = total (reverse (upto 2000000 Nil) Nil) 0

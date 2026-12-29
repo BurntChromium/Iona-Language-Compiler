@@ -2,7 +2,7 @@
 // generic type, applied to Int.
 type Tree[A] { | Leaf | Node Tree[A] A Tree[A] }
 
-fn build (depth : Int) (value : Int) -> Tree[Int] =
+partial fn build (depth : Int) (value : Int) -> Tree[Int] =
   if depth == 0 { Leaf } else { Node (build (depth - 1) (value * 2)) value (build (depth - 1) (value * 2 + 1)) }
 
 fn total (t : Tree[Int]) -> Int = match t {
@@ -10,4 +10,4 @@ fn total (t : Tree[Int]) -> Int = match t {
   | Node l v r -> total l + v + total r
 }
 
-fn main () -> Int = total (build 19 1)
+partial fn main () -> Int = total (build 19 1)
