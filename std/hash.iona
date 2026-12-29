@@ -1,0 +1,182 @@
+// Non-cryptographic FoldHash implementation in pure Iona.
+//
+// Uses the 64x64 -> 128-bit folded multiply primitive (`u64_fold_mul`) from `std.internals.bits`.
+// The default constructor (`Hasher.new ()`) uses a fixed non-cryptographic key so everyday
+// `HashMap` and `HashSet` operations remain pure (`! {}`). Callers who need HashDoS resistance
+// may pass a per-instance seed via `Hasher.with_seed` (for example from `std.rand`).
+import std.bool with Bool, True, False
+import std.unit with Unit
+import std.option with Option, Some, None
+import std.string with String, Bytes
+import std.internals.buffers with Slice, Byte, buf_slice, slice_len, slice_at, byte_to_int
+import std.internals.bits with U64, u64_from_int, u64_from_pair, u64_wrapping_add, u64_xor, u64_or, u64_shl, u64_fold_mul
+
+// Default fixed non-cryptographic seed: 0x517cc1b727220a95
+pub fn default_hash_seed () -> U64 = u64_from_pair 1367130551 656542357
+
+// FoldHash secret multiplier: 0x2d358dccaa6c78a5
+fn fold_secret_0 () -> U64 = u64_from_pair 758484428 2859235493
+
+// FoldHash secret multiplier: 0x8bb84b93962eacc9
+fn fold_secret_1 () -> U64 = u64_from_pair 2344111003 2519641289
+
+// FoldHash secret multiplier: 0x4b33a62ed433d4a3
+fn fold_secret_2 () -> U64 = u64_from_pair 1261676078 3560166563
+
+// Reads a little-endian byte from a slice, returning 0 if out of range.
+fn slice_byte_u64 (s : view Slice[Byte]) (idx : Int) -> U64 = match slice_at s idx {
+  | Some b -> u64_from_int (byte_to_int b)
+  | None -> u64_from_int 0
+}
+
+// Reads 8 little-endian bytes starting at `offset` into a single `U64`.
+fn load_le_u64 (s : view Slice[Byte]) (offset : Int) -> U64 = {
+  let b0 = slice_byte_u64 s offset
+  let b1 = u64_shl (slice_byte_u64 s (offset + 1)) (u64_from_int 8)
+  let b2 = u64_shl (slice_byte_u64 s (offset + 2)) (u64_from_int 16)
+  let b3 = u64_shl (slice_byte_u64 s (offset + 3)) (u64_from_int 24)
+  let b4 = u64_shl (slice_byte_u64 s (offset + 4)) (u64_from_int 32)
+  let b5 = u64_shl (slice_byte_u64 s (offset + 5)) (u64_from_int 40)
+  let b6 = u64_shl (slice_byte_u64 s (offset + 6)) (u64_from_int 48)
+  let b7 = u64_shl (slice_byte_u64 s (offset + 7)) (u64_from_int 56)
+  u64_or (u64_or (u64_or b0 b1) (u64_or b2 b3)) (u64_or (u64_or b4 b5) (u64_or b6 b7))
+}
+
+pub type Hasher {
+  acc : U64
+  seed : U64
+
+  // Creates a pure hasher using the default fixed non-cryptographic seed.
+  pub fn new () -> Hasher = Hasher {
+    acc = fold_secret_0 (),
+    seed = default_hash_seed (),
+  }
+
+  // Creates a pure hasher keyed with an explicit seed.
+  pub fn with_seed (seed : U64) -> Hasher = Hasher {
+    acc = u64_fold_mul seed (fold_secret_0 ()),
+    seed = seed,
+  }
+
+  // Mixes a single `U64` word into the accumulator via folded multiply.
+  pub fn write_u64 (self : mut Self) (x : U64) -> Unit = {
+    self.acc := u64_fold_mul (u64_xor self.acc x) (u64_xor self.seed (fold_secret_1 ()))
+  }
+
+  // Mixes an `Int` into the accumulator (low 64 bits).
+  pub fn write_int (self : mut Self) (x : Int) -> Unit = {
+    self.write_u64 (u64_from_int x)
+  }
+
+  // Mixes a single `Byte` into the accumulator.
+  pub fn write_byte (self : mut Self) (b : Byte) -> Unit = {
+    self.write_u64 (u64_from_int (byte_to_int b))
+  }
+
+  // Mixes a byte slice into the accumulator in 8-byte chunks plus any tail bytes.
+  pub fn write_bytes (self : mut Self) (s : view Slice[Byte]) -> Unit = {
+    let n = slice_len s
+    // Fold length first so prefix-equal slices with different lengths diverge cleanly.
+    self.write_u64 (u64_from_int n)
+    let full_chunks = n / 8
+    for c in 0..full_chunks {
+      let word = load_le_u64 s (c * 8)
+      self.write_u64 word
+    }
+    let tail_start = full_chunks * 8
+    for i in tail_start..n {
+      let b = slice_byte_u64 s i
+      self.write_u64 b
+    }
+  }
+
+  // Finalizes and returns the 64-bit hash value.
+  pub fn finish (self : view Self) -> U64 = {
+    u64_fold_mul (u64_wrapping_add self.acc self.seed) (fold_secret_2 ())
+  }
+}
+
+// Trait for types that can be fed into a FoldHash `Hasher`.
+pub trait Hash {
+  fn hash (self : view Self) (h : mut Hasher) -> Unit
+}
+
+// Convenience helper: hashes a value with a seed and returns its `U64` digest.
+pub fn hash_with_seed[T] (seed : U64) (value : view T) -> U64 where T : Hash = {
+  let h = Hasher.with_seed seed
+  value.hash h
+  h.finish
+}
+
+// Convenience helper: hashes a value with the default non-cryptographic seed.
+pub fn hash_value[T] (value : view T) -> U64 where T : Hash = {
+  hash_with_seed (default_hash_seed ()) value
+}
+
+impl Hash for Int {
+  fn hash (self : view Int) (h : mut Hasher) -> Unit = h.write_int self
+}
+
+impl Hash for U64 {
+  fn hash (self : view U64) (h : mut Hasher) -> Unit = h.write_u64 self
+}
+
+impl Hash for Byte {
+  fn hash (self : view Byte) (h : mut Hasher) -> Unit = h.write_byte self
+}
+
+impl Hash for Bool {
+  fn hash (self : view Bool) (h : mut Hasher) -> Unit = match self {
+    | False -> h.write_u64 (u64_from_int 0)
+    | True -> h.write_u64 (u64_from_int 1)
+  }
+}
+
+impl Hash for Unit {
+  fn hash (self : view Unit) (h : mut Hasher) -> Unit = h.write_u64 (u64_from_int 0)
+}
+
+impl Hash for String {
+  fn hash (self : view String) (h : mut Hasher) -> Unit = {
+    let b = self.as_bytes
+    b.hash h
+  }
+}
+
+impl Hash for Bytes {
+  fn hash (self : view Bytes) (h : mut Hasher) -> Unit = {
+    let n = self.length
+    h.write_u64 (u64_from_int n)
+    let full_chunks = n / 8
+    for c in 0..full_chunks {
+      let base = c * 8
+      let b0 = match self.byte_at base { | Some x -> u64_from_int (byte_to_int x) | None -> u64_from_int 0 }
+      let b1 = u64_shl (match self.byte_at (base + 1) { | Some x -> u64_from_int (byte_to_int x) | None -> u64_from_int 0 }) (u64_from_int 8)
+      let b2 = u64_shl (match self.byte_at (base + 2) { | Some x -> u64_from_int (byte_to_int x) | None -> u64_from_int 0 }) (u64_from_int 16)
+      let b3 = u64_shl (match self.byte_at (base + 3) { | Some x -> u64_from_int (byte_to_int x) | None -> u64_from_int 0 }) (u64_from_int 24)
+      let b4 = u64_shl (match self.byte_at (base + 4) { | Some x -> u64_from_int (byte_to_int x) | None -> u64_from_int 0 }) (u64_from_int 32)
+      let b5 = u64_shl (match self.byte_at (base + 5) { | Some x -> u64_from_int (byte_to_int x) | None -> u64_from_int 0 }) (u64_from_int 40)
+      let b6 = u64_shl (match self.byte_at (base + 6) { | Some x -> u64_from_int (byte_to_int x) | None -> u64_from_int 0 }) (u64_from_int 48)
+      let b7 = u64_shl (match self.byte_at (base + 7) { | Some x -> u64_from_int (byte_to_int x) | None -> u64_from_int 0 }) (u64_from_int 56)
+      let word = u64_or (u64_or (u64_or b0 b1) (u64_or b2 b3)) (u64_or (u64_or b4 b5) (u64_or b6 b7))
+      h.write_u64 word
+    }
+    let tail_start = full_chunks * 8
+    for i in tail_start..n {
+      match self.byte_at i {
+        | Some x -> h.write_byte x
+        | None -> ()
+      }
+    }
+  }
+}
+
+impl[T] Hash for Option[T] where T : Hash {
+  fn hash (self : view Option[T]) (h : mut Hasher) -> Unit = match self {
+    | None -> h.write_u64 (u64_from_int 0)
+    | Some x -> {
+        h.write_u64 (u64_from_int 1)
+        x.hash h
+      }
+  }
+}

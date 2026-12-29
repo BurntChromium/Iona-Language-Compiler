@@ -28,6 +28,8 @@ pub(crate) fn source(name: &str) -> Option<(&'static str, &'static str)> {
             "std/internals/bits.iona",
             include_str!("../../../std/internals/bits.iona"),
         ),
+        "std.prng" => ("std/prng.iona", include_str!("../../../std/prng.iona")),
+        "std.hash" => ("std/hash.iona", include_str!("../../../std/hash.iona")),
         _ => return None,
     })
 }

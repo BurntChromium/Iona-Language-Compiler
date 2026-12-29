@@ -1,0 +1,48 @@
+// Pure, seeded, non-cryptographic pseudo-random number generator (WyRand).
+//
+// This generator is deterministic, fast, and occupies a single 64-bit word (`Cap::Plain`).
+// It is NOT cryptographically secure (not a CSPRNG). For OS/cryptographic randomness,
+// use the `rand` host effect in `std.rand`.
+import std.bool with Bool
+import std.option with Option, Some, None
+import std.nonzero with NonZeroInt
+import std.internals.bits with U64, u64_from_int, u64_from_pair, u64_to_int, u64_wrapping_add, u64_xor, u64_and, u64_fold_mul, u64_eq
+
+// WyRand additive increment: 0xa0761d6478bd642f
+fn wyrand_inc () -> U64 = u64_from_pair 2692095332 2025677871
+
+// WyRand mixing constant: 0xe7037ed1a0b428db
+fn wyrand_mix () -> U64 = u64_from_pair 3875765969 2696161499
+
+pub type Rng {
+  state : U64
+
+  // Creates a deterministic PRNG from a `U64` seed.
+  pub fn from_seed (seed : U64) -> Rng = Rng { state = seed }
+
+  // Creates a deterministic PRNG from the low 64 bits of an `Int` seed.
+  pub fn from_int (seed : Int) -> Rng = Rng { state = u64_from_int seed }
+
+  // Advances the generator and returns the next pseudo-random `U64`.
+  pub fn next_u64 (self : mut Self) -> U64 = {
+    let s = u64_wrapping_add self.state (wyrand_inc ())
+    self.state := s
+    u64_fold_mul s (u64_xor s (wyrand_mix ()))
+  }
+
+  // Returns a pseudo-random `Bool` from the least significant bit.
+  pub fn next_bool (self : mut Self) -> Bool = {
+    let v = self.next_u64
+    u64_eq (u64_and v (u64_from_int 1)) (u64_from_int 1)
+  }
+
+  // Returns a pseudo-random integer in `[0, bound)`, or `None` when `bound <= 0`.
+  pub fn next_bounded (self : mut Self) (bound : Int) -> Option[Int] = match NonZeroInt.new bound {
+    | None -> None
+    | Some nz -> if bound < 0 {
+        None
+      } else {
+        Some ((u64_to_int self.next_u64) % nz.get)
+      }
+  }
+}
