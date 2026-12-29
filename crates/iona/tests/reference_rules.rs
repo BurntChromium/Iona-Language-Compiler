@@ -172,7 +172,7 @@ fn v2_no_type_based_alias_kill_in_recursive_call() {
     let text = format!(
         "{IMPORT}type P {{ x : Int, y : Int }}\n\
 fn shrink (b : mut Buf[P]) -> Int = {{\n  let r = buf_pop b\n  0\n}}\n\
-fn go (b : mut Buf[P]) (p : view P) (n : Int) -> Int = if n == 0 {{\n  p.x\n}} else {{\n  let r = shrink b\n  go b p (n - 1)\n}}\n\
+partial fn go (b : mut Buf[P]) (p : view P) (n : Int) -> Int = if n == 0 {{\n  p.x\n}} else {{\n  let r = shrink b\n  go b p (n - 1)\n}}\n\
 fn main () -> Int = {{\n  let b = buf_new 2\n  let r = buf_push b (P {{ x = 3, y = 4 }})\n  0\n}}\n"
     );
     let codes = codes("loop_carried", &text);
@@ -183,8 +183,8 @@ fn main () -> Int = {{\n  let b = buf_new 2\n  let r = buf_push b (P {{ x = 3, y
 fn v2_no_type_based_alias_kill_in_mutual_recursion() {
     let text = format!(
         "{IMPORT}type P {{ x : Int, y : Int }}\n\
-fn ping (b : mut Buf[P]) (p : view P) (n : Int) -> Int = if n == 0 {{\n  p.x\n}} else {{\n  let r = pong b p (n - 1)\n  p.x\n}}\n\
-fn pong (b : mut Buf[P]) (p : view P) (n : Int) -> Int = {{\n  let r = buf_pop b\n  ping b p n\n}}\n\
+partial fn ping (b : mut Buf[P]) (p : view P) (n : Int) -> Int = if n == 0 {{\n  p.x\n}} else {{\n  let r = pong b p (n - 1)\n  p.x\n}}\n\
+partial fn pong (b : mut Buf[P]) (p : view P) (n : Int) -> Int = {{\n  let r = buf_pop b\n  ping b p n\n}}\n\
 fn main () -> Int = 0\n"
     );
     let codes = codes("mutual_contract", &text);

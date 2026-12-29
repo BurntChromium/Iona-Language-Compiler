@@ -44,6 +44,7 @@ pub(crate) fn declare(ds: &mut Ds<'_>, node: usize) {
         },
     );
     ds.program.defs[def.index()].test_only = true;
+    ds.program.defs[def.index()].partial = true;
     ds.program.tests.push(iona_core::TestCase {
         def,
         name,

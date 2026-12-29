@@ -1,11 +1,11 @@
 ; A right-leaning tree of 200,000 levels, dropped at the end of main. Each drop walks the right
 ; child and keeps the left one until later.
 (data Tree (Leaf) (Node (l Tree) (r Tree)))
-(fn grow ((n Int) (acc Tree)) Tree
+(partial (fn grow ((n Int) (acc Tree)) Tree
   (match (call eq (copy n) 0)
     ((True) (move acc))
-    ((False) (call grow (call sub (copy n) 1) (new Node (new Leaf) (move acc))))))
-(fn main () Int
+    ((False) (call grow (call sub (copy n) 1) (new Node (new Leaf) (move acc)))))))
+(partial (fn main () Int
   (let (bind t Tree) (call grow 200000 (new Leaf))
-    7)) ; expect: 7
+    7))) ; expect: 7
 ; stack-limit: 100000

@@ -1,8 +1,8 @@
 ; A tail call in the position of a match arm is a jump: a million iterations run in a
 ; constant number of frames, so the stack limit below is far under the iteration count.
-(fn count_up ((n Int) (acc Int)) Int
+(partial (fn count_up ((n Int) (acc Int)) Int
   (match (call eq (copy n) 0)
     ((True) (copy acc))
-    ((False) (call count_up (call sub (copy n) 1) (call add (copy acc) 1)))))
-(fn main () Int (call count_up 1000000 0)) ; expect: 1000000
+    ((False) (call count_up (call sub (copy n) 1) (call add (copy acc) 1))))))
+(partial (fn main () Int (call count_up 1000000 0))) ; expect: 1000000
 ; stack-limit: 100

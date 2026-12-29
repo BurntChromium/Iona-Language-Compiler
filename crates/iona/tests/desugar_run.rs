@@ -13,7 +13,7 @@ use iona_base::SourceMap;
 use iona_vm::Limits;
 
 /// A recursion too deep for the frame limit: running it stops the run.
-const DEEP: &str = "fn deep (n : Int) -> Int = if n == 0 { 0 } else { 1 + deep(n - 1) }\n";
+const DEEP: &str = "partial fn deep (n : Int) -> Int = if n == 0 { 0 } else { 1 + deep(n - 1) }\n";
 
 /// The outcome of a program: its printed value, or the name of the stop it reached.
 #[derive(Debug, PartialEq)]
@@ -79,13 +79,13 @@ fn with_deep(body: &str) -> String {
 
 #[test]
 fn and_does_not_evaluate_its_right_operand_when_the_left_is_false() {
-    let text = with_deep("fn main () -> Bool = False and (deep(1000000000) == 0)\n");
+    let text = with_deep("partial fn main () -> Bool = False and (deep(1000000000) == 0)\n");
     assert_eq!(outcome("and_false", &text), Outcome::Value("False".into()));
 }
 
 #[test]
 fn and_evaluates_its_right_operand_when_the_left_is_true() {
-    let text = with_deep("fn main () -> Bool = True and (deep(1000000000) == 0)\n");
+    let text = with_deep("partial fn main () -> Bool = True and (deep(1000000000) == 0)\n");
     assert_eq!(
         outcome("and_true", &text),
         Outcome::Stopped("stack-depth-exceeded")
@@ -94,13 +94,13 @@ fn and_evaluates_its_right_operand_when_the_left_is_true() {
 
 #[test]
 fn or_does_not_evaluate_its_right_operand_when_the_left_is_true() {
-    let text = with_deep("fn main () -> Bool = True or (deep(1000000000) == 0)\n");
+    let text = with_deep("partial fn main () -> Bool = True or (deep(1000000000) == 0)\n");
     assert_eq!(outcome("or_true", &text), Outcome::Value("True".into()));
 }
 
 #[test]
 fn or_evaluates_its_right_operand_when_the_left_is_false() {
-    let text = with_deep("fn main () -> Bool = False or (deep(1000000000) == 0)\n");
+    let text = with_deep("partial fn main () -> Bool = False or (deep(1000000000) == 0)\n");
     assert_eq!(
         outcome("or_false", &text),
         Outcome::Stopped("stack-depth-exceeded")
@@ -109,9 +109,9 @@ fn or_evaluates_its_right_operand_when_the_left_is_false() {
 
 #[test]
 fn if_evaluates_only_the_branch_its_condition_chooses() {
-    let taken = with_deep("fn main () -> Int = if True { 1 } else { deep(1000000000) }\n");
+    let taken = with_deep("partial fn main () -> Int = if True { 1 } else { deep(1000000000) }\n");
     assert_eq!(outcome("if_true", &taken), Outcome::Value("1".into()));
-    let not_taken = with_deep("fn main () -> Int = if False { deep(1000000000) } else { 2 }\n");
+    let not_taken = with_deep("partial fn main () -> Int = if False { deep(1000000000) } else { 2 }\n");
     assert_eq!(outcome("if_false", &not_taken), Outcome::Value("2".into()));
 }
 

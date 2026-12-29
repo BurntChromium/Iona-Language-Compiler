@@ -2,11 +2,11 @@
 ; Each drop recurses into the left child, so the drop must not use a frame per level. The stack
 ; limit is half the depth.
 (data Tree (Leaf) (Node (l Tree) (r Tree)))
-(fn grow ((n Int) (acc Tree)) Tree
+(partial (fn grow ((n Int) (acc Tree)) Tree
   (match (call eq (copy n) 0)
     ((True) (move acc))
-    ((False) (call grow (call sub (copy n) 1) (new Node (move acc) (new Leaf))))))
-(fn main () Int
+    ((False) (call grow (call sub (copy n) 1) (new Node (move acc) (new Leaf)))))))
+(partial (fn main () Int
   (let (bind t Tree) (call grow 200000 (new Leaf))
-    7)) ; expect: 7
+    7))) ; expect: 7
 ; stack-limit: 100000

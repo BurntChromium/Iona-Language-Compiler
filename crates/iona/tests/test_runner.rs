@@ -67,7 +67,7 @@ fn a_file_whose_tests_pass_exits_zero_and_needs_no_main() {
 fn a_stopped_test_is_reported_and_the_others_still_run() {
     let path = source_file(
         "stops",
-        "fn deep (n : Int) -> Int = deep (n + 1) + 1\n\
+        "partial fn deep (n : Int) -> Int = deep (n + 1) + 1\n\
          fn main () -> Int = 0\n\
          tests {\n\
            test \"stops\" { deep 0 == 0 }\n\

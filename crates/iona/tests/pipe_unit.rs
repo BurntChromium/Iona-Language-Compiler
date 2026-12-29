@@ -46,9 +46,9 @@ fn a_unit_literal_piped_into_a_zero_parameter_function_runs_it() {
 #[test]
 fn the_piped_unit_is_evaluated_before_the_call() {
     let text = "fn seven () -> Int = 7\n\
-                fn spin (n : Int) -> Int = spin (n + 1) + 1\n\
-                fn drive () = { let z = spin 0 \n () }\n\
-                fn main () -> Int = drive () |> seven\n";
+                partial fn spin (n : Int) -> Int = spin (n + 1) + 1\n\
+                partial fn drive () = { let z = spin 0 \n () }\n\
+                partial fn main () -> Int = drive () |> seven\n";
     assert_eq!(
         run("effect", text),
         Err("stopped: stack-depth-exceeded".to_string())

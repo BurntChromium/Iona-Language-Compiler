@@ -132,7 +132,7 @@ fn reads_of_heap_elements_in_a_loop_leave_no_objects() {
     | Some p -> Some(p)
     | None -> None
   }}
-fn rounds (n : Int) -> Int =
+partial fn rounds (n : Int) -> Int =
   match n {{
     | 0 -> 0
     | k -> {{
@@ -150,7 +150,7 @@ fn rounds (n : Int) -> Int =
         v + w + rounds (k - 1)
       }}
   }}
-fn main () -> Int = {{
+partial fn main () -> Int = {{
   let b = buf_new 2
   let r = buf_push b (P {{ x = 3, y = 4 }})
   let f = match first b {{

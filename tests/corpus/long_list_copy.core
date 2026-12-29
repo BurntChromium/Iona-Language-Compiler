@@ -1,14 +1,14 @@
 ; expect: 10000100000
 ; Under V2, a recursive `List` is `Cap::Value` (Perceus-retainable), so copying it is valid.
 (data List (Nil) (Cons (head Int) (tail List)))
-(fn build ((n Int)) List
+(partial (fn build ((n Int)) List
   (match (call eq (copy n) 0)
     ((True) (new Nil))
-    ((False) (new Cons (copy n) (call build (call sub (copy n) 1))))))
+    ((False) (new Cons (copy n) (call build (call sub (copy n) 1)))))))
 (fn sum ((l List)) Int
   (match (move l)
     ((Cons (bind h Int) (bind t List)) (call add (move h) (call sum (move t))))
     ((Nil) 0)))
-(fn main () Int
+(partial (fn main () Int
   (let (bind l List) (call build 100000)
-    (call add (call sum (copy l)) (call sum (move l)))))
+    (call add (call sum (copy l)) (call sum (move l))))))

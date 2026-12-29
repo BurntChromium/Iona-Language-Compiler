@@ -36,9 +36,9 @@ fn a_built_tree_is_live_at_once_and_counted() {
     // A tree of depth 3 has seven `Node`s and eight `Leaf`s, each allocated, and all of them are
     // live until the fold, so the peak holds at least the seven nodes.
     let text = "type Tree { | Leaf | Node Tree Int Tree }\n\
-         fn build (d : Int) -> Tree = if d == 0 { Leaf } else { Node (build (d - 1)) d (build (d - 1)) }\n\
+         partial fn build (d : Int) -> Tree = if d == 0 { Leaf } else { Node (build (d - 1)) d (build (d - 1)) }\n\
          fn total (t : Tree) -> Int = match t {\n  | Leaf -> 0\n  | Node l v r -> total l + v + total r\n}\n\
-         fn main () -> Int = total (build 3)\n";
+         partial fn main () -> Int = total (build 3)\n";
     let (value, heap) = run("built_tree", text);
     // Each node's value is its depth: 3 + 2 * 2 + 4 * 1.
     assert_eq!(value, "11");

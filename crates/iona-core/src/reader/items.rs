@@ -343,6 +343,17 @@ fn declare<'a>(
             });
         }
         "lang" => return declare_lang(ctx, names, node, file, items),
+        "partial" => {
+            if kids.len() != 2 {
+                return Err(not_a_declaration(ctx, node));
+            }
+            let before = items.len();
+            declare(ctx, names, kids[1], file, items)?;
+            if let Some(item) = items.get(before) {
+                ctx.program.defs[item.def.index()].partial = true;
+            }
+            return Ok(());
+        }
         "intrinsic" | "fn" => {
             let is_fn = head == "fn";
             // A function is `(fn name (params) type body)`; an intrinsic has no body.

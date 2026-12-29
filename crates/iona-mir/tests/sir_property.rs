@@ -312,6 +312,29 @@ impl<'m> Eval<'m> {
                     flow => flow,
                 });
             }
+            Stmt::For {
+                var,
+                start,
+                end,
+                body,
+            } => {
+                let Val::Int(lo) = self.operand(f, *start) else {
+                    return Err("for start is not an int".to_owned());
+                };
+                let Val::Int(hi) = self.operand(f, *end) else {
+                    return Err("for end is not an int".to_owned());
+                };
+                let mut i = lo;
+                while i < hi {
+                    self.write(Cell::Local(f, *var), Val::Int(i));
+                    match self.region(f, m, fid, *body)? {
+                        Flow::Normal => {}
+                        Flow::Exit(target) if target == *body => {}
+                        flow => return Ok(flow),
+                    }
+                    i = i.wrapping_add(1);
+                }
+            }
             Stmt::Exit(target) => return Ok(Flow::Exit(*target)),
             Stmt::Match { scrut, mode, arms } => {
                 return self.matched(f, m, fid, *scrut, *mode, *arms);

@@ -166,15 +166,15 @@ fn an_edit_read_writes_through_the_element() {
 #[test]
 fn a_vector_grows_past_its_first_capacities() {
     let text = format!(
-        "{IMPORT}fn sum (v : view Vec[Int]) (i : Int) (acc : Int) -> Int = match v[i] {{
+        "{IMPORT}partial fn sum (v : view Vec[Int]) (i : Int) (acc : Int) -> Int = match v[i] {{
   | Some e -> sum v (i + 1) (acc + e)
   | None -> acc
 }}
-fn fill (v : mut Vec[Int]) (n : Int) -> Unit = if n == 0 {{ () }} else {{
+partial fn fill (v : mut Vec[Int]) (n : Int) -> Unit = if n == 0 {{ () }} else {{
   let u = v.push n
   fill v (n - 1)
 }}
-fn main () -> Int = {{
+partial fn main () -> Int = {{
   let v = Vec.new ()
   let u = fill v 100
   sum v 0 0 + v.len
@@ -187,11 +187,11 @@ fn main () -> Int = {{
 #[test]
 fn a_million_pushes_keep_every_element() {
     let text = format!(
-        "{IMPORT}fn fill (v : mut Vec[Int]) (n : Int) -> Unit = if n == 0 {{ () }} else {{
+        "{IMPORT}partial fn fill (v : mut Vec[Int]) (n : Int) -> Unit = if n == 0 {{ () }} else {{
   let u = v.push n
   fill v (n - 1)
 }}
-fn main () -> Int = {{
+partial fn main () -> Int = {{
   let v = Vec.new ()
   let u = fill v 1000000
   match v[999999] {{
@@ -240,12 +240,12 @@ fn main () -> Int = {{
 #[test]
 fn a_loop_of_pushes_and_pops_leaves_no_live_object() {
     let text = format!(
-        "{IMPORT}fn spin (v : mut Vec[Int]) (n : Int) -> Int = if n == 0 {{ 0 }} else {{
+        "{IMPORT}partial fn spin (v : mut Vec[Int]) (n : Int) -> Int = if n == 0 {{ 0 }} else {{
   let u = v.push n
   let p = v.pop
   spin v (n - 1)
 }}
-fn main () -> Int = {{
+partial fn main () -> Int = {{
   let v = Vec.new ()
   spin v 100000
 }}\n"

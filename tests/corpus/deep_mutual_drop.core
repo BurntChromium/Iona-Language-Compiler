@@ -2,12 +2,12 @@
 ; found by the core. A tree of 200,000 nodes and forests is dropped at the end of main.
 (data Tree (Leaf) (Node (f Forest)))
 (data Forest (FNil) (FCons (h Tree) (rest Forest)))
-(fn grow ((n Int) (acc Tree)) Tree
+(partial (fn grow ((n Int) (acc Tree)) Tree
   (match (call eq (copy n) 0)
     ((True) (move acc))
     ((False) (call grow (call sub (copy n) 1)
-       (new Node (new FCons (move acc) (new FNil)))))))
-(fn main () Int
+       (new Node (new FCons (move acc) (new FNil))))))))
+(partial (fn main () Int
   (let (bind t Tree) (call grow 200000 (new Leaf))
-    7)) ; expect: 7
+    7))) ; expect: 7
 ; stack-limit: 100000

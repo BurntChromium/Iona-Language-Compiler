@@ -1,15 +1,15 @@
 ; An owned value is assigned again: the old list is dropped and the new one is kept. The second
 ; list is the one summed, so the first must neither leak nor be read.
 (data List (Nil) (Cons (head Int) (tail List)))
-(fn build ((n Int)) List
+(partial (fn build ((n Int)) List
   (match (call eq (copy n) 0)
     ((True) (new Nil))
-    ((False) (new Cons (copy n) (call build (call sub (copy n) 1))))))
+    ((False) (new Cons (copy n) (call build (call sub (copy n) 1)))))))
 (fn sum ((l List)) Int
   (match (move l)
     ((Nil) 0)
     ((Cons (bind h Int) (bind t List)) (call add (move h) (call sum (move t))))))
-(fn main () Int
+(partial (fn main () Int
   (let (bind l List) (call build 3)
     (seq (assign l (call build 5))
-      (call sum (move l))))) ; expect: 15
+      (call sum (move l)))))) ; expect: 15

@@ -71,8 +71,12 @@ impl<'a, 'e> Walker<'a, 'e> {
     /// Records the matrices of a call: the call's own, when the callee is in the component, and a
     /// note of a trait method call, whose implementations Terminate reaches through the method.
     fn record_matrices(&mut self, node: usize, raw_callee: usize, args: &[usize]) {
+        let is_param_evid = matches!(
+            self.body.evidence(node).first(),
+            Some(iona_core::Evidence::Param(_))
+        );
         let callee = crate::own::resolved_callee(self.env.program, self.body, node, raw_callee);
-        if callee == raw_callee && !self.env.implementations(callee).is_empty() {
+        if !is_param_evid && callee == raw_callee && !self.env.implementations(callee).is_empty() {
             self.method_calls.push(callee);
         }
         if self.scc[callee] {

@@ -1,14 +1,14 @@
 ; An owned list is bound in a let, and each branch of the match after it ends the scope with a
 ; different result. The list is dropped at the end of the let on every path.
 (data List (Nil) (Cons (head Int) (tail List)))
-(fn build ((n Int)) List
+(partial (fn build ((n Int)) List
   (match (call eq (copy n) 0)
     ((True) (new Nil))
-    ((False) (new Cons (copy n) (call build (call sub (copy n) 1))))))
-(fn pick ((flag Bool)) Int
+    ((False) (new Cons (copy n) (call build (call sub (copy n) 1)))))))
+(partial (fn pick ((flag Bool)) Int
   (let (bind l List) (call build 50)
     (match (copy flag)
       ((True) 1)
-      ((False) (let (bind m List) (call build 3) 2)))))
-(fn main () Int
-  (call add (call pick (new True)) (call pick (new False)))) ; expect: 3
+      ((False) (let (bind m List) (call build 3) 2))))))
+(partial (fn main () Int
+  (call add (call pick (new True)) (call pick (new False))))) ; expect: 3

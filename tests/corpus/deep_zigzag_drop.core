@@ -1,12 +1,12 @@
 ; A zig-zag tree of 200,000 levels: each step adds a node on the left of a node on the right, so
 ; the path from the root alternates between the two fields. Dropped at the end of main.
 (data Tree (Leaf) (Node (l Tree) (r Tree)))
-(fn grow ((n Int) (acc Tree)) Tree
+(partial (fn grow ((n Int) (acc Tree)) Tree
   (match (call eq (copy n) 0)
     ((True) (move acc))
     ((False) (call grow (call sub (copy n) 1)
-       (new Node (new Leaf) (new Node (move acc) (new Leaf)))))))
-(fn main () Int
+       (new Node (new Leaf) (new Node (move acc) (new Leaf))))))))
+(partial (fn main () Int
   (let (bind t Tree) (call grow 100000 (new Leaf))
-    7)) ; expect: 7
+    7))) ; expect: 7
 ; stack-limit: 100000

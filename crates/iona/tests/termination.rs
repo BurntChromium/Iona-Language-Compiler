@@ -143,7 +143,10 @@ fn a_write_of_an_int_leaves_later_calls_as_they_were() {
     let file = map.add(path.to_string(), &text).expect("a corpus file");
     let read = read_textual(&mut map, &[file]);
     assert!(read.bugs.is_empty());
-    assert_eq!(names(iona_check::termination(&read.program)), ["build"]);
+    assert_eq!(
+        names(iona_check::termination(&read.program)),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -194,8 +197,7 @@ fn main () -> Int = (B 1).walk
 }
 
 #[test]
-fn the_check_is_not_enforced_by_default() {
-    // `check` leaves the termination diagnostics out while the check is not enforced.
+fn the_check_is_enforced_by_default() {
     let text = "(fn spin ((n Int)) Int (call spin (copy n)))
 (fn main () Int 0)
 ";
@@ -206,8 +208,8 @@ fn the_check_is_not_enforced_by_default() {
     let mut read = read_textual(&mut map, &[file]);
     let owned = iona_check::check(&mut read.program);
     assert!(
-        owned.iter().all(|d| d.code != Code::UnprovenTermination),
-        "the termination check is enforced: {owned:?}"
+        owned.iter().any(|d| d.code == Code::UnprovenTermination),
+        "the termination check should be enforced: {owned:?}"
     );
 }
 
@@ -258,3 +260,38 @@ partial fn main () -> Int = a 3
     assert_eq!(rejected_surface("partial-calls-both", text), Vec::<String>::new());
 }
 
+#[test]
+fn for_loop_over_range_is_total_and_runs() {
+    let text = "import std.internals.buffers with Buf, buf_new, buf_push, buf_len
+fn fill_n (n : Int) -> Int = {
+  let b = buf_new n
+  for i in 0..n {
+    let r = buf_push b i
+    ()
+  }
+  buf_len b
+}
+fn main () -> Int = fill_n 5
+";
+    assert_eq!(rejected_surface("for-total", text), Vec::<String>::new());
+    let dir: PathBuf = std::env::temp_dir().join(format!(
+        "iona-termination-for-run-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("input.iona");
+    std::fs::write(&path, text).unwrap();
+    let mut map = SourceMap::new();
+    let read = load_program(&mut map, &path).expect("the file reads");
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(read.diagnostics.is_empty() && read.bugs.is_empty());
+    let ran = iona::pipeline::run_main(&read.program, &map, &iona_vm::Limits::default())
+        .expect("program runs");
+    match ran {
+        iona::pipeline::Ran::Value { text, run } => {
+            assert!(run.leaks.is_empty(), "program leaked");
+            assert_eq!(text, "5");
+        }
+        iona::pipeline::Ran::Stop { name, .. } => panic!("program stopped: {name}"),
+    }
+}

@@ -1,11 +1,11 @@
 ; A 100,000-element recursive list is owned by a local that is never moved. Its scope end drops
 ; the whole structure, which must not need a native recursion as deep as the list.
 (data List (Nil) (Cons (head Int) (tail List)))
-(fn build ((n Int)) List
+(partial (fn build ((n Int)) List
   (match (call eq (copy n) 0)
     ((True) (new Nil))
-    ((False) (new Cons (copy n) (call build (call sub (copy n) 1))))))
-(fn main () Int
+    ((False) (new Cons (copy n) (call build (call sub (copy n) 1)))))))
+(partial (fn main () Int
   (let (bind l List) (call build 100000)
-    7)) ; expect: 7
+    7))) ; expect: 7
 ; stack-limit: 200000

@@ -1,16 +1,16 @@
 ; A 100,000-element list is built and consumed by a move. Its drop happens with no copy: the
 ; list is recursive, so it is owned, and each cell is dropped once as the sum consumes it.
 (data List (Nil) (Cons (head Int) (tail List)))
-(fn build ((n Int)) List
+(partial (fn build ((n Int)) List
   (match (call eq (copy n) 0)
     ((True) (new Nil))
-    ((False) (new Cons (copy n) (call build (call sub (copy n) 1))))))
+    ((False) (new Cons (copy n) (call build (call sub (copy n) 1)))))))
 (fn sum ((l List)) Int
   (match (move l)
     ((Cons (bind h Int) (bind t List)) (call add (move h) (call sum (move t))))
     ((Nil) 0)))
-(fn main () Int
+(partial (fn main () Int
   (let (bind l List) (call build 100000)
-    (call sum (move l))))
+    (call sum (move l)))))
 ; stack-limit: 200000
 ; expect: 5000050000

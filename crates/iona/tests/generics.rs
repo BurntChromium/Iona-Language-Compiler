@@ -92,7 +92,7 @@ fn a_generic_call_infers_its_instantiation_from_its_arguments() {
 fn a_recursive_generic_function_may_use_its_own_parameter() {
     accepted(
         "self_use",
-        "fn f[A] (x : A) -> Int = f x\nfn main () -> Int = 0\n",
+        "partial fn f[A] (x : A) -> Int = f x\nfn main () -> Int = 0\n",
     );
 }
 
