@@ -306,8 +306,7 @@ the features that need both. One item is worked on at a time, in this order.
   `Err Denied`, `commute`, and manifest grants in Phase B `16 (rest)`.)
   - *First slice done:* effect rows, `!!` inferred per component, containment
     ([`iona-infer/src/effects.rs`](../crates/iona-infer/src/effects.rs),
-    [`iona-core/src/effects.rs`](../crates/iona-core/src/effects.rs)). Left: open function-value
-    rows (needs `Ty::Fn`), generic call rows, and `with` provider overrides.
+    [`iona-core/src/effects.rs`](../crates/iona-core/src/effects.rs)).
   - *Second slice done:* `resource` declarations, operations called as `resource.op args`, and a
     trait method's row as its contract ([`iona-desugar/src/effects.rs`](../crates/iona-desugar/src/effects.rs)).
   - *Third slice done:* scoped provider overrides (`with clock = FakeClock { ... } { ... }`)
