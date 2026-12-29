@@ -1,0 +1,47 @@
+// Valid Parentheses (LeetCode #20) in Linear Iona.
+//
+// Uses `Vec[Byte]` as a stack to check that every opening bracket `(`, `[`, `{`
+// is closed by the matching bracket in LIFO order.
+import std.vec with Vec
+import std.internals.buffers with Byte, byte_to_int
+
+fn is_open (b : Int) -> Bool =
+  (b == 40) or (b == 91) or (b == 123)
+
+fn matches_close (open_b : Int) (close_b : Int) -> Bool =
+  ((open_b == 40) and (close_b == 41))
+    or ((open_b == 91) and (close_b == 93))
+    or ((open_b == 123) and (close_b == 125))
+
+partial fn check_at (s : view String) (stack : mut Vec[Byte]) (i : Int) (len : Int) -> Bool =
+  if i >= len {
+    stack.len == 0
+  } else {
+    match s.byte_at i {
+      | None -> stack.len == 0
+      | Some b -> {
+          let code = byte_to_int b
+          if is_open code {
+            stack.push b
+            check_at s stack (i + 1) len
+          } else {
+            match stack.pop {
+              | Some top ->
+                if matches_close (byte_to_int top) code {
+                  check_at s stack (i + 1) len
+                } else {
+                  False
+                }
+              | None -> False
+            }
+          }
+        }
+    }
+  }
+
+partial fn is_valid (s : view String) -> Bool = {
+  let stack = Vec.new ()
+  check_at s stack 0 s.len
+}
+
+partial fn main () -> Bool = is_valid "({[]})"

@@ -489,6 +489,14 @@ pub fn build(src: &sir::Module) -> Result<Mir, BuildError> {
         functions,
         entries,
         providers: cx.providers,
+        resources: src
+            .resources
+            .iter()
+            .map(|r| crate::model::ResourceDesc {
+                name: r.name.clone(),
+                ops: r.ops.clone(),
+            })
+            .collect(),
     })
 }
 

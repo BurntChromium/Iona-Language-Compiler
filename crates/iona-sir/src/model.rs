@@ -585,6 +585,15 @@ pub struct Module {
     /// The associated types of the implementations, by the trait's core index, the slot, and the core
     /// index of the head (the data type, or the `Int` head). See [`AssocEntry`].
     pub assoc_values: HashMap<(u32, u32, u32), AssocEntry>,
+    /// The host resource declarations, indexed by resource id.
+    pub resources: Vec<ResourceDesc>,
+}
+
+/// A host resource declaration carried through SIR to bytecode for default backend resolution.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResourceDesc {
+    pub name: String,
+    pub ops: Vec<String>,
 }
 
 impl Module {

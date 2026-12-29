@@ -457,6 +457,18 @@ impl<'a> Lowering<'a> {
     /// bodies can refer to any of them.
     fn declare_items(&mut self) -> Result<(), LowerError> {
         let program = self.program;
+        self.m.resources = program
+            .resources
+            .iter()
+            .map(|res| crate::model::ResourceDesc {
+                name: program.symbols[res.name.index()].clone(),
+                ops: res
+                    .ops
+                    .iter()
+                    .map(|op| program.defs[op.index()].name.clone())
+                    .collect(),
+            })
+            .collect();
         // A generic data type is declared only when some application names it: a type is used only
         // through an application, so a generic type nothing applies is never needed, and a program
         // that declares one and never uses it lowers as it did before generics.

@@ -1,0 +1,133 @@
+// Sudoku Solver (LeetCode #37) in Linear Iona.
+//
+// Solves a 9x9 Sudoku puzzle using recursive backtracking over a flat 81-element
+// `Vec[Int]` board (0 represents an empty cell). Returns the solved board
+// formatted as a readable grid.
+import std.vec with Vec
+import std.unit with Unit
+import std.internals.buffers with byte_to_int
+
+fn get_cell (board : view Vec[Int]) (idx : Int) -> Int = match board[idx] {
+  | Some v -> v
+  | None -> 0
+}
+
+fn set_cell (board : mut Vec[Int]) (idx : Int) (val : Int) -> Unit = match board.get_mut idx {
+  | Some slot -> slot := val
+  | None -> ()
+}
+
+// Parses a 81-character puzzle string where '1'..'9' are clues and '.' or '0' are empty.
+fn parse_board (text : view String) -> Vec[Int] = {
+  let board = Vec.new ()
+  for i in 0..81 {
+    let val = match text.byte_at i {
+      | Some b -> {
+          let code = byte_to_int b
+          if (code >= 49) and (code <= 57) { code - 48 } else { 0 }
+        }
+      | None -> 0
+    }
+    board.push val
+  }
+  board
+}
+
+fn is_valid (board : view Vec[Int]) (row : Int) (col : Int) (digit : Int) -> Bool = {
+  let ok = True
+  let box_r = (row / 3) * 3
+  let box_c = (col / 3) * 3
+  for k in 0..9 {
+    if get_cell board (row * 9 + k) == digit { ok := False } else { () }
+    if get_cell board (k * 9 + col) == digit { ok := False } else { () }
+    let r = box_r + (k / 3)
+    let c = box_c + (k % 3)
+    if get_cell board (r * 9 + c) == digit { ok := False } else { () }
+  }
+  ok
+}
+
+partial fn solve_from (board : mut Vec[Int]) (idx : Int) -> Bool =
+  if idx == 81 {
+    True
+  } else if get_cell board idx != 0 {
+    solve_from board (idx + 1)
+  } else {
+    let row = idx / 9
+    let col = idx % 9
+    try_digits board idx row col 1
+  }
+
+partial fn try_digits (board : mut Vec[Int]) (idx : Int) (row : Int) (col : Int) (digit : Int) -> Bool =
+  if digit > 9 {
+    False
+  } else if is_valid board row col digit {
+    set_cell board idx digit
+    if solve_from board (idx + 1) {
+      True
+    } else {
+      set_cell board idx 0
+      try_digits board idx row col (digit + 1)
+    }
+  } else {
+    try_digits board idx row col (digit + 1)
+  }
+
+fn digit_to_str (d : Int) -> String = match d {
+  | 1 -> "1"
+  | 2 -> "2"
+  | 3 -> "3"
+  | 4 -> "4"
+  | 5 -> "5"
+  | 6 -> "6"
+  | 7 -> "7"
+  | 8 -> "8"
+  | 9 -> "9"
+  | _ -> "."
+}
+
+fn format_board (board : view Vec[Int]) -> String = {
+  let out = ""
+  for r in 0..9 {
+    if (r == 3) or (r == 6) {
+      out := out + "------+-------+------\n"
+    } else {
+      ()
+    }
+    for c in 0..9 {
+      if (c == 3) or (c == 6) {
+        out := out + "| "
+      } else {
+        ()
+      }
+      let sep = if c == 8 { "" } else { " " }
+      out := out + digit_to_str (get_cell board (r * 9 + c)) + sep
+    }
+    if r < 8 {
+      out := out + "\n"
+    } else {
+      ()
+    }
+  }
+  out
+}
+
+fn sample_puzzle () -> String =
+  "53..7...." +
+  "6..195..." +
+  ".98....6." +
+  "8...6...3" +
+  "4..8.3..1" +
+  "7...2...6" +
+  ".6....28." +
+  "...419..5" +
+  "....8..79"
+
+partial fn main () -> String = {
+  let board = parse_board (sample_puzzle ())
+  if solve_from board 0 {
+    format_board board
+  } else {
+    "no solution"
+  }
+}

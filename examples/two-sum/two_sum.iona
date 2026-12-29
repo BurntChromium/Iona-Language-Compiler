@@ -1,0 +1,46 @@
+// Two Sum (LeetCode #1) in Linear Iona.
+//
+// Given a list of integers and a target sum, finds two distinct indices whose
+// values add up to `target` in O(n) expected time using `std.containers.map.HashMap`.
+import std.containers.map with HashMap
+import std.vec with Vec
+import std.unit with Unit
+
+type Pair {
+  first : Int
+  second : Int
+}
+
+partial fn find_pair (nums : view Vec[Int]) (seen : mut HashMap[Int, Int]) (i : Int) (target : Int) -> Option[Pair] =
+  match nums[i] {
+    | None -> None
+    | Some x -> {
+        let need = target - x
+        match seen.get need {
+          | Some j -> Some (Pair { first = j, second = i })
+          | None -> {
+              let _ = seen.insert x i
+              find_pair nums seen (i + 1) target
+            }
+        }
+      }
+  }
+
+partial fn two_sum (nums : view Vec[Int]) (target : Int) -> Option[Pair] = {
+  let seen = HashMap.new ()
+  find_pair nums seen 0 target
+}
+
+fn push_all_sample () -> Vec[Int] = {
+  let v = Vec.new ()
+  v.push 2
+  v.push 7
+  v.push 11
+  v.push 15
+  v
+}
+
+partial fn main () -> Option[Pair] = {
+  let nums = push_all_sample ()
+  two_sum nums 9
+}

@@ -1,0 +1,37 @@
+// FizzBuzz (1..=n) in Linear Iona.
+//
+// Demonstrates `console.write_line`, modulo arithmetic, integer-to-string
+// conversion, and `for` loops.
+import std.io with console
+import std.unit with Unit
+
+fn digit_to_str (d : Int) -> String = match d {
+  | 0 -> "0"
+  | 1 -> "1"
+  | 2 -> "2"
+  | 3 -> "3"
+  | 4 -> "4"
+  | 5 -> "5"
+  | 6 -> "6"
+  | 7 -> "7"
+  | 8 -> "8"
+  | _ -> "9"
+}
+
+partial fn int_to_str (n : Int) -> String =
+  if n < 0 { "-" + int_to_str (0 - n) }
+  else if n < 10 { digit_to_str n }
+  else { int_to_str (n / 10) + digit_to_str (n % 10) }
+
+partial fn fizzbuzz_one (n : Int) -> String =
+  if n % 15 == 0 { "FizzBuzz" }
+  else if n % 3 == 0 { "Fizz" }
+  else if n % 5 == 0 { "Buzz" }
+  else { int_to_str n }
+
+partial fn main () -> Unit ! {console.write_line} = {
+  for i in 1..31 {
+    let _ = console.write_line (fizzbuzz_one i)
+  }
+  ()
+}

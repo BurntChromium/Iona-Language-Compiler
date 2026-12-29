@@ -263,9 +263,17 @@ fn run_file(path: &str, stats: bool, limits: &Limits, opt: &OptSettings) -> Exit
         return ExitCode::from(exit_status(&diagnostics, false));
     }
 
-    match pipeline::run_main_with_opt(&read.program, &map, limits, opt) {
+    match pipeline::run_main_with_opt_and_host(
+        &read.program,
+        &map,
+        limits,
+        opt,
+        iona_vm::host::default_backend(),
+    ) {
         Ok(Ran::Value { text, run }) => {
-            println!("{text}");
+            if text != "Unit" {
+                println!("{text}");
+            }
             if stats {
                 print_stats(&run.heap);
             }

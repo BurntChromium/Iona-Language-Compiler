@@ -41,8 +41,8 @@ pub use channel::{ChanMsg, ChannelRegistry, RecvOutcome, SelectWait, SendOutcome
 pub use heap::{BIGINT_LAYOUT, BufElemKind, CLOSURE_LAYOUT, Heap, HeapStats, Object};
 pub use hotpath::{HOT_PATHS, HotPathConfig, HotPathId, HotPathInfo};
 pub use machine::{
-    RunError, run, run_consuming, run_function_consuming, run_function_consuming_with_hot_paths,
-    run_with_hot_paths,
+    RunError, run, run_consuming, run_function_consuming, run_function_consuming_with_host,
+    run_function_consuming_with_hot_paths, run_with_hot_paths,
 };
 pub use print::{read_outcome, render};
 pub use program::{LoadError, Program, load};

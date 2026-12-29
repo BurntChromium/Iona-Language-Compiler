@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use crate::runtime::Runtime;
 use crate::unit::{
     CtorDesc, DebugEntry, DescTy, Entry, FieldDesc, Function, FunctionImport, Intrinsic, JumpTable,
-    Layout, ProviderTable, Slot, Span, TypeDesc, Unit,
+    Layout, ProviderTable, ResourceDesc, Slot, Span, TypeDesc, Unit,
 };
 
 const MAGIC: &[u8; 4] = b"IONU";
@@ -57,6 +57,8 @@ const TYPES: u8 = 12;
 const DEBUG: u8 = 13;
 /// Tag 14. `count: u32`, then per table `resource: u32, n: u32, n × method_fn: u32`.
 const PROVIDERS: u8 = 14;
+/// Tag 15. `count: u32`, then per resource `name: u32, n: u32, n × op_name: u32`.
+const RESOURCES: u8 = 15;
 
 /// Where and why bytes are not a unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -327,6 +329,21 @@ pub fn encode(unit: &Unit) -> Vec<u8> {
             }),
         ));
     }
+    if !unit.resources.is_empty() {
+        sections.push((
+            RESOURCES,
+            section(&mut strings, |w| {
+                w.count(unit.resources.len());
+                for res in &unit.resources {
+                    w.string(&res.name);
+                    w.count(res.ops.len());
+                    for op in &res.ops {
+                        w.string(op);
+                    }
+                }
+            }),
+        ));
+    }
 
     // The string table is written last, once every section has interned its names.
     let mut string_bytes = Vec::new();
@@ -446,7 +463,7 @@ pub fn decode(bytes: &[u8]) -> Result<Unit, DecodeError> {
     if version != VERSION {
         return fail(4, "unsupported unit version");
     }
-    let mut sections: [Option<(usize, usize)>; 15] = [None; 15];
+    let mut sections: [Option<(usize, usize)>; 16] = [None; 16];
     let mut pos = 8;
     while pos < bytes.len() {
         if bytes.len() - pos < 5 {
@@ -465,7 +482,7 @@ pub fn decode(bytes: &[u8]) -> Result<Unit, DecodeError> {
         }
         let slot = sections
             .get_mut(usize::from(tag))
-            .filter(|_| (1..=14).contains(&tag));
+            .filter(|_| (1..=15).contains(&tag));
         let Some(slot) = slot else {
             return fail(pos, "an unknown section tag");
         };
@@ -728,6 +745,19 @@ pub fn decode(bytes: &[u8]) -> Result<Unit, DecodeError> {
                 methods.push(r.u32()?);
             }
             unit.providers.push(ProviderTable { resource, methods });
+        }
+        r.end()?;
+    }
+
+    if let Some(mut r) = reader_for(RESOURCES) {
+        for _ in 0..r.count()? {
+            let name = string_at(&strings, r.u32()?, &r)?;
+            let n = r.count()?;
+            let mut ops = Vec::with_capacity(n);
+            for _ in 0..n {
+                ops.push(string_at(&strings, r.u32()?, &r)?);
+            }
+            unit.resources.push(ResourceDesc { name, ops });
         }
         r.end()?;
     }

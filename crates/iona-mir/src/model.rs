@@ -703,6 +703,14 @@ pub struct Module {
     pub functions: Vec<Function>,
     pub entries: Vec<Entry>,
     pub providers: Vec<ProviderTable>,
+    pub resources: Vec<ResourceDesc>,
+}
+
+/// A host resource descriptor carried from SIR to bytecode.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResourceDesc {
+    pub name: String,
+    pub ops: Vec<String>,
 }
 
 impl Module {

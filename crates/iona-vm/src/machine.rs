@@ -23,8 +23,10 @@ use crate::channel::{
     ChanMsg, ChannelRegistry, RecvOutcome, SendOutcome, TransferItem, decode_chan, encode_chan,
 };
 use crate::heap::{Heap, Lookup, Refused};
+use crate::host::{FileMeta, HostBackend, HostError, HostOp};
 use crate::hotpath::{HotPathConfig, HotPathId, IntrDispatch};
 use crate::pointer::{self, NULL_INDEX, SLOT_INDEX};
+use crate::print::string_at;
 use crate::program::Program;
 use crate::report::{Access, Fault, Limits, Outcome, Run, Stop, TRACE_LIMIT, TraceFrame};
 use crate::shared::SharedStore;
@@ -133,6 +135,8 @@ struct Machine<'p> {
     pending_spawns: Vec<(u32, Vec<u64>, u64)>,
     /// Tasks woken during the current step.
     pending_wakes: Vec<TaskId>,
+    /// Optional default host backend used when no dynamic `with` provider is active.
+    host: Option<Box<dyn HostBackend>>,
 }
 
 /// Runs the entry point `entry` of a loaded program with `args`, under `limits`.
@@ -191,6 +195,28 @@ pub fn run_function_consuming<T>(
         args,
         limits,
         HotPathConfig::all_enabled(),
+        None,
+        consume,
+    )
+}
+
+/// As [`run_function_consuming`], with a default [`HostBackend`] for host effects that have no
+/// active dynamic `with` override.
+pub fn run_function_consuming_with_host<T>(
+    program: &Program,
+    function: u32,
+    args: &[u64],
+    limits: &Limits,
+    host: Box<dyn HostBackend>,
+    consume: impl FnOnce(&mut Heap, &[u64]) -> T,
+) -> Result<(Run, Option<T>), RunError> {
+    run_function_inner::<true, T>(
+        program,
+        function,
+        args,
+        limits,
+        HotPathConfig::all_enabled(),
+        Some(host),
         consume,
     )
 }
@@ -204,7 +230,7 @@ pub fn run_function_consuming_with_hot_paths<T>(
     hot_paths: HotPathConfig,
     consume: impl FnOnce(&mut Heap, &[u64]) -> T,
 ) -> Result<(Run, Option<T>), RunError> {
-    run_function_inner::<false, T>(program, function, args, limits, hot_paths, consume)
+    run_function_inner::<false, T>(program, function, args, limits, hot_paths, None, consume)
 }
 
 fn run_function_inner<const ALL_HOT_PATHS: bool, T>(
@@ -213,6 +239,7 @@ fn run_function_inner<const ALL_HOT_PATHS: bool, T>(
     args: &[u64],
     limits: &Limits,
     hot_paths: HotPathConfig,
+    host: Option<Box<dyn HostBackend>>,
     consume: impl FnOnce(&mut Heap, &[u64]) -> T,
 ) -> Result<(Run, Option<T>), RunError> {
     let params = usize::from(program.verified.unit.functions[function as usize].params);
@@ -239,6 +266,7 @@ fn run_function_inner<const ALL_HOT_PATHS: bool, T>(
         task_id: TaskId(0),
         pending_spawns: Vec::new(),
         pending_wakes: Vec::new(),
+        host,
     };
     let result = machine.enter(function, 0, None).and_then(|()| {
         machine.regs[..args.len()].copy_from_slice(args);
@@ -986,6 +1014,9 @@ impl<'p> Machine<'p> {
                         .get(p.table)
                         .is_some_and(|t| t.resource == resource)
                 }) else {
+                    if self.host_call_default(base, insn.a, resource, op)? {
+                        return Ok(None);
+                    }
                     return Err(Fault::NoProvider { resource, op }.into());
                 };
                 let table = &program.verified.unit.providers[prov.table];
@@ -2072,6 +2103,328 @@ impl<'p> Machine<'p> {
         self.channels
             .get_or_insert_with(|| Arc::new(ChannelRegistry::new(self.limits.chan_capacity)))
             .clone()
+    }
+
+    fn alloc_host_obj(&mut self, layout: u32, size: u32) -> Result<u64, Halt> {
+        match self.heap.alloc(layout, size) {
+            Ok(pointer) => Ok(pointer),
+            Err(Refused::Bytes { limit }) => {
+                Err(stop(StopCode::HeapExhausted, "heap bytes", limit))
+            }
+            Err(Refused::Size { limit }) => {
+                Err(stop(StopCode::HeapExhausted, "object bytes", limit))
+            }
+            Err(Refused::Objects { limit }) => {
+                Err(stop(StopCode::HeapExhausted, "objects", limit as u64))
+            }
+        }
+    }
+
+    fn write_host_word(&mut self, pointer: u64, offset: u32, value: u64) -> Result<(), Halt> {
+        let slot = self.heap.resolve(pointer).ok_or(Access::Dropped)?;
+        let at = offset as usize;
+        let bytes = &mut self.heap.object_mut(slot).bytes;
+        let end = at + 8;
+        if end > bytes.len() {
+            return Err(internal("host object write out of bounds"));
+        }
+        bytes[at..end].copy_from_slice(&value.to_le_bytes());
+        Ok(())
+    }
+
+    fn alloc_host_ctor(
+        &mut self,
+        ctor: crate::program::HostCtor,
+        fields: &[u64],
+    ) -> Result<u64, Halt> {
+        let ptr = self.alloc_host_obj(ctor.layout, ctor.size)?;
+        self.write_host_word(ptr, 0, ctor.tag)?;
+        for (i, &word) in fields.iter().enumerate() {
+            self.write_host_word(ptr, ((i + 1) * 8) as u32, word)?;
+        }
+        Ok(ptr)
+    }
+
+    fn read_host_string(&mut self, arg: u64) -> Result<String, Halt> {
+        let word = if pointer::index(arg) == SLOT_INDEX {
+            match self.locate(arg, 0, 8)? {
+                Place::Slots { at } => {
+                    let mut buf = [0u8; 8];
+                    buf.copy_from_slice(&self.slots[at..at + 8]);
+                    u64::from_le_bytes(buf)
+                }
+                Place::Object { slot, at } => {
+                    let mut buf = [0u8; 8];
+                    buf.copy_from_slice(&self.heap.object(slot).bytes[at..at + 8]);
+                    u64::from_le_bytes(buf)
+                }
+            }
+        } else {
+            arg
+        };
+        string_at(&mut self.heap, word, false)
+            .map_err(|_| internal("host String argument is invalid"))
+    }
+
+    fn read_host_int(&self, arg: u64) -> Result<i64, Halt> {
+        match eval::untag_i63(arg) {
+            Some(n) => Ok(n),
+            None => self
+                .heap
+                .decode_int(arg)
+                .and_then(|b| b.to_i63())
+                .ok_or_else(|| internal("host Int argument is invalid or out of range")),
+        }
+    }
+
+    fn alloc_host_bytes(&mut self, raw: &[u8]) -> Result<u64, Halt> {
+        let bytes_ctor = self
+            .program
+            .host_layouts
+            .bytes
+            .ok_or_else(|| internal("missing Bytes layout for host call"))?;
+        let buf_len = raw.len() as u64;
+        let buf_size = buf_bytes(buf_len, 1)
+            .ok_or_else(|| stop(StopCode::HeapExhausted, "object bytes", u64::from(u32::MAX)))?;
+        let buf_ptr = self.alloc_host_obj(BUFFER_LAYOUT, buf_size as u32)?;
+        {
+            let slot = self.heap.resolve(buf_ptr).ok_or(Access::Dropped)?;
+            let bytes = &mut self.heap.object_mut(slot).bytes;
+            bytes[0..8].copy_from_slice(&buf_len.to_le_bytes());
+            bytes[8..16].copy_from_slice(&buf_len.to_le_bytes());
+            bytes[16..24].copy_from_slice(&1u64.to_le_bytes());
+            let start = BUFFER_HEADER_BYTES as usize;
+            bytes[start..start + raw.len()].copy_from_slice(raw);
+        }
+        let start_word = eval::tag_i63(0).expect("0 fits in i63");
+        let len_word = self.encode_bigint(&iona_bc::bigint::BigInt::from_u64(buf_len))?;
+        self.alloc_host_ctor(bytes_ctor, &[buf_ptr, start_word, len_word])
+    }
+
+    fn alloc_host_string(&mut self, text: &str) -> Result<u64, Halt> {
+        let string_ctor = self
+            .program
+            .host_layouts
+            .string
+            .ok_or_else(|| internal("missing String layout for host call"))?;
+        let bytes_ptr = self.alloc_host_bytes(text.as_bytes())?;
+        self.alloc_host_ctor(string_ctor, &[bytes_ptr])
+    }
+
+    fn alloc_host_vec(&mut self, elems: &[u64]) -> Result<u64, Halt> {
+        let vec_ctor = self
+            .program
+            .host_layouts
+            .vec
+            .ok_or_else(|| internal("missing Vec layout for host call"))?;
+        let len = elems.len() as u64;
+        let buf_size = buf_bytes(len, 8)
+            .ok_or_else(|| stop(StopCode::HeapExhausted, "object bytes", u64::from(u32::MAX)))?;
+        let buf_ptr = self.alloc_host_obj(BUFFER_LAYOUT, buf_size as u32)?;
+        {
+            let slot = self.heap.resolve(buf_ptr).ok_or(Access::Dropped)?;
+            let bytes = &mut self.heap.object_mut(slot).bytes;
+            bytes[0..8].copy_from_slice(&len.to_le_bytes());
+            bytes[8..16].copy_from_slice(&len.to_le_bytes());
+            bytes[16..24].copy_from_slice(&8u64.to_le_bytes());
+            let mut at = BUFFER_HEADER_BYTES as usize;
+            for &elem in elems {
+                bytes[at..at + 8].copy_from_slice(&elem.to_le_bytes());
+                at += 8;
+            }
+        }
+        self.alloc_host_ctor(vec_ctor, &[buf_ptr])
+    }
+
+    fn alloc_host_string_vec(&mut self, items: Vec<String>) -> Result<u64, Halt> {
+        let mut words = Vec::with_capacity(items.len());
+        for item in items {
+            words.push(self.alloc_host_string(&item)?);
+        }
+        self.alloc_host_vec(&words)
+    }
+
+    fn alloc_host_file_meta(&mut self, meta: FileMeta) -> Result<u64, Halt> {
+        let ctor = self
+            .program
+            .host_layouts
+            .file_meta
+            .ok_or_else(|| internal("missing FileMeta layout for host call"))?;
+        let size_word = self.encode_bigint(&iona_bc::bigint::BigInt::from_u64(meta.size))?;
+        let is_dir = u64::from(meta.is_dir);
+        let is_file = u64::from(meta.is_file);
+        self.alloc_host_ctor(ctor, &[size_word, is_dir, is_file])
+    }
+
+    fn alloc_host_io_error(&mut self, err: HostError) -> Result<u64, Halt> {
+        let layouts = self.program.host_layouts;
+        let (slot, msg): (usize, Option<String>) = match err {
+            HostError::NotFound => (0, None),
+            HostError::PermissionDenied => (1, None),
+            HostError::AlreadyExists => (2, None),
+            HostError::InvalidUtf8 => (3, None),
+            HostError::UnexpectedEof => (4, None),
+            HostError::UnsupportedPlatform(os) => (5, Some(format!("unsupported platform: {os}"))),
+            HostError::Other(msg) => (5, Some(msg)),
+        };
+        let ctor = layouts.io_error[slot]
+            .ok_or_else(|| internal("missing IoError layout for host error"))?;
+        if !layouts.io_error_is_heap {
+            return Ok(ctor.tag);
+        }
+        match msg {
+            Some(msg) => {
+                let msg_ptr = self.alloc_host_string(&msg)?;
+                self.alloc_host_ctor(ctor, &[msg_ptr])
+            }
+            None => self.alloc_host_ctor(ctor, &[]),
+        }
+    }
+
+    fn alloc_host_option(&mut self, value: Option<u64>) -> Result<u64, Halt> {
+        let layouts = self.program.host_layouts;
+        match value {
+            Some(word) => {
+                let ctor = layouts
+                    .option_some
+                    .ok_or_else(|| internal("missing Option::Some layout for host call"))?;
+                self.alloc_host_ctor(ctor, &[word])
+            }
+            None => {
+                let ctor = layouts
+                    .option_none
+                    .ok_or_else(|| internal("missing Option::None layout for host call"))?;
+                self.alloc_host_ctor(ctor, &[])
+            }
+        }
+    }
+
+    fn alloc_host_result(&mut self, value: Result<u64, HostError>) -> Result<u64, Halt> {
+        let layouts = self.program.host_layouts;
+        match value {
+            Ok(word) => {
+                let ctor = layouts
+                    .result_ok
+                    .ok_or_else(|| internal("missing Result::Ok layout for host call"))?;
+                self.alloc_host_ctor(ctor, &[word])
+            }
+            Err(err) => {
+                let err_val = self.alloc_host_io_error(err)?;
+                let ctor = layouts
+                    .result_err
+                    .ok_or_else(|| internal("missing Result::Err layout for host call"))?;
+                self.alloc_host_ctor(ctor, &[err_val])
+            }
+        }
+    }
+
+    /// Dispatches a host call to the attached default [`HostBackend`], if present.
+    /// Returns `Ok(true)` if handled, `Ok(false)` to fall through to `Fault::NoProvider`.
+    fn host_call_default(
+        &mut self,
+        base: usize,
+        a: u8,
+        resource: u32,
+        op: u32,
+    ) -> Result<bool, Halt> {
+        let Some(host_op) = self.program.host_op(resource, op) else {
+            return Ok(false);
+        };
+        if self.host.is_none() {
+            return Ok(false);
+        }
+        let arg0 = self.get(base, a);
+        let out = match host_op {
+            HostOp::ConsoleReadLine => {
+                let res = self.host.as_mut().expect("checked").console_read_line();
+                let mapped = match res {
+                    Ok(line) => Ok(self.alloc_host_string(&line)?),
+                    Err(err) => Err(err),
+                };
+                self.alloc_host_result(mapped)?
+            }
+            HostOp::ConsoleWrite => {
+                let text = self.read_host_string(arg0)?;
+                let res = self.host.as_mut().expect("checked").console_write(&text);
+                self.alloc_host_result(res.map(|()| 0))?
+            }
+            HostOp::ConsoleWriteLine => {
+                let text = self.read_host_string(arg0)?;
+                let res = self
+                    .host
+                    .as_mut()
+                    .expect("checked")
+                    .console_write_line(&text);
+                self.alloc_host_result(res.map(|()| 0))?
+            }
+            HostOp::FileRead => {
+                let path = self.read_host_string(arg0)?;
+                let res = self.host.as_mut().expect("checked").file_read(&path);
+                let mapped = match res {
+                    Ok(content) => Ok(self.alloc_host_string(&content)?),
+                    Err(err) => Err(err),
+                };
+                self.alloc_host_result(mapped)?
+            }
+            HostOp::FileWrite => {
+                let path = self.read_host_string(arg0)?;
+                let content = self.read_host_string(self.get(base, a + 1))?;
+                let res = self
+                    .host
+                    .as_mut()
+                    .expect("checked")
+                    .file_write(&path, &content);
+                self.alloc_host_result(res.map(|()| 0))?
+            }
+            HostOp::FileList => {
+                let path = self.read_host_string(arg0)?;
+                let res = self.host.as_mut().expect("checked").file_list(&path);
+                let mapped = match res {
+                    Ok(entries) => Ok(self.alloc_host_string_vec(entries)?),
+                    Err(err) => Err(err),
+                };
+                self.alloc_host_result(mapped)?
+            }
+            HostOp::FileMetadata => {
+                let path = self.read_host_string(arg0)?;
+                let res = self.host.as_mut().expect("checked").file_metadata(&path);
+                let mapped = match res {
+                    Ok(meta) => Ok(self.alloc_host_file_meta(meta)?),
+                    Err(err) => Err(err),
+                };
+                self.alloc_host_result(mapped)?
+            }
+            HostOp::EnvGet => {
+                let key = self.read_host_string(arg0)?;
+                let val = self.host.as_mut().expect("checked").env_get(&key);
+                let mapped = match val {
+                    Some(v) => Some(self.alloc_host_string(&v)?),
+                    None => None,
+                };
+                self.alloc_host_option(mapped)?
+            }
+            HostOp::EnvArgs => {
+                let args = self.host.as_mut().expect("checked").env_args();
+                self.alloc_host_string_vec(args)?
+            }
+            HostOp::RandU64 => self
+                .host
+                .as_mut()
+                .expect("checked")
+                .rand_u64()
+                .map_err(|_| internal("rand.u64 failed on host backend"))?,
+            HostOp::RandBytes => {
+                let len = self.read_host_int(arg0)?.max(0) as usize;
+                let res = self.host.as_mut().expect("checked").rand_bytes(len);
+                let mapped = match res {
+                    Ok(bytes) => Ok(self.alloc_host_bytes(&bytes)?),
+                    Err(err) => Err(err),
+                };
+                self.alloc_host_result(mapped)?
+            }
+        };
+        self.set(base, a, out);
+        Ok(true)
     }
 }
 

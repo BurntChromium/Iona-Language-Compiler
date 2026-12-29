@@ -182,7 +182,7 @@ fn take_object<'u>(
 /// The text of a string value. A string is a record of one field, the bytes record, which holds the
 /// frozen buffer's pointer, the start and the length. The buffer's elements are its bytes from the
 /// header on. Each reference on the way is released as [`release`] releases it.
-fn string_at(heap: &mut Heap, word: u64, owned: bool) -> Result<String, String> {
+pub(crate) fn string_at(heap: &mut Heap, word: u64, owned: bool) -> Result<String, String> {
     let ([bytes_word], string_freed) = take_fields::<1>(heap, word, owned)?;
     let ([data, start, len], bytes_freed) = take_fields::<3>(heap, bytes_word, string_freed)?;
     let start_n = heap

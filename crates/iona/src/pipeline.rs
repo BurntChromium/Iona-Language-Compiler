@@ -16,7 +16,11 @@ use iona_mir::build::build;
 use iona_mir::opt::{self, OptSettings};
 use iona_mir::{emit, verify};
 use iona_sir::Module;
-use iona_vm::{Limits, Outcome, Run, load, read_outcome, render, run_function_consuming};
+use iona_vm::host::HostBackend;
+use iona_vm::{
+    Limits, Outcome, Run, load, read_outcome, render, run_function_consuming,
+    run_function_consuming_with_host,
+};
 
 /// What running a program gave.
 pub enum Ran {
@@ -123,7 +127,26 @@ pub fn run_main_with_opt(
 ) -> Result<Ran, Failure> {
     let (module, origins) = iona_sir::lower_with_defs(program, map).map_err(lower_failure)?;
     let (loaded, fn_defs) = compile(program, &module, &origins, opt)?;
-    run_loaded_main(&loaded, main_function(program, &fn_defs)?, limits)
+    run_loaded_main(&loaded, main_function(program, &fn_defs)?, limits, None)
+}
+
+/// Runs `main` of a checked program on the VM under `limits`, explicit `opt` settings, and a
+/// default [`HostBackend`] for host effects without an active `with` override.
+pub fn run_main_with_opt_and_host(
+    program: &Program,
+    map: &SourceMap,
+    limits: &Limits,
+    opt: &OptSettings,
+    host: Box<dyn HostBackend>,
+) -> Result<Ran, Failure> {
+    let (module, origins) = iona_sir::lower_with_defs(program, map).map_err(lower_failure)?;
+    let (loaded, fn_defs) = compile(program, &module, &origins, opt)?;
+    run_loaded_main(
+        &loaded,
+        main_function(program, &fn_defs)?,
+        limits,
+        Some(host),
+    )
 }
 
 /// The results of [`run_main_and_tests`]: the run of `main`, and the runs of the tests.
@@ -143,7 +166,8 @@ pub fn run_main_and_tests(
 ) -> Result<Both, Failure> {
     let (module, origins) = iona_sir::lower_tests_with_defs(program, map).map_err(lower_failure)?;
     let (loaded, fn_defs) = compile(program, &module, &origins, &OptSettings::default())?;
-    let main = main_function(program, &fn_defs).and_then(|f| run_loaded_main(&loaded, f, limits));
+    let main =
+        main_function(program, &fn_defs).and_then(|f| run_loaded_main(&loaded, f, limits, None));
     let tests = run_loaded_tests(&loaded, &fn_defs, program, limits, entry_only);
     Ok(Both { main, tests })
 }
@@ -253,18 +277,25 @@ fn run_loaded_main(
     loaded: &iona_vm::Program,
     function: u32,
     limits: &Limits,
+    host: Option<Box<dyn HostBackend>>,
 ) -> Result<Ran, Failure> {
     let result = entry_results(loaded)
         .get(&function)
         .copied()
         .ok_or_else(|| Failure::Bug("the program's `main` has no entry".to_owned()))?;
-    let (run, text) = run_function_consuming(loaded, function, &[], limits, |heap, words| {
+    let consume = |heap: &mut iona_vm::Heap, words: &[u64]| {
         let mut out = String::new();
         match result {
             Some(ty) => render(&loaded.verified.unit, heap, words, ty, &mut out).map(|()| out),
             None => Ok(out),
         }
-    })
+    };
+    let (run, text) = match host {
+        Some(host) => {
+            run_function_consuming_with_host(loaded, function, &[], limits, host, consume)
+        }
+        None => run_function_consuming(loaded, function, &[], limits, consume),
+    }
     .map_err(|e| Failure::Bug(format!("run: {e:?}")))?;
     let text = match text {
         Some(Ok(text)) => Some(text),

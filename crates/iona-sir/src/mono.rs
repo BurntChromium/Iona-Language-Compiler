@@ -87,6 +87,7 @@ pub fn monomorphize_with_limit(
         env: Vec::new(),
         current: None,
     };
+    mono.out.resources = module.resources.clone();
     mono.run()
 }
 

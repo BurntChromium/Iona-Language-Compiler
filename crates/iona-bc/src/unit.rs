@@ -240,6 +240,8 @@ pub struct Unit {
     pub types: Vec<TypeDesc>,
     /// Host resource provider vtables used by `pushprov`.
     pub providers: Vec<ProviderTable>,
+    /// Host resource declarations referenced by `hostcall`, indexed by the upper 16 bits.
+    pub resources: Vec<ResourceDesc>,
     pub debug: Vec<DebugEntry>,
 }
 
@@ -250,4 +252,13 @@ pub struct ProviderTable {
     pub resource: u32,
     /// Bytecode function indices for each resource operation, in declaration order.
     pub methods: Vec<u32>,
+}
+
+/// A host resource descriptor referenced by `hostcall` for default backend resolution at load time.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResourceDesc {
+    /// Resource name (e.g. `console`, `file`, `env`, `rand`).
+    pub name: String,
+    /// Operation names in declaration order (indexed by the lower 16 bits of `hostcall`).
+    pub ops: Vec<String>,
 }

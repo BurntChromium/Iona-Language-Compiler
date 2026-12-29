@@ -67,6 +67,12 @@ pub fn emit(verified: Verified) -> Result<Unit, EmitError> {
             methods: table.methods.iter().map(|f| f.0).collect(),
         });
     }
+    for res in &module.resources {
+        out.resources.push(unit::ResourceDesc {
+            name: res.name.clone(),
+            ops: res.ops.clone(),
+        });
+    }
     for ty in &module.types {
         out.types.push(unit::TypeDesc {
             name: module.name(ty.name).to_owned(),
