@@ -22,6 +22,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod channel;
 mod heap;
 pub mod host;
 pub mod hotpath;
@@ -29,9 +30,15 @@ mod machine;
 mod pointer;
 pub mod print;
 pub mod program;
+pub mod remote_free;
 pub mod report;
+pub mod scheduler;
+pub mod shared;
+pub mod task;
+pub mod timer;
 
-pub use heap::{Heap, HeapStats, Object};
+pub use channel::{ChanMsg, ChannelRegistry, RecvOutcome, SelectWait, SendOutcome, TransferItem};
+pub use heap::{BIGINT_LAYOUT, BufElemKind, CLOSURE_LAYOUT, Heap, HeapStats, Object};
 pub use hotpath::{HOT_PATHS, HotPathConfig, HotPathId, HotPathInfo};
 pub use machine::{
     RunError, run, run_consuming, run_function_consuming, run_function_consuming_with_hot_paths,
@@ -39,4 +46,9 @@ pub use machine::{
 };
 pub use print::{read_outcome, render};
 pub use program::{LoadError, Program, load};
+pub use remote_free::{BATCH_FLUSH_THRESHOLD, RemoteFreeBatcher, RemoteFreeQueue};
 pub use report::{Access, Fault, Leak, Limits, Outcome, Run, Stop, TraceFrame};
+pub use scheduler::{Scheduler, SchedulerReport, StepOutcome, WorkerContext, resolve_worker_count};
+pub use shared::{SharedCache, SharedObject, SharedStore};
+pub use task::{ParkReason, Task, TaskFrame, TaskHalt, TaskId, TaskProvider, TaskState};
+pub use timer::{TimerEntry, TimerQueue};

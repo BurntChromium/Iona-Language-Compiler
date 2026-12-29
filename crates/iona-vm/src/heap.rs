@@ -16,8 +16,24 @@ use std::collections::VecDeque;
 
 use iona_bc::unit::Layout;
 
-use crate::pointer::{self, FIRST_HEAP_INDEX, OFFSET_MAX};
+use crate::pointer::{self, FIRST_HEAP_INDEX, FIRST_WORKER_ARENA, OFFSET_MAX};
 use crate::report::Leak;
+use crate::shared::SharedStore;
+
+/// Reserved layout id for heap-allocated cold-path `BigInt` values (`LSB = 0` pointer).
+pub const BIGINT_LAYOUT: u32 = u32::MAX;
+
+/// Reserved layout id for heap-allocated closures (`[func_id: u32, cap_count: u32, mask_words: u32, _pad: u32, mask..., caps...]`).
+pub const CLOSURE_LAYOUT: u32 = u32::MAX - 1;
+
+/// Element pointer classification for dynamically sized buffers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BufElemKind {
+    /// Homogeneous raw scalars (e.g. `Byte`, `U64`, `Float`, optimizer-unboxed plain values).
+    Scalar,
+    /// Word elements that may contain heap pointers (e.g. `String`, `Option[T]`, tagged `Int`).
+    Ptr,
+}
 
 /// Size classes for recycled payload buffers (bytes).
 const BUCKET_SIZES: [usize; 7] = [16, 32, 64, 128, 256, 512, 1024];
@@ -99,8 +115,9 @@ pub struct HeapStats {
     pub peak_bytes: u64,
 }
 
-/// The heap of one run.
+/// A per-worker arena (or the single heap of a single-threaded run).
 pub struct Heap {
+    arena_id: u8,
     /// Handle table and object storage merged into one vector, indexed directly by handle index.
     slots: Vec<Slot>,
     /// Freed indices, reused first in, first out.
@@ -115,13 +132,22 @@ pub struct Heap {
 }
 
 impl Heap {
-    /// An empty heap whose live objects may total `byte_limit` bytes, and number `object_limit`.
+    /// An empty heap in [`FIRST_WORKER_ARENA`] whose live objects may total `byte_limit` bytes,
+    /// and number `object_limit`.
     pub fn new(byte_limit: u64, object_limit: usize) -> Heap {
+        Heap::new_in(FIRST_WORKER_ARENA, byte_limit, object_limit)
+    }
+
+    /// An empty heap tagged with `arena_id` whose live objects may total `byte_limit` bytes,
+    /// and number `object_limit`.
+    pub fn new_in(arena_id: u8, byte_limit: u64, object_limit: usize) -> Heap {
+        debug_assert!((FIRST_WORKER_ARENA..=pointer::MAX_WORKER_ARENA).contains(&arena_id));
         let mut slots = Vec::with_capacity(FIRST_HEAP_INDEX as usize);
         for _ in 0..FIRST_HEAP_INDEX {
             slots.push(Slot::empty());
         }
         Heap {
+            arena_id,
             slots,
             free: VecDeque::new(),
             free_bufs: std::array::from_fn(|_| Vec::new()),
@@ -131,6 +157,12 @@ impl Heap {
             object_limit,
             stats: HeapStats::default(),
         }
+    }
+
+    /// The arena identifier stamped into every pointer allocated by this heap.
+    #[inline]
+    pub fn arena_id(&self) -> u8 {
+        self.arena_id
     }
 
     /// Allocates a zeroed object of `size` bytes with a count of one. Returns a pointer to it.
@@ -187,7 +219,7 @@ impl Heap {
         self.stats.allocated_bytes += u64::from(size);
         self.stats.peak_bytes = self.stats.peak_bytes.max(self.live_bytes);
         self.stats.peak_objects = self.stats.peak_objects.max(self.live_objects);
-        Ok(pointer::make(index, generation, 0))
+        Ok(pointer::make_in(self.arena_id, index, generation, 0))
     }
 
     /// Resizes a live object's bytes to `size`, zeroing the new ones, and keeps the byte counters
@@ -297,7 +329,7 @@ impl Heap {
     pub fn cow_clone(&mut self, slot: usize) -> Result<u64, Refused> {
         let generation = self.slots[slot].generation;
         if self.slots[slot].object.count == 1 {
-            return Ok(pointer::make(slot as u32, generation, 0));
+            return Ok(pointer::make_in(self.arena_id, slot as u32, generation, 0));
         }
         let layout = self.slots[slot].object.layout;
         let len = self.slots[slot].object.bytes.len() as u32;
@@ -309,13 +341,349 @@ impl Heap {
         Ok(ptr)
     }
 
+    /// Removes a uniquely owned (`rc == 1`) object's `Vec<u8>` payload in O(1) with zero byte
+    /// copy, freeing its slot and bumping its generation so old handles become stale.
+    pub fn take_unique_bytes(&mut self, slot: usize) -> Option<(u32, Vec<u8>)> {
+        let entry = &mut self.slots[slot];
+        if !entry.live || entry.object.count != 1 {
+            return None;
+        }
+        let layout = entry.object.layout;
+        let bytes = std::mem::take(&mut entry.object.bytes);
+        let size = bytes.len() as u64;
+        entry.live = false;
+        entry.object.count = 0;
+        entry.generation = entry.generation.wrapping_add(1);
+        self.free.push_back(slot as u32);
+        self.live_bytes -= size;
+        self.live_objects -= 1;
+        Some((layout, bytes))
+    }
+
+    /// Adopts an already-allocated `Vec<u8>` payload into this arena as a fresh `rc == 1` object
+    /// with zero byte copy. Used when receiving uniquely transferred objects across channels.
+    pub fn adopt_bytes(&mut self, layout: u32, bytes: Vec<u8>) -> Result<u64, Refused> {
+        let len = bytes.len() as u64;
+        if len > OFFSET_MAX {
+            return Err(Refused::Size { limit: OFFSET_MAX });
+        }
+        if self.live_bytes + len > self.byte_limit {
+            return Err(Refused::Bytes {
+                limit: self.byte_limit,
+            });
+        }
+        let index = match self.free.pop_front() {
+            Some(index) => index,
+            None => {
+                let objects = self.slots.len() - FIRST_HEAP_INDEX as usize;
+                if objects >= self.object_limit || self.slots.len() > pointer::INDEX_MAX as usize {
+                    return Err(Refused::Objects {
+                        limit: self.object_limit,
+                    });
+                }
+                self.slots.push(Slot::empty());
+                (self.slots.len() - 1) as u32
+            }
+        };
+        let slot = &mut self.slots[index as usize];
+        slot.live = true;
+        slot.object.layout = layout;
+        slot.object.count = 1;
+        slot.object.bytes = bytes;
+        let generation = slot.generation;
+        self.live_bytes += len;
+        self.live_objects += 1;
+        self.stats.allocations += 1;
+        self.stats.allocated_bytes += len;
+        self.stats.peak_bytes = self.stats.peak_bytes.max(self.live_bytes);
+        self.stats.peak_objects = self.stats.peak_objects.max(self.live_objects);
+        Ok(pointer::make_in(self.arena_id, index, generation, 0))
+    }
+
+    /// Reclaims slots returned through this arena's [`RemoteFreeQueue`](crate::remote_free::RemoteFreeQueue).
+    pub fn drain_remote_indices(&mut self, indices: &[u32]) {
+        for &index in indices {
+            if index >= FIRST_HEAP_INDEX
+                && let Some(entry) = self.slots.get_mut(index as usize)
+                && entry.live
+            {
+                let bytes = std::mem::take(&mut entry.object.bytes);
+                let size = bytes.len() as u64;
+                entry.live = false;
+                entry.object.count = 0;
+                entry.generation = entry.generation.wrapping_add(1);
+                if let Some(bucket) = bucket_for_cap(bytes.capacity())
+                    && self.free_bufs[bucket].len() < BUCKET_CAP
+                {
+                    self.free_bufs[bucket].push(bytes);
+                }
+                self.free.push_back(index);
+                self.live_bytes -= size;
+                self.live_objects -= 1;
+            }
+        }
+    }
+
+    /// Iteratively promotes `root` (and all reachable local objects in this arena) into `store`
+    /// (`SHARED_ARENA`) by moving each `Vec<u8>` buffer with zero byte copy.
+    ///
+    /// Uses an explicit worklist so deeply nested graphs cannot overflow the Rust stack.
+    /// Tagged `i63` integers (`LSB = 1`), null pointers, and already-shared pointers are left
+    /// unchanged.
+    pub fn promote_to_shared(
+        &mut self,
+        root: u64,
+        layouts: &[Layout],
+        store: &SharedStore,
+    ) -> Result<u64, Refused> {
+        let is_local_ptr = |w: u64| {
+            (w & 1) == 0
+                && !pointer::is_null(w)
+                && !pointer::is_slot(w)
+                && pointer::arena(w) == self.arena_id
+                && pointer::index(w) >= FIRST_HEAP_INDEX
+        };
+        if !is_local_ptr(root) {
+            return Ok(root);
+        }
+
+        let root_off = pointer::offset(root);
+        let root_base = pointer::make_in(
+            self.arena_id,
+            pointer::index(root),
+            pointer::generation(root),
+            0,
+        );
+
+        // Phase 1: iterative DFS collecting every reachable local object into `extracted`.
+        let mut extracted: Vec<(u64, u32, u32, Vec<u8>)> = Vec::new();
+        let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        let mut worklist: Vec<u64> = vec![root_base];
+        while let Some(ptr) = worklist.pop() {
+            if !seen.insert(ptr) {
+                continue;
+            }
+            let Some(slot) = self.resolve(ptr) else {
+                continue;
+            };
+            let layout_id = self.slots[slot].object.layout;
+            let count = self.slots[slot].object.count.max(1);
+            let bytes = std::mem::take(&mut self.slots[slot].object.bytes);
+            let size = bytes.len() as u64;
+
+            Self::push_child_local_ptrs(layout_id, &bytes, layouts, &is_local_ptr, &mut worklist);
+
+            self.slots[slot].live = false;
+            self.slots[slot].object.count = 0;
+            self.slots[slot].generation = self.slots[slot].generation.wrapping_add(1);
+            self.free.push_back(slot as u32);
+            self.live_bytes -= size;
+            self.live_objects -= 1;
+
+            extracted.push((ptr, layout_id, count, bytes));
+        }
+
+        // Phase 2: pop in reverse DFS order so children are inserted into `SharedStore` before
+        // their parents, rewriting child pointers from local handles to `SHARED_ARENA` handles.
+        let mut map: std::collections::HashMap<u64, u64> =
+            std::collections::HashMap::with_capacity(extracted.len());
+        let mut inserted_root = root_base;
+        while let Some((old_ptr, layout_id, count, mut bytes)) = extracted.pop() {
+            Self::for_each_child_ptr_mut(layout_id, &mut bytes, layouts, &mut |word| {
+                let base = pointer::make_in(
+                    pointer::arena(*word),
+                    pointer::index(*word),
+                    pointer::generation(*word),
+                    0,
+                );
+                if let Some(&new_base) = map.get(&base) {
+                    let off = u64::from(pointer::offset(*word));
+                    *word = pointer::with_offset(new_base, off).unwrap_or(new_base);
+                }
+            });
+            let shared_ptr = store.insert(layout_id, bytes, count)?;
+            map.insert(old_ptr, shared_ptr);
+            if old_ptr == root_base {
+                inserted_root = shared_ptr;
+            }
+        }
+        Ok(pointer::with_offset(inserted_root, u64::from(root_off)).unwrap_or(inserted_root))
+    }
+
+    fn for_each_child_ptr_mut(
+        layout_id: u32,
+        bytes: &mut [u8],
+        layouts: &[Layout],
+        f: &mut impl FnMut(&mut u64),
+    ) {
+        if layout_id == BIGINT_LAYOUT {
+            return;
+        }
+        if layout_id == CLOSURE_LAYOUT {
+            if bytes.len() < 16 {
+                return;
+            }
+            let cap_count = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+            let mask_words = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+            let mask_start = 16;
+            let caps_start = mask_start + mask_words * 8;
+            for i in 0..cap_count {
+                let word_idx = i / 64;
+                let bit = i % 64;
+                let m_off = mask_start + word_idx * 8;
+                if m_off + 8 > bytes.len() {
+                    break;
+                }
+                let mask = u64::from_le_bytes(bytes[m_off..m_off + 8].try_into().unwrap());
+                if (mask & (1u64 << bit)) == 0 {
+                    continue;
+                }
+                let c_off = caps_start + i * 8;
+                if c_off + 8 > bytes.len() {
+                    break;
+                }
+                let mut word = u64::from_le_bytes(bytes[c_off..c_off + 8].try_into().unwrap());
+                f(&mut word);
+                bytes[c_off..c_off + 8].copy_from_slice(&word.to_le_bytes());
+            }
+            return;
+        }
+        if let Some(layout) = layouts.get(layout_id as usize) {
+            for &off in &layout.pointers {
+                let at = off as usize;
+                if at + 8 > bytes.len() {
+                    break;
+                }
+                let mut word = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+                f(&mut word);
+                bytes[at..at + 8].copy_from_slice(&word.to_le_bytes());
+            }
+        }
+    }
+
+    fn push_child_local_ptrs(
+        layout_id: u32,
+        bytes: &[u8],
+        layouts: &[Layout],
+        is_local_ptr: &impl Fn(u64) -> bool,
+        worklist: &mut Vec<u64>,
+    ) {
+        if layout_id == BIGINT_LAYOUT {
+            return;
+        }
+        if layout_id == CLOSURE_LAYOUT {
+            if bytes.len() < 16 {
+                return;
+            }
+            let cap_count = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+            let mask_words = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+            let mask_start = 16;
+            let caps_start = mask_start + mask_words * 8;
+            for i in 0..cap_count {
+                let word_idx = i / 64;
+                let bit = i % 64;
+                let m_off = mask_start + word_idx * 8;
+                if m_off + 8 > bytes.len() {
+                    break;
+                }
+                let mask = u64::from_le_bytes(bytes[m_off..m_off + 8].try_into().unwrap());
+                if (mask & (1u64 << bit)) == 0 {
+                    continue;
+                }
+                let c_off = caps_start + i * 8;
+                if c_off + 8 > bytes.len() {
+                    break;
+                }
+                let word = u64::from_le_bytes(bytes[c_off..c_off + 8].try_into().unwrap());
+                if is_local_ptr(word) {
+                    worklist.push(pointer::make_in(
+                        pointer::arena(word),
+                        pointer::index(word),
+                        pointer::generation(word),
+                        0,
+                    ));
+                }
+            }
+            return;
+        }
+        if let Some(layout) = layouts.get(layout_id as usize) {
+            for &off in &layout.pointers {
+                let at = off as usize;
+                if at + 8 > bytes.len() {
+                    break;
+                }
+                let word = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+                if is_local_ptr(word) {
+                    worklist.push(pointer::make_in(
+                        pointer::arena(word),
+                        pointer::index(word),
+                        pointer::generation(word),
+                        0,
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Allocates a closure on this arena under [`CLOSURE_LAYOUT`].
+    ///
+    /// Layout: `[func_id: u32, cap_count: u32, mask_words: u32, _pad: u32, mask..., caps...]`.
+    pub fn alloc_closure(
+        &mut self,
+        func_id: u32,
+        caps: &[u64],
+        ptr_mask: &[u64],
+    ) -> Result<u64, Refused> {
+        let mask_words = caps.len().div_ceil(64);
+        let size = 16 + mask_words * 8 + caps.len() * 8;
+        let size_u32 = u32::try_from(size).map_err(|_| Refused::Size { limit: OFFSET_MAX })?;
+        let ptr = self.alloc(CLOSURE_LAYOUT, size_u32)?;
+        let slot = self
+            .resolve(ptr)
+            .expect("freshly allocated closure is live");
+        let bytes = &mut self.slots[slot].object.bytes;
+        bytes[0..4].copy_from_slice(&func_id.to_le_bytes());
+        bytes[4..8].copy_from_slice(&(caps.len() as u32).to_le_bytes());
+        bytes[8..12].copy_from_slice(&(mask_words as u32).to_le_bytes());
+        for i in 0..mask_words {
+            let word = ptr_mask.get(i).copied().unwrap_or(0);
+            let off = 16 + i * 8;
+            bytes[off..off + 8].copy_from_slice(&word.to_le_bytes());
+        }
+        let caps_start = 16 + mask_words * 8;
+        for (i, &cap) in caps.iter().enumerate() {
+            let off = caps_start + i * 8;
+            bytes[off..off + 8].copy_from_slice(&cap.to_le_bytes());
+        }
+        Ok(ptr)
+    }
+
+    /// Reads `(func_id, cap_count, caps_byte_offset)` from a live [`CLOSURE_LAYOUT`] object.
+    pub fn read_closure_header(&self, slot: usize) -> Option<(u32, usize, usize)> {
+        let obj = &self.slots[slot].object;
+        if obj.layout != CLOSURE_LAYOUT || obj.bytes.len() < 16 {
+            return None;
+        }
+        let func_id = u32::from_le_bytes(obj.bytes[0..4].try_into().ok()?);
+        let cap_count = u32::from_le_bytes(obj.bytes[4..8].try_into().ok()?) as usize;
+        let mask_words = u32::from_le_bytes(obj.bytes[8..12].try_into().ok()?) as usize;
+        let caps_start = 16 + mask_words * 8;
+        if caps_start + cap_count * 8 > obj.bytes.len() {
+            return None;
+        }
+        Some((func_id, cap_count, caps_start))
+    }
+
     /// The counters of the heap so far.
     pub fn stats(&self) -> HeapStats {
         self.stats
     }
 
     /// Reserved layout id for heap-allocated cold-path `BigInt` values (`LSB = 0` pointer).
-    pub const BIGINT_LAYOUT: u32 = u32::MAX;
+    pub const BIGINT_LAYOUT: u32 = BIGINT_LAYOUT;
+
+    /// Reserved layout id for heap-allocated closures (`LSB = 0` pointer).
+    pub const CLOSURE_LAYOUT: u32 = CLOSURE_LAYOUT;
 
     /// Allocates a `BigInt` object on the heap (`rc == 1`, `LSB = 0` pointer).
     pub fn alloc_bigint(&mut self, value: &iona_bc::bigint::BigInt) -> Result<u64, Refused> {
@@ -411,6 +779,8 @@ impl Heap {
             let object = &slot.object;
             let name = if object.layout == Self::BIGINT_LAYOUT {
                 "BigInt".to_owned()
+            } else if object.layout == Self::CLOSURE_LAYOUT {
+                "Closure".to_owned()
             } else {
                 layouts
                     .get(object.layout as usize)
@@ -636,5 +1006,115 @@ mod tests {
         assert_eq!(heap.release_int(w_big), Some(true));
         assert_eq!(heap.live(&[]).len(), 0);
         assert_eq!(heap.release_int(w_big), None);
+    }
+
+    #[test]
+    fn take_unique_and_adopt_are_zero_copy() {
+        let mut a1 = Heap::new_in(1, 4096, 16);
+        let mut a2 = Heap::new_in(2, 4096, 16);
+        let p1 = a1.alloc(3, 64).unwrap();
+        assert_eq!(pointer::arena(p1), 1);
+        let s1 = a1.resolve(p1).unwrap();
+        a1.object_mut(s1).bytes.fill(0xCD);
+        let raw_ptr = a1.object(s1).bytes.as_ptr();
+
+        let (layout, bytes) = a1.take_unique_bytes(s1).unwrap();
+        assert_eq!(layout, 3);
+        assert_eq!(bytes.as_ptr(), raw_ptr);
+        assert_eq!(a1.resolve(p1), None);
+        assert!(a1.live(&[]).is_empty());
+
+        let p2 = a2.adopt_bytes(layout, bytes).unwrap();
+        assert_eq!(pointer::arena(p2), 2);
+        let s2 = a2.resolve(p2).unwrap();
+        assert_eq!(a2.object(s2).bytes.as_ptr(), raw_ptr);
+        assert!(a2.object(s2).bytes.iter().all(|&b| b == 0xCD));
+        a2.free(s2);
+        assert!(a2.live(&[]).is_empty());
+    }
+
+    #[test]
+    fn promote_deep_list_is_iterative_and_rewrites_children() {
+        let node_layout = Layout {
+            name: "Node".to_owned(),
+            size: 16,
+            align: 8,
+            pointers: vec![8],
+        };
+        let layouts = [node_layout];
+        let mut arena = Heap::new_in(1, 16 * 1024 * 1024, 20_000);
+        let store = SharedStore::new(16 * 1024 * 1024, 20_000);
+
+        let depth = 10_000u64;
+        let mut tail = 0u64;
+        for i in 0..depth {
+            let p = arena.alloc(0, 16).unwrap();
+            let s = arena.resolve(p).unwrap();
+            let bytes = &mut arena.object_mut(s).bytes;
+            bytes[0..8].copy_from_slice(&i.to_le_bytes());
+            bytes[8..16].copy_from_slice(&tail.to_le_bytes());
+            tail = p;
+        }
+
+        let shared_head = arena.promote_to_shared(tail, &layouts, &store).unwrap();
+        assert!(pointer::is_shared(shared_head));
+        assert!(arena.live(&layouts).is_empty());
+        assert_eq!(store.live_objects(), depth as usize);
+
+        // Walk promoted chain and release each node.
+        let mut cur = shared_head;
+        let mut visited = 0u64;
+        while cur != 0 {
+            assert!(pointer::is_shared(cur));
+            let (_, bytes) = store
+                .release(pointer::index(cur), pointer::generation(cur))
+                .unwrap()
+                .expect("unique refcount");
+            let val = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
+            assert_eq!(val, depth - 1 - visited);
+            cur = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+            visited += 1;
+        }
+        assert_eq!(visited, depth);
+        assert_eq!(store.live_objects(), 0);
+    }
+
+    #[test]
+    fn closure_alloc_read_and_promote_respects_ptr_mask() {
+        let mut arena = Heap::new_in(1, 4096, 16);
+        let store = SharedStore::new(4096, 16);
+        let captured_obj = arena.alloc(0, 8).unwrap();
+        let fake_scalar_that_looks_like_ptr = captured_obj;
+
+        // Only capture index 0 is marked as a pointer; index 1 is a raw scalar word.
+        let clo = arena
+            .alloc_closure(
+                42,
+                &[captured_obj, fake_scalar_that_looks_like_ptr],
+                &[0b01],
+            )
+            .unwrap();
+        let s = arena.resolve(clo).unwrap();
+        assert_eq!(arena.read_closure_header(s), Some((42, 2, 24)));
+
+        let shared_clo = arena.promote_to_shared(clo, &[], &store).unwrap();
+        assert!(pointer::is_shared(shared_clo));
+        let (_, bytes) = store
+            .release(pointer::index(shared_clo), pointer::generation(shared_clo))
+            .unwrap()
+            .unwrap();
+        let cap0 = u64::from_le_bytes(bytes[24..32].try_into().unwrap());
+        let cap1 = u64::from_le_bytes(bytes[32..40].try_into().unwrap());
+        assert!(pointer::is_shared(cap0), "masked pointer capture promoted");
+        assert_eq!(
+            cap1, fake_scalar_that_looks_like_ptr,
+            "unmasked scalar capture left untouched"
+        );
+        store
+            .release(pointer::index(cap0), pointer::generation(cap0))
+            .unwrap()
+            .unwrap();
+        assert!(arena.live(&[]).is_empty());
+        assert!(store.live(&[]).is_empty());
     }
 }

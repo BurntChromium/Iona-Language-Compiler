@@ -126,6 +126,7 @@ fn fault_name(fault: &Fault) -> String {
         Fault::DropResurrected => "drop-resurrected".to_owned(),
         Fault::NoIntrinsic(_) => "no-intrinsic".to_owned(),
         Fault::BadCall { .. } => "bad-call".to_owned(),
+        Fault::Deadlock => "deadlock".to_owned(),
         Fault::Internal(message) => format!("internal: {message}"),
         Fault::NoProvider { resource, op } => format!("no-provider {resource}.{op}"),
     }

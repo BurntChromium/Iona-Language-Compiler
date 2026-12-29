@@ -20,6 +20,12 @@ pub struct Limits {
     pub budget: u64,
     /// The most objects live at once. Each needs one index of the handle table.
     pub objects: usize,
+    /// OS worker threads for the M:N scheduler (`1` = deterministic single-threaded; `0` = core count).
+    pub workers: usize,
+    /// Default bounded buffer capacity for local channels (`Chan[S]`).
+    pub chan_capacity: usize,
+    /// Cooperative yield quantum (ticks per slice before re-enqueueing a runnable task).
+    pub yield_quantum: u64,
 }
 
 impl Default for Limits {
@@ -30,7 +36,10 @@ impl Default for Limits {
             registers: 1 << 24,
             slot_bytes: 1 << 24,
             budget: 1 << 40,
-            objects: (1 << 28) - 2,
+            objects: (1 << 24) - 2,
+            workers: 1,
+            chan_capacity: 64,
+            yield_quantum: 4096,
         }
     }
 }
@@ -84,6 +93,8 @@ pub enum Fault {
     NoProvider { resource: u32, op: u32 },
     /// A dynamic call's target is not a function, or has the wrong result count.
     BadCall { value: u64 },
+    /// Every task is parked on a channel with no pending timers (session types rule this out).
+    Deadlock,
     /// The verifier's guarantees were broken. This is a bug in the VM.
     Internal(&'static str),
 }
