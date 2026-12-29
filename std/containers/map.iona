@@ -54,12 +54,6 @@ fn write_entry[K, V] (entries : mut Buf[Option[Entry[K, V]]]) (idx : Int) (e : O
   | None -> ()
 }
 
-// Maps a 64-bit hash to a bucket index in `[0, cap)` where `cap` is a power of two.
-fn bucket_index (hash : U64) (cap : Int) -> Int = {
-  let mask = u64_from_int (cap - 1)
-  u64_to_int (u64_and hash mask)
-}
-
 fn make_states (cap : Int) -> Buf[Byte] = {
   let b = buf_new cap
   for i in 0..cap {
@@ -164,6 +158,8 @@ pub opaque type HashMap[K, V] {
   entries : Buf[Option[Entry[K, V]]]
   count : Int
   tombstones : Int
+  cap : Int
+  mask : U64
   seed : U64
 
   // Creates an empty hash map using the default non-cryptographic FoldHash seed.
@@ -173,6 +169,8 @@ pub opaque type HashMap[K, V] {
     entries = buf_new 0,
     count = 0,
     tombstones = 0,
+    cap = 0,
+    mask = u64_from_int 0,
     seed = default_hash_seed (),
   }
 
@@ -183,6 +181,8 @@ pub opaque type HashMap[K, V] {
     entries = buf_new 0,
     count = 0,
     tombstones = 0,
+    cap = 0,
+    mask = u64_from_int 0,
     seed = seed,
   }
 
@@ -199,21 +199,24 @@ pub opaque type HashMap[K, V] {
     self.entries := buf_new 0
     self.count := 0
     self.tombstones := 0
+    self.cap := 0
+    self.mask := u64_from_int 0
   }
 
   // Rebuilds the table with `new_cap` slots (a power of two >= 8).
   partial fn rehash (self : mut Self) (new_cap : Int) -> Unit = {
-    let old_cap = buf_len self.states
+    let old_cap = self.cap
     let new_states = make_states new_cap
     let new_hashes = make_hashes new_cap
     let new_entries = make_entries new_cap
+    let new_mask = u64_from_int (new_cap - 1)
     for i in 0..old_cap {
       if read_state self.states i == 1 {
         let h = read_hash self.hashes i
         match buf_at self.entries i {
           | Some opt -> match opt {
               | Some e -> {
-                  let dst = probe_free_slot new_states new_cap (bucket_index h new_cap) 0
+                  let dst = probe_free_slot new_states new_cap (u64_to_int (u64_and h new_mask)) 0
                   if dst >= 0 {
                     write_state new_states dst (state_occupied ())
                     write_hash new_hashes dst h
@@ -234,27 +237,23 @@ pub opaque type HashMap[K, V] {
     self.hashes := new_hashes
     self.entries := new_entries
     self.tombstones := 0
-  }
-
-  // Ensures capacity for at least one additional entry at <= 0.70 load factor.
-  partial fn ensure_capacity (self : mut Self) -> Unit = {
-    let cap = buf_len self.states
-    if cap == 0 {
-      self.rehash 8
-    } else if (self.count + self.tombstones + 1) * 10 >= cap * 7 {
-      let new_cap = if self.count * 2 < cap { cap } else { cap * 2 }
-      self.rehash new_cap
-    } else {
-      ()
-    }
+    self.cap := new_cap
+    self.mask := new_mask
   }
 
   // Inserts a key/value pair. Returns `Some old` if the key was already present, else `None`.
   pub partial fn insert (self : mut Self) (key : K) (val : V) -> Option[V] where K : Eq, K : Hash = {
-    self.ensure_capacity
-    let cap = buf_len self.states
+    if self.cap == 0 {
+      self.rehash 8
+    } else if (self.count + self.tombstones + 1) * 10 >= self.cap * 7 {
+      let new_cap = if self.count * 2 < self.cap { self.cap } else { self.cap * 2 }
+      self.rehash new_cap
+    } else {
+      ()
+    }
+    let cap = self.cap
     let hash = hash_with_seed self.seed key
-    let start = bucket_index hash cap
+    let start = u64_to_int (u64_and hash self.mask)
     let idx = probe_insert self.states self.hashes self.entries cap hash key start 0 (0 - 1)
     if idx < 0 {
       None
@@ -287,12 +286,12 @@ pub opaque type HashMap[K, V] {
 
   // Returns the value associated with `key`, if present.
   pub partial fn get (self : view Self) (key : view K) -> Option[V] where K : Eq, K : Hash = {
-    let cap = buf_len self.states
+    let cap = self.cap
     if cap == 0 {
       None
     } else {
       let hash = hash_with_seed self.seed key
-      let start = bucket_index hash cap
+      let start = u64_to_int (u64_and hash self.mask)
       let idx = probe_find self.states self.hashes self.entries cap hash key start 0
       if idx < 0 {
         None
@@ -316,12 +315,12 @@ pub opaque type HashMap[K, V] {
 
   // Removes `key` from the map, returning its previous value if it was present.
   pub partial fn remove (self : mut Self) (key : view K) -> Option[V] where K : Eq, K : Hash = {
-    let cap = buf_len self.states
+    let cap = self.cap
     if cap == 0 {
       None
     } else {
       let hash = hash_with_seed self.seed key
-      let start = bucket_index hash cap
+      let start = u64_to_int (u64_and hash self.mask)
       let idx = probe_find self.states self.hashes self.entries cap hash key start 0
       if idx < 0 {
         None

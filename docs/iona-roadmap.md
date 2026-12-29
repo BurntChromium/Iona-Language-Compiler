@@ -361,6 +361,15 @@ the features that need both. One item is worked on at a time, in this order.
   - *Audit 6 fixed:* shared `is_intrinsic_int_view_param` helper in `iona-mir::build` (`1461a74`).
   - *Found by the design pass, and fixed:* scalar locals had stack slots and drop flags, and
     dumped MIR did not parse back.
+  - *Found by Phase 26 profiling (`iter`: 9.4× Python, `hashmap`: 25.8× Python; `-O1` within ~6–11%
+    of `-O0`):*
+    - Ephemeral heap-boxed `Option`/`Result` values account for 99.99% of allocations in `iter`
+      (475,040 allocs / 8.79 MB for 50k elements with only 8 peak live objects: `buf_push`
+      `Result[Unit, T]`, `slice_at` `Option[view T]`, `SliceIter.next` `Option[T]`) and the bulk of
+      `hashmap` (636,361 allocs / 11.07 MB for 10k keys). Needs inlining + scalar replacement /
+      unboxed `Option`/`Result` return values + escape analysis.
+    - Lack of inlining leaves hot wrappers (`read_state`, `read_hash`, `buf_at`, `u64_from_pair`,
+      `Hasher` methods) and `Runtime::U64FoldMul` paying full call overhead per step.
 - [ ] **18. Build: sessions and tasks (demo slice),** from the literature. Session declarations,
   `Chan`, multi-channel linear `select` with timers (preserving tree-topology CP/GV deadlock
   freedom), and the session intrinsics ([Sessions and tasks](iona-implementation.md#sessions-and-tasks)),

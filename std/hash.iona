@@ -11,17 +11,17 @@ import std.string with String, Bytes
 import std.internals.buffers with Slice, Byte, buf_slice, slice_len, slice_at, byte_to_int
 import std.internals.bits with U64, u64_from_int, u64_from_pair, u64_wrapping_add, u64_xor, u64_or, u64_shl, u64_fold_mul
 
-// Default fixed non-cryptographic seed: 0x517cc1b727220a95
-pub fn default_hash_seed () -> U64 = u64_from_pair 1367130551 656542357
+// Default fixed non-cryptographic seed: 0x517cc1b727220a95 (fits in i64)
+pub fn default_hash_seed () -> U64 = u64_from_int 5871781006564002453
 
-// FoldHash secret multiplier: 0x2d358dccaa6c78a5
-fn fold_secret_0 () -> U64 = u64_from_pair 758484428 2859235493
+// FoldHash secret multiplier: 0x2d358dccaa6c78a5 (fits in i64)
+fn fold_secret_0 () -> U64 = u64_from_int 3257666727298431141
 
-// FoldHash secret multiplier: 0x8bb84b93962eacc9
+// FoldHash secret multiplier: 0x8bb84b93962eacc9 (high bit set; built from 32-bit halves)
 fn fold_secret_1 () -> U64 = u64_from_pair 2344111003 2519641289
 
-// FoldHash secret multiplier: 0x4b33a62ed433d4a3
-fn fold_secret_2 () -> U64 = u64_from_pair 1261676078 3560166563
+// FoldHash secret multiplier: 0x4b33a62ed433d4a3 (fits in i64)
+fn fold_secret_2 () -> U64 = u64_from_int 5418858524274840739
 
 // Reads a little-endian byte from a slice, returning 0 if out of range.
 fn slice_byte_u64 (s : view Slice[Byte]) (idx : Int) -> U64 = match slice_at s idx {
@@ -45,22 +45,28 @@ fn load_le_u64 (s : view Slice[Byte]) (offset : Int) -> U64 = {
 pub type Hasher {
   acc : U64
   seed : U64
+  mix : U64
 
   // Creates a pure hasher using the default fixed non-cryptographic seed.
-  pub fn new () -> Hasher = Hasher {
-    acc = fold_secret_0 (),
-    seed = default_hash_seed (),
+  pub fn new () -> Hasher = {
+    let s = default_hash_seed ()
+    Hasher {
+      acc = fold_secret_0 (),
+      seed = s,
+      mix = u64_xor s (fold_secret_1 ()),
+    }
   }
 
   // Creates a pure hasher keyed with an explicit seed.
   pub fn with_seed (seed : U64) -> Hasher = Hasher {
     acc = u64_fold_mul seed (fold_secret_0 ()),
     seed = seed,
+    mix = u64_xor seed (fold_secret_1 ()),
   }
 
   // Mixes a single `U64` word into the accumulator via folded multiply.
   pub fn write_u64 (self : mut Self) (x : U64) -> Unit = {
-    self.acc := u64_fold_mul (u64_xor self.acc x) (u64_xor self.seed (fold_secret_1 ()))
+    self.acc := u64_fold_mul (u64_xor self.acc x) self.mix
   }
 
   // Mixes an `Int` into the accumulator (low 64 bits).
