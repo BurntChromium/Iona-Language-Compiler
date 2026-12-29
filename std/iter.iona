@@ -1,0 +1,177 @@
+// A simple, total iterator library built on counted `for` loops (O(1) stack in MIR).
+//
+// Provides concrete pull iterators (`RangeIter`, `SliceIter[T]`) with `next`, plus
+// loop-based combinators over `Slice[T]` that compile directly to counted loops without
+// requiring `partial fn` or associated-type projection matching.
+import std.bool with Bool, True, False
+import std.unit with Unit
+import std.option with Option, Some, None
+import std.vec with Vec
+import std.internals.buffers with Slice, slice_len, slice_at
+
+// Pull iterator over the half-open integer range `[cur, end)`.
+pub type RangeIter {
+  cur : Int
+  end : Int
+
+  pub fn new (start : Int) (end : Int) -> RangeIter = RangeIter {
+    cur = start,
+    end = end,
+  }
+
+  pub fn remaining (self : view Self) -> Int = if self.cur < self.end {
+    self.end - self.cur
+  } else {
+    0
+  }
+
+  pub fn next (self : mut Self) -> Option[Int] = if self.cur < self.end {
+    let v = self.cur
+    self.cur := self.cur + 1
+    Some v
+  } else {
+    None
+  }
+}
+
+// Pull iterator over a first-class Perceus-RC'd `Slice[T]`.
+pub type SliceIter[T] {
+  slice : Slice[T]
+  pos : Int
+
+  pub fn new (slice : Slice[T]) -> SliceIter[T] = SliceIter {
+    slice = slice,
+    pos = 0,
+  }
+
+  pub fn remaining (self : view Self) -> Int = {
+    let n = slice_len self.slice
+    if self.pos < n { n - self.pos } else { 0 }
+  }
+
+  pub fn next (self : mut Self) -> Option[T] = match slice_at self.slice self.pos {
+    | Some v -> {
+        self.pos := self.pos + 1
+        Some v
+      }
+    | None -> None
+  }
+}
+
+// Folds all elements of `s` from left to right using `f`, starting from `init`.
+pub fn fold_slice[T, A] (s : Slice[T]) (init : A) (f : fn (A) -> fn (T) -> A) -> A = {
+  let acc = init
+  let n = slice_len s
+  let it = SliceIter.new s
+  for i in 0..n {
+    match it.next {
+      | Some v -> {
+          let step = f acc
+          acc := step v
+        }
+      | None -> ()
+    }
+  }
+  acc
+}
+
+// Calls `f` on every element of `s` in order.
+pub fn for_each_slice[T] (s : Slice[T]) (f : fn (T) -> Unit) -> Unit = {
+  let n = slice_len s
+  let it = SliceIter.new s
+  for i in 0..n {
+    match it.next {
+      | Some v -> f v
+      | None -> ()
+    }
+  }
+}
+
+// Transforms every element of `s` with `f`, collecting results into a `Vec[U]`.
+pub fn map_slice[T, U] (s : Slice[T]) (f : fn (T) -> U) -> Vec[U] = {
+  let out = Vec.new ()
+  let n = slice_len s
+  let it = SliceIter.new s
+  for i in 0..n {
+    match it.next {
+      | Some v -> out.push (f v)
+      | None -> ()
+    }
+  }
+  out
+}
+
+// Keeps only elements of `s` for which `pred` returns `True`.
+pub fn filter_slice[T] (s : Slice[T]) (pred : fn (T) -> Bool) -> Vec[T] = {
+  let out = Vec.new ()
+  let n = slice_len s
+  let it = SliceIter.new s
+  for i in 0..n {
+    match it.next {
+      | Some v -> if pred v { out.push v } else { () }
+      | None -> ()
+    }
+  }
+  out
+}
+
+// Returns `True` if `pred` holds for at least one element of `s`.
+pub fn any_slice[T] (s : Slice[T]) (pred : fn (T) -> Bool) -> Bool = {
+  let found = False
+  let n = slice_len s
+  let it = SliceIter.new s
+  for i in 0..n {
+    match found {
+      | True -> ()
+      | False -> match it.next {
+          | Some v -> if pred v { found := True } else { () }
+          | None -> ()
+        }
+    }
+  }
+  found
+}
+
+// Returns `True` if `pred` holds for every element of `s`.
+pub fn all_slice[T] (s : Slice[T]) (pred : fn (T) -> Bool) -> Bool = {
+  let ok = True
+  let n = slice_len s
+  let it = SliceIter.new s
+  for i in 0..n {
+    match ok {
+      | False -> ()
+      | True -> match it.next {
+          | Some v -> if pred v { () } else { ok := False }
+          | None -> ()
+        }
+    }
+  }
+  ok
+}
+
+// Counts elements of `s` for which `pred` returns `True`.
+pub fn count_slice[T] (s : Slice[T]) (pred : fn (T) -> Bool) -> Int = {
+  let total = 0
+  let n = slice_len s
+  let it = SliceIter.new s
+  for i in 0..n {
+    match it.next {
+      | Some v -> if pred v { total := total + 1 } else { () }
+      | None -> ()
+    }
+  }
+  total
+}
+
+// Sums a slice of integers in a counted loop (O(1) stack).
+pub fn sum_int (s : view Slice[Int]) -> Int = {
+  let total = 0
+  let n = slice_len s
+  for i in 0..n {
+    match slice_at s i {
+      | Some v -> total := total + v
+      | None -> ()
+    }
+  }
+  total
+}
