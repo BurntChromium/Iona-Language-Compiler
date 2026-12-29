@@ -298,10 +298,7 @@ impl Mono<'_> {
             .get(&(trait_def, slot, head_core.index() as u32))
             .ok_or_else(|| bug("an associated type with no implementation"))?
             .clone();
-        let mut env = vec![of; entry.params];
-        for (&index, &arg) in entry.head_params.iter().zip(&args) {
-            env[index as usize] = arg;
-        }
+        let env = iona_core::assoc_subst_env(entry.params, &entry.head_params, &args, || of);
         let saved_env = std::mem::replace(&mut self.env, env);
         let saved_memo = std::mem::take(&mut self.memo);
         let out = self.conc(entry.value);

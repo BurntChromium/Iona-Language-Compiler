@@ -631,7 +631,7 @@ pub enum Owner {
 /// How many associated types a walk may expand, one inside another, before it gives up: an associated
 /// type that names itself would otherwise never end. Only expansions count: a type's own structure is
 /// finite, so a deep type is not a deep projection.
-const MAX_PROJECTION_DEPTH: usize = 64;
+pub const MAX_PROJECTION_DEPTH: usize = 64;
 
 /// The type an implementation gives an associated type, with what its head's parameters are.
 #[derive(Clone, Debug)]
@@ -642,6 +642,29 @@ pub struct AssocValue {
     pub params: usize,
     /// The type, in the implementation's parameters.
     pub value: TypeId,
+}
+
+/// Builds the substitution environment mapping an implementation's parameters to `args`
+/// (for each head parameter position) and `fresh()` for any other parameter. Shared across
+/// core normalization, inference, and monomorphization.
+pub fn assoc_subst_env<T: Copy>(
+    params: usize,
+    head_params: &[u32],
+    args: &[T],
+    mut fresh: impl FnMut() -> T,
+) -> Vec<T> {
+    let mut subst: Vec<T> = (0..params).map(|_| fresh()).collect();
+    for (&index, &arg) in head_params.iter().zip(args) {
+        subst[index as usize] = arg;
+    }
+    subst
+}
+
+impl AssocValue {
+    /// Delegates to [`assoc_subst_env`] with this implementation's parameter layout.
+    pub fn subst_env<T: Copy>(&self, args: &[T], fresh: impl FnMut() -> T) -> Vec<T> {
+        assoc_subst_env(self.params, &self.head_params, args, fresh)
+    }
 }
 
 /// Why a projection does not normalize to a type.
@@ -781,6 +804,10 @@ pub struct Program {
     pub impls: HashMap<(DefId, DefId), DefId>,
     /// The implementations of each data type, in declaration order, for a method call to search.
     pub impls_of: HashMap<DefId, Vec<DefId>>,
+    /// The trait method each `(data, method_name)` resolves to across `impls_of`: `Ok(method)` when
+    /// unique, `Err(())` when two implemented traits declare the same method name. Built once when
+    /// implementations are registered so method lookup is O(1).
+    pub type_trait_methods: HashMap<(DefId, SymbolId), Result<DefId, ()>>,
     /// The methods of each trait, by the trait and the method name.
     pub trait_methods: HashMap<(DefId, SymbolId), DefId>,
     /// The associated types of each trait, by name, in declaration order: an associated type's slot
@@ -848,11 +875,7 @@ impl Program {
                 of,
             } => {
                 let of = self.normalize_at(of, depth)?;
-                let head = match self.types.get(of) {
-                    Ty::Int => self.int_head,
-                    _ => self.applied_head(of).map(|(head, _)| head),
-                };
-                let Some(head) = head else {
+                let Some((head, args)) = self.applied_head(of) else {
                     // A parameter, or a type headed by one: the projection is rigid.
                     return Ok(self.types.intern(Ty::Proj {
                         trait_def,
@@ -861,15 +884,9 @@ impl Program {
                         of,
                     }));
                 };
-                let args = self
-                    .applied_head(of)
-                    .map(|(_, args)| args)
-                    .unwrap_or_default();
                 let assoc = self.assoc_value(trait_def, slot, head)?;
-                let mut subst: Vec<Option<TypeId>> = vec![None; assoc.params];
-                for (&index, &arg) in assoc.head_params.iter().zip(&args) {
-                    subst[index as usize] = Some(arg);
-                }
+                let opt_args: Vec<Option<TypeId>> = args.into_iter().map(Some).collect();
+                let subst = assoc.subst_env(&opt_args, || None);
                 let value = self.substitute_params(assoc.value, &subst);
                 self.normalize_at(value, depth + 1)
             }

@@ -238,7 +238,12 @@ impl Lowering<'_> {
             .iter()
             .rev()
             .filter_map(|v| match v.op {
-                Operand::Move(p) if !p.deref && p.path.len == 0 && !self.m.is_ref(v.ty) => {
+                Operand::Move(p)
+                    if !p.deref
+                        && p.path.len == 0
+                        && !self.m.is_ref(v.ty)
+                        && self.m.is_heap(v.ty) =>
+                {
                     Some(p.local)
                 }
                 _ => None,
@@ -355,8 +360,8 @@ impl Lowering<'_> {
     /// is wrapped at the lowest common ancestor of its calls, the node that contains all of them.
     /// Its sites exit to a block there, so an exit crosses only the scopes between the site and
     /// that node. A node that is in a chain is not wrapped, since a chain's statements go to
-    /// several regions; the ancestor that is not is used instead. The cost is linear in the body,
-    /// plus the depth of the tree for each callee.
+    /// several regions; the ancestor that is not is used instead. Uses binary-lifting LCA and a
+    /// precomputed `nearest_ok` table so planning runs in O(N log N) worst case.
     pub(super) fn plan_shared(&mut self, body: &Body) {
         self.wrap_at.clear();
         self.common_lets.clear();
@@ -370,15 +375,20 @@ impl Lowering<'_> {
         let mut pre = vec![0usize; n];
         // Whether a node is a chain or in one: such a node is not wrapped.
         let mut excluded = vec![false; n];
+        let mut nearest_ok = vec![root; n];
         let mut stack = vec![root];
         let mut order = 0usize;
         while let Some(v) = stack.pop() {
             pre[v] = order;
             order += 1;
+            if !excluded[v] {
+                nearest_ok[v] = v;
+            }
             for &c in body.children(v).iter().rev() {
                 parent[c] = v;
                 depth[c] = depth[v] + 1;
                 excluded[c] = excluded[v] || (body.kind[c] == Kind::Match && !body.flat[c]);
+                nearest_ok[c] = if excluded[c] { nearest_ok[v] } else { c };
                 stack.push(c);
             }
         }
@@ -405,28 +415,51 @@ impl Lowering<'_> {
         // In callee order, so that the plan does not depend on the hash map's order.
         let mut spans: Vec<(usize, (usize, usize))> = span.into_iter().collect();
         spans.sort_unstable();
-        for (callee, (first, last)) in spans {
-            if self.group_calls[callee] < 2 {
-                continue;
+        spans.retain(|&(callee, _)| self.group_calls[callee] >= 2);
+        if spans.is_empty() {
+            return;
+        }
+        // Build binary-lifting ancestor table lazily only when there is at least one shared callee.
+        let max_depth = depth.iter().copied().max().unwrap_or(0);
+        let log = usize::BITS as usize - max_depth.leading_zeros() as usize;
+        let mut up = vec![vec![usize::MAX; n]; log.max(1)];
+        up[0].copy_from_slice(&parent);
+        for k in 1..up.len() {
+            for v in 0..n {
+                let mid = up[k - 1][v];
+                up[k][v] = if mid == usize::MAX {
+                    usize::MAX
+                } else {
+                    up[k - 1][mid]
+                };
             }
-            let (mut x, mut y) = (first, last);
-            while depth[x] > depth[y] {
-                x = parent[x];
+        }
+        let lca = |mut x: usize, mut y: usize| -> usize {
+            if depth[x] < depth[y] {
+                std::mem::swap(&mut x, &mut y);
             }
-            while depth[y] > depth[x] {
-                y = parent[y];
-            }
-            while x != y {
-                x = parent[x];
-                y = parent[y];
-            }
-            let mut anchor = x;
-            while excluded[anchor] {
-                if anchor == root {
-                    break;
+            let mut diff = depth[x] - depth[y];
+            let mut bit = 0;
+            while diff > 0 {
+                if diff & 1 != 0 {
+                    x = up[bit][x];
                 }
-                anchor = parent[anchor];
+                diff >>= 1;
+                bit += 1;
             }
+            if x == y {
+                return x;
+            }
+            for k in (0..up.len()).rev() {
+                if up[k][x] != up[k][y] {
+                    x = up[k][x];
+                    y = up[k][y];
+                }
+            }
+            parent[x]
+        };
+        for (callee, (first, last)) in spans {
+            let anchor = nearest_ok[lca(first, last)];
             if excluded[anchor] {
                 continue;
             }

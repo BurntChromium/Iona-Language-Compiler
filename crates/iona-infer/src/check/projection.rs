@@ -4,13 +4,10 @@
 //! projection then stands for itself and is equal only to itself.
 
 use iona_base::{Code, Diagnostic, Span};
-use iona_core::{Program, Unnormalized};
+use iona_core::{MAX_PROJECTION_DEPTH, Program, Unnormalized};
 
 use super::*;
 use crate::vars::{PROJ_WAIT, Projection};
-
-/// How deep projections may nest. An implementation whose associated type names itself is cut off here.
-const MAX_DEPTH: u32 = 64;
 
 /// Resolves a woken projection, or waits again on the variable it still needs.
 pub(super) fn wake(st: &mut State, program: &Program, index: usize) {
@@ -62,7 +59,7 @@ pub(super) fn wake(st: &mut State, program: &Program, index: usize) {
             }
         }
     };
-    if depth >= MAX_DEPTH {
+    if depth as usize >= MAX_PROJECTION_DEPTH {
         let text = program.symbols[name.index()].clone();
         st.diags.push(labelled(
             Diagnostic::new(
@@ -85,10 +82,7 @@ pub(super) fn wake(st: &mut State, program: &Program, index: usize) {
         Err(_) => return finish(st, index),
     };
     // The implementation's parameters: those of its head take the arguments, and any other is free.
-    let mut subst: Vec<Var> = (0..assoc.params).map(|_| st.vars.new_var()).collect();
-    for (&param, &arg) in assoc.head_params.iter().zip(&args) {
-        subst[param as usize] = arg;
-    }
+    let subst = assoc.subst_env(&args, || st.vars.new_var());
     let outer = st.vars.proj_depth;
     st.vars.proj_depth = depth + 1;
     let declared = crate::decl::var_of(program, &mut st.vars, Some(assoc.value));

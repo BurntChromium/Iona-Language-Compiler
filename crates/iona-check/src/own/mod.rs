@@ -130,46 +130,17 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
         if members.is_empty() {
             continue;
         }
-        // Iterate the component until no contract grows. Each contract only grows, and its
-        // paths are bounded by the cut at a repeated type, so this terminates.
-        let mut queue: VecDeque<usize> = members.iter().copied().collect();
-        for &m in &members {
-            queued[m] = true;
-            in_component[m] = true;
-        }
-        while let Some(f) = queue.pop_front() {
-            queued[f] = false;
-            let computed =
-                check_function(&env, program, f, &contracts, &in_component, false).contract;
-            let merged = contracts[f].union(&computed);
-            if merged != contracts[f] {
-                contracts[f] = merged;
-                for &caller in &callers[f] {
-                    if in_component[caller] && !queued[caller] {
-                        queued[caller] = true;
-                        queue.push_back(caller);
-                    }
-                }
-                // A trait method's contract is the union of its implementations' contracts, kept
-                // up to date as each implementation's grows, so a call reads it in one step.
-                for &method in env.implemented_methods(f) {
-                    let union = contracts[method].union(&contracts[f]);
-                    if union != contracts[method] {
-                        contracts[method] = union;
-                        for &caller in &callers[method] {
-                            if in_component[caller] && !queued[caller] {
-                                queued[caller] = true;
-                                queue.push_back(caller);
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        let is_recursive = members.len() > 1 || callees[members[0]].contains(&members[0]);
         let mut calls: Vec<(usize, usize, Matrix)> = Vec::new();
         let mut method_calls: Vec<(usize, usize)> = Vec::new();
-        for &m in &members {
+        if !is_recursive {
+            let m = members[0];
+            in_component[m] = true;
             let checked = check_function(&env, program, m, &contracts, &in_component, true);
+            contracts[m] = checked.contract;
+            for &method in env.implemented_methods(m) {
+                contracts[method] = contracts[method].union(&contracts[m]);
+            }
             diags.extend(checked.diags);
             calls.extend(
                 checked
@@ -186,6 +157,62 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
                     .map(|&method| (m, method)),
             );
             residue.push((m, checked.residue));
+        } else {
+            // Iterate the recursive component until no contract grows. Each contract only grows,
+            // and its paths are bounded by the cut at a repeated type, so this terminates.
+            let mut queue: VecDeque<usize> = members.iter().copied().collect();
+            for &m in &members {
+                queued[m] = true;
+                in_component[m] = true;
+            }
+            while let Some(f) = queue.pop_front() {
+                queued[f] = false;
+                let computed =
+                    check_function(&env, program, f, &contracts, &in_component, false).contract;
+                let merged = contracts[f].union(&computed);
+                if merged != contracts[f] {
+                    contracts[f] = merged;
+                    for &caller in &callers[f] {
+                        if in_component[caller] && !queued[caller] {
+                            queued[caller] = true;
+                            queue.push_back(caller);
+                        }
+                    }
+                    // A trait method's contract is the union of its implementations' contracts, kept
+                    // up to date as each implementation's grows, so a call reads it in one step.
+                    for &method in env.implemented_methods(f) {
+                        let union = contracts[method].union(&contracts[f]);
+                        if union != contracts[method] {
+                            contracts[method] = union;
+                            for &caller in &callers[method] {
+                                if in_component[caller] && !queued[caller] {
+                                    queued[caller] = true;
+                                    queue.push_back(caller);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for &m in &members {
+                let checked = check_function(&env, program, m, &contracts, &in_component, true);
+                diags.extend(checked.diags);
+                calls.extend(
+                    checked
+                        .residue
+                        .calls
+                        .iter()
+                        .map(|(callee, matrix)| (m, *callee, matrix.clone())),
+                );
+                method_calls.extend(
+                    checked
+                        .residue
+                        .method_calls
+                        .iter()
+                        .map(|&method| (m, method)),
+                );
+                residue.push((m, checked.residue));
+            }
         }
         // The implementations in this component, each with the trait methods it implements.
         let method_edges: Vec<(usize, usize)> = members

@@ -789,20 +789,11 @@ pub(super) fn trait_method_of_type(
     data: DefId,
     name: SymbolId,
 ) -> Result<Option<DefId>, ()> {
-    let mut found = None;
-    for &implementation in program.impls_of.get(&data).into_iter().flatten() {
-        let DefKind::Impl { trait_def, .. } = program.defs[implementation.index()].kind else {
-            continue;
-        };
-        let Some(&method) = program.trait_methods.get(&(trait_def, name)) else {
-            continue;
-        };
-        if found.is_some_and(|first| first != method) {
-            return Err(());
-        }
-        found = Some(method);
+    match program.type_trait_methods.get(&(data, name)).copied() {
+        Some(Ok(method)) => Ok(Some(method)),
+        Some(Err(())) => Err(()),
+        None => Ok(None),
     }
-    Ok(found)
 }
 
 /// The method of a bound of the caller on the type parameter `param` that has the name. Two bounds

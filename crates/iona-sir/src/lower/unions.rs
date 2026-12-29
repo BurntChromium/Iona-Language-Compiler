@@ -34,9 +34,19 @@ impl<'a> Lowering<'a> {
             _ => None,
         };
         let rv = if let Some(from) = union_source {
-            let widener = self.union_widener(from, index)?;
-            let args = self.operand_range(&[val.op]);
-            Rvalue::Call(widener, Range::default(), args, Range::default())
+            if let Some(base) = self.contiguous_union_offset(from, index) {
+                let from_data = self.union_data(from)?;
+                Rvalue::Widen(Widening {
+                    src: val.op,
+                    from: from_data,
+                    to,
+                    base,
+                })
+            } else {
+                let widener = self.union_widener(from, index)?;
+                let args = self.operand_range(&[val.op]);
+                Rvalue::Call(widener, Range::default(), args, Range::default())
+            }
         } else {
             // A constructor's value is of its member's type, whatever type the node has.
             let member = if body.kind[i] == Kind::Construct {
@@ -72,6 +82,23 @@ impl<'a> Lowering<'a> {
             ty,
         });
         Ok(())
+    }
+
+    /// Returns `Some(delta)` when every member of error union `from` sits at `from_base + delta`
+    /// in error union `to`, allowing an inline [`Rvalue::Widen`] without emitting a helper function.
+    fn contiguous_union_offset(&self, from: u32, to: u32) -> Option<u32> {
+        let mut delta: Option<u32> = None;
+        for &member in self.program.types.union_members(from) {
+            let from_base = self.program.types.union_offset(from, member)?;
+            let to_base = self.program.types.union_offset(to, member)?;
+            let d = to_base.checked_sub(from_base)?;
+            match delta {
+                None => delta = Some(d),
+                Some(prev) if prev == d => {}
+                Some(_) => return None,
+            }
+        }
+        delta
     }
 
     /// The function that widens a value of the error union `from` to the union `to`, which has all

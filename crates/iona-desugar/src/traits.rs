@@ -408,6 +408,23 @@ pub(crate) fn impl_heads(ds: &mut Ds<'_>) {
         ds.impl_heads.insert(rdef, self_ty);
         ds.program.impls.insert((trait_def, head), job.def);
         ds.program.impls_of.entry(head).or_default().push(job.def);
+        let t_methods: Vec<DefId> = match &ds.program.defs[trait_def.index()].kind {
+            DefKind::Trait { methods, .. } => methods.clone(),
+            _ => Vec::new(),
+        };
+        for method in t_methods {
+            let name = ds.program.defs[method.index()].name.clone();
+            let sym = ds.program.symbol(&name);
+            ds.program
+                .type_trait_methods
+                .entry((head, sym))
+                .and_modify(|hit| {
+                    if *hit != Ok(method) {
+                        *hit = Err(());
+                    }
+                })
+                .or_insert(Ok(method));
+        }
     }
     ds.impls = jobs;
 }
