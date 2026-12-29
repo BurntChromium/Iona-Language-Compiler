@@ -136,7 +136,8 @@ fn random_shapes_copy_and_drop_without_leaks() {
         let src = program(&shape);
         let run = run_sir(&src, "main", &[])
             .unwrap_or_else(|e| panic!("case {case} ({n} nodes): {e}\n{src}"));
-        let want = 2 * shape.values.iter().sum::<u64>();
+        let want = iona_bc::eval::tag_i63(2 * shape.values.iter().sum::<u64>() as i64)
+            .expect("random shape sum fits in i63");
         match &run.outcome {
             Outcome::Returned(values) => assert_eq!(values, &vec![want], "case {case}"),
             other => panic!("case {case}: expected a return, got {other:?}\n{src}"),

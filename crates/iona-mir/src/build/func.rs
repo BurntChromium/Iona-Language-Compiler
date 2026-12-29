@@ -58,6 +58,7 @@ enum WFrame {
 
 struct ForFrame {
     i_val: ValueId,
+    end_v: ValueId,
     header: BlockId,
     exit_blk: BlockId,
 }
@@ -100,6 +101,28 @@ struct Plan {
     /// view reads its referent when the intrinsic runs, so the place is read after the operands
     /// before it are evaluated, which is what a view means.
     views: Vec<Option<Place>>,
+}
+
+/// Whether a value of type `ty` carries a Perceus reference count at runtime: heap data types
+/// and `Int` (unboxed `i63` fast path, heap `BigInt` cold path).
+fn needs_rc(m: &sir::Module, ty: sir::TyId) -> bool {
+    is_heap(m, ty) || matches!(m.ty(ty), STy::Int)
+}
+
+/// The runtime intrinsic for an arbitrary-precision `Int` operator, if `prim` is one.
+fn int_runtime(prim: Primitive) -> Option<Runtime> {
+    match prim {
+        Primitive::Add => Some(Runtime::IntAdd),
+        Primitive::Sub => Some(Runtime::IntSub),
+        Primitive::Mul => Some(Runtime::IntMul),
+        Primitive::Div => Some(Runtime::IntDiv),
+        Primitive::Rem => Some(Runtime::IntRem),
+        Primitive::Neg => Some(Runtime::IntNeg),
+        Primitive::Eq => Some(Runtime::IntEq),
+        Primitive::Lt => Some(Runtime::IntLt),
+        Primitive::Le => Some(Runtime::IntLe),
+        _ => None,
+    }
 }
 
 /// The operation an intrinsic primitive lowers to, or `None` when the argument count is not the
@@ -393,7 +416,7 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
     let heap: Vec<bool> = f
         .locals
         .iter()
-        .map(|local| is_heap(sir, local.ty))
+        .map(|local| needs_rc(sir, local.ty))
         .collect();
     for (l, &h) in heap.iter().enumerate() {
         released[l] &= h;
@@ -556,13 +579,23 @@ impl<'c, 'a> Lower<'c, 'a> {
         match prim {
             Primitive::BufNew => {
                 // The element's width in bytes is the buffer's, recorded in its header.
+                let max = self.const_i64(i64::MAX as u64);
+                let cap = crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    block,
+                    Runtime::IntClampLen,
+                    &[vals[0], max],
+                    Ty::I64,
+                )[0];
+                self.release_int(vals[0]);
                 let width = self.const_i64(crate::build::elem_width(self.sir(), elem) as u64);
                 let out = crate::build::glue::intrinsic_call(
                     self.cx,
                     &mut self.e,
                     block,
                     Runtime::BufNew,
-                    &[vals[0], width],
+                    &[cap, width],
                     word,
                 )[0];
                 Ok(out)
@@ -573,22 +606,33 @@ impl<'c, 'a> Lower<'c, 'a> {
                 } else {
                     Runtime::BufCapacity
                 };
-                Ok(crate::build::glue::intrinsic_call(
+                let raw = crate::build::glue::intrinsic_call(
                     self.cx,
                     &mut self.e,
                     block,
                     runtime,
                     vals,
                     word,
-                )[0])
+                )[0];
+                Ok(self.tag_raw_i64(raw))
             }
             Primitive::BufGrow => {
+                let max = self.const_i64(i64::MAX as u64);
+                let cap = crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    block,
+                    Runtime::IntClampLen,
+                    &[vals[1], max],
+                    Ty::I64,
+                )[0];
+                self.release_int(vals[1]);
                 crate::build::glue::intrinsic_call(
                     self.cx,
                     &mut self.e,
                     block,
                     Runtime::BufGrow,
-                    vals,
+                    &[vals[0], cap],
                     word,
                 );
                 Ok(self.const_i64(0))
@@ -636,12 +680,13 @@ impl<'c, 'a> Lower<'c, 'a> {
             }
             Primitive::BufAt | Primitive::BufAtEdit => {
                 // Some(reference) when the index is below the fill mark, otherwise None.
+                let idx = self.int_index_or_oob(vals[1])?;
                 let outs = crate::build::glue::intrinsic_call(
                     self.cx,
                     &mut self.e,
-                    block,
+                    self.block,
                     Runtime::BufAt,
-                    vals,
+                    &[vals[0], idx],
                     word,
                 );
                 let (some, none) = self.two_ctors(ret, "Option")?;
@@ -671,41 +716,46 @@ impl<'c, 'a> Lower<'c, 'a> {
                 self.store(p, SLICE_LEN, len);
                 Ok(p)
             }
-            Primitive::SliceLen => Ok(self.load(vals[0], SLICE_LEN, Ty::I64)),
+            Primitive::SliceLen => {
+                let raw = self.load(vals[0], SLICE_LEN, Ty::I64);
+                Ok(self.tag_raw_i64(raw))
+            }
             Primitive::SliceAt | Primitive::SliceAtEdit => {
                 // The element at `start + i` when `i` is below the length, which the buffer's own
                 // check then confirms; otherwise none.
+                let idx = self.int_index_or_oob(vals[1])?;
                 let buffer = self.load(vals[0], SLICE_BUFFER, Ty::Ptr);
                 let start = self.load(vals[0], SLICE_START, Ty::I64);
                 let len = self.load(vals[0], SLICE_LEN, Ty::I64);
+                let b = self.block;
                 let inside = self.e.op1(
-                    block,
+                    b,
                     Ty::I64,
                     Op::Bin {
                         op: BinOp::Ltu,
-                        a: vals[1],
+                        a: idx,
                         b: len,
                     },
                 );
                 let at = self.e.op1(
-                    block,
+                    b,
                     Ty::I64,
                     Op::Bin {
                         op: BinOp::Add,
                         a: start,
-                        b: vals[1],
+                        b: idx,
                     },
                 );
                 let outs = crate::build::glue::intrinsic_call(
                     self.cx,
                     &mut self.e,
-                    block,
+                    b,
                     Runtime::BufAt,
                     &[buffer, at],
                     word,
                 );
                 let found = self.e.op1(
-                    block,
+                    b,
                     Ty::I64,
                     Op::Bin {
                         op: BinOp::And,
@@ -722,12 +772,14 @@ impl<'c, 'a> Lower<'c, 'a> {
             }
             Primitive::SliceSwap => {
                 let (buffer, start, len) = self.slice_fields(vals[0]);
+                let i = self.int_index_or_oob(vals[1])?;
+                let j = self.int_index_or_oob(vals[2])?;
                 let out = crate::build::glue::intrinsic_call(
                     self.cx,
                     &mut self.e,
-                    block,
+                    self.block,
                     Runtime::SliceSwap,
-                    &[buffer, start, len, vals[1], vals[2]],
+                    &[buffer, start, len, i, j],
                     word,
                 )[0];
                 Ok(out)
@@ -747,32 +799,17 @@ impl<'c, 'a> Lower<'c, 'a> {
             }
             Primitive::SliceSplitMut => {
                 let (buffer, start, len) = self.slice_fields(vals[0]);
-                let zero = self.const_i64(0);
-                // Clamp mid to [0, len].
-                let neg = self.e.op1(
-                    block,
-                    Ty::I64,
-                    Op::Bin {
-                        op: BinOp::Lt,
-                        a: vals[1],
-                        b: zero,
-                    },
-                );
-                let non_neg =
-                    self.branch_join_ty(neg, Ty::I64, |_, _| Ok(zero), |_, _| Ok(vals[1]))?;
-                let b_after_neg = self.block;
-                let too_big = self.e.op1(
-                    b_after_neg,
-                    Ty::I64,
-                    Op::Bin {
-                        op: BinOp::Lt,
-                        a: len,
-                        b: non_neg,
-                    },
-                );
-                let mid =
-                    self.branch_join_ty(too_big, Ty::I64, |_, _| Ok(len), |_, _| Ok(non_neg))?;
                 let b = self.block;
+                // Clamp mid to [0, len] via Runtime::IntClampLen (handles negative/huge BigInts).
+                let mid = crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    b,
+                    Runtime::IntClampLen,
+                    &[vals[1], len],
+                    Ty::I64,
+                )[0];
+                self.release_int(vals[1]);
                 let r_start = self.e.op1(
                     b,
                     Ty::I64,
@@ -1000,6 +1037,91 @@ impl<'c, 'a> Lower<'c, 'a> {
         )
     }
 
+    /// Encodes a source `Int` literal as a tagged `i63`, or calls `Runtime::IntFromI64` if it
+    /// lies outside `[I63_MIN, I63_MAX]`.
+    fn const_tagged_int(&mut self, c: i64) -> ValueId {
+        match iona_bc::eval::tag_i63(c) {
+            Some(tagged) => self.const_i64(tagged),
+            None => {
+                let raw = self.const_i64(c as u64);
+                crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
+                    self.block,
+                    Runtime::IntFromI64,
+                    &[raw],
+                    Ty::I64,
+                )[0]
+            }
+        }
+    }
+
+    /// Tags a raw machine integer known to fit in `[I63_MIN, I63_MAX]` as `LSB = 1` tagged `i63`.
+    fn tag_raw_i64(&mut self, raw: ValueId) -> ValueId {
+        let one = self.const_i64(1);
+        let shifted = self.e.op1(
+            self.block,
+            Ty::I64,
+            Op::Bin {
+                op: BinOp::Shl,
+                a: raw,
+                b: one,
+            },
+        );
+        self.e.op1(
+            self.block,
+            Ty::I64,
+            Op::Bin {
+                op: BinOp::Or,
+                a: shifted,
+                b: one,
+            },
+        )
+    }
+
+    fn retain_int(&mut self, v: ValueId) {
+        crate::build::glue::intrinsic_call(
+            self.cx,
+            &mut self.e,
+            self.block,
+            Runtime::IntRetain,
+            &[v],
+            Ty::I64,
+        );
+    }
+
+    fn release_int(&mut self, v: ValueId) {
+        crate::build::glue::intrinsic_call(
+            self.cx,
+            &mut self.e,
+            self.block,
+            Runtime::IntRelease,
+            &[v],
+            Ty::I64,
+        );
+    }
+
+    /// Converts an owned tagged `Int` index to a raw `u64` index, or `u64::MAX` (out-of-bounds) if
+    /// it does not fit in `i64`. Releases the `Int` operand after decoding.
+    fn int_index_or_oob(&mut self, v: ValueId) -> Result<ValueId, BuildError> {
+        let outs = crate::build::glue::intrinsic_call(
+            self.cx,
+            &mut self.e,
+            self.block,
+            Runtime::IntToI64,
+            &[v],
+            Ty::I64,
+        );
+        self.release_int(v);
+        let (fits, raw) = (outs[0], outs[1]);
+        self.branch_join_ty(
+            fits,
+            Ty::I64,
+            |_, _| Ok(raw),
+            |s, _| Ok(s.const_i64(u64::MAX)),
+        )
+    }
+
     /// The buffer, first slot and length of a slice header, read from the reference to it.
     /// Compares the bytes of two slices, given as pointers to their headers.
     fn bytes_compare_call(&mut self, vals: &[ValueId]) -> ValueId {
@@ -1007,14 +1129,15 @@ impl<'c, 'a> Lower<'c, 'a> {
         let b = self.load(vals[1], 0, Ty::Ptr);
         let (x, xs, xl) = self.slice_fields(a);
         let (y, ys, yl) = self.slice_fields(b);
-        crate::build::glue::intrinsic_call(
+        let raw = crate::build::glue::intrinsic_call(
             self.cx,
             &mut self.e,
             self.block,
             Runtime::BytesCompare,
             &[x, xs, xl, y, ys, yl],
             Ty::I64,
-        )[0]
+        )[0];
+        self.tag_raw_i64(raw)
     }
 
     fn slice_fields(&mut self, header: ValueId) -> (ValueId, ValueId, ValueId) {
@@ -1189,6 +1312,10 @@ impl<'c, 'a> Lower<'c, 'a> {
     fn consume(&mut self, p: Place, loc: Loc, ty: sir::TyId) -> Result<(), BuildError> {
         if p.path.len == 0 && !p.deref {
             self.clear_flag(p.local);
+        } else if matches!(self.sir().ty(ty), STy::Int) {
+            // Write tagged `i63` zero (1) so field drop sees a non-heap no-op.
+            let zero = self.const_i64(iona_bc::eval::tag_i63(0).expect("0 fits in i63"));
+            self.store_loc(loc, zero)?;
         } else if is_heap(self.sir(), ty) {
             let zero = self.const_i64(0);
             self.store_loc(loc, zero)?;
@@ -1217,13 +1344,27 @@ impl<'c, 'a> Lower<'c, 'a> {
     }
 
     fn operand(&mut self, op: Operand) -> Result<ValueId, BuildError> {
+        self.operand_as(op, None)
+    }
+
+    fn operand_as(
+        &mut self,
+        op: Operand,
+        expected: Option<sir::TyId>,
+    ) -> Result<ValueId, BuildError> {
         if let Some(place) = self.elided_view(op) {
             let ty = self.place_ty(place);
             let loc = self.place_loc(place)?;
             return Ok(self.value_at(loc, ty));
         }
         match op {
-            Operand::Const(c) => Ok(self.const_i64(c as u64)),
+            Operand::Const(c) => {
+                if expected.is_some_and(|t| self.sir().is_byte(t)) {
+                    Ok(self.const_i64(c as u64))
+                } else {
+                    Ok(self.const_tagged_int(c))
+                }
+            }
             Operand::Move(p) => {
                 let ty = self.place_ty(p);
                 let loc = self.place_loc(p)?;
@@ -1285,6 +1426,10 @@ impl<'c, 'a> Lower<'c, 'a> {
     /// A copy of a value: a heap value is copied by its type's copy function, and a word is
     /// itself.
     fn copy_value(&mut self, ty: sir::TyId, v: ValueId) -> Result<ValueId, BuildError> {
+        if matches!(self.sir().ty(ty), STy::Int) {
+            self.retain_int(v);
+            return Ok(v);
+        }
         if !is_heap(self.sir(), ty) {
             return Ok(v);
         }
@@ -1305,10 +1450,18 @@ impl<'c, 'a> Lower<'c, 'a> {
     }
 
     fn operands(&mut self, range: Range) -> Result<Vec<ValueId>, BuildError> {
+        self.operands_as(range, &[])
+    }
+
+    fn operands_as(
+        &mut self,
+        range: Range,
+        expected: &[sir::TyId],
+    ) -> Result<Vec<ValueId>, BuildError> {
         let ops: Vec<Operand> = self.f.operands_of(range).to_vec();
         let mut out = Vec::with_capacity(ops.len());
-        for op in ops {
-            out.push(self.operand(op)?);
+        for (k, op) in ops.into_iter().enumerate() {
+            out.push(self.operand_as(op, expected.get(k).copied())?);
         }
         Ok(out)
     }
@@ -1330,7 +1483,9 @@ impl<'c, 'a> Lower<'c, 'a> {
             Rvalue::Widen(w) => self.widen(w),
             Rvalue::Construct(ctor, _, args) => {
                 let c = self.sir().ctors[ctor.ix()];
-                let vals = self.operands(args)?;
+                let field_tys: Vec<sir::TyId> =
+                    self.sir().fields_of(ctor).iter().map(|f| f.ty).collect();
+                let vals = self.operands_as(args, &field_tys)?;
                 if self.sir().is_tag_type(c.data) {
                     return Ok(self.const_i64(u64::from(c.tag)));
                 }
@@ -1346,7 +1501,19 @@ impl<'c, 'a> Lower<'c, 'a> {
             }
             Rvalue::Call(global, _, args, _) => {
                 let def = self.sir().globals[global.ix()].def;
-                let vals = self.operands(args)?;
+                let param_tys: Vec<sir::TyId> = match def {
+                    sir::GlobalDef::Fn(fid) => {
+                        let callee = &self.sir().fns[fid.ix()];
+                        callee
+                            .params
+                            .iter()
+                            .map(|p| callee.locals[p.ix()].ty)
+                            .collect()
+                    }
+                    sir::GlobalDef::Intrinsic(i) => self.sir().intrinsics[i as usize].params.clone(),
+                    _ => Vec::new(),
+                };
+                let vals = self.operands_as(args, &param_tys)?;
                 match def {
                     sir::GlobalDef::Fn(fid) => {
                         let callee = &self.sir().fns[fid.ix()];
@@ -1393,9 +1560,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                         if prim == Primitive::BytesCompare {
                             return Ok(self.bytes_compare_call(&vals));
                         }
-                        if matches!(prim, Primitive::ByteToInt | Primitive::ByteFromInt) {
+                        if prim == Primitive::ByteToInt {
                             let mask = self.const_i64(0xff);
-                            let out = self.e.op1(
+                            let raw = self.e.op1(
                                 self.block,
                                 Ty::I64,
                                 Op::Bin {
@@ -1404,6 +1571,29 @@ impl<'c, 'a> Lower<'c, 'a> {
                                     b: mask,
                                 },
                             );
+                            return Ok(self.tag_raw_i64(raw));
+                        }
+                        if prim == Primitive::ByteFromInt {
+                            let out = crate::build::glue::intrinsic_call(
+                                self.cx,
+                                &mut self.e,
+                                self.block,
+                                Runtime::IntToByte,
+                                &[vals[0]],
+                                Ty::I64,
+                            )[0];
+                            self.release_int(vals[0]);
+                            return Ok(out);
+                        }
+                        if let Some(rt) = int_runtime(prim) {
+                            let out = crate::build::glue::intrinsic_call(
+                                self.cx,
+                                &mut self.e,
+                                self.block,
+                                rt,
+                                &vals,
+                                Ty::I64,
+                            )[0];
                             return Ok(out);
                         }
                         let out = self.e.value(Ty::I64);
@@ -1453,6 +1643,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                         &[out],
                     );
                     out
+                } else if let Rvalue::Use(op) = rv {
+                    let dst_ty = self.place_ty(dst);
+                    self.operand_as(op, Some(dst_ty))?
                 } else {
                     self.rvalue(rv)?
                 };
@@ -1468,14 +1661,18 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let ty = self.place_ty(dst);
                 let loc = self.place_loc(dst)?;
                 let old_v = self.value_at(loc, ty);
-                let v = self.operand(src)?;
+                let v = self.operand_as(src, Some(ty))?;
                 self.store_at(loc, ty, v)?;
                 self.fill_local(old, old_v);
             }
             Stmt::Drop(p) => {
                 let ty = self.place_ty(p);
                 let loc = self.place_loc(p)?;
-                if self.place_is_heap(p, ty) {
+                if matches!(self.sir().ty(ty), STy::Int) {
+                    let v = self.value_of(loc, Ty::I64);
+                    self.consume(p, loc, ty)?;
+                    self.drop_value(ty, v)?;
+                } else if self.place_is_heap(p, ty) {
                     let v = self.value_of(loc, Ty::Ptr);
                     self.consume(p, loc, ty)?;
                     self.drop_value(ty, v)?;
@@ -1505,15 +1702,14 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let exit_blk = self.e.block();
                 let i_val = self.e.param(header, Ty::I64);
                 self.e.jump(self.block, header, &[start_v]);
-                let cond = self.e.op1(
+                let cond = crate::build::glue::intrinsic_call(
+                    self.cx,
+                    &mut self.e,
                     header,
+                    Runtime::IntLt,
+                    &[i_val, end_v],
                     Ty::I64,
-                    Op::Bin {
-                        op: BinOp::Lt,
-                        a: i_val,
-                        b: end_v,
-                    },
-                );
+                )[0];
                 self.e.term(
                     header,
                     Term::Branch {
@@ -1529,11 +1725,13 @@ impl<'c, 'a> Lower<'c, 'a> {
                     },
                 );
                 self.block = body_blk;
+                self.retain_int(i_val);
                 let loc = self.local_loc(var)?;
                 let var_ty = self.ty_of(var);
                 self.store_at(loc, var_ty, i_val)?;
                 self.frames.push(WFrame::For(ForFrame {
                     i_val,
+                    end_v,
                     header,
                     exit_blk,
                 }));
@@ -1611,8 +1809,12 @@ impl<'c, 'a> Lower<'c, 'a> {
         Ok(())
     }
 
-    /// Calls the drop function of a heap type on a value.
+    /// Calls the drop function of a heap type on a value, or `Runtime::IntRelease` for `Int`.
     fn drop_value(&mut self, ty: sir::TyId, v: ValueId) -> Result<(), BuildError> {
+        if matches!(self.sir().ty(ty), STy::Int) {
+            self.release_int(v);
+            return Ok(());
+        }
         let g = self.glue(ty)?;
         let args = self.e.list(&[v]);
         let effect = self.heap_effect();
@@ -1627,12 +1829,13 @@ impl<'c, 'a> Lower<'c, 'a> {
         Ok(())
     }
 
-    /// Releases a flagged slot: if `flag` is set, clears it, loads the pointer from `slot`, and
-    /// calls `emit_drop`. Shared by owned local releases and tracked slice header releases.
+    /// Releases a flagged slot: if `flag` is set, clears it, loads the value from `slot` with
+    /// `load_ty`, and calls `emit_drop`.
     fn release_if_flagged(
         &mut self,
         slot: SlotId,
         flag: SlotId,
+        load_ty: Ty,
         emit_drop: impl FnOnce(&mut Self, ValueId) -> Result<(), BuildError>,
     ) -> Result<(), BuildError> {
         let fa = self.slot_addr(flag);
@@ -1652,7 +1855,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         );
         self.block = rel;
         let sa = self.slot_addr(slot);
-        let v = self.load(sa, 0, Ty::Ptr);
+        let v = self.load(sa, 0, load_ty);
         let fa = self.slot_addr(flag);
         let zero = self.const_i64(0);
         self.store(fa, 0, zero);
@@ -1663,14 +1866,15 @@ impl<'c, 'a> Lower<'c, 'a> {
     }
 
     /// A release: if the flag is set, the local's value is dropped and the flag cleared. Only a
-    /// local with heap parts has a flag (`plan` decides it), so a release of any other local has
-    /// nothing to do.
+    /// local with heap parts or `Int` (`needs_rc`) has a flag (`plan` decides it), so a release
+    /// of any other local has nothing to do.
     fn release(&mut self, l: LocalId) -> Result<(), BuildError> {
         let Some((slot, Some(flag))) = self.slot_of(l) else {
             return Ok(());
         };
         let ty = self.ty_of(l);
-        self.release_if_flagged(slot, flag, |s, v| s.drop_value(ty, v))
+        let load_ty = repr(self.sir(), ty);
+        self.release_if_flagged(slot, flag, load_ty, |s, v| s.drop_value(ty, v))
     }
 
     /// A match: a switch on the tag, one block per arm, and a join that takes the destinations.
@@ -1709,7 +1913,10 @@ impl<'c, 'a> Lower<'c, 'a> {
             for (i, arm) in arm_list.iter().enumerate().take(arm_list.len() - 1) {
                 let key = match arm.key {
                     ArmKey::Ctor(c) => i64::from(self.sir().ctors[c.ix()].tag),
-                    ArmKey::Int(v) => v,
+                    ArmKey::Int(v) => match iona_bc::eval::tag_i63(v) {
+                        Some(tagged) => tagged as i64,
+                        None => continue,
+                    },
                     ArmKey::Default => return self.err("a default arm is not last"),
                 };
                 let target = self.e.target(arm_blocks[i], &[]);
@@ -1879,26 +2086,20 @@ impl<'c, 'a> Lower<'c, 'a> {
             return;
         };
         if live && !self.done {
-            let one = self.e.op1(
+            let tagged_one = self.const_i64(iona_bc::eval::tag_i63(1).expect("1 fits in i63"));
+            let next = crate::build::glue::intrinsic_call(
+                self.cx,
+                &mut self.e,
                 self.block,
+                Runtime::IntAdd,
+                &[frame.i_val, tagged_one],
                 Ty::I64,
-                Op::Const {
-                    ty: Ty::I64,
-                    bits: 1,
-                },
-            );
-            let next = self.e.op1(
-                self.block,
-                Ty::I64,
-                Op::Bin {
-                    op: BinOp::Add,
-                    a: frame.i_val,
-                    b: one,
-                },
-            );
+            )[0];
             self.e.jump(self.block, frame.header, &[next]);
         }
         self.block = frame.exit_blk;
+        self.release_int(frame.i_val);
+        self.release_int(frame.end_v);
         self.done = false;
     }
 

@@ -269,7 +269,9 @@ fn buf_drop_body(cx: &mut Ctx<'_>, data: sir::DataId, name: &str) -> Function {
         },
     );
     let slot = intrinsic_call(cx, &mut e, body, Runtime::BufSlot, &[p, i], word)[0];
-    if let Some(drop) = elem_drop {
+    if matches!(cx.sir.ty(elem), sir::Ty::Int) {
+        intrinsic_call(cx, &mut e, body, Runtime::IntRelease, &[slot], Ty::I64);
+    } else if let Some(drop) = elem_drop {
         // A drop is a direct call of the element's glue, which frees the element, as field drops do.
         let args = e.list(&[slot]);
         let effect = heap_effect(cx, &mut e);
@@ -465,6 +467,11 @@ pub fn drop_loop(cx: &mut Ctx<'_>, members: &[sir::DataId], name: &str) -> Funct
             // The heap fields: a walked field is loaded for the worklist, another is dropped now.
             let mut walk: Vec<(sir::DataId, ValueId)> = Vec::new();
             for (k, field) in fields.iter().enumerate() {
+                if matches!(m.ty(field.ty), sir::Ty::Int) {
+                    let v = load(&mut e, b, Ty::I64, p, field_offset(k));
+                    intrinsic_call(cx, &mut e, b, Runtime::IntRelease, &[v], Ty::I64);
+                    continue;
+                }
                 if !is_heap(m, field.ty) {
                     continue;
                 }
@@ -612,6 +619,9 @@ pub fn copy_loop(cx: &mut Ctx<'_>, members: &[sir::DataId], name: &str) -> Funct
                 let off = field_offset(k);
                 if !is_heap(m, field.ty) {
                     let v = load(&mut e, b, Ty::I64, s, off);
+                    if matches!(m.ty(field.ty), sir::Ty::Int) {
+                        intrinsic_call(cx, &mut e, b, Runtime::IntRetain, &[v], Ty::I64);
+                    }
                     store(&mut e, b, n, off, v);
                 } else if let Some(d) = walked(cx, group, field.ty) {
                     walk.push((d, off));
