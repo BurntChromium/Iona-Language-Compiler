@@ -30,6 +30,14 @@ pub(crate) fn source(name: &str) -> Option<(&'static str, &'static str)> {
         ),
         "std.prng" => ("std/prng.iona", include_str!("../../../std/prng.iona")),
         "std.hash" => ("std/hash.iona", include_str!("../../../std/hash.iona")),
+        "std.containers.map" => (
+            "std/containers/map.iona",
+            include_str!("../../../std/containers/map.iona"),
+        ),
+        "std.containers.set" => (
+            "std/containers/set.iona",
+            include_str!("../../../std/containers/set.iona"),
+        ),
         _ => return None,
     })
 }

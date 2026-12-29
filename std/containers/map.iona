@@ -1,0 +1,365 @@
+// Open-addressing hash map backed by FoldHash (`std.hash`) and linear probing with tombstones.
+//
+// Uses a separate metadata byte buffer (`states : Buf[Byte]`: 0 = empty, 1 = occupied, 2 = tombstone)
+// alongside `hashes : Buf[U64]` and `entries : Buf[Option[Entry[K, V]]]`, so probe loops scan compact
+// bytes and cached hashes without touching keys or values on mismatch.
+//
+// `HashMap.new ()` uses a fixed non-cryptographic default seed so everyday maps stay pure (`! {}`).
+// Callers who want per-instance randomized hashing may use `HashMap.with_seed seed`.
+// Every probe loop is bounded by a counted `for` range, so all operations are total.
+import std.bool with Bool, True, False
+import std.unit with Unit
+import std.option with Option, Some, None
+import std.result with Result, Ok, Err
+import std.ops with Eq
+import std.hash with Hash, default_hash_seed, hash_with_seed
+import std.internals.bits with U64, u64_from_int, u64_to_int, u64_and, u64_eq
+import std.internals.buffers with Buf, Byte, buf_new, buf_push, buf_len, buf_at, buf_at_edit, byte_from_int, byte_to_int
+
+type Entry[K, V] {
+  key : K
+  val : V
+}
+
+fn state_empty () -> Byte = byte_from_int 0
+fn state_occupied () -> Byte = byte_from_int 1
+fn state_tombstone () -> Byte = byte_from_int 2
+
+// Reads the metadata byte at `idx` as an integer (0 = empty, 1 = occupied, 2 = tombstone).
+fn read_state (states : view Buf[Byte]) (idx : Int) -> Int = match buf_at states idx {
+  | Some b -> byte_to_int b
+  | None -> 0
+}
+
+fn write_state (states : mut Buf[Byte]) (idx : Int) (s : Byte) -> Unit = match buf_at_edit states idx {
+  | Some slot -> slot := s
+  | None -> ()
+}
+
+fn read_hash (hashes : view Buf[U64]) (idx : Int) -> U64 = match buf_at hashes idx {
+  | Some h -> h
+  | None -> u64_from_int 0
+}
+
+fn write_hash (hashes : mut Buf[U64]) (idx : Int) (h : U64) -> Unit = match buf_at_edit hashes idx {
+  | Some slot -> slot := h
+  | None -> ()
+}
+
+fn write_entry[K, V] (entries : mut Buf[Option[Entry[K, V]]]) (idx : Int) (e : Option[Entry[K, V]]) -> Unit = match buf_at_edit entries idx {
+  | Some slot -> slot := e
+  | None -> ()
+}
+
+// Maps a 64-bit hash to a bucket index in `[0, cap)` where `cap` is a power of two.
+fn bucket_index (hash : U64) (cap : Int) -> Int = {
+  let mask = u64_from_int (cap - 1)
+  u64_to_int (u64_and hash mask)
+}
+
+fn make_states (cap : Int) -> Buf[Byte] = {
+  let b = buf_new cap
+  for i in 0..cap {
+    match buf_push b (state_empty ()) { | Ok u -> () | Err e -> () }
+  }
+  b
+}
+
+fn make_hashes (cap : Int) -> Buf[U64] = {
+  let b = buf_new cap
+  for i in 0..cap {
+    match buf_push b (u64_from_int 0) { | Ok u -> () | Err e -> () }
+  }
+  b
+}
+
+fn make_entries[K, V] (cap : Int) -> Buf[Option[Entry[K, V]]] = {
+  let b = buf_new cap
+  for i in 0..cap {
+    match buf_push b None { | Ok u -> () | Err e -> () }
+  }
+  b
+}
+
+// Finds the first empty or tombstone slot for `(hash, key)` inside a fresh non-full table.
+fn find_free_slot (states : view Buf[Byte]) (cap : Int) (hash : U64) -> Int = {
+  let start = bucket_index hash cap
+  let found = 0 - 1
+  for step in 0..cap {
+    if found < 0 {
+      let idx = (start + step) % cap
+      if read_state states idx != 1 {
+        found := idx
+      } else {
+        ()
+      }
+    } else {
+      ()
+    }
+  }
+  found
+}
+
+pub opaque type HashMap[K, V] {
+  states : Buf[Byte]
+  hashes : Buf[U64]
+  entries : Buf[Option[Entry[K, V]]]
+  count : Int
+  tombstones : Int
+  seed : U64
+
+  // Creates an empty hash map using the default non-cryptographic FoldHash seed.
+  pub fn new () -> HashMap[K, V] = HashMap {
+    states = buf_new 0,
+    hashes = buf_new 0,
+    entries = buf_new 0,
+    count = 0,
+    tombstones = 0,
+    seed = default_hash_seed (),
+  }
+
+  // Creates an empty hash map keyed with an explicit seed (e.g. from `std.rand`).
+  pub fn with_seed (seed : U64) -> HashMap[K, V] = HashMap {
+    states = buf_new 0,
+    hashes = buf_new 0,
+    entries = buf_new 0,
+    count = 0,
+    tombstones = 0,
+    seed = seed,
+  }
+
+  // Number of live entries in the map.
+  pub fn len (self : view Self) -> Int = self.count
+
+  // Whether the map has no live entries.
+  pub fn is_empty (self : view Self) -> Bool = self.count == 0
+
+  // Clears all entries while preserving the configured seed.
+  pub fn clear (self : mut Self) -> Unit = {
+    self.states := buf_new 0
+    self.hashes := buf_new 0
+    self.entries := buf_new 0
+    self.count := 0
+    self.tombstones := 0
+  }
+
+  // Rebuilds the table with `new_cap` slots (a power of two >= 8).
+  fn rehash (self : mut Self) (new_cap : Int) -> Unit = {
+    let old_cap = buf_len self.states
+    let new_states = make_states new_cap
+    let new_hashes = make_hashes new_cap
+    let new_entries = make_entries new_cap
+    for i in 0..old_cap {
+      if read_state self.states i == 1 {
+        let h = read_hash self.hashes i
+        match buf_at self.entries i {
+          | Some opt -> match opt {
+              | Some e -> {
+                  let dst = find_free_slot new_states new_cap h
+                  if dst >= 0 {
+                    write_state new_states dst (state_occupied ())
+                    write_hash new_hashes dst h
+                    write_entry new_entries dst (Some e)
+                  } else {
+                    ()
+                  }
+                }
+              | None -> ()
+            }
+          | None -> ()
+        }
+      } else {
+        ()
+      }
+    }
+    self.states := new_states
+    self.hashes := new_hashes
+    self.entries := new_entries
+    self.tombstones := 0
+  }
+
+  // Ensures capacity for at least one additional entry at <= 0.70 load factor.
+  fn ensure_capacity (self : mut Self) -> Unit = {
+    let cap = buf_len self.states
+    if cap == 0 {
+      self.rehash 8
+    } else if (self.count + self.tombstones + 1) * 10 >= cap * 7 {
+      let new_cap = if self.count * 2 < cap { cap } else { cap * 2 }
+      self.rehash new_cap
+    } else {
+      ()
+    }
+  }
+
+  // Inserts a key/value pair. Returns `Some old` if the key was already present, else `None`.
+  pub fn insert (self : mut Self) (key : K) (val : V) -> Option[V] where K : Eq, K : Hash = {
+    self.ensure_capacity
+    let cap = buf_len self.states
+    let hash = hash_with_seed self.seed key
+    let start = bucket_index hash cap
+    let done = False
+    let first_tomb = 0 - 1
+    let replaced : Option[V] = None
+    for step in 0..cap {
+      match done {
+        | True -> ()
+        | False -> {
+            let idx = (start + step) % cap
+            let st = read_state self.states idx
+            if st == 0 {
+              let dst = if first_tomb >= 0 { first_tomb } else { idx }
+              if first_tomb >= 0 {
+                self.tombstones := self.tombstones - 1
+              } else {
+                ()
+              }
+              write_state self.states dst (state_occupied ())
+              write_hash self.hashes dst hash
+              write_entry self.entries dst (Some (Entry { key = key, val = val }))
+              self.count := self.count + 1
+              done := True
+            } else if st == 2 {
+              if first_tomb < 0 {
+                first_tomb := idx
+              } else {
+                ()
+              }
+            } else {
+              if u64_eq (read_hash self.hashes idx) hash {
+                match buf_at self.entries idx {
+                  | Some opt -> match opt {
+                      | Some e -> if e.key == key {
+                          replaced := Some e.val
+                          write_entry self.entries idx (Some (Entry { key = key, val = val }))
+                          done := True
+                        } else {
+                          ()
+                        }
+                      | None -> ()
+                    }
+                  | None -> ()
+                }
+              } else {
+                ()
+              }
+            }
+          }
+      }
+    }
+    match done {
+      | True -> replaced
+      | False -> {
+          if first_tomb >= 0 {
+            write_state self.states first_tomb (state_occupied ())
+            write_hash self.hashes first_tomb hash
+            write_entry self.entries first_tomb (Some (Entry { key = key, val = val }))
+            self.tombstones := self.tombstones - 1
+            self.count := self.count + 1
+          } else {
+            ()
+          }
+          replaced
+        }
+    }
+  }
+
+  // Returns the value associated with `key`, if present.
+  pub fn get (self : view Self) (key : view K) -> Option[V] where K : Eq, K : Hash = {
+    let cap = buf_len self.states
+    if cap == 0 {
+      None
+    } else {
+      let hash = hash_with_seed self.seed key
+      let start = bucket_index hash cap
+      let done = False
+      let out : Option[V] = None
+      for step in 0..cap {
+        match done {
+          | True -> ()
+          | False -> {
+              let idx = (start + step) % cap
+              let st = read_state self.states idx
+              if st == 0 {
+                done := True
+              } else if st == 1 {
+                if u64_eq (read_hash self.hashes idx) hash {
+                  match buf_at self.entries idx {
+                    | Some opt -> match opt {
+                        | Some e -> if e.key == key {
+                            out := Some e.val
+                            done := True
+                          } else {
+                            ()
+                          }
+                        | None -> ()
+                      }
+                    | None -> ()
+                  }
+                } else {
+                  ()
+                }
+              } else {
+                ()
+              }
+            }
+        }
+      }
+      out
+    }
+  }
+
+  // Returns whether `key` is present in the map.
+  pub fn contains_key (self : view Self) (key : view K) -> Bool where K : Eq, K : Hash = match self.get key {
+    | Some v -> True
+    | None -> False
+  }
+
+  // Removes `key` from the map, returning its previous value if it was present.
+  pub fn remove (self : mut Self) (key : view K) -> Option[V] where K : Eq, K : Hash = {
+    let cap = buf_len self.states
+    if cap == 0 {
+      None
+    } else {
+      let hash = hash_with_seed self.seed key
+      let start = bucket_index hash cap
+      let done = False
+      let removed : Option[V] = None
+      for step in 0..cap {
+        match done {
+          | True -> ()
+          | False -> {
+              let idx = (start + step) % cap
+              let st = read_state self.states idx
+              if st == 0 {
+                done := True
+              } else if st == 1 {
+                if u64_eq (read_hash self.hashes idx) hash {
+                  match buf_at self.entries idx {
+                    | Some opt -> match opt {
+                        | Some e -> if e.key == key {
+                            removed := Some e.val
+                            write_state self.states idx (state_tombstone ())
+                            write_entry self.entries idx None
+                            self.count := self.count - 1
+                            self.tombstones := self.tombstones + 1
+                            done := True
+                          } else {
+                            ()
+                          }
+                        | None -> ()
+                      }
+                    | None -> ()
+                  }
+                } else {
+                  ()
+                }
+              } else {
+                ()
+              }
+            }
+        }
+      }
+      removed
+    }
+  }
+}

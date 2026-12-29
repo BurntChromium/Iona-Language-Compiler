@@ -1,0 +1,43 @@
+// Hash set backed by `std.containers.map.HashMap[T, Unit]`.
+// Zero duplicated hashing, probing, or resizing logic.
+import std.bool with Bool, True, False
+import std.unit with Unit
+import std.option with Option, Some, None
+import std.ops with Eq
+import std.hash with Hash
+import std.internals.bits with U64
+import std.containers.map with HashMap
+
+pub opaque type HashSet[T] {
+  inner : HashMap[T, Unit]
+
+  // Creates an empty set using the default non-cryptographic FoldHash seed.
+  pub fn new () -> HashSet[T] = HashSet { inner = HashMap.new () }
+
+  // Creates an empty set keyed with an explicit seed (e.g. from `std.rand`).
+  pub fn with_seed (seed : U64) -> HashSet[T] = HashSet { inner = HashMap.with_seed seed }
+
+  // Number of elements in the set.
+  pub fn len (self : view Self) -> Int = self.inner.len
+
+  // Whether the set is empty.
+  pub fn is_empty (self : view Self) -> Bool = self.inner.is_empty
+
+  // Removes all elements from the set.
+  pub fn clear (self : mut Self) -> Unit = self.inner.clear
+
+  // Inserts `value`. Returns `True` if the value was newly inserted, `False` if already present.
+  pub fn insert (self : mut Self) (value : T) -> Bool where T : Eq, T : Hash = match self.inner.insert value () {
+    | None -> True
+    | Some u -> False
+  }
+
+  // Returns whether `value` is present in the set.
+  pub fn contains (self : view Self) (value : view T) -> Bool where T : Eq, T : Hash = self.inner.contains_key value
+
+  // Removes `value`. Returns `True` if it was present and removed, `False` otherwise.
+  pub fn remove (self : mut Self) (value : view T) -> Bool where T : Eq, T : Hash = match self.inner.remove value {
+    | Some u -> True
+    | None -> False
+  }
+}
