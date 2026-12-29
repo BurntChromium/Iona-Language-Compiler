@@ -1047,8 +1047,10 @@ impl<'a> Checker<'a> {
                 }
                 let declared = match self.m.globals[global.ix()].def {
                     GlobalDef::Fn(fid) => self.m.fns[fid.ix()].type_names.len(),
-                    GlobalDef::Intrinsic(i) => {
-                        usize::from(self.m.intrinsics[i as usize].prim.is_buffer())
+                    GlobalDef::Intrinsic(i)
+                        if self.m.intrinsics[i as usize].prim.is_buffer() && targs.len() <= 1 =>
+                    {
+                        targs.len()
                     }
                     _ => 0,
                 };
