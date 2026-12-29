@@ -11,12 +11,31 @@ mod walk;
 use std::collections::VecDeque;
 
 use iona_base::Diagnostic;
-use iona_core::{DefKind, Kind, Program};
+use iona_core::{Body, DefKind, Evidence, Kind, Owner, Program};
 
 use env::Env;
 use walk::{Contract, Residue, check_body};
 
 use crate::terminate::{self, Matrix};
+
+/// If `callee` is a trait method and `body.evidence(node)` names a concrete `impl`, return that
+/// implementation's method definition index; otherwise return `callee`.
+pub(crate) fn resolved_callee(
+    program: &Program,
+    body: &Body,
+    node: usize,
+    callee: usize,
+) -> usize {
+    if let Some(Owner::Trait { slot, .. }) = program.defs.get(callee).and_then(|d| d.owner)
+        && let Some(Evidence::Impl { implementation, .. }) = body.evidence(node).first()
+        && let Some(DefKind::Impl { methods, .. }) =
+            program.defs.get(implementation.index()).map(|d| &d.kind)
+        && let Some(&method) = methods.get(slot as usize)
+    {
+        return method.index();
+    }
+    callee
+}
 
 /// Checks every function of a program, and leaves each body's residue in the program. The
 /// program must have been read without errors.
@@ -74,7 +93,8 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
         {
             for i in 0..body.len() {
                 if body.kind[i] == Kind::Call {
-                    let callee = body.payload[i] as usize;
+                    let raw_callee = body.payload[i] as usize;
+                    let callee = resolved_callee(program, body, i, raw_callee);
                     if callee < n && (has_body(callee) || !env.implementations(callee).is_empty()) {
                         callees[index].push(callee);
                     }

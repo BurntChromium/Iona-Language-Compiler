@@ -69,7 +69,10 @@ lang "string_push" pub fn string_push (b : Buf[Byte]) (x : Byte) -> Buf[Byte] = 
   | Ok u -> b
   | Err y -> {
       buf_grow b (2 * buf_capacity b + 1)
-      string_push b y
+      match buf_push b y {
+        | Ok u -> b
+        | Err z -> b
+      }
     }
 }
 

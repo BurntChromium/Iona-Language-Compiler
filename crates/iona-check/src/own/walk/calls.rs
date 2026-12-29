@@ -17,7 +17,7 @@ impl<'a, 'e> Walker<'a, 'e> {
         let callee = body.payload[i] as usize;
         let args = body.children(i);
         if self.report {
-            self.record_matrices(callee, &args);
+            self.record_matrices(i, callee, &args);
         }
         let passes_edit = args
             .iter()
@@ -70,8 +70,9 @@ impl<'a, 'e> Walker<'a, 'e> {
 
     /// Records the matrices of a call: the call's own, when the callee is in the component, and a
     /// note of a trait method call, whose implementations Terminate reaches through the method.
-    fn record_matrices(&mut self, callee: usize, args: &[usize]) {
-        if !self.env.implementations(callee).is_empty() {
+    fn record_matrices(&mut self, node: usize, raw_callee: usize, args: &[usize]) {
+        let callee = crate::own::resolved_callee(self.env.program, self.body, node, raw_callee);
+        if callee == raw_callee && !self.env.implementations(callee).is_empty() {
             self.method_calls.push(callee);
         }
         if self.scc[callee] {

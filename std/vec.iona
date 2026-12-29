@@ -25,7 +25,10 @@ pub type Vec[T] {
     | Ok u -> ()
     | Err y -> {
         buf_grow self.buf (2 * buf_capacity self.buf + 1)
-        self.push y
+        match buf_push self.buf y {
+          | Ok u -> ()
+          | Err z -> ()
+        }
       }
   }
 
