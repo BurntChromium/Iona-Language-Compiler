@@ -5,7 +5,9 @@
 //! [`crate::verify`]. When [`OptSettings::verify`] is set, the module is verified after each
 //! pass that modifies it.
 
+pub mod alloc_elide;
 pub mod dce;
+pub mod join_unbox;
 pub mod self_tail_loop;
 pub mod simplify;
 pub mod slot_promote;
@@ -30,6 +32,8 @@ pub enum OptLevel {
 pub enum PassId {
     SlotPromote,
     Simplify,
+    JoinUnbox,
+    AllocElide,
     DeadCode,
     SelfTailLoop,
 }
@@ -52,6 +56,16 @@ pub const PASSES: &[PassInfo] = &[
     PassInfo {
         id: PassId::Simplify,
         name: "simplify",
+        min_level: OptLevel::O1,
+    },
+    PassInfo {
+        id: PassId::JoinUnbox,
+        name: "join-unbox",
+        min_level: OptLevel::O1,
+    },
+    PassInfo {
+        id: PassId::AllocElide,
+        name: "alloc-elide",
         min_level: OptLevel::O1,
     },
     PassInfo {
@@ -123,6 +137,8 @@ pub fn run_pass(pass: PassId, func_id: FuncId, func: &mut Function) -> bool {
     match pass {
         PassId::SlotPromote => slot_promote::run(func),
         PassId::Simplify => simplify::run(func),
+        PassId::JoinUnbox => join_unbox::run(func, &[]),
+        PassId::AllocElide => alloc_elide::run(func, &[]),
         PassId::DeadCode => dce::run(func),
         PassId::SelfTailLoop => self_tail_loop::run(func_id, func),
     }
@@ -134,6 +150,13 @@ pub fn run_pass(pass: PassId, func_id: FuncId, func: &mut Function) -> bool {
 /// Any verifier failure is a compiler bug.
 pub fn run(module: Module, settings: &OptSettings) -> Result<Module, VerifyError> {
     let mut current = module;
+    let trivial_free = if settings.enabled(PassId::AllocElide.info())
+        || settings.enabled(PassId::JoinUnbox.info())
+    {
+        alloc_elide::trivial_free_table(&current)
+    } else {
+        Vec::new()
+    };
     for info in PASSES {
         if !settings.enabled(info) {
             continue;
@@ -141,7 +164,11 @@ pub fn run(module: Module, settings: &OptSettings) -> Result<Module, VerifyError
         let mut changed = false;
         for idx in 0..current.functions.len() {
             let fid = FuncId(idx as u32);
-            changed |= run_pass(info.id, fid, &mut current.functions[idx]);
+            changed |= match info.id {
+                PassId::JoinUnbox => join_unbox::run(&mut current.functions[idx], &trivial_free),
+                PassId::AllocElide => alloc_elide::run(&mut current.functions[idx], &trivial_free),
+                other => run_pass(other, fid, &mut current.functions[idx]),
+            };
         }
         if changed && settings.verify {
             current = verify(current)?.module;

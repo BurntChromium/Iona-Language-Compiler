@@ -116,3 +116,167 @@ fn main() -> (i64) {
 ";
     assert_same(src, "main", &[], vec![42]);
 }
+
+fn run_stats_with_level(
+    src: &str,
+    entry: &str,
+    args: &[u64],
+    level: OptLevel,
+) -> (Outcome, iona_vm::HeapStats) {
+    let module = parse("opt_test.mir", src).expect("parse");
+    let verified = verify(module).expect("verify before opt");
+    let settings = OptSettings {
+        level,
+        verify: true,
+        only: None,
+    };
+    let optimized = opt::run(verified.module, &settings).expect("opt + verify");
+    let verified_after = verify(optimized).expect("verify after opt");
+    let unit = emit(verified_after).expect("emit");
+    let bytes = encode(&unit);
+    let unit = decode(&bytes).expect("decode");
+    let verified_unit = verify_unit(unit).expect("bytecode verify");
+    let program = load(verified_unit.unit).expect("load");
+    let ran = run(&program, entry, args, &Limits::default()).expect("run");
+    (ran.outcome, ran.heap)
+}
+
+#[test]
+fn alloc_elide_removes_single_block_box() {
+    let src = "\
+module unbox1
+layout Box 16 8
+entry main main
+fn main() -> (i64) {
+  ^entry():
+    %p = alloc Box;
+    %tag = const i64 0;
+    %val = const i64 42;
+    store 64 %p+0, %tag;
+    store 64 %p+8, %val;
+    %out: i64 = load 64 %p+8;
+    free %p;
+    return %out
+}
+";
+    let (o0, s0) = run_stats_with_level(src, "main", &[], OptLevel::O0);
+    let (o1, s1) = run_stats_with_level(src, "main", &[], OptLevel::O1);
+    assert_eq!(o0, Outcome::Returned(vec![42]));
+    assert_eq!(o1, Outcome::Returned(vec![42]));
+    assert_eq!(s0.allocations, 1);
+    assert_eq!(s1.allocations, 0);
+}
+
+#[test]
+fn alloc_elide_removes_multi_block_immutable_box_with_trivial_release() {
+    let src = "\
+module unbox_mb
+layout Opt 16 8
+entry main main
+fn free_opt(%x: ptr) -> () {
+  ^entry():
+    return
+}
+fn main(%x: i64) -> (i64) {
+  ^entry():
+    %p = alloc Opt;
+    %tag = const i64 0;
+    store 64 %p+0, %tag;
+    store 64 %p+8, %x;
+    %t: i64 = load 64 %p+0;
+    %zero = const i64 0;
+    %is_some = eq %t, %zero;
+    branch %is_some, ^some(), ^none()
+  ^some():
+    %v: i64 = load 64 %p+8;
+    release %p, free_opt;
+    return %v
+  ^none():
+    release %p, free_opt;
+    %z = const i64 0;
+    return %z
+}
+";
+    let (o0, s0) = run_stats_with_level(src, "main", &[99], OptLevel::O0);
+    let (o1, s1) = run_stats_with_level(src, "main", &[99], OptLevel::O1);
+    assert_eq!(o0, Outcome::Returned(vec![99]));
+    assert_eq!(o1, Outcome::Returned(vec![99]));
+    assert_eq!(s0.allocations, 1);
+    assert_eq!(s1.allocations, 0);
+}
+
+#[test]
+fn alloc_elide_preserves_escaping_box() {
+    let src = "\
+module esc
+layout Box 16 8
+entry main main
+fn main() -> (ptr) {
+  ^entry():
+    %p = alloc Box;
+    %v = const i64 7;
+    store 64 %p+0, %v;
+    return %p
+}
+";
+    let (o0, s0) = run_stats_with_level(src, "main", &[], OptLevel::O0);
+    let (o1, s1) = run_stats_with_level(src, "main", &[], OptLevel::O1);
+    assert!(matches!(o0, Outcome::Returned(_)));
+    assert!(matches!(o1, Outcome::Returned(_)));
+    assert_eq!(s0.allocations, 1);
+    assert_eq!(s1.allocations, 1);
+}
+
+#[test]
+fn join_unbox_removes_option_merge_box() {
+    let src = "\
+module jbox
+layout Opt 16 8
+entry main main
+fn drop_opt(%x: ptr) -> () {
+  ^entry():
+    return
+}
+fn main(%flag: i64, %x: i64) -> (i64) {
+  ^entry():
+    branch %flag, ^some(), ^none()
+  ^some():
+    %p1 = alloc Opt;
+    %t1 = const i64 0;
+    store 64 %p1+0, %t1;
+    store 64 %p1+8, %x;
+    jump ^join(%p1)
+  ^none():
+    %p2 = alloc Opt;
+    %t2 = const i64 1;
+    store 64 %p2+0, %t2;
+    jump ^join(%p2)
+  ^join(%p: ptr):
+    %tag: i64 = load 64 %p+0;
+    %z = const i64 0;
+    %is_some = eq %tag, %z;
+    branch %is_some, ^use_some(), ^use_none()
+  ^use_some():
+    %v: i64 = load 64 %p+8;
+    release %p, drop_opt;
+    return %v
+  ^use_none():
+    release %p, drop_opt;
+    %fallback = const i64 77;
+    return %fallback
+}
+";
+    let (o0_some, s0_some) = run_stats_with_level(src, "main", &[1, 42], OptLevel::O0);
+    let (o1_some, s1_some) = run_stats_with_level(src, "main", &[1, 42], OptLevel::O1);
+    assert_eq!(o0_some, Outcome::Returned(vec![42]));
+    assert_eq!(o1_some, Outcome::Returned(vec![42]));
+    assert_eq!(s0_some.allocations, 1);
+    assert_eq!(s1_some.allocations, 0);
+
+    let (o0_none, s0_none) = run_stats_with_level(src, "main", &[0, 42], OptLevel::O0);
+    let (o1_none, s1_none) = run_stats_with_level(src, "main", &[0, 42], OptLevel::O1);
+    assert_eq!(o0_none, Outcome::Returned(vec![77]));
+    assert_eq!(o1_none, Outcome::Returned(vec![77]));
+    assert_eq!(s0_none.allocations, 1);
+    assert_eq!(s1_none.allocations, 0);
+}

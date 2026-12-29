@@ -370,6 +370,13 @@ the features that need both. One item is worked on at a time, in this order.
       unboxed `Option`/`Result` return values + escape analysis.
     - Lack of inlining leaves hot wrappers (`read_state`, `read_hash`, `buf_at`, `u64_from_pair`,
       `Hasher` methods) and `Runtime::U64FoldMul` paying full call overhead per step.
+  - *Unboxing passes done (`join-unbox`, `alloc-elide`):* `iona-mir::opt::join_unbox` unboxes
+    non-escaping `Op::Alloc` boxes merged at join block parameters (e.g. `Option`/`Result` from
+    `buf_push`/`buf_at`/`slice_at`) into scalar `(tag, payload)` block params;
+    `iona-mir::opt::alloc_elide` eliminates single-block and dominating-block immutable non-escaping
+    `Op::Alloc` boxes with trivial drops. Eliminated **57.9%** of heap allocations in `iter`
+    (`475,040 → 200,009`) and **61.7%** in `hashmap` (`674,511 → 258,477`). Remaining allocations
+    require cross-function inlining / multi-word unboxed returns.
 - [ ] **18. Build: sessions and tasks (demo slice),** from the literature. Session declarations,
   `Chan`, multi-channel linear `select` with timers (preserving tree-topology CP/GV deadlock
   freedom), and the session intrinsics ([Sessions and tasks](iona-implementation.md#sessions-and-tasks)),
