@@ -92,7 +92,7 @@ struct Tok {
 }
 
 const SYMBOLS: &[&str] = &[
-    "->", "=>", "(", ")", "{", "}", "[", "]", ",", ":", ";", "=", "!", "*", ".", "|", "$",
+    "->", "=>", "..", "(", ")", "{", "}", "[", "]", ",", ":", ";", "=", "!", "*", ".", "|", "$",
 ];
 
 fn lex(src: &str) -> Res<Vec<Tok>> {
@@ -169,6 +169,13 @@ enum RegionKind {
     Block(Option<String>),
     /// The body of a match arm, with what it matches and its binders.
     Arm(ArmKey, Vec<LocalId>),
+    /// The body of a `for` loop, with its loop variable name (declared by `let` inside the body)
+    /// and bounds.
+    For {
+        var_name: String,
+        start: Operand,
+        end: Operand,
+    },
 }
 
 /// A frame of the explicit stack: a region being parsed, or a match collecting its arms.
@@ -536,7 +543,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     if !self.is_sym(")") {
                         loop {
-                            let fname = self.name()?;
+                            let fname = self.word()?;
                             self.expect_sym(":")?;
                             let fty = self.ty()?;
                             if matches!(self.m.ty(fty), Ty::Ref(..)) {
@@ -1008,6 +1015,25 @@ impl<'a> Parser<'a> {
                     });
                 }
             }
+            RegionKind::For {
+                var_name,
+                start,
+                end,
+            } => {
+                let var = st
+                    .names
+                    .get(var_name.as_str())
+                    .copied()
+                    .unwrap_or(LocalId(0));
+                if let Some(Frame::Region { stmts, .. }) = st.frames.last_mut() {
+                    stmts.push(Stmt::For {
+                        var,
+                        start,
+                        end,
+                        body: id,
+                    });
+                }
+            }
         }
     }
 
@@ -1380,6 +1406,25 @@ impl<'a> Parser<'a> {
             self.expect_sym(";")?;
             return self.push(st, Stmt::Unreachable);
         }
+        if self.is_word("for") {
+            self.pos += 1;
+            let var_name = self.name()?.to_owned();
+            self.expect_sym("=")?;
+            let start = self.operand(st)?;
+            self.expect_sym("..")?;
+            let end = self.operand(st)?;
+            self.expect_sym("{")?;
+            self.open_region(
+                st,
+                RegionKind::For {
+                    var_name,
+                    start,
+                    end,
+                },
+                Vec::new(),
+            );
+            return Ok(());
+        }
         if self.is_word("block") {
             self.pos += 1;
             let label = if self.is_sym("{") {
@@ -1664,6 +1709,30 @@ impl<'a> Parser<'a> {
             }
         }
     }
+    /// Reserves each `data` declaration's `DataId` in source order so that forward references in
+    /// field types do not reorder `m.datas` on round-trip.
+    fn predeclare_datas(&mut self) {
+        let mut i = 0;
+        let mut depth = 0usize;
+        while i < self.toks.len() {
+            match self.toks[i].kind {
+                Kind::Sym("{" | "(" | "[") => depth += 1,
+                Kind::Sym("}" | ")" | "]") => depth = depth.saturating_sub(1),
+                Kind::Word if depth == 0 && self.text(self.toks[i]) == "data" => {
+                    if let Some(&tok) = self.toks.get(i + 1)
+                        && tok.kind == Kind::Word
+                    {
+                        let name = self.text(tok);
+                        if !KEYWORDS.contains(&name) {
+                            let _ = self.data_ref(name);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
 }
 
 /// Parses a SIR module from its text.
@@ -1687,6 +1756,7 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
         params: Vec::new(),
         arity_uses: Vec::new(),
     };
+    p.predeclare_datas();
     p.items()?;
     p.finish()?;
     Ok(p.m)
