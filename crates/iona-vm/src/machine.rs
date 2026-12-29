@@ -1193,18 +1193,22 @@ impl<'p> Machine<'p> {
                             Runtime::IntAdd => bx.add(&by),
                             Runtime::IntSub => bx.sub(&by),
                             Runtime::IntMul => bx.mul(&by),
-                            Runtime::IntDiv => {
-                                bx.div_rem(&by)
-                                    .ok_or_else(|| internal("division by zero in int_div"))?
-                                    .0
-                            }
-                            Runtime::IntRem => {
-                                bx.div_rem(&by)
-                                    .ok_or_else(|| internal("division by zero in int_rem"))?
-                                    .1
-                            }
+                            Runtime::IntDiv => match bx.div_rem(&by) {
+                                Some((q, _)) => q,
+                                None => iona_bc::bigint::BigInt::zero(),
+                            },
+                            Runtime::IntRem => match bx.div_rem(&by) {
+                                Some((_, r)) => r,
+                                None => bx,
+                            },
                             _ => unreachable!(),
                         };
+                        self.heap
+                            .release_int(x)
+                            .ok_or_else(|| internal("invalid tagged Int release"))?;
+                        self.heap
+                            .release_int(y)
+                            .ok_or_else(|| internal("invalid tagged Int release"))?;
                         match self.heap.encode_int(&res) {
                             Ok(word) => word,
                             Err(Refused::Bytes { limit }) => {
@@ -1231,6 +1235,9 @@ impl<'p> Machine<'p> {
                             .decode_int(x)
                             .ok_or_else(|| internal("invalid tagged Int operand"))?;
                         let res = bx.negate();
+                        self.heap
+                            .release_int(x)
+                            .ok_or_else(|| internal("invalid tagged Int release"))?;
                         match self.heap.encode_int(&res) {
                             Ok(word) => word,
                             Err(Refused::Bytes { limit }) => {
@@ -1246,6 +1253,124 @@ impl<'p> Machine<'p> {
                     }
                 };
                 self.set(base, a, out);
+            }
+            Runtime::IntEq | Runtime::IntLt | Runtime::IntLe => {
+                let x = self.get(base, a);
+                let y = self.get(base, a + 1);
+                let fast = match runtime {
+                    Runtime::IntEq => eval::eq_i63(x, y),
+                    Runtime::IntLt => eval::lt_i63(x, y),
+                    Runtime::IntLe => eval::le_i63(x, y),
+                    _ => unreachable!(),
+                };
+                let out = match fast {
+                    Some(word) => word,
+                    None => {
+                        let bx = self
+                            .heap
+                            .decode_int(x)
+                            .ok_or_else(|| internal("invalid tagged Int operand"))?;
+                        let by = self
+                            .heap
+                            .decode_int(y)
+                            .ok_or_else(|| internal("invalid tagged Int operand"))?;
+                        match runtime {
+                            Runtime::IntEq => u64::from(bx == by),
+                            Runtime::IntLt => u64::from(bx < by),
+                            Runtime::IntLe => u64::from(bx <= by),
+                            _ => unreachable!(),
+                        }
+                    }
+                };
+                self.set(base, a, out);
+            }
+            Runtime::IntFromI64 => {
+                let raw = self.get(base, a) as i64;
+                let out = match eval::tag_i63(raw) {
+                    Some(word) => word,
+                    None => {
+                        let big = iona_bc::bigint::BigInt::from_i64(raw);
+                        match self.heap.encode_int(&big) {
+                            Ok(word) => word,
+                            Err(Refused::Bytes { limit }) => {
+                                return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
+                            }
+                            Err(Refused::Size { limit }) => {
+                                return Err(stop(StopCode::HeapExhausted, "object bytes", limit));
+                            }
+                            Err(Refused::Objects { limit }) => {
+                                return Err(stop(StopCode::HeapExhausted, "objects", limit as u64));
+                            }
+                        }
+                    }
+                };
+                self.set(base, a, out);
+            }
+            Runtime::IntToByte => {
+                let x = self.get(base, a);
+                let byte = match eval::untag_i63(x) {
+                    Some(n) => (n & 0xff) as u64,
+                    None => {
+                        let bx = self
+                            .heap
+                            .decode_int(x)
+                            .ok_or_else(|| internal("invalid tagged Int operand"))?;
+                        u64::from(bx.low_byte())
+                    }
+                };
+                self.set(base, a, byte);
+            }
+            Runtime::IntToI64 => {
+                let x = self.get(base, a);
+                match eval::untag_i63(x) {
+                    Some(n) => {
+                        self.set(base, a, 1);
+                        self.set(base, a + 1, n as u64);
+                    }
+                    None => {
+                        let bx = self
+                            .heap
+                            .decode_int(x)
+                            .ok_or_else(|| internal("invalid tagged Int operand"))?;
+                        match bx.to_i64() {
+                            Some(n) => {
+                                self.set(base, a, 1);
+                                self.set(base, a + 1, n as u64);
+                            }
+                            None => {
+                                self.set(base, a, 0);
+                                self.set(base, a + 1, 0);
+                            }
+                        }
+                    }
+                }
+            }
+            Runtime::IntClampLen => {
+                let x = self.get(base, a);
+                let len = self.get(base, a + 1) as i64;
+                let clamped = match eval::untag_i63(x) {
+                    Some(n) => n.max(0).min(len),
+                    None => {
+                        let bx = self
+                            .heap
+                            .decode_int(x)
+                            .ok_or_else(|| internal("invalid tagged Int operand"))?;
+                        if bx.is_negative() { 0 } else { len }
+                    }
+                };
+                self.set(base, a, clamped as u64);
+            }
+            Runtime::IntRetain => {
+                let x = self.get(base, a);
+                if !self.heap.retain_int(x) {
+                    return Err(Fault::CountOverflow.into());
+                }
+            }
+            Runtime::IntRelease => {
+                let x = self.get(base, a);
+                self.heap
+                    .release_int(x)
+                    .ok_or(Access::Dropped)?;
             }
             Runtime::BufAt => {
                 // A reference to the element at an index below the fill mark: the element's word

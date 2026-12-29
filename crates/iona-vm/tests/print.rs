@@ -84,7 +84,7 @@ end
 
 fn inner() -> 1 regs 8
   call r0, leaf_value
-  loadi r1, 7
+  loadi r1, 15
   call r2, leaf_value
   call r0, node
   ret r0, 1
@@ -92,7 +92,7 @@ end
 
 fn build_tree() -> 1 regs 8
   call r0, leaf_value
-  loadi r1, 5
+  loadi r1, 11
   call r2, inner
   call r0, node
   ret r0, 1
@@ -130,7 +130,7 @@ fn make_pair() -> 1 regs 3
   alloc r0, pair
   loadi r1, 0
   st64 r0[0], r1
-  loadi r1, 42
+  loadi r1, 85
   st64 r0[1], r1
   loadi r1, 2
   st64 r0[2], r1
@@ -149,7 +149,7 @@ entry int_value minus_five -> int
 entry ref_value null_ref -> ref
 
 fn minus_five() -> 1 regs 1
-  loadi r0, -5
+  loadi r0, -9
   ret r0, 1
 end
 
@@ -168,6 +168,7 @@ fn a_long_list_prints_from_the_encoded_unit() {
     // The list is built by a tail-recursive loop, so no frame grows with its length, and the
     // printer must walk it without recursing.
     const COUNT: usize = 100_000;
+    const TAGGED_COUNT: usize = COUNT * 2 + 1;
     let text = format!(
         "{TYPES}
 entry list_value make_list -> List
@@ -180,7 +181,7 @@ fn nil_value() -> 1 regs 2
 end
 
 fn build(n, acc) -> 1 regs 5
-  loadi r2, 0
+  loadi r2, 1
   eq r3, n, r2
   jf r3, step
   ret acc, 1
@@ -190,14 +191,14 @@ step:
   st64 r2[0], r3
   st64 r2[1], n
   st64 r2[2], acc
-  addi r3, n, -1
+  addi r3, n, -2
   mov r0, r3
   mov r1, r2
   tail r0, build
 end
 
 fn make_list() -> 1 regs 4
-  loadi r0, {COUNT}
+  loadi r0, {TAGGED_COUNT}
   call r1, nil_value
   call r0, build
   ret r0, 1

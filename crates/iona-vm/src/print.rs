@@ -57,7 +57,17 @@ fn render_value(
             Item::Text(text) => out.push_str(text),
             Item::Name(name) => out.push_str(name),
             Item::Value(word, ty, owned) => match ty {
-                DescTy::Int => out.push_str(&(word as i64).to_string()),
+                DescTy::Int => {
+                    let value = heap
+                        .decode_int(word)
+                        .ok_or_else(|| "an Int value is invalid or dangling".to_owned())?;
+                    out.push_str(&value.to_string());
+                    if owned {
+                        heap.release_int(word)
+                            .ok_or_else(|| "an Int value is released more than once".to_owned())?;
+                    }
+                }
+                DescTy::Byte => out.push_str(&(word as u8).to_string()),
                 DescTy::Ref => out.push_str("&?"),
                 DescTy::Str => out.push_str(&format!("{:?}", string_at(heap, word, owned)?)),
                 DescTy::Data(index) => {
@@ -174,15 +184,28 @@ fn take_object<'u>(
 fn string_at(heap: &mut Heap, word: u64, owned: bool) -> Result<String, String> {
     let ([bytes_word], string_freed) = take_fields::<1>(heap, word, owned)?;
     let ([data, start, len], bytes_freed) = take_fields::<3>(heap, bytes_word, string_freed)?;
-    let (start, len) = (start as i64 as usize, len as i64 as usize);
+    let start_n = heap
+        .decode_int(start)
+        .and_then(|b| b.to_i63())
+        .ok_or_else(|| "a string's start offset is not a valid index".to_owned())?
+        as usize;
+    let len_n = heap
+        .decode_int(len)
+        .and_then(|b| b.to_i63())
+        .ok_or_else(|| "a string's length is not a valid index".to_owned())?
+        as usize;
+    if bytes_freed {
+        let _ = heap.release_int(start);
+        let _ = heap.release_int(len);
+    }
     let slot = heap
         .resolve(data)
         .ok_or_else(|| "a string's buffer is dangling".to_owned())?;
-    let from = BUFFER_HEADER_BYTES as usize + start;
+    let from = BUFFER_HEADER_BYTES as usize + start_n;
     let text = heap
         .object(slot)
         .bytes
-        .get(from..from + len)
+        .get(from..from + len_n)
         .ok_or_else(|| "a string is longer than its buffer".to_owned())?
         .to_vec();
     release(heap, slot, bytes_freed)?;

@@ -151,6 +151,8 @@ pub enum DescTy {
     Ref,
     /// A string: a value of the string type, which the printer prints as its text.
     Str,
+    /// A byte: an 8-bit unsigned integer stored unboxed in `[0, 255]`.
+    Byte,
 }
 
 impl DescTy {
@@ -160,14 +162,17 @@ impl DescTy {
     pub const REF_WORD: &'static str = "ref";
     /// The word that names the string type in the textual forms.
     pub const STR_WORD: &'static str = "str";
+    /// The word that names the byte type in the textual forms.
+    pub const BYTE_WORD: &'static str = "byte";
 
-    /// The scalar or reference type a word names, if it is one of the two keywords. A data type
-    /// is named by its declaration, not by a keyword.
+    /// The scalar or reference type a word names, if it is one of the keywords. A data type is
+    /// named by its declaration, not by a keyword.
     pub fn from_keyword(word: &str) -> Option<DescTy> {
         match word {
             Self::INT_WORD => Some(DescTy::Int),
             Self::REF_WORD => Some(DescTy::Ref),
             Self::STR_WORD => Some(DescTy::Str),
+            Self::BYTE_WORD => Some(DescTy::Byte),
             _ => None,
         }
     }

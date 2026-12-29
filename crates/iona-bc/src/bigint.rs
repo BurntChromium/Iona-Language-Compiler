@@ -103,6 +103,39 @@ impl BigInt {
         }
     }
 
+    /// Converts to a signed 64-bit integer if in `[i64::MIN, i64::MAX]`.
+    pub fn to_i64(&self) -> Option<i64> {
+        match self.limbs.as_slice() {
+            [] => Some(0),
+            [lo] => {
+                if self.neg {
+                    let max_neg = 1u64 << 63;
+                    if *lo <= max_neg {
+                        Some((*lo as i64).wrapping_neg())
+                    } else {
+                        None
+                    }
+                } else if *lo <= i64::MAX as u64 {
+                    Some(*lo as i64)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns the lowest 8 bits in two's-complement representation (`self mod 256`).
+    pub fn low_byte(&self) -> u8 {
+        match self.limbs.first().copied() {
+            None => 0,
+            Some(lo) => {
+                let b = (lo & 0xff) as u8;
+                if self.neg { b.wrapping_neg() } else { b }
+            }
+        }
+    }
+
     /// Parses a base-10 signed integer string (optional leading `+` or `-`).
     pub fn from_decimal(text: &str) -> Option<Self> {
         if text.is_empty() {

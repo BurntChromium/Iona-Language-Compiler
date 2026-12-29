@@ -192,6 +192,38 @@ pub fn rem_i63(x: u64, y: u64) -> Option<u64> {
     a.checked_rem(b).and_then(tag_i63)
 }
 
+/// Fast-path tagged `Int` equality: returns `Some(0 | 1)` when both operands are unboxed `i63`.
+#[inline]
+pub fn eq_i63(x: u64, y: u64) -> Option<u64> {
+    if (x & y & 1) == 1 {
+        Some(u64::from(x == y))
+    } else {
+        None
+    }
+}
+
+/// Fast-path tagged `Int` signed less-than: returns `Some(0 | 1)` when both operands are unboxed
+/// `i63`. The tagging map `v -> (v << 1) | 1` is strictly order-preserving on `[I63_MIN, I63_MAX]`.
+#[inline]
+pub fn lt_i63(x: u64, y: u64) -> Option<u64> {
+    if (x & y & 1) == 1 {
+        Some(u64::from((x as i64) < (y as i64)))
+    } else {
+        None
+    }
+}
+
+/// Fast-path tagged `Int` signed less-than-or-equal: returns `Some(0 | 1)` when both operands are
+/// unboxed `i63`.
+#[inline]
+pub fn le_i63(x: u64, y: u64) -> Option<u64> {
+    if (x & y & 1) == 1 {
+        Some(u64::from((x as i64) <= (y as i64)))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,6 +335,15 @@ mod tests {
             mul_i63(tag_i63(-6).unwrap(), tag_i63(7).unwrap()),
             tag_i63(-42)
         );
+        assert_eq!(eq_i63(tag_i63(5).unwrap(), tag_i63(5).unwrap()), Some(1));
+        assert_eq!(eq_i63(tag_i63(5).unwrap(), tag_i63(-5).unwrap()), Some(0));
+        assert_eq!(eq_i63(0, tag_i63(0).unwrap()), None);
+        assert_eq!(lt_i63(min, max), Some(1));
+        assert_eq!(lt_i63(max, min), Some(0));
+        assert_eq!(lt_i63(one, one), Some(0));
+        assert_eq!(le_i63(one, one), Some(1));
+        assert_eq!(le_i63(neg_one, one), Some(1));
+        assert_eq!(le_i63(one, neg_one), Some(0));
     }
 
     #[test]

@@ -50,6 +50,24 @@ pub enum Runtime {
     IntRem = 17,
     /// Arbitrary-precision tagged `Int` negation.
     IntNeg = 18,
+    /// Arbitrary-precision tagged `Int` equality (borrows operands, returns raw `0`/`1`).
+    IntEq = 19,
+    /// Arbitrary-precision tagged `Int` signed `<` (borrows operands, returns raw `0`/`1`).
+    IntLt = 20,
+    /// Arbitrary-precision tagged `Int` signed `<=` (borrows operands, returns raw `0`/`1`).
+    IntLe = 21,
+    /// Encodes a raw signed 64-bit integer as tagged `i63` or heap `BigInt` (`rc == 1`).
+    IntFromI64 = 22,
+    /// Converts a tagged `Int` (borrowed) to a raw unsigned byte (`0..=255`).
+    IntToByte = 23,
+    /// Converts a tagged `Int` (borrowed) to `(fits_flag, raw_i64)`.
+    IntToI64 = 24,
+    /// Clamps a tagged `Int` (borrowed) to raw `[0, len]`.
+    IntClampLen = 25,
+    /// Perceus retain for a tagged `Int` (no-op when `LSB = 1`, else `heap.retain`).
+    IntRetain = 26,
+    /// Perceus release for a tagged `Int` (no-op when `LSB = 1`, else `heap.release`/free).
+    IntRelease = 27,
 }
 
 use Word::{Elem, Int, Ptr};
@@ -199,6 +217,78 @@ pub const TABLE: &[(Runtime, &str, Signature)] = &[
         Signature {
             params: &[Int],
             results: &[Int],
+        },
+    ),
+    (
+        Runtime::IntEq,
+        "int_eq",
+        Signature {
+            params: &[Int, Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::IntLt,
+        "int_lt",
+        Signature {
+            params: &[Int, Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::IntLe,
+        "int_le",
+        Signature {
+            params: &[Int, Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::IntFromI64,
+        "int_from_i64",
+        Signature {
+            params: &[Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::IntToByte,
+        "int_to_byte",
+        Signature {
+            params: &[Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::IntToI64,
+        "int_to_i64",
+        Signature {
+            params: &[Int],
+            results: &[Int, Int],
+        },
+    ),
+    (
+        Runtime::IntClampLen,
+        "int_clamp_len",
+        Signature {
+            params: &[Int, Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::IntRetain,
+        "int_retain",
+        Signature {
+            params: &[Int],
+            results: &[],
+        },
+    ),
+    (
+        Runtime::IntRelease,
+        "int_release",
+        Signature {
+            params: &[Int],
+            results: &[],
         },
     ),
 ];

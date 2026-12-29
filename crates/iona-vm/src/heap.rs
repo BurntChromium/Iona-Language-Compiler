@@ -361,6 +361,41 @@ impl Heap {
         }
     }
 
+    /// Perceus retain for a tagged `Int` word: no-op for unboxed `i63` (`LSB = 1`), otherwise
+    /// increments the refcount of the heap `BigInt`. Returns `false` on overflow or invalid ptr.
+    #[inline]
+    pub fn retain_int(&mut self, word: u64) -> bool {
+        if iona_bc::eval::is_tagged_int(word) {
+            return true;
+        }
+        let Some(slot) = self.resolve(word) else {
+            return false;
+        };
+        if self.slots[slot].object.layout != Self::BIGINT_LAYOUT {
+            return false;
+        }
+        self.retain(slot)
+    }
+
+    /// Perceus release for a tagged `Int` word: no-op for unboxed `i63` (`LSB = 1`), otherwise
+    /// decrements the refcount of the heap `BigInt` and frees it when it reaches zero.
+    /// Returns `Some(true)` if freed, `Some(false)` if still live or tagged, `None` if invalid.
+    #[inline]
+    pub fn release_int(&mut self, word: u64) -> Option<bool> {
+        if iona_bc::eval::is_tagged_int(word) {
+            return Some(false);
+        }
+        let slot = self.resolve(word)?;
+        if self.slots[slot].object.layout != Self::BIGINT_LAYOUT {
+            return None;
+        }
+        let zero = self.release(slot)?;
+        if zero {
+            self.free(slot);
+        }
+        Some(zero)
+    }
+
     /// The objects still live, in index order, with their layouts' names.
     pub fn live(&self, layouts: &[Layout]) -> Vec<Leak> {
         let mut leaks = Vec::new();
@@ -594,11 +629,12 @@ mod tests {
         assert_eq!(live.len(), 1);
         assert_eq!(live[0].layout, "BigInt");
 
-        let slot = heap.resolve(w_big).unwrap();
-        assert!(heap.retain(slot));
-        assert_eq!(heap.release(slot), Some(false));
-        assert_eq!(heap.release(slot), Some(true));
-        heap.free(slot);
+        assert!(heap.retain_int(w_small));
+        assert_eq!(heap.release_int(w_small), Some(false));
+        assert!(heap.retain_int(w_big));
+        assert_eq!(heap.release_int(w_big), Some(false));
+        assert_eq!(heap.release_int(w_big), Some(true));
         assert_eq!(heap.live(&[]).len(), 0);
+        assert_eq!(heap.release_int(w_big), None);
     }
 }

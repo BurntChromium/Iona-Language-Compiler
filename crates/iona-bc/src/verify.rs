@@ -652,7 +652,7 @@ fn check_types(unit: &Unit) -> Result<(), VerifyError> {
                 .filter(|(_, field)| match field.ty {
                     DescTy::Data(j) => is_heap(j as usize),
                     DescTy::Str => true,
-                    DescTy::Int | DescTy::Ref => false,
+                    DescTy::Int | DescTy::Ref | DescTy::Byte => false,
                 })
                 .map(|(k, _)| field_offset(k))
                 .collect();
