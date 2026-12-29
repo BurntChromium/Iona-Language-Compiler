@@ -1,0 +1,23 @@
+// Platform-agnostic console effect and shared I/O error type.
+//
+// `console.read_line`, `console.write`, and `console.write_line` are independent in the
+// effect lattice: granting write access does not grant read access, and vice versa.
+// Programs may override `console` with `with console = ... { ... }` for pure tests.
+import std.unit with Unit
+import std.result with Result
+import std.string with String
+
+pub type IoError {
+  | NotFound
+  | PermissionDenied
+  | AlreadyExists
+  | InvalidUtf8
+  | UnexpectedEof
+  | Other String
+}
+
+pub resource console {
+  fn read_line () -> Result[String, IoError]
+  fn write (text : view String) -> Result[Unit, IoError]
+  fn write_line (text : view String) -> Result[Unit, IoError]
+}

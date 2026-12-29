@@ -1,0 +1,24 @@
+// Platform-agnostic filesystem host effect.
+//
+// Operations are orthogonal under least privilege: `file.read`, `file.write`, `file.list`,
+// and `file.metadata` do not imply one another. Use `file.*` to allow all file operations.
+// Programs may override `file` with `with file = ... { ... }` for pure tests.
+import std.bool with Bool
+import std.unit with Unit
+import std.result with Result
+import std.string with String
+import std.vec with Vec
+import std.io with IoError
+
+pub type FileMeta {
+  size : Int
+  is_dir : Bool
+  is_file : Bool
+}
+
+pub resource file {
+  fn read (path : view String) -> Result[String, IoError]
+  fn write (path : view String) (content : view String) -> Result[Unit, IoError]
+  fn list (path : view String) -> Result[Vec[String], IoError]
+  fn metadata (path : view String) -> Result[FileMeta, IoError]
+}

@@ -23,6 +23,7 @@
 #![forbid(unsafe_code)]
 
 mod heap;
+pub mod host;
 mod machine;
 mod pointer;
 pub mod print;

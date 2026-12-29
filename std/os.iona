@@ -1,0 +1,25 @@
+// Platform-agnostic operating-system host effects: process environment (`env`) and
+// OS/cryptographic randomness (`rand`).
+//
+// Declared in `std.os` so the resource names `env` and `rand` do not shadow module names
+// (mirroring `std.io` -> `console` and `std.fs` -> `file`).
+//
+// Unlike the pure seeded PRNG in `std.prng`, `rand` represents external entropy from the
+// host operating system (on Linux, `/dev/urandom`). Programs may override either resource
+// with `with env = ... { ... }` or `with rand = ... { ... }` for deterministic pure tests.
+import std.option with Option
+import std.result with Result
+import std.string with String, Bytes
+import std.vec with Vec
+import std.io with IoError
+import std.internals.bits with U64
+
+pub resource env {
+  fn get (key : view String) -> Option[String]
+  fn args () -> Vec[String]
+}
+
+pub resource rand {
+  fn u64 () -> U64
+  fn bytes (len : Int) -> Result[Bytes, IoError]
+}

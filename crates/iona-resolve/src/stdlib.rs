@@ -38,6 +38,9 @@ pub(crate) fn source(name: &str) -> Option<(&'static str, &'static str)> {
             "std/containers/set.iona",
             include_str!("../../../std/containers/set.iona"),
         ),
+        "std.io" => ("std/io.iona", include_str!("../../../std/io.iona")),
+        "std.fs" => ("std/fs.iona", include_str!("../../../std/fs.iona")),
+        "std.os" => ("std/os.iona", include_str!("../../../std/os.iona")),
         _ => return None,
     })
 }
