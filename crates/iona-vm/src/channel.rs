@@ -11,6 +11,18 @@ use std::sync::{Arc, Mutex};
 
 use crate::task::TaskId;
 
+/// Encodes a channel identifier and endpoint side (`0` or `1`) into a single 64-bit word.
+#[inline]
+pub fn encode_chan(chan_id: u32, end: u8) -> u64 {
+    (u64::from(chan_id) << 1) | u64::from(end & 1)
+}
+
+/// Decodes a channel endpoint word into `(chan_id, end)`.
+#[inline]
+pub fn decode_chan(word: u64) -> (u32, usize) {
+    ((word >> 1) as u32, (word & 1) as usize)
+}
+
 /// A value transferred across a channel.
 #[derive(Debug, PartialEq, Eq)]
 pub enum TransferItem {

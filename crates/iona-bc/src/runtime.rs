@@ -74,6 +74,22 @@ pub enum Runtime {
     IntFromU64 = 29,
     /// 64×64→128-bit multiply folded by XOR of low and high 64-bit halves (for FoldHash/WyRand).
     U64FoldMul = 30,
+    /// Spawns a child task with a closure and returns parent endpoint `Chan[S]`.
+    ChanSpawn = 31,
+    /// Sends a value word over `Chan[!T.S]`, returning continuation `Chan[S]`.
+    ChanSend = 32,
+    /// Receives a value word from `Chan[?T.S]`, returning `(val, Chan[S])`.
+    ChanRecv = 33,
+    /// Sends a static constructor tag on `Chan[⊕E{...}]`, returning continuation `Chan[S_c]`.
+    ChanChoose = 34,
+    /// Receives a constructor tag on `Chan[&E{...}]`, returning `(tag, Chan[S_c])`.
+    ChanOffer = 35,
+    /// Closes a `Chan[end]` endpoint.
+    ChanClose = 36,
+    /// Creates a one-shot timer channel firing after `duration_ms` milliseconds.
+    TimerNew = 37,
+    /// Multi-channel/timer wait returning `(chosen_idx, tag_or_val, chan_endpoint)`.
+    ChanSelect = 38,
 }
 
 use Word::{Elem, Int, Ptr};
@@ -319,6 +335,70 @@ pub const TABLE: &[(Runtime, &str, Signature)] = &[
         Signature {
             params: &[Int, Int],
             results: &[Int],
+        },
+    ),
+    (
+        Runtime::ChanSpawn,
+        "chan_spawn",
+        Signature {
+            params: &[Ptr],
+            results: &[Ptr],
+        },
+    ),
+    (
+        Runtime::ChanSend,
+        "chan_send",
+        Signature {
+            params: &[Ptr, Int],
+            results: &[Ptr],
+        },
+    ),
+    (
+        Runtime::ChanRecv,
+        "chan_recv",
+        Signature {
+            params: &[Ptr],
+            results: &[Int, Ptr],
+        },
+    ),
+    (
+        Runtime::ChanChoose,
+        "chan_choose",
+        Signature {
+            params: &[Ptr, Int],
+            results: &[Ptr],
+        },
+    ),
+    (
+        Runtime::ChanOffer,
+        "chan_offer",
+        Signature {
+            params: &[Ptr],
+            results: &[Int, Ptr],
+        },
+    ),
+    (
+        Runtime::ChanClose,
+        "chan_close",
+        Signature {
+            params: &[Ptr],
+            results: &[],
+        },
+    ),
+    (
+        Runtime::TimerNew,
+        "timer_new",
+        Signature {
+            params: &[Int],
+            results: &[Ptr],
+        },
+    ),
+    (
+        Runtime::ChanSelect,
+        "chan_select",
+        Signature {
+            params: &[Ptr, Int],
+            results: &[Int, Int, Ptr],
         },
     ),
 ];

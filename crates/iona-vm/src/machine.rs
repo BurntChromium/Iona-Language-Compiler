@@ -10,17 +10,26 @@
 //! [`Machine::execute`] caches the running frame's fields in locals, flushing `pc` back on frame
 //! transitions and halts so traces stay exact.
 
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use iona_bc::eval;
 use iona_bc::insn::Insn;
 use iona_bc::op::Op;
 use iona_bc::runtime::Runtime;
 use iona_bc::unit::{Function, StopCode};
 
+use crate::channel::{
+    ChanMsg, ChannelRegistry, RecvOutcome, SendOutcome, TransferItem, decode_chan, encode_chan,
+};
 use crate::heap::{Heap, Lookup, Refused};
 use crate::hotpath::{HotPathConfig, HotPathId, IntrDispatch};
 use crate::pointer::{self, NULL_INDEX, SLOT_INDEX};
 use crate::program::Program;
 use crate::report::{Access, Fault, Limits, Outcome, Run, Stop, TRACE_LIMIT, TraceFrame};
+use crate::shared::SharedStore;
+use crate::task::TaskId;
+use crate::timer::TimerQueue;
 
 /// One active call. The top frame is the one running; the others are suspended at their `pc`,
 /// which is the instruction after their call.
@@ -40,10 +49,12 @@ struct Frame {
     release: Option<u64>,
 }
 
-/// Why a run ends early.
+/// Why a run ends early (or yields cooperatively to the scheduler).
 enum Halt {
     Stop(Stop),
     Fault(Fault),
+    /// Task parked inside a channel/select/timer intrinsic; `pc` is rewound to retry on wake.
+    Park,
 }
 
 impl From<Fault> for Halt {
@@ -111,6 +122,17 @@ struct Machine<'p> {
     /// detected until 256 further serials have been handed out.
     serial: u8,
     budget: u64,
+    /// Lazy channel registry (allocated only when a program executes a channel/timer intrinsic).
+    channels: Option<Arc<ChannelRegistry>>,
+    /// Lazy timer queue (allocated only when a program executes `timer_new` or `chan_select`).
+    timers: Option<Arc<TimerQueue>>,
+    /// Lazy shared store (allocated only when a value crosses a task boundary).
+    shared: Option<Arc<SharedStore>>,
+    task_id: TaskId,
+    /// Spawned child closures `(func_id, caps, endpoint_word)` waiting for the scheduler.
+    pending_spawns: Vec<(u32, Vec<u64>, u64)>,
+    /// Tasks woken during the current step.
+    pending_wakes: Vec<TaskId>,
 }
 
 /// Runs the entry point `entry` of a loaded program with `args`, under `limits`.
@@ -211,6 +233,12 @@ fn run_function_inner<const ALL_HOT_PATHS: bool, T>(
         closures: Vec::new(),
         serial: 0,
         budget: limits.budget,
+        channels: None,
+        timers: None,
+        shared: None,
+        task_id: TaskId(0),
+        pending_spawns: Vec::new(),
+        pending_wakes: Vec::new(),
     };
     let result = machine.enter(function, 0, None).and_then(|()| {
         machine.regs[..args.len()].copy_from_slice(args);
@@ -220,6 +248,7 @@ fn run_function_inner<const ALL_HOT_PATHS: bool, T>(
         Ok(values) => Outcome::Returned(values),
         Err(Halt::Stop(stop)) => Outcome::Stopped(stop),
         Err(Halt::Fault(fault)) => Outcome::Faulted(fault),
+        Err(Halt::Park) => Outcome::Faulted(Fault::Deadlock),
     };
     let consumed = match &outcome {
         Outcome::Returned(values) => Some(consume(&mut machine.heap, values)),
@@ -1611,6 +1640,223 @@ impl<'p> Machine<'p> {
                     .flatten();
                 self.set(base, a, u64::from(element.is_some()));
                 self.set(base, a + 1, element.unwrap_or(0));
+            }
+            Runtime::ChanSpawn => {
+                let raw = self.get(base, a);
+                let handle = usize::try_from(raw).map_err(|_| Fault::BadCall { value: raw })?;
+                let (callee, caps) = match self.closures.get(handle) {
+                    Some((callee, caps)) => (*callee, caps.clone()),
+                    None => return Err(Fault::BadCall { value: raw }.into()),
+                };
+                let channels = self
+                    .channels
+                    .get_or_insert_with(|| {
+                        Arc::new(ChannelRegistry::new(self.limits.chan_capacity))
+                    })
+                    .clone();
+                let chan_id = channels.create();
+                let parent_end = encode_chan(chan_id, 0);
+                let child_end = encode_chan(chan_id, 1);
+                let _ = self.shared.get_or_insert_with(|| {
+                    Arc::new(SharedStore::new(
+                        self.limits.heap_bytes,
+                        self.limits.objects,
+                    ))
+                });
+                self.pending_spawns.push((callee, caps, child_end));
+                self.set(base, a, parent_end);
+            }
+            Runtime::ChanSend => {
+                let ch_word = self.get(base, a);
+                let val_word = self.get(base, a + 1);
+                let (chan_id, _end) = decode_chan(ch_word);
+                let channels = self
+                    .channels
+                    .get_or_insert_with(|| {
+                        Arc::new(ChannelRegistry::new(self.limits.chan_capacity))
+                    })
+                    .clone();
+                let msg = ChanMsg::Value(TransferItem::Word(val_word));
+                match channels.try_send(chan_id, msg, Some(self.task_id)) {
+                    SendOutcome::Sent { wake } => {
+                        if let Some(w) = wake {
+                            self.pending_wakes.push(w);
+                        }
+                        self.set(base, a, ch_word);
+                    }
+                    SendOutcome::Full => return Err(Halt::Park),
+                    SendOutcome::Closed => return Err(Fault::Deadlock.into()),
+                }
+            }
+            Runtime::ChanRecv => {
+                let ch_word = self.get(base, a);
+                let (chan_id, _end) = decode_chan(ch_word);
+                let channels = self
+                    .channels
+                    .get_or_insert_with(|| {
+                        Arc::new(ChannelRegistry::new(self.limits.chan_capacity))
+                    })
+                    .clone();
+                match channels.try_recv(chan_id, Some(self.task_id)) {
+                    RecvOutcome::Received { msg, wake } => {
+                        if let Some(w) = wake {
+                            self.pending_wakes.push(w);
+                        }
+                        let val_word = match msg {
+                            ChanMsg::Value(TransferItem::Word(w)) => w,
+                            ChanMsg::Value(TransferItem::Owned { layout, bytes }) => {
+                                self.heap.adopt_bytes(layout, bytes).map_err(|_| {
+                                    stop(
+                                        StopCode::HeapExhausted,
+                                        "heap bytes",
+                                        self.limits.heap_bytes,
+                                    )
+                                })?
+                            }
+                            ChanMsg::Choice(tag) => u64::from(tag),
+                        };
+                        self.set(base, a, val_word);
+                        self.set(base, a + 1, ch_word);
+                    }
+                    RecvOutcome::Empty => return Err(Halt::Park),
+                    RecvOutcome::Closed => return Err(Fault::Deadlock.into()),
+                }
+            }
+            Runtime::ChanChoose => {
+                let ch_word = self.get(base, a);
+                let tag = self.get(base, a + 1) as u32;
+                let (chan_id, _end) = decode_chan(ch_word);
+                let channels = self
+                    .channels
+                    .get_or_insert_with(|| {
+                        Arc::new(ChannelRegistry::new(self.limits.chan_capacity))
+                    })
+                    .clone();
+                match channels.try_send(chan_id, ChanMsg::Choice(tag), Some(self.task_id)) {
+                    SendOutcome::Sent { wake } => {
+                        if let Some(w) = wake {
+                            self.pending_wakes.push(w);
+                        }
+                        self.set(base, a, ch_word);
+                    }
+                    SendOutcome::Full => return Err(Halt::Park),
+                    SendOutcome::Closed => return Err(Fault::Deadlock.into()),
+                }
+            }
+            Runtime::ChanOffer => {
+                let ch_word = self.get(base, a);
+                let (chan_id, _end) = decode_chan(ch_word);
+                let channels = self
+                    .channels
+                    .get_or_insert_with(|| {
+                        Arc::new(ChannelRegistry::new(self.limits.chan_capacity))
+                    })
+                    .clone();
+                match channels.try_recv(chan_id, Some(self.task_id)) {
+                    RecvOutcome::Received { msg, wake } => {
+                        if let Some(w) = wake {
+                            self.pending_wakes.push(w);
+                        }
+                        let tag = match msg {
+                            ChanMsg::Choice(tag) => u64::from(tag),
+                            ChanMsg::Value(TransferItem::Word(w)) => w,
+                            ChanMsg::Value(TransferItem::Owned { .. }) => {
+                                return Err(internal("expected choice tag on offer channel"));
+                            }
+                        };
+                        self.set(base, a, tag);
+                        self.set(base, a + 1, ch_word);
+                    }
+                    RecvOutcome::Empty => return Err(Halt::Park),
+                    RecvOutcome::Closed => return Err(Fault::Deadlock.into()),
+                }
+            }
+            Runtime::ChanClose => {
+                let ch_word = self.get(base, a);
+                let (chan_id, end) = decode_chan(ch_word);
+                if let Some(channels) = &self.channels {
+                    let (wakes, _leftover) = channels.close_end(chan_id, end);
+                    self.pending_wakes.extend(wakes);
+                }
+            }
+            Runtime::TimerNew => {
+                let ms_word = self.get(base, a);
+                let ms = eval::untag_i63(ms_word).unwrap_or(0).max(0) as u64;
+                let channels = self
+                    .channels
+                    .get_or_insert_with(|| {
+                        Arc::new(ChannelRegistry::new(self.limits.chan_capacity))
+                    })
+                    .clone();
+                let timers = self
+                    .timers
+                    .get_or_insert_with(|| Arc::new(TimerQueue::new()))
+                    .clone();
+                let chan_id = channels.create_with_capacity(1);
+                timers.schedule(
+                    Instant::now() + Duration::from_millis(ms),
+                    self.task_id,
+                    Some(chan_id),
+                    None,
+                );
+                self.set(base, a, encode_chan(chan_id, 0));
+            }
+            Runtime::ChanSelect => {
+                let list_ptr = self.get(base, a);
+                let count = self.get(base, a + 1) as usize;
+                let mut chan_ids = Vec::with_capacity(count);
+                let mut chan_words = Vec::with_capacity(count);
+                for i in 0..count {
+                    let place = self.locate(list_ptr, i as u64, 8)?;
+                    let word = match place {
+                        Place::Object { slot, at } => {
+                            let bytes = &self.heap.object(slot).bytes;
+                            read_le(&bytes[at..at + 8])
+                        }
+                        Place::Slots { at } => read_le(&self.slots[at..at + 8]),
+                    };
+                    let (cid, _end) = decode_chan(word);
+                    chan_ids.push(cid);
+                    chan_words.push(word);
+                }
+                let channels = self
+                    .channels
+                    .get_or_insert_with(|| {
+                        Arc::new(ChannelRegistry::new(self.limits.chan_capacity))
+                    })
+                    .clone();
+                match channels.prepare_select(&chan_ids, self.task_id) {
+                    Ok(idx) => {
+                        let cid = chan_ids[idx];
+                        let ch_word = chan_words[idx];
+                        match channels.try_recv(cid, Some(self.task_id)) {
+                            RecvOutcome::Received { msg, wake } => {
+                                if let Some(w) = wake {
+                                    self.pending_wakes.push(w);
+                                }
+                                let val_word = match msg {
+                                    ChanMsg::Value(TransferItem::Word(w)) => w,
+                                    ChanMsg::Value(TransferItem::Owned { layout, bytes }) => {
+                                        self.heap.adopt_bytes(layout, bytes).map_err(|_| {
+                                            stop(
+                                                StopCode::HeapExhausted,
+                                                "heap bytes",
+                                                self.limits.heap_bytes,
+                                            )
+                                        })?
+                                    }
+                                    ChanMsg::Choice(tag) => u64::from(tag),
+                                };
+                                self.set(base, a, idx as u64);
+                                self.set(base, a + 1, val_word);
+                                self.set(base, a + 2, ch_word);
+                            }
+                            RecvOutcome::Empty => return Err(Halt::Park),
+                            RecvOutcome::Closed => return Err(Fault::Deadlock.into()),
+                        }
+                    }
+                    Err(_wait) => return Err(Halt::Park),
+                }
             }
         }
         Ok(())
