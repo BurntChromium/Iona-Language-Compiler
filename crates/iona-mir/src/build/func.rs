@@ -1596,14 +1596,39 @@ impl<'c, 'a> Lower<'c, 'a> {
                             )[0];
                             return Ok(out);
                         }
-                        let out = self.e.value(Ty::I64);
-                        let Some(op) = intrinsic_op(prim, &vals) else {
+                        // Bitwise/shift/unsigned-compare intrinsics operate on raw 64-bit words.
+                        let mut raw_vals = Vec::with_capacity(vals.len());
+                        for v in vals {
+                            let raw = crate::build::glue::intrinsic_call(
+                                self.cx,
+                                &mut self.e,
+                                self.block,
+                                Runtime::IntToI64,
+                                &[v],
+                                Ty::I64,
+                            )[1];
+                            self.release_int(v);
+                            raw_vals.push(raw);
+                        }
+                        let raw_out = self.e.value(Ty::I64);
+                        let Some(op) = intrinsic_op(prim, &raw_vals) else {
                             return self.err(format!(
                                 "`{}` is called with the wrong number of arguments",
                                 prim.name()
                             ));
                         };
-                        self.e.inst(self.block, op, &[out]);
+                        self.e.inst(self.block, op, &[raw_out]);
+                        if prim == Primitive::Ltu {
+                            return Ok(raw_out);
+                        }
+                        let out = crate::build::glue::intrinsic_call(
+                            self.cx,
+                            &mut self.e,
+                            self.block,
+                            Runtime::IntFromI64,
+                            &[raw_out],
+                            Ty::I64,
+                        )[0];
                         Ok(out)
                     }
                     sir::GlobalDef::Undefined => self.err("a call of an undefined global"),
@@ -1902,6 +1927,9 @@ impl<'c, 'a> Lower<'c, 'a> {
         };
         if mode == MatchMode::Move {
             self.consume(scrut, sloc, sty)?;
+            if matches!(self.sir().ty(sty), STy::Int) {
+                self.release_int(tag);
+            }
         }
         let arm_list: Vec<Arm> = self.f.arms_of(arms).to_vec();
         let arm_blocks: Vec<BlockId> = arm_list.iter().map(|_| self.e.block()).collect();
