@@ -611,7 +611,8 @@ fn lambda(ds: &mut Ds<'_>, node: usize) {
     let saved_body = std::mem::take(&mut ds.body);
     let saved_tasks = std::mem::take(&mut ds.tasks);
     let mod_idx = ds.module.index();
-    let outer_locals = ds.locals[mod_idx].clone();
+    let local_len = ds.locals[mod_idx].len();
+    let outer_locals = std::mem::replace(&mut ds.locals[mod_idx], vec![u32::MAX; local_len]);
 
     ds.body = Body::default();
     ds.body.module = ds.module.0;
@@ -742,7 +743,9 @@ fn lambda(ds: &mut Ds<'_>, node: usize) {
         },
         params: Vec::new(),
         test_only: false,
-        owner: None,
+        owner: Some(iona_core::Owner::Closure {
+            parent: DefId::new(0),
+        }),
         bounds: Vec::new(),
         cap_bounds: Vec::new(),
         effects: iona_core::Effects {

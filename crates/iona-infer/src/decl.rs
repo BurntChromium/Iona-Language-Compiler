@@ -29,7 +29,23 @@ pub(crate) fn signatures(program: &Program, vars: &mut Vars) -> Vec<Option<Sig>>
                 ret_span,
                 ..
             } => {
-                let (params, param_spans) = named(program, vars, params);
+                let is_closure = matches!(def.owner, Some(iona_core::Owner::Closure { .. }));
+                let (params, param_spans) = if is_closure {
+                    let mut out = Vec::with_capacity(params.len());
+                    let mut spans = Vec::with_capacity(params.len());
+                    for slot in params.iter() {
+                        vars.span_hint = Some(slot.span);
+                        out.push(match slot.ty {
+                            Some(ty) => var_of(program, vars, Some(ty)),
+                            None => vars.new_var(),
+                        });
+                        vars.span_hint = None;
+                        spans.push(slot.span);
+                    }
+                    (out, spans)
+                } else {
+                    named(program, vars, params)
+                };
                 let ret = match ret {
                     Some(ty) => {
                         vars.span_hint = Some(*ret_span);
@@ -301,13 +317,26 @@ pub(crate) fn write_results(
             body.remove_leaves(&removed);
         }
         body.decide_routes();
-        let ret_var = st.sigs[def.index()].as_ref().map(|sig| sig.ret);
-        if let Some(ret_var) = ret_var
-            && let iona_core::DefKind::Fn { ret, .. } = &mut program.defs[def.index()].kind
-            && ret.is_none()
-            && let Frozen::Ty(ty) = st.vars.freeze(ret_var, &mut program.types, &mut memo)
+        let sig_vars = st.sigs[def.index()].clone();
+        if let Some(sig) = sig_vars
+            && let iona_core::DefKind::Fn { params, ret, .. } = &mut program.defs[def.index()].kind
         {
-            *ret = Some(ty);
+            if params.iter().any(|p| p.ty.is_none()) {
+                let mut updated: Vec<iona_core::Named> = params.to_vec();
+                for (param, &pvar) in updated.iter_mut().zip(sig.params.iter()) {
+                    if param.ty.is_none()
+                        && let Frozen::Ty(ty) = st.vars.freeze(pvar, &mut program.types, &mut memo)
+                    {
+                        param.ty = Some(ty);
+                    }
+                }
+                *params = updated.into();
+            }
+            if ret.is_none()
+                && let Frozen::Ty(ty) = st.vars.freeze(sig.ret, &mut program.types, &mut memo)
+            {
+                *ret = Some(ty);
+            }
         }
     }
 }

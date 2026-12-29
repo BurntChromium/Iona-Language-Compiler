@@ -561,6 +561,18 @@ impl<'a> Checker<'a> {
                 }
                 Ok(())
             }
+            Op::MakeClosure { .. } => {
+                if results.len() != 1 {
+                    return self.err(Code::Arity, span, "mkclo produces one result".to_string());
+                }
+                Ok(())
+            }
+            Op::CallClo { .. } => {
+                if results.len() != 1 {
+                    return self.err(Code::Arity, span, "callclo produces one result".to_string());
+                }
+                Ok(())
+            }
         }
     }
 

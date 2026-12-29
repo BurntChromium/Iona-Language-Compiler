@@ -319,7 +319,16 @@ the features that need both. One item is worked on at a time, in this order.
     `Rvalue::HostCall`), MIR (`Op::PushProv`/`PopProv`/`HostCall` with provider slot window),
     bytecode (`pushprov`/`popprov`/`hostcall` + `PROVIDERS` section), and VM dynamic provider
     stack with frame-return unwinding and `Fault::NoProvider`. Generic call row propagation and
-    discharge under `with` are tested. Left: open function-value rows (needs `Ty::Fn` / closures).
+    discharge under `with` are tested.
+  - *Fourth slice done (open function-value rows `{ℓ₁ | e}`, `Ty::Fn`, and first-class closures):*
+    Phase 1 added `RowId`/`RowTail`/`EffRow`, `FnSigId`/`FnSig`/`Ty::Fn`, `Kind::FnRef`/
+    `Kind::Closure`/`Kind::CallValue`, `Cap::Value`/`Cap::Strict` for `Ty::Fn`, open row tail syntax
+    `{ℓ₁ | e}` in `iona-syntax`, lambda lifting and `TyFn` desugaring in `iona-desugar`, and
+    Rémy–Leijen `RowVars` unification + open-tail instantiation + indirect-call effect propagation
+    (with `with` discharge) in `iona-infer`. Phase 2 added V2 capture checks in `iona-check::own`,
+    `Ty::Fn`/`Rvalue::MakeClosure`/`Rvalue::CallValue` in `iona-sir`, `Op::MakeClosure`/
+    `Op::CallClo` in `iona-mir`, `mkclo`/`callclo` opcodes in `iona-bc`, and closure execution in
+    `iona-vm`, with end-to-end VM tests in `crates/iona/tests/closures.rs`.
   - *Audit 8 fixed:* `CoveredSet` in `iona-core::effects` makes effect covering O(1) amortized
     per atom, with `EffectRow::union`/`is_covered_by` and equivalence tests (`1461a74`, `640c689`).
 - [ ] **26. Build: the standard library (demo slice).** Fuller methods on the core types; maps and

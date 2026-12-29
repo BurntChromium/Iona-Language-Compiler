@@ -323,6 +323,9 @@ impl<'a> Lowering<'a> {
             Ty::Param { .. } | Ty::Proj { .. } => {
                 unreachable!("a parameter is not lowered until monomorphization")
             }
+            Ty::Fn => {
+                return Err(bug("a function value cannot be matched", String::new()));
+            }
         };
         self.emit(
             Stmt::Assign {

@@ -477,6 +477,16 @@ pub enum Op {
         op: u32,
         args: Range,
     },
+    /// Allocates a closure handle for `func` capturing `captures`.
+    MakeClosure {
+        func: FuncId,
+        captures: Range,
+    },
+    /// Calls a closure value `callee` with explicit `args`.
+    CallClo {
+        callee: ValueId,
+        args: Range,
+    },
 }
 
 /// An instruction: its operation, the values it defines (a run of the value lists), and its span.
@@ -498,6 +508,8 @@ impl Inst {
                 args.count().max(self.results.count())
             }
             Op::HostCall { args, .. } => (args.count() + 1).max(self.results.count()),
+            Op::MakeClosure { captures, .. } => (captures.count() + 1).max(self.results.count()),
+            Op::CallClo { args, .. } => (args.count() + 1).max(self.results.count()),
             _ => 0,
         }
     }
@@ -717,7 +729,13 @@ pub fn inst_operands(func: &Function, op: &Op, out: &mut Vec<ValueId>) {
             }
             out.extend_from_slice(func.list(args));
         }
-        Op::Intrinsic { args, .. } | Op::HostCall { args, .. } => {
+        Op::Intrinsic { args, .. }
+        | Op::HostCall { args, .. }
+        | Op::MakeClosure { captures: args, .. } => {
+            out.extend_from_slice(func.list(args));
+        }
+        Op::CallClo { callee, args } => {
+            out.push(callee);
             out.extend_from_slice(func.list(args));
         }
     }

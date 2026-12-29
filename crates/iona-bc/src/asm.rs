@@ -561,7 +561,9 @@ impl Reader {
             | Op::Tail
             | Op::Intr
             | Op::PushProv
-            | Op::HostCall => {
+            | Op::HostCall
+            | Op::MkClo
+            | Op::CallClo => {
                 item.a = self.register(index, c)?;
                 c.expect(",")?;
                 item.x = operand(c)?;

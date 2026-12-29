@@ -145,6 +145,8 @@ pub(super) fn remap_op(op: &mut Op, remap: &[ValueId]) {
         Op::Release { value, .. } => *value = remap[value.ix()],
         Op::Call { .. } | Op::Intrinsic { .. } | Op::PopProv | Op::HostCall { .. } => {}
         Op::PushProv { provider, .. } => *provider = remap[provider.ix()],
+        Op::MakeClosure { .. } => {}
+        Op::CallClo { callee, .. } => *callee = remap[callee.ix()],
     }
 }
 
@@ -189,9 +191,11 @@ fn mark_op_uses(used: &mut [bool], lists: &[ValueId], op: &Op) {
         }
         Op::Free(v) | Op::Retain(v) | Op::Cow(v) => used[v.ix()] = true,
         Op::Release { value, .. } => used[value.ix()] = true,
-        Op::Call { args, .. } | Op::Intrinsic { args, .. } | Op::HostCall { args, .. } => {
-            mark_list(used, lists, args)
-        }
+        Op::Call { args, .. }
+        | Op::Intrinsic { args, .. }
+        | Op::HostCall { args, .. }
+        | Op::MakeClosure { captures: args, .. }
+        | Op::CallClo { args, .. } => mark_list(used, lists, args),
         Op::PushProv { provider, .. } => {
             used[provider.ix()] = true;
         }

@@ -204,6 +204,8 @@ opcodes! {
     PushProv = "pushprov", Abx, Reg, Unused, Prov;
     PopProv = "popprov", Abx, Unused, Unused, Unused;
     HostCall = "hostcall", Abx, Reg, Unused, UImm;
+    MkClo = "mkclo", Abx, Reg, Unused, UImm;
+    CallClo = "callclo", Abx, Reg, Unused, UImm;
     Ext = "ext", Abx, Unused, Unused, Payload;
 }
 

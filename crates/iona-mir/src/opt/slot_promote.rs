@@ -81,7 +81,10 @@ pub fn run(func: &mut Function) -> bool {
                 disqualify(&mut slot_eligible, &val_slot, v);
             }
             Op::Release { value, .. } => disqualify(&mut slot_eligible, &val_slot, value),
-            Op::Call { args, .. } | Op::Intrinsic { args, .. } | Op::HostCall { args, .. } => {
+            Op::Call { args, .. }
+            | Op::Intrinsic { args, .. }
+            | Op::HostCall { args, .. }
+            | Op::MakeClosure { captures: args, .. } => {
                 for &v in &func.lists[args.ix()] {
                     disqualify(&mut slot_eligible, &val_slot, v);
                 }
@@ -90,6 +93,12 @@ pub fn run(func: &mut Function) -> bool {
                 disqualify(&mut slot_eligible, &val_slot, provider);
             }
             Op::PopProv => {}
+            Op::CallClo { callee, args } => {
+                disqualify(&mut slot_eligible, &val_slot, callee);
+                for &v in &func.lists[args.ix()] {
+                    disqualify(&mut slot_eligible, &val_slot, v);
+                }
+            }
         }
     }
     for block in &func.blocks {

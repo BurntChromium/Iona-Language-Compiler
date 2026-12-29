@@ -643,6 +643,34 @@ impl<'a> Selector<'a> {
                 self.push(BcOp::HostCall, window as u8, 0, imm as i64);
                 self.results_from_window(res, window);
             }
+            Op::MakeClosure {
+                func: target,
+                captures,
+            } => {
+                let window = self.plan.window[index] as usize;
+                let caps = func.list(captures);
+                let moves: Vec<(Loc, Loc)> = caps
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &c)| (self.loc(c), Loc::Reg((window + 1 + i) as u8)))
+                    .collect();
+                self.parallel(&moves);
+                let imm = (u64::from(caps.len() as u32) << 16) | u64::from(target.0 & 0xffff);
+                self.push(BcOp::MkClo, window as u8, 0, imm as i64);
+                self.results_from_window(res, window);
+            }
+            Op::CallClo { callee, args } => {
+                let window = self.plan.window[index] as usize;
+                let args = func.list(args);
+                let mut moves = Vec::with_capacity(1 + args.len());
+                moves.push((self.loc(callee), Loc::Reg(window as u8)));
+                for (i, &a) in args.iter().enumerate() {
+                    moves.push((self.loc(a), Loc::Reg((window + 1 + i) as u8)));
+                }
+                self.parallel(&moves);
+                self.push(BcOp::CallClo, window as u8, 0, args.len() as i64);
+                self.results_from_window(res, window);
+            }
         }
     }
 

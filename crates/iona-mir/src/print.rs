@@ -382,6 +382,20 @@ fn print_op(module: &Module, function: &Function, op: &Op, out: &mut String) {
             args(module, function, function.list(a))
         )
         .unwrap(),
+        Op::MakeClosure { func, captures } => write!(
+            out,
+            "mkclo f{}({})",
+            func.0,
+            args(module, function, function.list(captures))
+        )
+        .unwrap(),
+        Op::CallClo { callee, args: a } => write!(
+            out,
+            "callclo v{}({})",
+            callee.0,
+            args(module, function, function.list(a))
+        )
+        .unwrap(),
     }
 }
 

@@ -170,6 +170,7 @@ impl ShapeTypes for Instances<'_> {
                 },
                 inner,
             ),
+            Ty::Fn => TyView::Other,
         }
     }
 
@@ -334,7 +335,7 @@ fn params_in_scope(m: &Module, ty: TyId, count: usize) -> bool {
             }
             Ty::Ref(_, inner) => stack.push(inner),
             Ty::Proj { of, .. } => stack.push(of),
-            Ty::Int | Ty::Data(_) => {}
+            Ty::Int | Ty::Data(_) | Ty::Fn => {}
         }
     }
     true
@@ -1086,6 +1087,40 @@ impl<'a> Checker<'a> {
                 }
                 for (op, ty) in ops.into_iter().zip(params) {
                     self.operand(op, ty, &targs)?;
+                }
+                Ok(())
+            }
+            Rvalue::MakeClosure(global, caps) => {
+                if global.ix() >= self.m.globals.len() {
+                    return Err(self.e(Code::Type, "a closure references a missing global"));
+                }
+                for op in self.f.operands_of(caps).to_vec() {
+                    if let Operand::Move(place) = op {
+                        if place.deref {
+                            return Err(self.e(Code::Mode, "a move out of a reference"));
+                        }
+                        self.require_full(place)?;
+                        self.consume(place);
+                    }
+                }
+                Ok(())
+            }
+            Rvalue::CallValue(callee, args) => {
+                if let Operand::Move(place) = callee {
+                    if place.deref {
+                        return Err(self.e(Code::Mode, "a move out of a reference"));
+                    }
+                    self.require_full(place)?;
+                    self.consume(place);
+                }
+                for op in self.f.operands_of(args).to_vec() {
+                    if let Operand::Move(place) = op {
+                        if place.deref {
+                            return Err(self.e(Code::Mode, "a move out of a reference"));
+                        }
+                        self.require_full(place)?;
+                        self.consume(place);
+                    }
                 }
                 Ok(())
             }

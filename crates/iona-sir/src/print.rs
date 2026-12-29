@@ -260,6 +260,7 @@ fn print_ty(m: &Module, ty: TyId, out: &mut String) {
             out.push_str("] ");
             print_ty(m, inner, out);
         }
+        Ty::Fn => out.push_str("Fn"),
     }
 }
 
@@ -627,6 +628,15 @@ fn print_rvalue(m: &Module, func: &Function, rv: Rvalue, out: &mut String) {
         }
         Rvalue::HostCall(resource, op, args) => {
             out.push_str(&format!("hostcall {resource}.{op}"));
+            print_operands(m, func, args, out);
+        }
+        Rvalue::MakeClosure(global, caps) => {
+            out.push_str(&format!("mkclo g{}", global.ix()));
+            print_operands(m, func, caps, out);
+        }
+        Rvalue::CallValue(callee, args) => {
+            out.push_str("callclo ");
+            print_operand(m, func, callee, out);
             print_operands(m, func, args, out);
         }
     }

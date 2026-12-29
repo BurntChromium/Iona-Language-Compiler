@@ -741,9 +741,35 @@ impl<'a, 'e> Walker<'a, 'e> {
                 self.vals.push(Val::Value);
             }
             Kind::Closure => {
-                let count = body.children(i).len();
-                for _ in 0..count {
+                let kids = body.children(i);
+                let is_once = match self.env.ty(body.ty[i]) {
+                    Ty::Fn(sig_id) => self.env.program.types.fn_sig(sig_id).once,
+                    _ => false,
+                };
+                for &cap in &kids {
                     let _ = self.pop();
+                    if !is_once && self.report {
+                        let cap_ty = body.ty[cap];
+                        let is_ref = matches!(self.env.ty(cap_ty), Ty::Ref(..));
+                        let is_strict = self.env.program.cap_of(cap_ty).is_strict();
+                        if is_ref || is_strict {
+                            let reason = if is_ref {
+                                "a reusable closure cannot capture a borrowed reference"
+                            } else {
+                                "a reusable closure cannot capture a linear (strict) value"
+                            };
+                            self.diags.push(
+                                iona_base::Diagnostic::new(iona_base::Code::NotCopyable, reason)
+                                    .with_primary(
+                                        body.origin[cap],
+                                        "captured here by a reusable closure",
+                                    )
+                                    .with_help(
+                                        "capture a non-strict value instead, or mark the closure `once fn`",
+                                    ),
+                            );
+                        }
+                    }
                 }
                 self.vals.push(Val::Value);
             }

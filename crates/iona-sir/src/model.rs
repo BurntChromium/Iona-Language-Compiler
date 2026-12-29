@@ -108,6 +108,8 @@ pub enum Ty {
         slot: u32,
         of: TyId,
     },
+    /// A first-class function value / closure handle (lowered to `mir::Ty::Ptr`).
+    Fn,
 }
 
 /// The type an implementation gives an associated type of its trait, for one data head: the type
@@ -376,6 +378,10 @@ pub enum Rvalue {
     Call(GlobalId, Range, Range, Range),
     /// A call to a declared host resource operation: `(resource, op, args)`.
     HostCall(u32, u32, Range),
+    /// Builds a closure value referencing `global` with captured operands.
+    MakeClosure(GlobalId, Range),
+    /// Indirect call through a closure value: `(callee, explicit_args)`.
+    CallValue(Operand, Range),
 }
 
 /// A resolved provider vtable for a [`Stmt::WithProvider`]: the resource id and the provider
@@ -651,7 +657,7 @@ impl Module {
             Ty::Data(d) => self.datas[d.ix()].owned,
             Ty::Apply(..) => self.applied.get(&ty).is_some_and(|a| a.owned),
             Ty::Param { .. } | Ty::Proj { .. } => true,
-            Ty::Int | Ty::Ref(..) => false,
+            Ty::Int | Ty::Ref(..) | Ty::Fn => false,
         }
     }
 
@@ -666,7 +672,7 @@ impl Module {
                 // uses `owned: true, strict: false` for Perceus-retainable `Cap::Value` types.
                 !self.datas.iter().any(|d| d.owned && !d.strict)
             }
-            Ty::Int | Ty::Ref(..) => false,
+            Ty::Int | Ty::Ref(..) | Ty::Fn => false,
         }
     }
 
@@ -786,7 +792,7 @@ impl Module {
     pub fn mentions_param(&self, ty: TyId) -> bool {
         match self.ty(ty) {
             Ty::Param { .. } => true,
-            Ty::Int | Ty::Data(_) => false,
+            Ty::Int | Ty::Data(_) | Ty::Fn => false,
             Ty::Ref(_, inner) => self.mentions_param(inner),
             Ty::Apply(head, arg) => self.mentions_param(head) || self.mentions_param(arg),
             Ty::Proj { of, .. } => self.mentions_param(of),
@@ -866,7 +872,7 @@ impl Module {
                     stack.push((t, true));
                     stack.push((of, false));
                 }
-                Ty::Int | Ty::Data(_) => {
+                Ty::Int | Ty::Data(_) | Ty::Fn => {
                     memo.insert(t, t);
                 }
             }
@@ -994,6 +1000,7 @@ impl Module {
                 let args: Vec<String> = args.into_iter().map(|a| self.show(a)).collect();
                 format!("{}[{}]", self.show(head), args.join(", "))
             }
+            Ty::Fn => "Fn".to_string(),
         }
     }
 

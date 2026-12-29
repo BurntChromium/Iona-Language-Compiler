@@ -56,7 +56,7 @@ pub fn access_width(m: &sir::Module, ty: sir::TyId) -> Width {
 pub fn repr(m: &sir::Module, ty: sir::TyId) -> Ty {
     match m.ty(ty) {
         sir::Ty::Int => Ty::I64,
-        sir::Ty::Ref(..) => Ty::Ptr,
+        sir::Ty::Ref(..) | sir::Ty::Fn => Ty::Ptr,
         sir::Ty::Data(d) => {
             // A buffer is a heap object, whatever its elements: it never reads as a tag.
             if m.is_buffer(d) {
@@ -221,7 +221,7 @@ impl<'a> Ctx<'a> {
 fn desc_ty(m: &sir::Module, ty: sir::TyId) -> DescTy {
     match m.ty(ty) {
         sir::Ty::Int => DescTy::Int,
-        sir::Ty::Ref(..) => DescTy::Ref,
+        sir::Ty::Ref(..) | sir::Ty::Fn => DescTy::Ref,
         // A byte is a word of 8 bits: it is printed as an unsigned byte, not a tagged Int.
         sir::Ty::Data(d) if m.is_byte_data(d) => DescTy::Byte,
         // A string is printed as its text, not as the record that holds its bytes.

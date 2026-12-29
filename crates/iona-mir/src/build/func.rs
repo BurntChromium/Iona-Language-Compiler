@@ -338,7 +338,15 @@ fn plan(sir: &sir::Module, f: &sir::Function) -> Plan {
                     Rvalue::Use(op) => count_use(&mut uses, op),
                     Rvalue::Widen(w) => count_use(&mut uses, w.src),
                     Rvalue::Borrow(_, p) => uses[p.local.ix()] += 1,
-                    Rvalue::Construct(_, _, args) | Rvalue::HostCall(_, _, args) => {
+                    Rvalue::Construct(_, _, args)
+                    | Rvalue::HostCall(_, _, args)
+                    | Rvalue::MakeClosure(_, args) => {
+                        for &op in f.operands_of(args) {
+                            count_use(&mut uses, op);
+                        }
+                    }
+                    Rvalue::CallValue(callee, args) => {
+                        count_use(&mut uses, callee);
                         for &op in f.operands_of(args) {
                             count_use(&mut uses, op);
                         }
@@ -1655,8 +1663,10 @@ impl<'c, 'a> Lower<'c, 'a> {
                     }
                 }
             }
-            Rvalue::HostCall(_, _, _) => {
-                unreachable!("HostCall is lowered in Stmt::Assign with dst type")
+            Rvalue::HostCall(_, _, _) | Rvalue::MakeClosure(_, _) | Rvalue::CallValue(_, _) => {
+                unreachable!(
+                    "HostCall/MakeClosure/CallValue are lowered in Stmt::Assign with dst type"
+                )
             }
         }
     }
@@ -1685,6 +1695,32 @@ impl<'c, 'a> Lower<'c, 'a> {
                         },
                         &[out],
                     );
+                    out
+                } else if let Rvalue::MakeClosure(global, caps) = rv {
+                    let vals = self.operands(caps)?;
+                    let func = match self.sir().globals[global.ix()].def {
+                        sir::GlobalDef::Fn(fid) => FuncId(fid.0),
+                        _ => return self.err("a closure references a non-function global"),
+                    };
+                    let out = self.e.value(Ty::Ptr);
+                    let list = self.e.list(&vals);
+                    self.e.inst(
+                        self.block,
+                        Op::MakeClosure {
+                            func,
+                            captures: list,
+                        },
+                        &[out],
+                    );
+                    out
+                } else if let Rvalue::CallValue(callee_op, args) = rv {
+                    let callee = self.operand_as(callee_op, None)?;
+                    let vals = self.operands(args)?;
+                    let ret = repr(self.sir(), self.place_ty(dst));
+                    let out = self.e.value(ret);
+                    let list = self.e.list(&vals);
+                    self.e
+                        .inst(self.block, Op::CallClo { callee, args: list }, &[out]);
                     out
                 } else if let Rvalue::Use(op) = rv {
                     let dst_ty = self.place_ty(dst);

@@ -267,6 +267,7 @@ impl Mono<'_> {
                 let id = self.data_instance(d, args)?;
                 self.out.intern(Ty::Data(id))
             }
+            Ty::Fn => self.out.intern(Ty::Fn),
         };
         self.memo.insert(t, out);
         Ok(out)
@@ -516,6 +517,16 @@ impl Mono<'_> {
                     func.stmts[i] = Stmt::Assign {
                         dst,
                         rv: Rvalue::Call(callee, Range::default(), ops, Range::default()),
+                    };
+                }
+                Stmt::Assign {
+                    dst,
+                    rv: Rvalue::MakeClosure(g, caps),
+                } => {
+                    let callee = self.call_global(g, Range::default(), Vec::new(), source)?;
+                    func.stmts[i] = Stmt::Assign {
+                        dst,
+                        rv: Rvalue::MakeClosure(callee, caps),
                     };
                 }
                 // A widening's data types are non-generic, so they are the output's data types.

@@ -910,10 +910,7 @@ impl<'a> Lowering<'a> {
                     break self.m.intern(Ty::Data(data));
                 }
                 CoreTy::Fn(_) => {
-                    return Err(bug(
-                        "a function value type reached SIR lowering before Phase 2",
-                        String::new(),
-                    ));
+                    break self.m.intern(Ty::Fn);
                 }
             }
         };
@@ -1274,12 +1271,14 @@ impl<'a> Lowering<'a> {
                 self.tasks.push(Task::WithStart(i));
                 self.tasks.push(Task::Visit(kids[0]));
             }
-            Kind::FnRef | Kind::Closure | Kind::CallValue => {
-                return Err(LowerError::Unsupported {
-                    what: "a first-class function value or closure",
-                    span: body.origin[i],
-                    item: "10f",
-                });
+            Kind::FnRef => {
+                self.tasks.push(Task::Finish(i));
+            }
+            Kind::Closure | Kind::CallValue => {
+                self.tasks.push(Task::Finish(i));
+                for child in body.children(i).into_iter().rev() {
+                    self.tasks.push(Task::Visit(child));
+                }
             }
             Kind::LetIntro | Kind::ArmIntro | Kind::PVar | Kind::PLit | Kind::PCtor => {
                 return Err(bug(
@@ -1306,6 +1305,72 @@ impl<'a> Lowering<'a> {
     fn finish_kind(&mut self, i: usize) -> Result<(), LowerError> {
         let body = self.body();
         match body.kind[i] {
+            Kind::FnRef => {
+                let callee = body.payload[i] as usize;
+                let global = self.global_of[callee].ok_or_else(|| {
+                    bug("a fn ref names a definition with no global", String::new())
+                })?;
+                let ty = self.ty(body.ty[i])?;
+                let roots = self.roots_of(i, ty)?;
+                let t = self.temp(ty, roots);
+                self.emit(
+                    Stmt::Assign {
+                        dst: whole(t),
+                        rv: Rvalue::MakeClosure(global, Range::default()),
+                    },
+                    i,
+                );
+                self.vals.push(Val {
+                    op: Operand::Move(whole(t)),
+                    ty,
+                });
+                return Ok(());
+            }
+            Kind::Closure => {
+                let n = body.children(i).len();
+                let caps = self.pop_operands(n)?;
+                let callee = body.payload[i] as usize;
+                let global = self.global_of[callee].ok_or_else(|| {
+                    bug("a closure names a definition with no global", String::new())
+                })?;
+                let ty = self.ty(body.ty[i])?;
+                let roots = self.roots_of(i, ty)?;
+                let range = self.operand_range(&caps);
+                let t = self.temp(ty, roots);
+                self.emit(
+                    Stmt::Assign {
+                        dst: whole(t),
+                        rv: Rvalue::MakeClosure(global, range),
+                    },
+                    i,
+                );
+                self.vals.push(Val {
+                    op: Operand::Move(whole(t)),
+                    ty,
+                });
+                return Ok(());
+            }
+            Kind::CallValue => {
+                let n = body.children(i).len();
+                let mut all = self.pop_operands(n)?;
+                let callee = all.remove(0);
+                let ty = self.ty(body.ty[i])?;
+                let roots = self.roots_of(i, ty)?;
+                let range = self.operand_range(&all);
+                let t = self.temp(ty, roots);
+                self.emit(
+                    Stmt::Assign {
+                        dst: whole(t),
+                        rv: Rvalue::CallValue(callee, range),
+                    },
+                    i,
+                );
+                self.vals.push(Val {
+                    op: Operand::Move(whole(t)),
+                    ty,
+                });
+                return Ok(());
+            }
             Kind::Call => {
                 let n = body.children(i).len();
                 let args = self.pop_operands(n)?;

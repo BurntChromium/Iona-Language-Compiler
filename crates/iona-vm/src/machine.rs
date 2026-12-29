@@ -103,6 +103,9 @@ struct Machine<'p> {
     frames: Vec<Frame>,
     /// Dynamic stack of active host resource providers installed by `with`.
     providers: Vec<ProviderFrame>,
+    /// Runtime closure values `(func_id, captured_words)`. Handle is the index as `u64`.
+    // TODO: move closures onto `self.heap` with RC drop glue once closure escape analysis lands.
+    closures: Vec<(u32, Vec<u64>)>,
     /// The serial the next frame or tail call takes. It wraps, so a stale slot pointer is
     /// detected until 256 further serials have been handed out.
     serial: u8,
@@ -158,6 +161,7 @@ pub fn run_function_consuming<T>(
         slots: Vec::new(),
         frames: Vec::new(),
         providers: Vec::new(),
+        closures: Vec::new(),
         serial: 0,
         budget: limits.budget,
     };
@@ -898,6 +902,95 @@ impl<'p> Machine<'p> {
                     self.regs[arg_base + i] = self.regs[arg_base + i - 1];
                 }
                 self.regs[arg_base] = provider_val;
+                self.tick()?;
+                self.top()?.pc = frame.pc;
+                self.enter(callee, arg_base, None)?;
+                *frame = *self
+                    .frames
+                    .last()
+                    .ok_or_else(|| internal("no frame is running"))?;
+            }
+            Op::MkClo => {
+                let packed = insn.x as u32;
+                let func_id = packed & 0xffff;
+                let cap_count = (packed >> 16) as usize;
+                let win = base + usize::from(insn.a);
+                let end = win.checked_add(1 + cap_count).ok_or_else(|| {
+                    stop(
+                        StopCode::StackExhausted,
+                        "registers",
+                        self.limits.registers as u64,
+                    )
+                })?;
+                if end > self.regs.len() {
+                    return Err(Fault::BadCall {
+                        value: u64::from(func_id),
+                    }
+                    .into());
+                }
+                let mut caps = Vec::with_capacity(cap_count);
+                for i in 0..cap_count {
+                    caps.push(self.regs[win + 1 + i]);
+                }
+                let handle = self.closures.len() as u64;
+                self.closures.push((func_id, caps));
+                self.regs[win] = handle;
+            }
+            Op::CallClo => {
+                let explicit_argc = insn.x as usize;
+                let arg_base = base + usize::from(insn.a);
+                let raw = self.regs[arg_base];
+                let handle = usize::try_from(raw).map_err(|_| Fault::BadCall { value: raw })?;
+                let Some((callee, caps)) = self.closures.get(handle).cloned() else {
+                    return Err(Fault::BadCall { value: raw }.into());
+                };
+                let total_params = explicit_argc.checked_add(caps.len()).ok_or_else(|| {
+                    stop(
+                        StopCode::StackExhausted,
+                        "registers",
+                        self.limits.registers as u64,
+                    )
+                })?;
+                let src_len = explicit_argc.checked_add(1).ok_or_else(|| {
+                    stop(
+                        StopCode::StackExhausted,
+                        "registers",
+                        self.limits.registers as u64,
+                    )
+                })?;
+                let needed = arg_base
+                    .checked_add(total_params.max(src_len))
+                    .ok_or_else(|| {
+                        stop(
+                            StopCode::StackExhausted,
+                            "registers",
+                            self.limits.registers as u64,
+                        )
+                    })?;
+                if needed > self.limits.registers {
+                    return Err(stop(
+                        StopCode::StackExhausted,
+                        "registers",
+                        self.limits.registers as u64,
+                    ));
+                }
+                if self.regs.len() < needed {
+                    self.regs.resize(needed, 0);
+                }
+                // Shift explicit args left over the closure handle slot.
+                for i in 0..explicit_argc {
+                    self.regs[arg_base + i] = self.regs[arg_base + 1 + i];
+                }
+                // Append captured values into trailing parameter slots.
+                for (i, cap) in caps.into_iter().enumerate() {
+                    self.regs[arg_base + explicit_argc + i] = cap;
+                }
+                if (callee as usize) >= self.program.verified.unit.functions.len() {
+                    return Err(Fault::BadCall {
+                        value: u64::from(callee),
+                    }
+                    .into());
+                }
                 self.tick()?;
                 self.top()?.pc = frame.pc;
                 self.enter(callee, arg_base, None)?;

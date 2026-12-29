@@ -160,7 +160,11 @@ pub fn plan(func: &Function, cfg: &Cfg) -> Plan {
         for (k, inst) in func.block_insts(b).iter().enumerate() {
             let index = block.insts.start + k as u32;
             match inst.op {
-                Op::Call { .. } | Op::Intrinsic { .. } | Op::HostCall { .. } => {
+                Op::Call { .. }
+                | Op::Intrinsic { .. }
+                | Op::HostCall { .. }
+                | Op::MakeClosure { .. }
+                | Op::CallClo { .. } => {
                     window_width = window_width.max(inst.window_width());
                     calls.push((2 * (header[b.ix()] + 1 + k as u32), index));
                 }
@@ -335,7 +339,12 @@ pub fn plan(func: &Function, cfg: &Cfg) -> Plan {
         }
     }
     for (index, inst) in func.insts.iter().enumerate() {
-        if let Op::Call { .. } | Op::Intrinsic { .. } | Op::HostCall { .. } = inst.op {
+        if let Op::Call { .. }
+        | Op::Intrinsic { .. }
+        | Op::HostCall { .. }
+        | Op::MakeClosure { .. }
+        | Op::CallClo { .. } = inst.op
+        {
             regs = regs.max(window[index] as usize + inst.window_width());
         }
     }

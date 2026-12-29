@@ -250,6 +250,9 @@ impl<'m> Eval<'m> {
             Rvalue::HostCall(_, _, _) => {
                 return Err("host calls are not modeled by the property interpreter".to_owned());
             }
+            Rvalue::MakeClosure(_, _) | Rvalue::CallValue(_, _) => {
+                return Err("closures are not modeled by the property interpreter".to_owned());
+            }
         })
     }
 
