@@ -33,8 +33,50 @@ fn quoted(module: &Module, sym: Sym) -> Cow<'_, str> {
     }
 }
 
+/// Returns a clone with duplicate function names disambiguated when any two functions share a
+/// symbol, so printed MIR always parses back.
+fn with_unique_fn_names(module: &Module) -> Cow<'_, Module> {
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let has_dup = module
+        .functions
+        .iter()
+        .any(|f| !seen.insert(module.name(f.name)));
+    if !has_dup {
+        return Cow::Borrowed(module);
+    }
+    let mut cloned = module.clone();
+    let mut used: std::collections::HashSet<String> = cloned
+        .functions
+        .iter()
+        .map(|f| cloned.name(f.name).to_owned())
+        .collect();
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for i in 0..cloned.functions.len() {
+        let base = cloned.name(cloned.functions[i].name).to_owned();
+        let entry = counts.entry(base.clone()).or_insert(0);
+        *entry += 1;
+        if *entry == 1 {
+            continue;
+        }
+        let mut n = *entry;
+        let fresh = loop {
+            let candidate = format!("{base}_{n}");
+            if used.insert(candidate.clone()) {
+                break candidate;
+            }
+            n += 1;
+        };
+        let sym = Sym(cloned.symbols.len() as u32);
+        cloned.symbols.push(fresh);
+        cloned.functions[i].name = sym;
+    }
+    Cow::Owned(cloned)
+}
+
 /// The textual form of a module.
 pub fn print(module: &Module) -> String {
+    let module = with_unique_fn_names(module);
+    let module = module.as_ref();
     let mut out = String::new();
     writeln!(out, "module {}", module.name).unwrap();
     for layout in &module.layouts {
