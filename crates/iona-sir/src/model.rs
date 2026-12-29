@@ -772,6 +772,16 @@ impl Module {
         self.datas[data.ix()].lang == Some(Lang::Byte)
     }
 
+    /// Whether a type is the unsigned 64-bit integer primitive (`lang "u64"`).
+    pub fn is_u64(&self, id: TyId) -> bool {
+        matches!(self.ty(id), Ty::Data(d) if self.is_u64_data(d))
+    }
+
+    /// Whether a data type is the unsigned 64-bit integer primitive.
+    pub fn is_u64_data(&self, data: DataId) -> bool {
+        self.datas[data.ix()].lang == Some(Lang::U64)
+    }
+
     /// Whether a data type is the string: its value is a record of the bytes it is made of, which the
     /// printer reads as text.
     pub fn is_string_data(&self, data: DataId) -> bool {

@@ -1,0 +1,45 @@
+// Low-level unsigned 64-bit integer primitive and bitwise/wrapping intrinsics.
+// Intended primarily for standard-library internals (PRNG, hashing, bitsets).
+// Wrapping arithmetic is explicitly prefixed with `wrapping_`, and shifts mask
+// the shift amount to `0..64` so every operation is total.
+import std.bool with Bool
+
+lang "u64" pub type U64 {}
+
+// Converts an `Int` to `U64` by keeping its lowest 64 bits (two's complement).
+pub fn u64_from_int (n : Int) -> U64
+
+// Converts a `U64` to its exact unsigned `Int` value in `0..2^64`.
+pub fn u64_to_int (x : U64) -> Int
+
+// Constructs a `U64` from two 32-bit halves `(hi << 32) | (lo & 0xffffffff)`.
+// Handy for defining full 64-bit constants without exceeding signed integer literal bounds.
+pub fn u64_from_pair (hi : Int) (lo : Int) -> U64 = {
+  let mask = u64_from_int 4294967295
+  let h = u64_shl (u64_and (u64_from_int hi) mask) (u64_from_int 32)
+  let l = u64_and (u64_from_int lo) mask
+  u64_or h l
+}
+
+// Wrapping 64-bit arithmetic.
+pub fn u64_wrapping_add (a : U64) (b : U64) -> U64
+pub fn u64_wrapping_sub (a : U64) (b : U64) -> U64
+pub fn u64_wrapping_mul (a : U64) (b : U64) -> U64
+
+// Bitwise operations.
+pub fn u64_and (a : U64) (b : U64) -> U64
+pub fn u64_or (a : U64) (b : U64) -> U64
+pub fn u64_xor (a : U64) (b : U64) -> U64
+pub fn u64_not (a : U64) -> U64
+
+// Bit shifts (shift amount masked to `0..64`).
+pub fn u64_shl (a : U64) (shift : U64) -> U64
+pub fn u64_shr (a : U64) (shift : U64) -> U64
+
+// 64x64 -> 128-bit multiply folded by XORing the low and high 64-bit halves.
+// Core mixing primitive for FoldHash and WyRand.
+pub fn u64_fold_mul (a : U64) (b : U64) -> U64
+
+// Unsigned comparisons.
+pub fn u64_eq (a : U64) (b : U64) -> Bool
+pub fn u64_lt (a : U64) (b : U64) -> Bool

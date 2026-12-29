@@ -39,11 +39,13 @@ pub enum Lang {
     NonZeroInt,
     /// Two disjoint slices produced by `slice_split_mut`.
     Split,
+    /// The unsigned 64-bit integer: a primitive of plain 64-bit words.
+    U64,
 }
 
 impl Lang {
     /// Every role the core reads, in declaration order.
-    pub const ALL: [Lang; 11] = [
+    pub const ALL: [Lang; 12] = [
         Lang::Unit,
         Lang::Bool,
         Lang::Never,
@@ -55,6 +57,7 @@ impl Lang {
         Lang::String,
         Lang::NonZeroInt,
         Lang::Split,
+        Lang::U64,
     ];
 
     /// The shared role this one is.
@@ -71,6 +74,7 @@ impl Lang {
             Lang::String => LangRole::String,
             Lang::NonZeroInt => LangRole::NonZeroInt,
             Lang::Split => LangRole::Split,
+            Lang::U64 => LangRole::U64,
         }
     }
 
@@ -86,6 +90,7 @@ impl Lang {
                 | Lang::String
                 | Lang::NonZeroInt
                 | Lang::Split
+                | Lang::U64
         )
     }
 

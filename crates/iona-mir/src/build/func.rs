@@ -175,7 +175,21 @@ fn intrinsic_op(prim: Primitive, args: &[ValueId]) -> Option<Op> {
         | Primitive::SliceSplitMut
         | Primitive::BytesCompare
         | Primitive::ByteToInt
-        | Primitive::ByteFromInt => None,
+        | Primitive::ByteFromInt
+        | Primitive::U64FromInt
+        | Primitive::U64ToInt
+        | Primitive::U64WrappingAdd
+        | Primitive::U64WrappingSub
+        | Primitive::U64WrappingMul
+        | Primitive::U64And
+        | Primitive::U64Or
+        | Primitive::U64Xor
+        | Primitive::U64Not
+        | Primitive::U64Shl
+        | Primitive::U64Shr
+        | Primitive::U64FoldMul
+        | Primitive::U64Eq
+        | Primitive::U64Lt => None,
     }
 }
 
@@ -1610,6 +1624,74 @@ impl<'c, 'a> Lower<'c, 'a> {
                             )[0];
                             self.release_int(vals[0]);
                             return Ok(out);
+                        }
+                        if prim == Primitive::U64FromInt {
+                            let out = crate::build::glue::intrinsic_call(
+                                self.cx,
+                                &mut self.e,
+                                self.block,
+                                Runtime::IntToU64,
+                                &[vals[0]],
+                                Ty::I64,
+                            )[0];
+                            self.release_int(vals[0]);
+                            return Ok(out);
+                        }
+                        if prim == Primitive::U64ToInt {
+                            let out = crate::build::glue::intrinsic_call(
+                                self.cx,
+                                &mut self.e,
+                                self.block,
+                                Runtime::IntFromU64,
+                                &[vals[0]],
+                                Ty::I64,
+                            )[0];
+                            return Ok(out);
+                        }
+                        if prim == Primitive::U64FoldMul {
+                            let out = crate::build::glue::intrinsic_call(
+                                self.cx,
+                                &mut self.e,
+                                self.block,
+                                Runtime::U64FoldMul,
+                                &[vals[0], vals[1]],
+                                Ty::I64,
+                            )[0];
+                            return Ok(out);
+                        }
+                        if prim == Primitive::U64Not {
+                            return Ok(self.e.op1(
+                                self.block,
+                                Ty::I64,
+                                Op::Un {
+                                    op: UnOp::Not,
+                                    a: vals[0],
+                                },
+                            ));
+                        }
+                        let u64_bin = match prim {
+                            Primitive::U64WrappingAdd => Some(BinOp::Add),
+                            Primitive::U64WrappingSub => Some(BinOp::Sub),
+                            Primitive::U64WrappingMul => Some(BinOp::Mul),
+                            Primitive::U64And => Some(BinOp::And),
+                            Primitive::U64Or => Some(BinOp::Or),
+                            Primitive::U64Xor => Some(BinOp::Xor),
+                            Primitive::U64Shl => Some(BinOp::Shl),
+                            Primitive::U64Shr => Some(BinOp::Shr),
+                            Primitive::U64Eq => Some(BinOp::Eq),
+                            Primitive::U64Lt => Some(BinOp::Ltu),
+                            _ => None,
+                        };
+                        if let Some(op) = u64_bin {
+                            return Ok(self.e.op1(
+                                self.block,
+                                Ty::I64,
+                                Op::Bin {
+                                    op,
+                                    a: vals[0],
+                                    b: vals[1],
+                                },
+                            ));
                         }
                         if let Some(rt) = int_runtime(prim) {
                             let out = crate::build::glue::intrinsic_call(

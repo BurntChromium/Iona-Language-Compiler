@@ -24,6 +24,10 @@ pub(crate) fn source(name: &str) -> Option<(&'static str, &'static str)> {
             "std/internals/buffers.iona",
             include_str!("../../../std/internals/buffers.iona"),
         ),
+        "std.internals.bits" => (
+            "std/internals/bits.iona",
+            include_str!("../../../std/internals/bits.iona"),
+        ),
         _ => return None,
     })
 }

@@ -153,6 +153,8 @@ pub enum DescTy {
     Str,
     /// A byte: an 8-bit unsigned integer stored unboxed in `[0, 255]`.
     Byte,
+    /// An unsigned 64-bit integer stored unboxed as one 64-bit word.
+    U64,
 }
 
 impl DescTy {
@@ -164,6 +166,8 @@ impl DescTy {
     pub const STR_WORD: &'static str = "str";
     /// The word that names the byte type in the textual forms.
     pub const BYTE_WORD: &'static str = "byte";
+    /// The word that names the unsigned 64-bit integer type in the textual forms.
+    pub const U64_WORD: &'static str = "u64";
 
     /// The scalar or reference type a word names, if it is one of the keywords. A data type is
     /// named by its declaration, not by a keyword.
@@ -173,6 +177,7 @@ impl DescTy {
             Self::REF_WORD => Some(DescTy::Ref),
             Self::STR_WORD => Some(DescTy::Str),
             Self::BYTE_WORD => Some(DescTy::Byte),
+            Self::U64_WORD => Some(DescTy::U64),
             _ => None,
         }
     }

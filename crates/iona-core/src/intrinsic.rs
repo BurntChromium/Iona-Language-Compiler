@@ -55,6 +55,20 @@ pub enum Primitive {
     SliceSplitMut,
     ByteToInt,
     ByteFromInt,
+    U64FromInt,
+    U64ToInt,
+    U64WrappingAdd,
+    U64WrappingSub,
+    U64WrappingMul,
+    U64And,
+    U64Or,
+    U64Xor,
+    U64Not,
+    U64Shl,
+    U64Shr,
+    U64FoldMul,
+    U64Eq,
+    U64Lt,
 }
 
 /// The shape of a type an intrinsic takes or returns. A scalar is what the runtime computes on
@@ -90,6 +104,8 @@ pub enum Shape {
     Split,
     /// `Byte`: an 8-bit unsigned integer value.
     Byte,
+    /// `U64`: a 64-bit unsigned integer value.
+    U64,
 }
 
 /// One row of the table: an intrinsic's identity, name and signature.
@@ -253,6 +269,90 @@ pub const TABLE: &[Row] = &[
         name: "byte_from_int",
         params: &[Shape::Scalar(Int)],
         ret: Shape::Byte,
+    },
+    Row {
+        prim: Primitive::U64FromInt,
+        name: "u64_from_int",
+        params: &[Shape::Scalar(Int)],
+        ret: Shape::U64,
+    },
+    Row {
+        prim: Primitive::U64ToInt,
+        name: "u64_to_int",
+        params: &[Shape::U64],
+        ret: Shape::Scalar(Int),
+    },
+    Row {
+        prim: Primitive::U64WrappingAdd,
+        name: "u64_wrapping_add",
+        params: &[Shape::U64, Shape::U64],
+        ret: Shape::U64,
+    },
+    Row {
+        prim: Primitive::U64WrappingSub,
+        name: "u64_wrapping_sub",
+        params: &[Shape::U64, Shape::U64],
+        ret: Shape::U64,
+    },
+    Row {
+        prim: Primitive::U64WrappingMul,
+        name: "u64_wrapping_mul",
+        params: &[Shape::U64, Shape::U64],
+        ret: Shape::U64,
+    },
+    Row {
+        prim: Primitive::U64And,
+        name: "u64_and",
+        params: &[Shape::U64, Shape::U64],
+        ret: Shape::U64,
+    },
+    Row {
+        prim: Primitive::U64Or,
+        name: "u64_or",
+        params: &[Shape::U64, Shape::U64],
+        ret: Shape::U64,
+    },
+    Row {
+        prim: Primitive::U64Xor,
+        name: "u64_xor",
+        params: &[Shape::U64, Shape::U64],
+        ret: Shape::U64,
+    },
+    Row {
+        prim: Primitive::U64Not,
+        name: "u64_not",
+        params: &[Shape::U64],
+        ret: Shape::U64,
+    },
+    Row {
+        prim: Primitive::U64Shl,
+        name: "u64_shl",
+        params: &[Shape::U64, Shape::U64],
+        ret: Shape::U64,
+    },
+    Row {
+        prim: Primitive::U64Shr,
+        name: "u64_shr",
+        params: &[Shape::U64, Shape::U64],
+        ret: Shape::U64,
+    },
+    Row {
+        prim: Primitive::U64FoldMul,
+        name: "u64_fold_mul",
+        params: &[Shape::U64, Shape::U64],
+        ret: Shape::U64,
+    },
+    Row {
+        prim: Primitive::U64Eq,
+        name: "u64_eq",
+        params: &[Shape::U64, Shape::U64],
+        ret: Shape::Scalar(Bool),
+    },
+    Row {
+        prim: Primitive::U64Lt,
+        name: "u64_lt",
+        params: &[Shape::U64, Shape::U64],
+        ret: Shape::Scalar(Bool),
     },
     Row {
         prim: Primitive::Add,
@@ -538,6 +638,7 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
                 _ => false,
             },
             Shape::Byte => types.is_role(ty, Lang::Byte),
+            Shape::U64 => types.is_role(ty, Lang::U64),
         }
     }
 
@@ -706,6 +807,7 @@ fn shape_name(shape: Shape) -> &'static str {
         Shape::ResultBuf => "Result[Unit, Buf[T]]",
         Shape::Split => "Split[T]",
         Shape::Byte => "Byte",
+        Shape::U64 => "U64",
     }
 }
 

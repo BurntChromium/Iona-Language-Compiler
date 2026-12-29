@@ -68,6 +68,16 @@ impl BigInt {
         }
     }
 
+    pub fn from_u64(value: u64) -> Self {
+        if value == 0 {
+            return Self::zero();
+        }
+        BigInt {
+            neg: false,
+            limbs: vec![value],
+        }
+    }
+
     /// Constructs a `BigInt` from a signed 128-bit integer.
     pub fn from_i128(value: i128) -> Self {
         if value == 0 {
@@ -132,6 +142,20 @@ impl BigInt {
             Some(lo) => {
                 let b = (lo & 0xff) as u8;
                 if self.neg { b.wrapping_neg() } else { b }
+            }
+        }
+    }
+
+    /// Low 64 bits in two's complement (matching wrapping `u64` truncation).
+    pub fn low_u64(&self) -> u64 {
+        match self.limbs.first().copied() {
+            None => 0,
+            Some(lo) => {
+                if self.neg {
+                    lo.wrapping_neg()
+                } else {
+                    lo
+                }
             }
         }
     }

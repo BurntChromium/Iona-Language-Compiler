@@ -198,7 +198,7 @@ fn check_lang_shapes(program: &Program, diags: &mut Vec<Diagnostic>) -> bool {
         let (count, shape) = match lang {
             Lang::Unit => (1, "exactly one constructor, with no fields"),
             Lang::Bool => (2, "exactly two constructors, with no fields, false first"),
-            Lang::Never | Lang::Buf | Lang::Slice | Lang::Byte => (0, "no constructors"),
+            Lang::Never | Lang::Buf | Lang::Slice | Lang::Byte | Lang::U64 => (0, "no constructors"),
             Lang::String | Lang::NonZeroInt | Lang::Split => (
                 1,
                 "exactly one record constructor, with the bytes it is made of",

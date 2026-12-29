@@ -68,6 +68,12 @@ pub enum Runtime {
     IntRetain = 26,
     /// Perceus release for a tagged `Int` (no-op when `LSB = 1`, else `heap.release`/free).
     IntRelease = 27,
+    /// Converts a tagged `Int` or heap `BigInt` (borrowed) to raw low 64 bits (`u64`).
+    IntToU64 = 28,
+    /// Encodes a raw unsigned 64-bit integer (`u64`) as tagged `i63` or heap `BigInt` (`rc == 1`).
+    IntFromU64 = 29,
+    /// 64×64→128-bit multiply folded by XOR of low and high 64-bit halves (for FoldHash/WyRand).
+    U64FoldMul = 30,
 }
 
 use Word::{Elem, Int, Ptr};
@@ -289,6 +295,30 @@ pub const TABLE: &[(Runtime, &str, Signature)] = &[
         Signature {
             params: &[Int],
             results: &[],
+        },
+    ),
+    (
+        Runtime::IntToU64,
+        "int_to_u64",
+        Signature {
+            params: &[Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::IntFromU64,
+        "int_from_u64",
+        Signature {
+            params: &[Int],
+            results: &[Int],
+        },
+    ),
+    (
+        Runtime::U64FoldMul,
+        "u64_fold_mul",
+        Signature {
+            params: &[Int, Int],
+            results: &[Int],
         },
     ),
 ];

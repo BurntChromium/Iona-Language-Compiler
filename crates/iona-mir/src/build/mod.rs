@@ -224,6 +224,7 @@ fn desc_ty(m: &sir::Module, ty: sir::TyId) -> DescTy {
         sir::Ty::Ref(..) | sir::Ty::Fn => DescTy::Ref,
         // A byte is a word of 8 bits: it is printed as an unsigned byte, not a tagged Int.
         sir::Ty::Data(d) if m.is_byte_data(d) => DescTy::Byte,
+        sir::Ty::Data(d) if m.is_u64_data(d) => DescTy::U64,
         // A string is printed as its text, not as the record that holds its bytes.
         sir::Ty::Data(d) if m.is_string_data(d) => DescTy::Str,
         sir::Ty::Data(d) => DescTy::Data(d.0),

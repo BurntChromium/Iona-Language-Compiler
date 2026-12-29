@@ -1460,6 +1460,47 @@ impl<'p> Machine<'p> {
                 let x = self.get(base, a);
                 self.heap.release_int(x).ok_or(Access::Dropped)?;
             }
+            Runtime::IntToU64 => {
+                let x = self.get(base, a);
+                let out = match eval::untag_i63(x) {
+                    Some(n) => n as u64,
+                    None => {
+                        let bx = self
+                            .heap
+                            .decode_int(x)
+                            .ok_or_else(|| internal("invalid tagged Int operand"))?;
+                        bx.low_u64()
+                    }
+                };
+                self.set(base, a, out);
+            }
+            Runtime::IntFromU64 => {
+                let raw = self.get(base, a);
+                let out = if raw <= (iona_bc::bigint::I63_MAX as u64) {
+                    eval::tag_i63(raw as i64).expect("raw <= I63_MAX fits in tagged i63")
+                } else {
+                    let big = iona_bc::bigint::BigInt::from_u64(raw);
+                    match self.heap.encode_int(&big) {
+                        Ok(word) => word,
+                        Err(Refused::Bytes { limit }) => {
+                            return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
+                        }
+                        Err(Refused::Size { limit }) => {
+                            return Err(stop(StopCode::HeapExhausted, "object bytes", limit));
+                        }
+                        Err(Refused::Objects { limit }) => {
+                            return Err(stop(StopCode::HeapExhausted, "heap objects", limit as u64));
+                        }
+                    }
+                };
+                self.set(base, a, out);
+            }
+            Runtime::U64FoldMul => {
+                let x = self.get(base, a);
+                let y = self.get(base, a + 1);
+                let p = u128::from(x) * u128::from(y);
+                self.set(base, a, (p as u64) ^ ((p >> 64) as u64));
+            }
             Runtime::BufAt => {
                 // A reference to the element at an index below the fill mark: the element's word
                 // inside the buffer's object, so a load or store through it is checked like any

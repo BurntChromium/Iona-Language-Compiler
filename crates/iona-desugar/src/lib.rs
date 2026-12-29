@@ -285,6 +285,7 @@ impl<'r> Ds<'r> {
         let buf = found(iona_resolve::Lang::Buf);
         let slice = found(iona_resolve::Lang::Slice);
         let byte = found(iona_resolve::Lang::Byte);
+        let u64_ty = found(iona_resolve::Lang::U64);
         let string = found(iona_resolve::Lang::String);
         let nonzero = found(iona_resolve::Lang::NonZeroInt);
         let split = found(iona_resolve::Lang::Split);
@@ -303,6 +304,9 @@ impl<'r> Ds<'r> {
         }
         if let Some(byte) = byte {
             self.program.lang.set(CoreLang::Byte, byte);
+        }
+        if let Some(u64_ty) = u64_ty {
+            self.program.lang.set(CoreLang::U64, u64_ty);
         }
         if let Some(string) = string {
             self.program.lang.set(CoreLang::String, string);

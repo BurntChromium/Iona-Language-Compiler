@@ -68,6 +68,7 @@ fn render_value(
                     }
                 }
                 DescTy::Byte => out.push_str(&(word as u8).to_string()),
+                DescTy::U64 => out.push_str(&word.to_string()),
                 DescTy::Ref => out.push_str("&?"),
                 DescTy::Str => out.push_str(&format!("{:?}", string_at(heap, word, owned)?)),
                 DescTy::Data(index) => {

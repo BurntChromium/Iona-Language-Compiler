@@ -111,6 +111,7 @@ fn desc_ty_name(unit: &Unit, ty: DescTy) -> &str {
         DescTy::Ref => DescTy::REF_WORD,
         DescTy::Str => DescTy::STR_WORD,
         DescTy::Byte => DescTy::BYTE_WORD,
+        DescTy::U64 => DescTy::U64_WORD,
         DescTy::Data(index) => unit
             .types
             .get(index as usize)
