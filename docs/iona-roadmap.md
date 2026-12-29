@@ -300,9 +300,9 @@ the features that need both. One item is worked on at a time, in this order.
   - *Library migration & enforcement done:* `std/vec.iona` `Vec.push` and `std/string.iona`
     `string_push` are non-recursive, `std/string.iona` `copy_run` uses `for k in i..n`, test
     countdown helpers are marked `partial fn`, and `terminate::ENFORCED = true`.
-- [ ] **16. Build: effects and resources (demo slice).** Host-only effect rows (`! { ... }`, no
+- [x] **16. Build: effects and resources (demo slice).** Host-only effect rows (`! { ... }`, no
   `host.` prefix and no `Div` or internal path effects mixed in), `!!` inferred per strongly
-  connected component, Koka-style open function values (`{ℓ₁ | ?r}` on callback values while
+  connected component, Koka-style open function values (`{ℓ₁ | ?e}` on callback values while
   unannotated `pub fn` stays pure), containment of each inferred row in the declared one,
   `resource` declarations, and scoped provider overrides
   (`with clock = FakeClock { ... } { ... }`). (Index domains, scoped handles, dynamic-path
