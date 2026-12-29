@@ -1368,9 +1368,7 @@ impl<'p> Machine<'p> {
             }
             Runtime::IntRelease => {
                 let x = self.get(base, a);
-                self.heap
-                    .release_int(x)
-                    .ok_or(Access::Dropped)?;
+                self.heap.release_int(x).ok_or(Access::Dropped)?;
             }
             Runtime::BufAt => {
                 // A reference to the element at an index below the fill mark: the element's word

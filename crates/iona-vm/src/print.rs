@@ -189,11 +189,10 @@ fn string_at(heap: &mut Heap, word: u64, owned: bool) -> Result<String, String> 
         .and_then(|b| b.to_i63())
         .ok_or_else(|| "a string's start offset is not a valid index".to_owned())?
         as usize;
-    let len_n = heap
-        .decode_int(len)
-        .and_then(|b| b.to_i63())
-        .ok_or_else(|| "a string's length is not a valid index".to_owned())?
-        as usize;
+    let len_n =
+        heap.decode_int(len)
+            .and_then(|b| b.to_i63())
+            .ok_or_else(|| "a string's length is not a valid index".to_owned())? as usize;
     if bytes_freed {
         let _ = heap.release_int(start);
         let _ = heap.release_int(len);

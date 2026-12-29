@@ -200,8 +200,8 @@ the features that need both. One item is worked on at a time, in this order.
   - *Second slice done:* generic implementations, supertraits, default method bodies; calls with
     bounds are tail calls. Left: associated types, trait type parameters, operator traits,
     `derives`.
-  - *Third slice done:* operator traits (`Eq`, `Ord`, `Add` and the rest), currently in `wrap`
-    mode only (replaced by tagged arbitrary-precision `Int` in `15b`).
+  - *Third slice done:* operator traits (`Eq`, `Ord`, `Add` and the rest) now operate on
+    arbitrary-precision tagged `i63` / Perceus-RC'd heap `BigInt` `Int` values (off `wrap` mode).
   - *Fourth slice done:* associated types of kind `Type`. Left: trait type parameters, bounds on
     projections, projections in data fields, matching on
     a value of projection type in generic code, `derives`.
@@ -273,13 +273,14 @@ the features that need both. One item is worked on at a time, in this order.
      `Cap::Strict` from retainable `Cap::Value`, `sir::Function::uniq_locals` elides `Op::Cow` in
      MIR for statically unique receivers (`mut_cow_zero_copy_when_uniq`), and `Split[T]` +
      `slice_split_mut` lower to two zero-copy disjoint slice headers retaining the buffer (`ea45be2`).
-  5. *Core arithmetic revisions (foundation + `NonZeroInt` literals done):* in-house `BigInt`
-     (`iona-bc/src/bigint.rs`) with byte serialization, `LSB = 1` tagged `i63` helpers
-     (`eval::*_i63`), `Heap` cold-path `BigInt` storage reusing Perceus RC, dedicated
-     `Runtime::IntAdd..IntNeg` intrinsics/VM dispatch, `std/nonzero.iona` (`lang "non_zero_int"`
-     `NonZeroInt.new`/`get`), and nonzero integer literal typing for `Lang::NonZeroInt` (`362887d`).
-     `Float` NaN comparisons return `0` in `iona_bc::eval`. Left: whole-VM tagged `i63`
-     representation cutover (literals, comparisons, indices, printing).
+  5. *Core arithmetic revisions (done):* in-house `BigInt` (`iona-bc/src/bigint.rs`) with byte
+     serialization, `LSB = 1` tagged `i63` arithmetic and comparisons (`eval::*_i63`), `Heap`
+     cold-path `BigInt` storage with `retain_int`/`release_int` Perceus RC, runtime intrinsics
+     (`Runtime::IntAdd..IntRelease`), whole-VM tagged `i63` cutover across MIR lowering/glue
+     (operators, `for` loops, `match`, buffer/slice/byte boundaries, `Operand::Const` typed by
+     `Int` vs `Byte`), `DescTy::Byte` and `print.rs` decoding, `std/nonzero.iona`
+     (`lang "non_zero_int"` `NonZeroInt.new`/`get`), and nonzero integer literal typing for
+     `Lang::NonZeroInt` (`362887d`). `Float` NaN comparisons return `0` in `iona_bc::eval`.
 - [x] **17. Build: termination (demo slice).** Stratified termination
   ([design revisions](iona-design-revisions.md#totality-termination-concurrency-and-failure)):
   built-in total iteration over finite ranges and collections (`for`/`fold`/ranges, replacing

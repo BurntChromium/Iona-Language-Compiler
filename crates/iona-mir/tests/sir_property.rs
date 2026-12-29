@@ -760,7 +760,9 @@ fn generated_programs_agree_with_the_evaluator() {
             .unwrap_or_else(|e| panic!("seed {seed}: pipeline: {e}\n{}", program.source));
         assert_eq!(
             run.outcome,
-            Outcome::Returned(vec![expected as u64]),
+            Outcome::Returned(vec![
+                iona_bc::eval::tag_i63(expected).expect("evaluator result fits in i63")
+            ]),
             "seed {seed}: the pipeline disagrees with the evaluator\n{}",
             program.source
         );

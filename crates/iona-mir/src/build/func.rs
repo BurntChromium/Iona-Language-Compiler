@@ -190,7 +190,10 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
     for (l, &in_slot) in plan.slot.iter().enumerate() {
         store.push(if in_slot {
             let slot = e.slot(8);
-            let flag = plan.released[l].then(|| e.slot(8));
+            // `Int` locals are self-tagged (`LSB = 1` = tagged i63 zero, no-op release), so they
+            // need no separate 8-byte drop flag slot.
+            let flag = (plan.released[l] && !matches!(cx.sir.ty(f.locals[l].ty), STy::Int))
+                .then(|| e.slot(8));
             Store::Slot { slot, flag }
         } else {
             Store::Ssa
@@ -209,6 +212,7 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
         e,
         store,
         heap: plan.heap,
+        released: plan.released,
         dests: plan.dests,
         views: plan.views,
         cur: vec![None; f.locals.len()],
@@ -492,8 +496,10 @@ struct Lower<'c, 'a> {
     f: &'a sir::Function,
     e: Emit,
     store: Vec<Store>,
-    /// Whether each local's value has heap parts, as the plan decided.
+    /// Whether each local's value has heap parts or `Int`, as the plan decided.
     heap: Vec<bool>,
+    /// Whether each local is ever released by `Stmt::Release`.
+    released: Vec<bool>,
     dests: HashMap<usize, Vec<LocalId>>,
     /// The view borrows that are read at their call, see [`Plan::views`].
     views: Vec<Option<Place>>,
@@ -1274,10 +1280,20 @@ impl<'c, 'a> Lower<'c, 'a> {
 
     /// Clears the flag of a released local that a statement consumes.
     fn clear_flag(&mut self, l: LocalId) {
-        if let Some((_, Some(flag))) = self.slot_of(l) {
-            let fa = self.slot_addr(flag);
-            let zero = self.const_i64(0);
-            self.store(fa, 0, zero);
+        match self.slot_of(l) {
+            Some((_, Some(flag))) => {
+                let fa = self.slot_addr(flag);
+                let zero = self.const_i64(0);
+                self.store(fa, 0, zero);
+            }
+            Some((slot, None))
+                if self.released[l.ix()] && matches!(self.sir().ty(self.ty_of(l)), STy::Int) =>
+            {
+                let sa = self.slot_addr(slot);
+                let zero = self.const_i64(iona_bc::eval::tag_i63(0).expect("0 fits in i63"));
+                self.store(sa, 0, zero);
+            }
+            _ => {}
         }
     }
 
@@ -1510,7 +1526,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                             .map(|p| callee.locals[p.ix()].ty)
                             .collect()
                     }
-                    sir::GlobalDef::Intrinsic(i) => self.sir().intrinsics[i as usize].params.clone(),
+                    sir::GlobalDef::Intrinsic(i) => {
+                        self.sir().intrinsics[i as usize].params.clone()
+                    }
                     _ => Vec::new(),
                 };
                 let vals = self.operands_as(args, &param_tys)?;
@@ -1894,12 +1912,24 @@ impl<'c, 'a> Lower<'c, 'a> {
     /// local with heap parts or `Int` (`needs_rc`) has a flag (`plan` decides it), so a release
     /// of any other local has nothing to do.
     fn release(&mut self, l: LocalId) -> Result<(), BuildError> {
-        let Some((slot, Some(flag))) = self.slot_of(l) else {
-            return Ok(());
-        };
         let ty = self.ty_of(l);
-        let load_ty = repr(self.sir(), ty);
-        self.release_if_flagged(slot, flag, load_ty, |s, v| s.drop_value(ty, v))
+        match self.slot_of(l) {
+            Some((slot, Some(flag))) => {
+                let load_ty = repr(self.sir(), ty);
+                self.release_if_flagged(slot, flag, load_ty, |s, v| s.drop_value(ty, v))
+            }
+            Some((slot, None))
+                if self.released[l.ix()] && matches!(self.sir().ty(ty), STy::Int) =>
+            {
+                let sa = self.slot_addr(slot);
+                let v = self.load(sa, 0, Ty::I64);
+                let zero = self.const_i64(iona_bc::eval::tag_i63(0).expect("0 fits in i63"));
+                self.store(sa, 0, zero);
+                self.release_int(v);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 
     /// A match: a switch on the tag, one block per arm, and a join that takes the destinations.
@@ -2186,12 +2216,23 @@ impl<'c, 'a> Lower<'c, 'a> {
         let f = self.f;
         let entry = self.e.block();
         self.block = entry;
-        // The flags of released locals start empty.
+        // The flags of released locals start empty; self-tagged `Int` slots start at tagged `0`.
         for l in 0..f.locals.len() {
-            if let Some((_, Some(flag))) = self.slot_of(LocalId(l as u32)) {
-                let fa = self.slot_addr(flag);
-                let zero = self.const_i64(0);
-                self.store(fa, 0, zero);
+            let local = LocalId(l as u32);
+            match self.slot_of(local) {
+                Some((_, Some(flag))) => {
+                    let fa = self.slot_addr(flag);
+                    let zero = self.const_i64(0);
+                    self.store(fa, 0, zero);
+                }
+                Some((slot, None))
+                    if self.released[l] && matches!(self.sir().ty(self.ty_of(local)), STy::Int) =>
+                {
+                    let sa = self.slot_addr(slot);
+                    let zero = self.const_i64(iona_bc::eval::tag_i63(0).expect("0 fits in i63"));
+                    self.store(sa, 0, zero);
+                }
+                _ => {}
             }
         }
         for &p in &f.params {

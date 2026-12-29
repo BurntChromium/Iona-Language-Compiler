@@ -31,8 +31,18 @@ fn check(path: &Path) -> Result<(), String> {
                 return Err(format!("expected a fault or a stop, got {values:?}"));
             }
             match &expect.results {
-                Some(want) if want == values => {}
-                Some(want) => return Err(format!("expected {want:?}, got {values:?}")),
+                Some(want) => {
+                    let want_tagged: Vec<u64> = want
+                        .iter()
+                        .map(|&v| {
+                            iona_bc::eval::tag_i63(v as i64)
+                                .expect("corpus expectation fits in i63")
+                        })
+                        .collect();
+                    if &want_tagged != values {
+                        return Err(format!("expected {want_tagged:?}, got {values:?}"));
+                    }
+                }
                 None => return Err(format!("returned {values:?}, but no expectation is stated")),
             }
         }
@@ -115,7 +125,11 @@ fn long_lists_copy_and_drop_without_recursion() {
     for n in [10, 1000, 4000] {
         let src = long_list_source(n);
         let run = run_sir(&src, "main", &[]).unwrap_or_else(|e| panic!("{n} cells: {e}"));
-        assert_eq!(run.outcome, Outcome::Returned(vec![1]), "{n} cells");
+        assert_eq!(
+            run.outcome,
+            Outcome::Returned(vec![iona_bc::eval::tag_i63(1).unwrap()]),
+            "{n} cells"
+        );
         assert!(run.leaks.is_empty(), "{n} cells leak: {:?}", run.leaks);
     }
 }
