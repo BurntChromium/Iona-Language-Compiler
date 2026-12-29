@@ -6,13 +6,13 @@ import std.option with Option, Some, None
 import std.unit with Unit
 import std.bool with Bool
 
-fn fill (v : edit Vec[Bool]) (n : Int) -> Unit = if n == 0 { () } else {
+partial fn fill (v : mut Vec[Bool]) (n : Int) -> Unit = if n == 0 { () } else {
   let u = v.push True
   fill v (n - 1)
 }
 
 // Clears the flags of the multiples of p from j up to n.
-fn clear (v : edit Vec[Bool]) (step : Int) (j : Int) (n : Int) -> Unit = if j >= n { () } else {
+partial fn clear (v : mut Vec[Bool]) (step : Int) (j : Int) (n : Int) -> Unit = if j >= n { () } else {
   let u = match v.get_mut j {
     | Some f -> f := False
     | None -> ()
@@ -21,7 +21,7 @@ fn clear (v : edit Vec[Bool]) (step : Int) (j : Int) (n : Int) -> Unit = if j >=
 }
 
 // For each prime p with p * p at most n, clears its multiples.
-fn sieve (v : edit Vec[Bool]) (i : Int) (n : Int) -> Unit = if i * i >= n { () } else {
+partial fn sieve (v : mut Vec[Bool]) (i : Int) (n : Int) -> Unit = if i * i >= n { () } else {
   let flag = match v[i] {
     | Some b -> b
     | None -> False
@@ -34,7 +34,7 @@ fn sieve (v : edit Vec[Bool]) (i : Int) (n : Int) -> Unit = if i * i >= n { () }
 }
 
 // Counts the flags that are still set, from index i on.
-fn count (v : view Vec[Bool]) (i : Int) (acc : Int) -> Int = match v[i] {
+partial fn count (v : view Vec[Bool]) (i : Int) (acc : Int) -> Int = match v[i] {
   | Some b -> match b {
       | True -> count v (i + 1) (acc + 1)
       | False -> count v (i + 1) acc
@@ -42,7 +42,7 @@ fn count (v : view Vec[Bool]) (i : Int) (acc : Int) -> Int = match v[i] {
   | None -> acc
 }
 
-fn main () -> Int = {
+partial fn main () -> Int = {
   let n = 200000
   let v = Vec.new ()
   let u = fill v n
