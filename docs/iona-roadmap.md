@@ -223,14 +223,14 @@ the features that need both. One item is worked on at a time, in this order.
   - *Index syntax:* `v[i]` desugars to `v.get i`, so it gives an `Option`. A `[` after a local
     is an index; after a field, the receiver's type decides between an index and type arguments.
   - *First slice done:* owned `Buf[T]` in `std.internals.buffers`: create, push, pop, length,
-    capacity, grow, delete and drop. Left: slices, `Vec`, strings, index syntax.
+    capacity, grow, delete and drop.
   - *Second slice done (V1; replaced in `15b`):* element reads (`buf_at`, `buf_at_edit`) through
     references in returned sums, matched at once, including forwarding accessors. (Dropped in V2
     in favor of first-class CoW `Slice[T]` and `mut`/`view` borrows.)
   - *Third slice done:* `Vec[T]` in [`std/vec.iona`](../std/vec.iona) as library code, and
-    `v[i]` for `v.get i`. Left: slices, strings.
-  - *Fourth slice done:* `Slice[T]` without split: borrow, length, element reads, swap, copy.
-    Left: split (needs tuples), strings.
+    `v[i]` for `v.get i`.
+  - *Fourth slice done:* `Slice[T]`: borrow, length, element reads, swap, copy, and
+    `slice_split_mut` returning `Split[T]` (`ea45be2`).
   - *Fifth slice done (V1; retired in V2):* `Frozen[T]` (`freeze` and `frozen_slice`). V2 has no
     separate `Frozen[T]` capability tier; an immutable buffer is simply a shared `Buf[T]`/`Slice[T]`
     under Perceus RC.
