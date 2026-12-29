@@ -1648,12 +1648,7 @@ impl<'p> Machine<'p> {
                     Some((callee, caps)) => (*callee, caps.clone()),
                     None => return Err(Fault::BadCall { value: raw }.into()),
                 };
-                let channels = self
-                    .channels
-                    .get_or_insert_with(|| {
-                        Arc::new(ChannelRegistry::new(self.limits.chan_capacity))
-                    })
-                    .clone();
+                let channels = self.ensure_channels();
                 let chan_id = channels.create();
                 let parent_end = encode_chan(chan_id, 0);
                 let child_end = encode_chan(chan_id, 1);
@@ -1670,12 +1665,7 @@ impl<'p> Machine<'p> {
                 let ch_word = self.get(base, a);
                 let val_word = self.get(base, a + 1);
                 let (chan_id, _end) = decode_chan(ch_word);
-                let channels = self
-                    .channels
-                    .get_or_insert_with(|| {
-                        Arc::new(ChannelRegistry::new(self.limits.chan_capacity))
-                    })
-                    .clone();
+                let channels = self.ensure_channels();
                 let msg = ChanMsg::Value(TransferItem::Word(val_word));
                 match channels.try_send(chan_id, msg, Some(self.task_id)) {
                     SendOutcome::Sent { wake } => {
@@ -1691,12 +1681,7 @@ impl<'p> Machine<'p> {
             Runtime::ChanRecv => {
                 let ch_word = self.get(base, a);
                 let (chan_id, _end) = decode_chan(ch_word);
-                let channels = self
-                    .channels
-                    .get_or_insert_with(|| {
-                        Arc::new(ChannelRegistry::new(self.limits.chan_capacity))
-                    })
-                    .clone();
+                let channels = self.ensure_channels();
                 match channels.try_recv(chan_id, Some(self.task_id)) {
                     RecvOutcome::Received { msg, wake } => {
                         if let Some(w) = wake {
@@ -1726,12 +1711,7 @@ impl<'p> Machine<'p> {
                 let ch_word = self.get(base, a);
                 let tag = self.get(base, a + 1) as u32;
                 let (chan_id, _end) = decode_chan(ch_word);
-                let channels = self
-                    .channels
-                    .get_or_insert_with(|| {
-                        Arc::new(ChannelRegistry::new(self.limits.chan_capacity))
-                    })
-                    .clone();
+                let channels = self.ensure_channels();
                 match channels.try_send(chan_id, ChanMsg::Choice(tag), Some(self.task_id)) {
                     SendOutcome::Sent { wake } => {
                         if let Some(w) = wake {
@@ -1746,12 +1726,7 @@ impl<'p> Machine<'p> {
             Runtime::ChanOffer => {
                 let ch_word = self.get(base, a);
                 let (chan_id, _end) = decode_chan(ch_word);
-                let channels = self
-                    .channels
-                    .get_or_insert_with(|| {
-                        Arc::new(ChannelRegistry::new(self.limits.chan_capacity))
-                    })
-                    .clone();
+                let channels = self.ensure_channels();
                 match channels.try_recv(chan_id, Some(self.task_id)) {
                     RecvOutcome::Received { msg, wake } => {
                         if let Some(w) = wake {
@@ -1782,12 +1757,7 @@ impl<'p> Machine<'p> {
             Runtime::TimerNew => {
                 let ms_word = self.get(base, a);
                 let ms = eval::untag_i63(ms_word).unwrap_or(0).max(0) as u64;
-                let channels = self
-                    .channels
-                    .get_or_insert_with(|| {
-                        Arc::new(ChannelRegistry::new(self.limits.chan_capacity))
-                    })
-                    .clone();
+                let channels = self.ensure_channels();
                 let timers = self
                     .timers
                     .get_or_insert_with(|| Arc::new(TimerQueue::new()))
@@ -1819,12 +1789,7 @@ impl<'p> Machine<'p> {
                     chan_ids.push(cid);
                     chan_words.push(word);
                 }
-                let channels = self
-                    .channels
-                    .get_or_insert_with(|| {
-                        Arc::new(ChannelRegistry::new(self.limits.chan_capacity))
-                    })
-                    .clone();
+                let channels = self.ensure_channels();
                 match channels.prepare_select(&chan_ids, self.task_id) {
                     Ok(idx) => {
                         let cid = chan_ids[idx];
@@ -2101,6 +2066,12 @@ impl<'p> Machine<'p> {
                 Err(stop(StopCode::HeapExhausted, "objects", limit as u64))
             }
         }
+    }
+
+    fn ensure_channels(&mut self) -> Arc<ChannelRegistry> {
+        self.channels
+            .get_or_insert_with(|| Arc::new(ChannelRegistry::new(self.limits.chan_capacity)))
+            .clone()
     }
 }
 

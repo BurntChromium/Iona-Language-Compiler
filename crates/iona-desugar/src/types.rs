@@ -254,8 +254,7 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                         return None;
                     }
                     RKind::Session => {
-                        let span = ds.span(last);
-                        let sid = crate::sessions::resolve_session(ds, def, span)?;
+                        let sid = crate::sessions::resolve_session(ds, def)?;
                         break ds.program.types.intern(Ty::Session(sid));
                     }
                     RKind::Error => return None,

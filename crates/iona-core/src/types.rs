@@ -347,17 +347,29 @@ impl Types {
     /// Non-recursive session types are returned unchanged.
     pub fn unfold_once(&mut self, id: SessionId) -> SessionId {
         match self.sessions[id.index()].clone() {
-            SessionTy::Rec(body) => self.subst_session_var(body, 0, id),
+            SessionTy::Rec(body) => {
+                let mut memo = HashMap::new();
+                self.subst_session_var(body, 0, id, &mut memo)
+            }
             _ => id,
         }
     }
 
-    fn subst_session_var(&mut self, id: SessionId, depth: u32, repl: SessionId) -> SessionId {
-        match self.sessions[id.index()].clone() {
+    fn subst_session_var(
+        &mut self,
+        id: SessionId,
+        depth: u32,
+        repl: SessionId,
+        memo: &mut HashMap<(SessionId, u32), SessionId>,
+    ) -> SessionId {
+        if let Some(&cached) = memo.get(&(id, depth)) {
+            return cached;
+        }
+        let result = match self.sessions[id.index()].clone() {
             SessionTy::Var(idx) if idx == depth => repl,
             SessionTy::Var(_) | SessionTy::End => id,
             SessionTy::Rec(body) => {
-                let new_body = self.subst_session_var(body, depth + 1, repl);
+                let new_body = self.subst_session_var(body, depth + 1, repl, memo);
                 if new_body == body {
                     id
                 } else {
@@ -365,7 +377,7 @@ impl Types {
                 }
             }
             SessionTy::Send(t, next) => {
-                let new_next = self.subst_session_var(next, depth, repl);
+                let new_next = self.subst_session_var(next, depth, repl, memo);
                 if new_next == next {
                     id
                 } else {
@@ -373,7 +385,7 @@ impl Types {
                 }
             }
             SessionTy::Recv(t, next) => {
-                let new_next = self.subst_session_var(next, depth, repl);
+                let new_next = self.subst_session_var(next, depth, repl, memo);
                 if new_next == next {
                     id
                 } else {
@@ -383,7 +395,7 @@ impl Types {
             SessionTy::Choose(def, arms) => {
                 let new_arms: Box<[(u32, SessionId)]> = arms
                     .iter()
-                    .map(|&(tag, next)| (tag, self.subst_session_var(next, depth, repl)))
+                    .map(|&(tag, next)| (tag, self.subst_session_var(next, depth, repl, memo)))
                     .collect();
                 if new_arms == arms {
                     id
@@ -394,7 +406,7 @@ impl Types {
             SessionTy::Offer(def, arms) => {
                 let new_arms: Box<[(u32, SessionId)]> = arms
                     .iter()
-                    .map(|&(tag, next)| (tag, self.subst_session_var(next, depth, repl)))
+                    .map(|&(tag, next)| (tag, self.subst_session_var(next, depth, repl, memo)))
                     .collect();
                 if new_arms == arms {
                     id
@@ -402,7 +414,9 @@ impl Types {
                     self.intern_session(SessionTy::Offer(def, new_arms))
                 }
             }
-        }
+        };
+        memo.insert((id, depth), result);
+        result
     }
 
     /// The id of a type that is already interned, without interning it.

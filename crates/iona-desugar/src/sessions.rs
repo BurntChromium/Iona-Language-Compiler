@@ -3,7 +3,9 @@
 //! Lowers parsed `stype` trees into interned [`SessionId`]s on `ds.program.types`, using de Bruijn
 //! indices for recursive self-references so `dual(S)` and equality are O(1) structural operations.
 
-use iona_base::{Code, Diagnostic, Span};
+use std::collections::{HashMap, HashSet};
+
+use iona_base::{Code, Diagnostic};
 use iona_core::{DefKind, SessionId, SessionTy, Ty};
 use iona_resolve::{DefId as RDefId, Res};
 use iona_syntax::NodeKind;
@@ -20,7 +22,7 @@ pub(crate) fn declare_session(ds: &mut Ds<'_>, decl: usize) {
 
 /// Lowers a declared `session` definition to its interned [`SessionId`], memoized in
 /// `ds.session_ids` with a cycle guard emitting de Bruijn `SessionTy::Var(depth)`.
-pub(crate) fn resolve_session(ds: &mut Ds<'_>, def: RDefId, span: Span) -> Option<SessionId> {
+pub(crate) fn resolve_session(ds: &mut Ds<'_>, def: RDefId) -> Option<SessionId> {
     if let Some(&cached) = ds.session_ids.get(&def) {
         return Some(cached);
     }
@@ -49,7 +51,6 @@ pub(crate) fn resolve_session(ds: &mut Ds<'_>, def: RDefId, span: Span) -> Optio
         sid = ds.program.types.intern_session(SessionTy::Rec(sid));
     }
     ds.session_ids.insert(def, sid);
-    let _ = span;
     Some(sid)
 }
 
@@ -108,6 +109,11 @@ pub(crate) fn lower_stype(ds: &mut Ds<'_>, node: usize) -> Option<SessionId> {
                     return None;
                 }
             };
+            let ctor_tags: HashMap<String, usize> = ctors
+                .iter()
+                .enumerate()
+                .map(|(idx, c)| (ds.program.defs[c.index()].name.clone(), idx))
+                .collect();
             let mut arms = Vec::new();
             let mut seen = vec![false; ctors.len()];
             for &arm in &kids[2..] {
@@ -121,12 +127,9 @@ pub(crate) fn lower_stype(ds: &mut Ds<'_>, node: usize) -> Option<SessionId> {
                 let Some(&next_node) = akids.get(2) else {
                     continue;
                 };
-                let label_name = ds.text(label_node).to_owned();
-                let found = ctors
-                    .iter()
-                    .enumerate()
-                    .find(|(_, c)| ds.program.defs[c.index()].name == label_name);
-                let Some((tag, _)) = found else {
+                let label_name = ds.text(label_node);
+                let Some(&tag) = ctor_tags.get(label_name) else {
+                    let label_name = label_name.to_owned();
                     ds.diags.push(
                         Diagnostic::new(
                             Code::UnknownName,
@@ -170,9 +173,7 @@ pub(crate) fn lower_stype(ds: &mut Ds<'_>, node: usize) -> Option<SessionId> {
         NodeKind::Path => {
             let last = ds.kids(node).last().copied()?;
             match ds.res_of(last) {
-                Res::Def(rdef) if ds.sessions.contains_key(&rdef) => {
-                    resolve_session(ds, rdef, span)
-                }
+                Res::Def(rdef) if ds.sessions.contains_key(&rdef) => resolve_session(ds, rdef),
                 _ => {
                     ds.diags.push(
                         Diagnostic::new(Code::UnknownName, "expected a session type name")
@@ -213,8 +214,12 @@ pub(crate) fn lower_dual_type(ds: &mut Ds<'_>, node: usize) -> Option<iona_core:
 }
 
 fn contains_var(ds: &Ds<'_>, root: SessionId, target: u32) -> bool {
+    let mut visited = HashSet::new();
     let mut stack = vec![(root, target)];
     while let Some((sid, depth)) = stack.pop() {
+        if !visited.insert((sid, depth)) {
+            continue;
+        }
         match ds.program.types.session(sid) {
             SessionTy::Var(idx) if *idx == depth => return true,
             SessionTy::Var(_) | SessionTy::End => {}

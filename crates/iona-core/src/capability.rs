@@ -714,35 +714,14 @@ fn check_transfer(program: &Program, root: TypeId, wire: bool) -> bool {
             }
             Ty::Param { .. } | Ty::Proj { .. } => {}
             Ty::Data(def) => {
-                if wire && Some(def) == chan_def {
+                if !push_data_fields(program, def, chan_def, wire, &mut stack) {
                     return false;
-                }
-                if let DefKind::Data { ctors } = &program.defs[def.index()].kind {
-                    for &ctor_id in ctors.iter() {
-                        if let DefKind::Ctor { fields, .. } = &program.defs[ctor_id.index()].kind {
-                            for field in fields.iter() {
-                                if let Some(ft) = field.ty {
-                                    stack.push(ft);
-                                }
-                            }
-                        }
-                    }
                 }
             }
             Ty::Union(index) => {
                 for &member in program.types.union_members(index) {
-                    if let DefKind::Data { ctors } = &program.defs[member.index()].kind {
-                        for &ctor_id in ctors.iter() {
-                            if let DefKind::Ctor { fields, .. } =
-                                &program.defs[ctor_id.index()].kind
-                            {
-                                for field in fields.iter() {
-                                    if let Some(ft) = field.ty {
-                                        stack.push(ft);
-                                    }
-                                }
-                            }
-                        }
+                    if !push_data_fields(program, member, chan_def, wire, &mut stack) {
+                        return false;
                     }
                 }
             }
@@ -759,6 +738,30 @@ fn check_transfer(program: &Program, root: TypeId, wire: bool) -> bool {
                         for &f in fields.iter() {
                             stack.push(f);
                         }
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+fn push_data_fields(
+    program: &Program,
+    def: DefId,
+    chan_def: Option<DefId>,
+    wire: bool,
+    stack: &mut Vec<TypeId>,
+) -> bool {
+    if wire && Some(def) == chan_def {
+        return false;
+    }
+    if let DefKind::Data { ctors } = &program.defs[def.index()].kind {
+        for &ctor_id in ctors.iter() {
+            if let DefKind::Ctor { fields, .. } = &program.defs[ctor_id.index()].kind {
+                for field in fields.iter() {
+                    if let Some(ft) = field.ty {
+                        stack.push(ft);
                     }
                 }
             }
