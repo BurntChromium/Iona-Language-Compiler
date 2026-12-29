@@ -39,12 +39,17 @@ pub fn run(func: &mut Function) -> bool {
         }
     }
 
-    // Walk blocks and instructions backwards so chains of dead pure instructions die in one pass.
-    // Keep instructions in a new packed array per block.
+    // Compute reverse-postorder (RPO) from entry block 0 so that walking it backwards visits
+    // every use before its dominating definition regardless of block storage order (e.g. after
+    // multi-block inlining appends continuation blocks).
+    let rpo = block_rpo(func);
+
+    // Walk blocks in postorder (reverse RPO) and instructions backwards so chains of dead pure
+    // instructions die in one linear pass.
     let mut keep = vec![true; func.insts.len()];
     let mut removed = false;
 
-    for block_idx in (0..func.blocks.len()).rev() {
+    for &block_idx in rpo.iter().rev() {
         let range = func.blocks[block_idx].insts.ix();
         for inst_idx in range.rev() {
             let inst = func.insts[inst_idx];
@@ -77,6 +82,49 @@ pub fn run(func: &mut Function) -> bool {
     func.insts = new_insts;
     compact_values(func);
     true
+}
+
+/// Iterative O(blocks + edges) reverse-postorder traversal starting at entry block 0.
+pub(super) fn block_rpo(func: &Function) -> Vec<usize> {
+    let n = func.blocks.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut seen = vec![false; n];
+    let mut postorder = Vec::with_capacity(n);
+    let mut stack: Vec<(usize, bool)> = vec![(0, false)];
+    seen[0] = true;
+    while let Some((b, done)) = stack.pop() {
+        if done {
+            postorder.push(b);
+            continue;
+        }
+        stack.push((b, true));
+        let mut push_succ = |succ: usize| {
+            if succ < n && !seen[succ] {
+                seen[succ] = true;
+                stack.push((succ, false));
+            }
+        };
+        match func.blocks[b].term {
+            Term::Jump(t) => push_succ(t.block.ix()),
+            Term::Branch {
+                then, otherwise, ..
+            } => {
+                push_succ(otherwise.block.ix());
+                push_succ(then.block.ix());
+            }
+            Term::Switch { cases, default, .. } => {
+                push_succ(default.block.ix());
+                for case in func.cases[cases.ix()].iter().rev() {
+                    push_succ(case.target.block.ix());
+                }
+            }
+            Term::Return(_) | Term::Tail { .. } | Term::Unreachable => {}
+        }
+    }
+    postorder.reverse();
+    postorder
 }
 
 /// Compacts `func.values` to only defined values (block params + surviving instruction results)

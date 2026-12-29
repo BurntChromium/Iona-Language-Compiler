@@ -280,3 +280,81 @@ fn main(%flag: i64, %x: i64) -> (i64) {
     assert_eq!(s0_none.allocations, 1);
     assert_eq!(s1_none.allocations, 0);
 }
+
+#[test]
+fn inline_single_block_and_fold() {
+    let src = "\
+module inl1
+entry main main
+fn add_one(%x: i64) -> (i64) {
+  ^entry():
+    %one = const i64 1;
+    %r = add %x, %one;
+    return %r
+}
+fn main() -> (i64) {
+  ^entry():
+    %k = const i64 41;
+    %out = call add_one(%k);
+    return %out
+}
+";
+    assert_same(src, "main", &[], vec![42]);
+}
+
+#[test]
+fn inline_multi_block_enables_join_unbox() {
+    let src = "\
+module inl_mb
+layout Opt 16 8
+entry main main
+fn drop_opt(%x: ptr) -> () {
+  ^entry():
+    return
+}
+fn maybe(%flag: i64, %x: i64) -> (ptr) {
+  ^entry():
+    branch %flag, ^some(), ^none()
+  ^some():
+    %p1 = alloc Opt;
+    %t1 = const i64 0;
+    store 64 %p1+0, %t1;
+    store 64 %p1+8, %x;
+    return %p1
+  ^none():
+    %p2 = alloc Opt;
+    %t2 = const i64 1;
+    store 64 %p2+0, %t2;
+    return %p2
+}
+fn main(%flag: i64, %x: i64) -> (i64) {
+  ^entry():
+    %p = call maybe(%flag, %x);
+    %tag: i64 = load 64 %p+0;
+    %z = const i64 0;
+    %ok = eq %tag, %z;
+    branch %ok, ^use_some(), ^use_none()
+  ^use_some():
+    %v: i64 = load 64 %p+8;
+    release %p, drop_opt;
+    return %v
+  ^use_none():
+    release %p, drop_opt;
+    %fb = const i64 77;
+    return %fb
+}
+";
+    let (o0_s, s0_s) = run_stats_with_level(src, "main", &[1, 42], OptLevel::O0);
+    let (o1_s, s1_s) = run_stats_with_level(src, "main", &[1, 42], OptLevel::O1);
+    assert_eq!(o0_s, Outcome::Returned(vec![42]));
+    assert_eq!(o1_s, Outcome::Returned(vec![42]));
+    assert_eq!(s0_s.allocations, 1);
+    assert_eq!(s1_s.allocations, 0);
+
+    let (o0_n, s0_n) = run_stats_with_level(src, "main", &[0, 42], OptLevel::O0);
+    let (o1_n, s1_n) = run_stats_with_level(src, "main", &[0, 42], OptLevel::O1);
+    assert_eq!(o0_n, Outcome::Returned(vec![77]));
+    assert_eq!(o1_n, Outcome::Returned(vec![77]));
+    assert_eq!(s0_n.allocations, 1);
+    assert_eq!(s1_n.allocations, 0);
+}

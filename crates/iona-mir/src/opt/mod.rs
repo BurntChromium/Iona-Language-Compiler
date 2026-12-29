@@ -7,6 +7,7 @@
 
 pub mod alloc_elide;
 pub mod dce;
+pub mod inline;
 pub mod join_unbox;
 pub mod self_tail_loop;
 pub mod simplify;
@@ -30,6 +31,7 @@ pub enum OptLevel {
 /// Closed enumeration of MIR optimization passes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PassId {
+    Inline,
     SlotPromote,
     Simplify,
     JoinUnbox,
@@ -48,6 +50,11 @@ pub struct PassInfo {
 
 /// Static pass table read by the pass manager, CLI, and benchmarks.
 pub const PASSES: &[PassInfo] = &[
+    PassInfo {
+        id: PassId::Inline,
+        name: "inline",
+        min_level: OptLevel::O1,
+    },
     PassInfo {
         id: PassId::SlotPromote,
         name: "slot-promote",
@@ -135,6 +142,7 @@ impl OptSettings {
 /// Runs one pass over a single function, returning `true` if the function changed.
 pub fn run_pass(pass: PassId, func_id: FuncId, func: &mut Function) -> bool {
     match pass {
+        PassId::Inline => false,
         PassId::SlotPromote => slot_promote::run(func),
         PassId::Simplify => simplify::run(func),
         PassId::JoinUnbox => join_unbox::run(func, &[]),
@@ -161,15 +169,24 @@ pub fn run(module: Module, settings: &OptSettings) -> Result<Module, VerifyError
         if !settings.enabled(info) {
             continue;
         }
-        let mut changed = false;
-        for idx in 0..current.functions.len() {
-            let fid = FuncId(idx as u32);
-            changed |= match info.id {
-                PassId::JoinUnbox => join_unbox::run(&mut current.functions[idx], &trivial_free),
-                PassId::AllocElide => alloc_elide::run(&mut current.functions[idx], &trivial_free),
-                other => run_pass(other, fid, &mut current.functions[idx]),
-            };
-        }
+        let changed = if info.id == PassId::Inline {
+            inline::run(&mut current, settings.level)
+        } else {
+            let mut any = false;
+            for idx in 0..current.functions.len() {
+                let fid = FuncId(idx as u32);
+                any |= match info.id {
+                    PassId::JoinUnbox => {
+                        join_unbox::run(&mut current.functions[idx], &trivial_free)
+                    }
+                    PassId::AllocElide => {
+                        alloc_elide::run(&mut current.functions[idx], &trivial_free)
+                    }
+                    other => run_pass(other, fid, &mut current.functions[idx]),
+                };
+            }
+            any
+        };
         if changed && settings.verify {
             current = verify(current)?.module;
         }
