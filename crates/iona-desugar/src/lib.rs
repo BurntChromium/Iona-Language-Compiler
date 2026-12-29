@@ -187,11 +187,11 @@ pub(crate) struct Ds<'r> {
     pub param_bounds: HashMap<RDefId, Vec<DefId>>,
 }
 
-/// Tracks outer locals captured by the lambda currently being desugared.
+/// Tracks locals bound inside and captured by the lambda currently being desugared.
 #[derive(Default)]
 pub(crate) struct CaptureFrame {
-    /// Snapshot of the enclosing scope's resolver-local -> core-local table.
-    pub outer_locals: Vec<u32>,
+    /// Locals bound inside this lambda: `resolver_local -> inner_core_local`.
+    pub inner_locals: HashMap<u32, u32>,
     /// Captured locals in discovery order: `(outer_core_local, inner_core_local)`.
     pub captures: Vec<(u32, u32)>,
     /// Resolver local -> inner core local for already-captured outer locals.
@@ -497,30 +497,41 @@ impl<'r> Ds<'r> {
     /// body, so a missing entry is a compiler bug.
     pub fn local_of(&mut self, local: iona_resolve::LocalId) -> Option<u32> {
         let mod_idx = self.module.index();
-        let mapped = self.locals[mod_idx]
-            .get(local.0 as usize)
-            .copied()
-            .unwrap_or(u32::MAX);
-        if mapped != u32::MAX {
-            return Some(mapped);
-        }
-        // If inside a lambda, check whether this local comes from an enclosing scope and capture it.
         if let Some(frame) = self.capture_frames.last() {
+            if let Some(&inner) = frame.inner_locals.get(&local.0) {
+                return Some(inner);
+            }
             if let Some(&inner) = frame.captured.get(&local.0) {
                 return Some(inner);
             }
-            let outer_core = frame
-                .outer_locals
-                .get(local.0 as usize)
-                .copied()
-                .unwrap_or(u32::MAX);
+            // Look up the nearest enclosing frame, or the top-level function's locals table.
+            let outer_core = if self.capture_frames.len() > 1 {
+                let prev = &self.capture_frames[self.capture_frames.len() - 2];
+                prev.inner_locals
+                    .get(&local.0)
+                    .or_else(|| prev.captured.get(&local.0))
+                    .copied()
+                    .unwrap_or(u32::MAX)
+            } else {
+                self.locals[mod_idx]
+                    .get(local.0 as usize)
+                    .copied()
+                    .unwrap_or(u32::MAX)
+            };
             if outer_core != u32::MAX {
                 let inner_core = self.new_local(&format!("cap_{}", local.0));
-                self.locals[mod_idx][local.0 as usize] = inner_core;
                 let frame = self.capture_frames.last_mut().expect("frame exists");
                 frame.captured.insert(local.0, inner_core);
                 frame.captures.push((outer_core, inner_core));
                 return Some(inner_core);
+            }
+        } else {
+            let mapped = self.locals[mod_idx]
+                .get(local.0 as usize)
+                .copied()
+                .unwrap_or(u32::MAX);
+            if mapped != u32::MAX {
+                return Some(mapped);
             }
         }
         // A construct that is not supported, or is in error, may leave its binders unbound, since
@@ -543,7 +554,11 @@ impl<'r> Ds<'r> {
     /// Binds a resolver local of the current module to a new core local.
     pub fn bind_local(&mut self, local: iona_resolve::LocalId, name: &str) -> u32 {
         let core = self.new_local(name);
-        self.locals[self.module.index()][local.0 as usize] = core;
+        if let Some(frame) = self.capture_frames.last_mut() {
+            frame.inner_locals.insert(local.0, core);
+        } else {
+            self.locals[self.module.index()][local.0 as usize] = core;
+        }
         core
     }
 

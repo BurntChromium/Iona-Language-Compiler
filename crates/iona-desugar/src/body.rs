@@ -610,12 +610,10 @@ fn lambda(ds: &mut Ds<'_>, node: usize) {
 
     let saved_body = std::mem::take(&mut ds.body);
     let saved_tasks = std::mem::take(&mut ds.tasks);
-    let mod_idx = ds.module.index();
-    let local_len = ds.locals[mod_idx].len();
-    let outer_locals = std::mem::replace(&mut ds.locals[mod_idx], vec![u32::MAX; local_len]);
 
     ds.body = Body::default();
     ds.body.module = ds.module.0;
+    ds.capture_frames.push(crate::CaptureFrame::default());
     let mut fn_params = Vec::with_capacity(param_nodes.len());
     for lp in param_nodes {
         let lp_kids = ds.kids(lp);
@@ -653,17 +651,11 @@ fn lambda(ds: &mut Ds<'_>, node: usize) {
     }
     let explicit_count = fn_params.len() as u32;
 
-    ds.capture_frames.push(crate::CaptureFrame {
-        outer_locals,
-        captures: Vec::new(),
-        captured: std::collections::HashMap::new(),
-    });
     ds.tasks.push(Task::Expr(body_expr));
     run(ds);
     let frame = ds.capture_frames.pop().expect("capture frame exists");
     let mut lambda_body = std::mem::replace(&mut ds.body, saved_body);
     ds.tasks = saved_tasks;
-    ds.locals[mod_idx] = frame.outer_locals;
 
     // Move captured locals into contiguous parameter slots `explicit_count..explicit_count+c`
     // in a single linear pass so `param_count = explicit_count + captures.len()`.
