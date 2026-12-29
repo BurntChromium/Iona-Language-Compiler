@@ -91,7 +91,16 @@ const RAISERS: &[(Code, &[(&str, &str)])] = &[
     (Code::EditThroughView, &[("iona-check", "")]),
     (Code::ReferenceEscapes, &[("iona-check", "")]),
     (Code::NotCopyable, &[("iona-check", "")]),
-    (Code::NonExhaustiveMatch, &[("iona-core", "")]),
+    (
+        Code::NonExhaustiveMatch,
+        &[
+            ("iona-core", "pattern match exhaustiveness checking"),
+            (
+                "iona-desugar",
+                "session choice (`choose`/`offer`) missing an enum constructor label",
+            ),
+        ],
+    ),
     (Code::RefutableLet, &[("iona-core", "")]),
     (Code::MatchTooComplex, &[("iona-core", "")]),
     (Code::LangItem, &[("iona-core", "")]),

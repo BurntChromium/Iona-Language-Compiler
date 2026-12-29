@@ -189,7 +189,14 @@ fn intrinsic_op(prim: Primitive, args: &[ValueId]) -> Option<Op> {
         | Primitive::U64Shr
         | Primitive::U64FoldMul
         | Primitive::U64Eq
-        | Primitive::U64Lt => None,
+        | Primitive::U64Lt
+        | Primitive::ChanSpawn
+        | Primitive::ChanSend
+        | Primitive::ChanRecv
+        | Primitive::ChanChoose
+        | Primitive::ChanOffer
+        | Primitive::ChanClose
+        | Primitive::TimerNew => None,
     }
 }
 
@@ -1658,6 +1665,49 @@ impl<'c, 'a> Lower<'c, 'a> {
                                 Ty::I64,
                             )[0];
                             return Ok(out);
+                        }
+                        if let Some(rt) = match prim {
+                            Primitive::ChanSpawn => Some(Runtime::ChanSpawn),
+                            Primitive::ChanSend => Some(Runtime::ChanSend),
+                            Primitive::ChanChoose => Some(Runtime::ChanChoose),
+                            Primitive::TimerNew => Some(Runtime::TimerNew),
+                            _ => None,
+                        } {
+                            let out = crate::build::glue::intrinsic_call(
+                                self.cx,
+                                &mut self.e,
+                                self.block,
+                                rt,
+                                &vals,
+                                Ty::I64,
+                            )[0];
+                            return Ok(out);
+                        }
+                        if prim == Primitive::ChanClose {
+                            let _ = crate::build::glue::intrinsic_call(
+                                self.cx,
+                                &mut self.e,
+                                self.block,
+                                Runtime::ChanClose,
+                                &vals,
+                                Ty::I64,
+                            );
+                            return Ok(self.const_i64(0));
+                        }
+                        if let Some(rt) = match prim {
+                            Primitive::ChanRecv => Some(Runtime::ChanRecv),
+                            Primitive::ChanOffer => Some(Runtime::ChanOffer),
+                            _ => None,
+                        } {
+                            let pair_vals = crate::build::glue::intrinsic_call(
+                                self.cx,
+                                &mut self.e,
+                                self.block,
+                                rt,
+                                &vals,
+                                Ty::I64,
+                            );
+                            return Ok(pair_vals[0]);
                         }
                         if prim == Primitive::U64Not {
                             return Ok(self.e.op1(

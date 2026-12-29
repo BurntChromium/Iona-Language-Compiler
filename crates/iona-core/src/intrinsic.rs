@@ -69,6 +69,13 @@ pub enum Primitive {
     U64FoldMul,
     U64Eq,
     U64Lt,
+    ChanSpawn,
+    ChanSend,
+    ChanRecv,
+    ChanChoose,
+    ChanOffer,
+    ChanClose,
+    TimerNew,
 }
 
 /// The shape of a type an intrinsic takes or returns. A scalar is what the runtime computes on
@@ -106,6 +113,14 @@ pub enum Shape {
     Byte,
     /// `U64`: a 64-bit unsigned integer value.
     U64,
+    /// `Chan[S]`: a linear binary session channel endpoint.
+    Chan,
+    /// `once fn (Chan[dual S]) -> Unit`: spawned child task entry closure.
+    SpawnFn,
+    /// `(T, Chan[S])`: value plus continuation endpoint returned by `chan_recv`.
+    PairElemChan,
+    /// `(Int, Chan[S])`: choice tag plus continuation endpoint returned by `chan_offer`.
+    PairIntChan,
 }
 
 /// One row of the table: an intrinsic's identity, name and signature.
@@ -353,6 +368,48 @@ pub const TABLE: &[Row] = &[
         name: "u64_lt",
         params: &[Shape::U64, Shape::U64],
         ret: Shape::Scalar(Bool),
+    },
+    Row {
+        prim: Primitive::ChanSpawn,
+        name: "chan_spawn",
+        params: &[Shape::SpawnFn],
+        ret: Shape::Chan,
+    },
+    Row {
+        prim: Primitive::ChanSend,
+        name: "chan_send",
+        params: &[Shape::Chan, Shape::Elem],
+        ret: Shape::Chan,
+    },
+    Row {
+        prim: Primitive::ChanRecv,
+        name: "chan_recv",
+        params: &[Shape::Chan],
+        ret: Shape::PairElemChan,
+    },
+    Row {
+        prim: Primitive::ChanChoose,
+        name: "chan_choose",
+        params: &[Shape::Chan, Shape::Scalar(Int)],
+        ret: Shape::Chan,
+    },
+    Row {
+        prim: Primitive::ChanOffer,
+        name: "chan_offer",
+        params: &[Shape::Chan],
+        ret: Shape::PairIntChan,
+    },
+    Row {
+        prim: Primitive::ChanClose,
+        name: "chan_close",
+        params: &[Shape::Chan],
+        ret: Shape::Unit,
+    },
+    Row {
+        prim: Primitive::TimerNew,
+        name: "timer_new",
+        params: INT1,
+        ret: Shape::Chan,
     },
     Row {
         prim: Primitive::Add,
@@ -639,6 +696,12 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
             },
             Shape::Byte => types.is_role(ty, Lang::Byte),
             Shape::U64 => types.is_role(ty, Lang::U64),
+            Shape::Chan => match types.applied(ty) {
+                Some((head, args)) => args.len() == 1 && types.is_role(head, Lang::Chan),
+                None => false,
+            },
+            // Detailed closure / tuple-endpoint signatures are checked in `iona-infer`.
+            Shape::SpawnFn | Shape::PairElemChan | Shape::PairIntChan => true,
         }
     }
 
@@ -808,6 +871,10 @@ fn shape_name(shape: Shape) -> &'static str {
         Shape::Split => "Split[T]",
         Shape::Byte => "Byte",
         Shape::U64 => "U64",
+        Shape::Chan => "Chan[S]",
+        Shape::SpawnFn => "once fn (Chan[dual S]) -> Unit",
+        Shape::PairElemChan => "(T, Chan[S])",
+        Shape::PairIntChan => "(Int, Chan[S])",
     }
 }
 

@@ -416,7 +416,15 @@ fn check_cap_bounds(
             }
         }
         let cap = iona_core::cap_in(&program.cap_ty, ty);
-        if bound.satisfied_by_cap(cap) == Some(false) {
+        let satisfied = match bound.satisfied_by_cap(cap) {
+            Some(ok) => ok,
+            None => match bound {
+                iona_core::CapBound::Send => iona_core::capability::is_send(program, ty),
+                iona_core::CapBound::Wire => iona_core::capability::is_wire(program, ty),
+                _ => true,
+            },
+        };
+        if !satisfied {
             let shown = program.types.show(ty, &program.defs, &program.symbols);
             let bname = bound.name();
             diags.push(
