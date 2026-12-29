@@ -402,9 +402,11 @@ the features that need both. One item is worked on at a time, in this order.
 - [ ] **16 (rest). Remaining effects and resources:** index domains through `Index` with their
   literals parsed at compile time, scoped capability handles (e.g., `fs.dir["./docs"]`),
   dynamic-path sandbox fallback returning `Err Denied`, `commute`, and grants read from the
-  [manifest](iona-implementation.md#manifest-and-grants) and checked at load, and wiring
-  `iona-vm::host::HostBackend` (`LinuxHostBackend` / `UnsupportedHostBackend`) as the fallback in
-  `Op::HostCall` via unit `TypeDesc` bindings when no dynamic `with` provider is active.
+  [manifest](iona-implementation.md#manifest-and-grants) and checked at load.
+  - *Default host backend fallback done (`26db8b2`):* `iona-vm::host::HostBackend`
+    (`LinuxHostBackend` / `UnsupportedHostBackend`) is wired as the fallback in `Op::HostCall`
+    via load-time `ResourceDesc` / `HostCtor` resolution across all 11 canonical `HostOp`s
+    (`console`, `file`, `env`, `rand`) when no dynamic `with` provider is active.
 - [ ] **17 (rest). Remaining termination:** total-only compile-time evaluation, and Par-style
   deadlock/livelock freedom for tasks holding a live `Chan[S]`.
 - [ ] **17a (rest). Remaining optimizer passes and hints:** common subexpression elimination,
