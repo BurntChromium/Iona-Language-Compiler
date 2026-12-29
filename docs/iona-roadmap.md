@@ -152,24 +152,22 @@ the features that need both. One item is worked on at a time, in this order.
     on SIR ([`mono.rs`](../crates/iona-sir/src/mono.rs)). A program may have at most 20000 generic
     instances. Left: type-parameter bounds (they need syntax and item 15), explicit type arguments
     on values, and generic aliases. (References as type arguments were dropped in V2.)
-  - *Tail-call drops are still super-linear* in three corner cases: a recursive group whose
-    members tail-call many different functions of the group while holding many values;
-    callees with reference parameters, which drop at each call site; and the placement of the
-    shared blocks, which walks the block tree once per callee
-    ([`tailcall.rs`](../crates/iona-sir/src/lower/tailcall.rs)).
+  - *Tail-call drops:* `plan_shared` now uses binary-lifting LCA and `nearest_ok` (`O(N log N)`
+    worst case) ([`tailcall.rs`](../crates/iona-sir/src/lower/tailcall.rs)). Still super-linear in
+    two corner cases: a recursive group whose members tail-call many different functions while
+    holding many values, and callees with reference parameters (which drop at each call site).
   - *Methods and pipes done:* `x.f` calls a method that takes only `self`. `mut self` (formerly
     `edit self`) on a temporary is allowed and the write is dropped with it.
   - *`Never`* ([rules](iona-implementation.md#rules-beyond-the-grammar)): the unconstrained
     type parameter. Built ([review notes](iona-review.md)).
-  - *`?` on `Result` and error unions:* built. Temporaries pending at an exit are still
-    released per exit (cost grows with the nesting depth, not the function).
-  - *One type checker:* done. Left from it: the check of an `intrinsic` declaration against the
-    table ([`intrinsic.rs`](../crates/iona-core/src/intrinsic.rs)) runs for textual programs
-    only; it should cover the standard library too.
+  - *`?` on `Result` and error unions:* built. `release_exit` now skips non-heap temporaries;
+    heap temporaries pending at an exit are still released per exit.
+  - *One type checker:* done (including `intrinsic` table checking for stdlib declarations in
+    [`decls.rs`](../crates/iona-desugar/src/decls.rs)).
   - *Open from audits (4, 5, 6, 7) and reference-rule review:*
-    - Widening emits one function per pair of unions, so many distinct pairs cost more than
-      linear, and SIR lowering works out again what inference widened
-      ([`unions.rs`](../crates/iona-sir/src/lower/unions.rs), [`iona-infer`](../crates/iona-infer/src/)).
+    - Contiguous error-union widenings now emit inline `Rvalue::Widen` without per-pair helper
+      functions ([`unions.rs`](../crates/iona-sir/src/lower/unions.rs)); non-contiguous union
+      pairs still emit a helper function.
     - The index-id macro and two small printing helpers are written twice; `iona-resolve` and
       `iona-core` each check the shape of a lang item, by different rules
       ([`lang.rs`](../crates/iona-base/src/lang.rs)).
@@ -190,8 +188,7 @@ the features that need both. One item is worked on at a time, in this order.
       [`reference_rules.rs`](../crates/iona/tests/reference_rules.rs),
       [`limits.rs`](../crates/iona/tests/limits.rs)), which pins the reporting phase.
 - [ ] **15. Build: traits and monomorphization.** The [solver](iona-implementation.md#traits),
-  bounds and `where` clauses, associated types,
-  [higher-kinded types and GATs](iona-implementation.md#higher-kinded-types-and-gats), trait
+  bounds and `where` clauses, associated types, trait
   methods with a dot, the operator trait families (manifest arithmetic modes are dropped in favor
   of one fixed `Int` meaning; see `15b` and [design revisions](iona-design-revisions.md#dropped-features)),
   `derives` through the generic shape of a data type
@@ -209,9 +206,12 @@ the features that need both. One item is worked on at a time, in this order.
     projections, projections in data fields, matching on
     a value of projection type in generic code, `derives`.
   - *Open from audits (6, 7, 8):*
-    - A long supertrait chain and a type with many implementations both cost quadratic time.
+    - A long supertrait chain still costs quadratic time; method lookup across a type's trait
+      implementations is now O(1) via `Program::type_trait_methods`.
     - `Self` is found by its text, and is parameter 0 by convention.
-    - Projection normalization is written three times (core, inference, monomorphization —
+    - Projection depth limit (`MAX_PROJECTION_DEPTH`) and parameter substitution
+      (`assoc_subst_env`) are now shared across core, inference, and monomorphization
+      ([`program.rs`](../crates/iona-core/src/program.rs),
       [`projection.rs`](../crates/iona-infer/src/check/projection.rs),
       [`mono.rs`](../crates/iona-sir/src/mono.rs)).
     - The V1 trait-call alias-contract over-approximation disappears under V2 exclusive borrows
@@ -234,13 +234,14 @@ the features that need both. One item is worked on at a time, in this order.
   - *Fifth slice done (V1; retired in V2):* `Frozen[T]` (`freeze` and `frozen_slice`). V2 has no
     separate `Frozen[T]` capability tier; an immutable buffer is simply a shared `Buf[T]`/`Slice[T]`
     under Perceus RC.
-  - *`Byte` done:* the primitive, one byte per buffer element, and `bytes_compare`. A literal
-    is a `Byte` only where the expected type is already known. Left: conversions to and from
-    `Int`, `String`, `Bytes`, string literals.
-  - *Strings done:* `String` and `Bytes` in [`std/string.iona`](../std/string.iona), literals,
-    length, byte at an index, compare, concatenation, printing. `opaque` now hides fields. Left:
-    the constant pool (a literal is built at run time), substrings, literal patterns, `String` in
-    the prelude. `Eq`, `Ord` and `Add` are done.
+  - *`Byte` done:* the primitive, one byte per buffer element, `bytes_compare`, and
+    `byte_to_int`/`byte_from_int`. A literal is a `Byte` only where the expected type is already
+    known. Left: string-literal byte conversions and checked `Int -> Option[Byte]` helper.
+  - *Strings done:* `String` (now in [`std/prelude.iona`](../std/prelude.iona)) and `Bytes` in
+    [`std/string.iona`](../std/string.iona), literals, length (`String.len`, `Bytes.length`),
+    `byte_at`, `as_bytes`, `substring`, compare, concatenation, printing. `opaque` now hides
+    fields. Left: the constant pool (a literal is built at run time) and literal patterns. `Eq`,
+    `Ord` and `Add` are done.
   - *Resolved in `15b`:* first-class CoW `Slice[T]` (replacing the unchecked owned `Slice[T]`
     return), buffer element-type deduplication across `Own`/SIR/MIR, split-part and strict-owner
     reference rules, and the `std/string.iona` `slot-escape` bug in `Add::add`.
@@ -258,7 +259,8 @@ the features that need both. One item is worked on at a time, in this order.
      `strict`), `Strict`/`Plain`/`Send`/`Wire` bounds in `where` clauses (checked at instantiation
      in `iona-infer`), `speculate` removed, `TokenKind::Edit` → `TokenKind::Mut`, and `Frozen[T]`
      removed (`std/string.iona` migrated to Perceus-RC'd `Buf[Byte]`). Left: full removal of
-     V1 `Contract` SCC loop once `Terminate` reads call matrices directly.
+     V1 `Contract` SCC loop (non-recursive singletons now skip the pre-pass; recursive SCCs still
+     use `Contract::writes`/`returns` for kill tracking in `own::walk::calls`).
   3. *V2 `Own` pass (mostly done):* `Uniq` and `BoundaryQual` deduplicated into
      `iona-core::capability`, contextual `unique`/`local` parameter qualifiers lowered into
      `Named::qual` with call-site (`accepts_uniq`) and escape (`may_escape`) diagnostics (`804580d`),
@@ -439,6 +441,8 @@ the features that need both. One item is worked on at a time, in this order.
 - Compile time and compiler memory, parallel compilation included.
 - A fast regular-expression library.
 - Standard file formats: plain text, CSV and TSV, a SQLite driver, a standard log format.
+- [Higher-kinded types and GATs](iona-implementation.md#higher-kinded-types-and-gats) (moved out of
+  item 15).
 
 ## Later formalization
 
