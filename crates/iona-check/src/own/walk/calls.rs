@@ -77,6 +77,8 @@ impl<'a, 'e> Walker<'a, 'e> {
         if self.scc[callee] {
             let matrix = self.call_matrix(callee, args);
             self.calls.push((callee, matrix));
+        } else if self.env.program.defs[callee].partial {
+            self.calls.push((callee, Matrix::Unknown));
         }
     }
 

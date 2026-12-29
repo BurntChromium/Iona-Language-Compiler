@@ -210,3 +210,51 @@ fn the_check_is_not_enforced_by_default() {
         "the termination check is enforced: {owned:?}"
     );
 }
+
+fn rejected_surface(name: &str, text: &str) -> Vec<String> {
+    let dir: PathBuf = std::env::temp_dir().join(format!(
+        "iona-termination-{name}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("input.iona");
+    std::fs::write(&path, text).unwrap();
+    let mut map = SourceMap::new();
+    let read = load_program(&mut map, &path).expect("the file reads");
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(read.bugs.is_empty(), "{name}: a compiler bug: {:?}", read.bugs);
+    assert!(
+        read.diagnostics.iter().all(|d| d.code != Code::SyntaxError),
+        "{name}: syntax error: {:?}",
+        read.diagnostics
+    );
+    names(iona_check::termination(&read.program))
+}
+
+#[test]
+fn partial_fn_allows_general_recursion() {
+    let text = "partial fn countdown (n : Int) -> Int = if n <= 0 { 0 } else { countdown (n - 1) }
+partial fn main () -> Int = countdown 5
+";
+    assert_eq!(rejected_surface("partial-ok", text), Vec::<String>::new());
+}
+
+#[test]
+fn total_fn_cannot_call_partial_fn_across_sccs() {
+    let text = "partial fn spin (n : Int) -> Int = spin n
+fn caller (n : Int) -> Int = spin n
+fn main () -> Int = caller 0
+";
+    assert_eq!(rejected_surface("total-calls-partial", text), ["caller"]);
+}
+
+#[test]
+fn partial_fn_can_call_partial_and_total() {
+    let text = "fn inc (x : Int) -> Int = x + 1
+partial fn a (n : Int) -> Int = if n <= 0 { 0 } else { b (n - 1) }
+partial fn b (n : Int) -> Int = inc (a n)
+partial fn main () -> Int = a 3
+";
+    assert_eq!(rejected_surface("partial-calls-both", text), Vec::<String>::new());
+}
+

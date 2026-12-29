@@ -328,6 +328,13 @@ fn ctor_kind(data: iona_core::DefId, index: u32) -> DefKind {
     }
 }
 
+/// Whether an `N::Fn` node carries the contextual `partial` qualifier.
+pub(crate) fn is_partial_fn(ds: &Ds<'_>, decl: usize) -> bool {
+    ds.kids(decl)
+        .iter()
+        .any(|&k| ds.kind(k) == NodeKind::Kw && ds.text(k) == "partial")
+}
+
 /// Declares a function, or an intrinsic in the standard library. A body-less function outside
 /// the standard library was reported by resolution.
 fn declare_fn(ds: &mut Ds<'_>, decl: usize, inherited: &[iona_core::SymbolId]) {
@@ -374,6 +381,7 @@ fn declare_fn(ds: &mut Ds<'_>, decl: usize, inherited: &[iona_core::SymbolId]) {
     };
     let def = ds.new_def(text, span, kind);
     ds.program.defs[def.index()].params = params;
+    ds.program.defs[def.index()].partial = is_partial_fn(ds, decl);
     ds.core[rdef.0 as usize] = Some(def);
     ds.fns.push(FnJob {
         module: ds.module,

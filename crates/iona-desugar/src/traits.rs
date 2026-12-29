@@ -163,9 +163,11 @@ fn declare_required(
     }
     let self_sym = ds.symbol("Self");
     let method_sym = ds.symbol(text);
+    let partial = crate::decls::is_partial_fn(ds, function);
     let module = ds.module;
     let definition = &mut ds.program.defs[def.index()];
     definition.params = vec![self_sym];
+    definition.partial = partial;
     definition.owner = Some(Owner::Trait {
         of: trait_def,
         slot,

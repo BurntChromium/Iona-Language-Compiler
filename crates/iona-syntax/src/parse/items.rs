@@ -121,10 +121,16 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// Whether the current position starts `partial fn`.
+    pub(crate) fn is_partial_fn(&self) -> bool {
+        self.word("partial") && self.kind_at(1) == K::Fn
+    }
+
     /// A declaration: a function, type, alias, session, trait, resource or impl.
     pub(crate) fn declaration(&mut self) -> Res {
         match self.kind() {
             K::Fn => self.fn_decl(),
+            K::Lower if self.is_partial_fn() => self.fn_decl(),
             K::Type => self.type_decl(),
             K::Alias => self.alias(),
             K::Session => self.session(),
@@ -134,16 +140,21 @@ impl<'a> Parser<'a> {
             _ => self.fail(
                 "expected a declaration",
                 Some(
-                    "a declaration starts with `fn`, `type`, `alias`, `session`, `trait`, `impl` \
-                     or `resource`",
+                    "a declaration starts with `fn`, `partial fn`, `type`, `alias`, `session`, \
+                     `trait`, `impl` or `resource`",
                 ),
             ),
         }
     }
 
-    /// `fn NAME [generics] params [-> result] [effects] [where] [= body]`.
+    /// `[partial] fn NAME [generics] params [-> result] [effects] [where] [= body]`.
     pub(crate) fn fn_decl(&mut self) -> Res {
         let s = self.start();
+        let first = self.pos as TokenId;
+        if self.is_partial_fn() {
+            let p = self.bump();
+            self.leaf(N::Kw, p);
+        }
         let kw = self.expect(K::Fn, "`fn`")?;
         self.leaf(N::Kw, kw);
         let name = self.expect(K::Lower, "a function name")?;
@@ -173,7 +184,7 @@ impl<'a> Parser<'a> {
             self.expr()?;
             self.finish(N::Body, t, body);
         }
-        self.finish(N::Fn, kw, s);
+        self.finish(N::Fn, first, s);
         Ok(())
     }
 
@@ -406,7 +417,7 @@ impl<'a> Parser<'a> {
                 Body::Members
             } else if self.at(K::Pipe) {
                 Body::Ctors
-            } else if matches!(self.kind(), K::Pub | K::Fn) {
+            } else if matches!(self.kind(), K::Pub | K::Fn) || self.is_partial_fn() {
                 Body::Members
             } else if self.kind() == K::Lower && self.kind_at(1) == K::Colon {
                 Body::Fields
