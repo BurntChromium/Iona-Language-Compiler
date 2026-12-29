@@ -41,11 +41,13 @@ pub enum Lang {
     Split,
     /// The unsigned 64-bit integer: a primitive of plain 64-bit words.
     U64,
+    /// A linear binary session channel endpoint (`Chan[S]`), strictly move-only.
+    Chan,
 }
 
 impl Lang {
     /// Every role the core reads, in declaration order.
-    pub const ALL: [Lang; 12] = [
+    pub const ALL: [Lang; 13] = [
         Lang::Unit,
         Lang::Bool,
         Lang::Never,
@@ -58,6 +60,7 @@ impl Lang {
         Lang::NonZeroInt,
         Lang::Split,
         Lang::U64,
+        Lang::Chan,
     ];
 
     /// The shared role this one is.
@@ -75,6 +78,7 @@ impl Lang {
             Lang::NonZeroInt => LangRole::NonZeroInt,
             Lang::Split => LangRole::Split,
             Lang::U64 => LangRole::U64,
+            Lang::Chan => LangRole::Chan,
         }
     }
 
@@ -91,6 +95,7 @@ impl Lang {
                 | Lang::NonZeroInt
                 | Lang::Split
                 | Lang::U64
+                | Lang::Chan
         )
     }
 

@@ -50,6 +50,39 @@ impl RefMode {
     }
 }
 
+/// The id of an interned binary session type, an index into [`Types::sessions`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SessionId(u32);
+
+impl SessionId {
+    pub fn new(index: usize) -> Self {
+        SessionId(u32::try_from(index).expect("session index fits in u32"))
+    }
+
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// One interned binary session type (iso-recursive with de Bruijn indices).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum SessionTy {
+    /// `!T.S`: send a value of type `T`, then continue as `S`.
+    Send(TypeId, SessionId),
+    /// `?T.S`: receive a value of type `T`, then continue as `S`.
+    Recv(TypeId, SessionId),
+    /// `⊕E{c -> S_c}`: internal choice labelled by enum `E`'s constructor tags (sorted by tag).
+    Choose(DefId, Box<[(u32, SessionId)]>),
+    /// `&E{c -> S_c}`: external choice labelled by enum `E`'s constructor tags (sorted by tag).
+    Offer(DefId, Box<[(u32, SessionId)]>),
+    /// `end`: session termination.
+    End,
+    /// `rec X.S`: iso-recursive binder (referenced inside `S` via `Var(0)`).
+    Rec(SessionId),
+    /// De Bruijn index pointing to an enclosing `Rec`.
+    Var(u32),
+}
+
 /// One interned type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -82,6 +115,8 @@ pub enum Ty {
     Union(u32),
     /// A first-class function type `(T1) (T2) -> R ! row`, by index into [`Types::fns`].
     Fn(FnSigId),
+    /// A session type of kind `Session`, by index into [`Types::sessions`].
+    Session(SessionId),
     /// The type of a node that no pass has decided yet. Desugaring leaves each node it cannot
     /// type for inference, which replaces it; no later pass may read it.
     Unknown,
@@ -105,6 +140,11 @@ pub struct Types {
     /// Interned function type signatures, indexed by [`FnSigId`].
     fns: Vec<FnSig>,
     fn_map: HashMap<FnSig, FnSigId>,
+    /// Interned session types, indexed by [`SessionId`].
+    sessions: Vec<SessionTy>,
+    session_map: HashMap<SessionTy, SessionId>,
+    /// Memoized `dual(s)` table indexed by `SessionId`.
+    dual_cache: Vec<Option<SessionId>>,
 }
 
 impl Types {
@@ -237,6 +277,134 @@ impl Types {
         &self.fns[id.index()]
     }
 
+    /// Interns a session type (sorting choice arms by constructor tag for canonical identity).
+    pub fn intern_session(&mut self, mut ty: SessionTy) -> SessionId {
+        match &mut ty {
+            SessionTy::Choose(_, arms) | SessionTy::Offer(_, arms) => {
+                arms.sort_unstable_by_key(|&(tag, _)| tag);
+            }
+            _ => {}
+        }
+        if let Some(&id) = self.session_map.get(&ty) {
+            return id;
+        }
+        let id = SessionId::new(self.sessions.len());
+        self.sessions.push(ty.clone());
+        self.session_map.insert(ty, id);
+        self.dual_cache.push(None);
+        id
+    }
+
+    /// The interned session type for `id`.
+    pub fn session(&self, id: SessionId) -> &SessionTy {
+        &self.sessions[id.index()]
+    }
+
+    /// Computes and memoizes the session dual (`!`↔`?`, `⊕`↔`&`).
+    ///
+    /// Preserves `End`, `Rec`, and de Bruijn `Var` indices, so `dual(dual(s)) == s`.
+    pub fn dual(&mut self, id: SessionId) -> SessionId {
+        if let Some(cached) = self.dual_cache[id.index()] {
+            return cached;
+        }
+        let ty = self.sessions[id.index()].clone();
+        let d = match ty {
+            SessionTy::Send(t, next) => {
+                let next_d = self.dual(next);
+                self.intern_session(SessionTy::Recv(t, next_d))
+            }
+            SessionTy::Recv(t, next) => {
+                let next_d = self.dual(next);
+                self.intern_session(SessionTy::Send(t, next_d))
+            }
+            SessionTy::Choose(def, arms) => {
+                let arms_d: Box<[(u32, SessionId)]> = arms
+                    .iter()
+                    .map(|&(tag, next)| (tag, self.dual(next)))
+                    .collect();
+                self.intern_session(SessionTy::Offer(def, arms_d))
+            }
+            SessionTy::Offer(def, arms) => {
+                let arms_d: Box<[(u32, SessionId)]> = arms
+                    .iter()
+                    .map(|&(tag, next)| (tag, self.dual(next)))
+                    .collect();
+                self.intern_session(SessionTy::Choose(def, arms_d))
+            }
+            SessionTy::End => id,
+            SessionTy::Rec(body) => {
+                let body_d = self.dual(body);
+                self.intern_session(SessionTy::Rec(body_d))
+            }
+            SessionTy::Var(_) => id,
+        };
+        self.dual_cache[id.index()] = Some(d);
+        self.dual_cache[d.index()] = Some(id);
+        d
+    }
+
+    /// Unfolds a top-level `SessionTy::Rec(body)` once (iso-recursive step).
+    /// Non-recursive session types are returned unchanged.
+    pub fn unfold_once(&mut self, id: SessionId) -> SessionId {
+        match self.sessions[id.index()].clone() {
+            SessionTy::Rec(body) => self.subst_session_var(body, 0, id),
+            _ => id,
+        }
+    }
+
+    fn subst_session_var(&mut self, id: SessionId, depth: u32, repl: SessionId) -> SessionId {
+        match self.sessions[id.index()].clone() {
+            SessionTy::Var(idx) if idx == depth => repl,
+            SessionTy::Var(_) | SessionTy::End => id,
+            SessionTy::Rec(body) => {
+                let new_body = self.subst_session_var(body, depth + 1, repl);
+                if new_body == body {
+                    id
+                } else {
+                    self.intern_session(SessionTy::Rec(new_body))
+                }
+            }
+            SessionTy::Send(t, next) => {
+                let new_next = self.subst_session_var(next, depth, repl);
+                if new_next == next {
+                    id
+                } else {
+                    self.intern_session(SessionTy::Send(t, new_next))
+                }
+            }
+            SessionTy::Recv(t, next) => {
+                let new_next = self.subst_session_var(next, depth, repl);
+                if new_next == next {
+                    id
+                } else {
+                    self.intern_session(SessionTy::Recv(t, new_next))
+                }
+            }
+            SessionTy::Choose(def, arms) => {
+                let new_arms: Box<[(u32, SessionId)]> = arms
+                    .iter()
+                    .map(|&(tag, next)| (tag, self.subst_session_var(next, depth, repl)))
+                    .collect();
+                if new_arms == arms {
+                    id
+                } else {
+                    self.intern_session(SessionTy::Choose(def, new_arms))
+                }
+            }
+            SessionTy::Offer(def, arms) => {
+                let new_arms: Box<[(u32, SessionId)]> = arms
+                    .iter()
+                    .map(|&(tag, next)| (tag, self.subst_session_var(next, depth, repl)))
+                    .collect();
+                if new_arms == arms {
+                    id
+                } else {
+                    self.intern_session(SessionTy::Offer(def, new_arms))
+                }
+            }
+        }
+    }
+
     /// The id of a type that is already interned, without interning it.
     pub fn lookup(&self, ty: &Ty) -> Option<TypeId> {
         self.map.get(ty).copied()
@@ -351,6 +519,7 @@ impl Types {
                 }
             }
             Ty::Param { name, .. } => out.push_str(&symbols[name.index()]),
+            Ty::Session(sid) => self.show_session_into(sid, defs, symbols, atoms, out),
             Ty::Apply(..) | Ty::Ref(..) | Ty::Proj { .. } | Ty::Fn(..) => {
                 unreachable!("the spine, references, projections, and functions are unwound")
             }
@@ -365,5 +534,94 @@ impl Types {
             }
             out.push(']');
         }
+    }
+
+    fn show_session_into(
+        &self,
+        id: SessionId,
+        defs: &[Def],
+        symbols: &[String],
+        atoms: Option<&[Atom]>,
+        out: &mut String,
+    ) {
+        match self.session(id) {
+            SessionTy::End => out.push_str("end"),
+            SessionTy::Var(idx) => {
+                out.push('#');
+                out.push_str(&idx.to_string());
+            }
+            SessionTy::Rec(body) => {
+                out.push_str("rec ");
+                self.show_session_into(*body, defs, symbols, atoms, out);
+            }
+            SessionTy::Send(ty, next) => {
+                out.push_str("send ");
+                self.show_into(*ty, defs, symbols, atoms, out);
+                out.push_str(" then ");
+                self.show_session_into(*next, defs, symbols, atoms, out);
+            }
+            SessionTy::Recv(ty, next) => {
+                out.push_str("recv ");
+                self.show_into(*ty, defs, symbols, atoms, out);
+                out.push_str(" then ");
+                self.show_session_into(*next, defs, symbols, atoms, out);
+            }
+            SessionTy::Choose(def, arms) => {
+                out.push_str("choose ");
+                out.push_str(&defs[def.index()].name);
+                out.push_str(" {");
+                for (tag, next) in arms.iter() {
+                    out.push_str(" | ");
+                    out.push_str(&tag.to_string());
+                    out.push_str(" -> ");
+                    self.show_session_into(*next, defs, symbols, atoms, out);
+                }
+                out.push_str(" }");
+            }
+            SessionTy::Offer(def, arms) => {
+                out.push_str("offer ");
+                out.push_str(&defs[def.index()].name);
+                out.push_str(" {");
+                for (tag, next) in arms.iter() {
+                    out.push_str(" | ");
+                    out.push_str(&tag.to_string());
+                    out.push_str(" -> ");
+                    self.show_session_into(*next, defs, symbols, atoms, out);
+                }
+                out.push_str(" }");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_dual_is_involutive_and_unfolds_once() {
+        let mut types = Types::new();
+        let int = types.intern(Ty::Int);
+        let end = types.intern_session(SessionTy::End);
+        let send_int = types.intern_session(SessionTy::Send(int, end));
+        let recv_int = types.intern_session(SessionTy::Recv(int, end));
+
+        assert_eq!(types.dual(end), end);
+        assert_eq!(types.dual(send_int), recv_int);
+        assert_eq!(types.dual(recv_int), send_int);
+
+        let v0 = types.intern_session(SessionTy::Var(0));
+        let body = types.intern_session(SessionTy::Send(int, v0));
+        let rec = types.intern_session(SessionTy::Rec(body));
+        let unfolded = types.unfold_once(rec);
+        assert_eq!(unfolded, types.intern_session(SessionTy::Send(int, rec)));
+
+        let rec_dual = types.dual(rec);
+        assert_eq!(types.dual(rec_dual), rec);
+        let dual_unfolded = types.unfold_once(rec_dual);
+        assert_eq!(
+            dual_unfolded,
+            types.intern_session(SessionTy::Recv(int, rec_dual))
+        );
     }
 }

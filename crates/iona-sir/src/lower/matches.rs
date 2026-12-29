@@ -90,6 +90,9 @@ impl<'a> Lowering<'a> {
             CoreTy::Fn(_) => {
                 return Err(bug("a match on a function value", String::new()));
             }
+            CoreTy::Session(_) => {
+                return Err(bug("a match on a session type", String::new()));
+            }
             CoreTy::Unknown => {
                 return Err(bug(
                     "a type was not inferred before lowering",

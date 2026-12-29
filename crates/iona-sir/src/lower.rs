@@ -912,6 +912,9 @@ impl<'a> Lowering<'a> {
                 CoreTy::Fn(_) => {
                     break self.m.intern(Ty::Fn);
                 }
+                CoreTy::Session(_) => {
+                    return Err(bug("a session type reached SIR lowering", String::new()));
+                }
             }
         };
         // Each reference, innermost first, wraps the type below it.

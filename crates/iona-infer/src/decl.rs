@@ -181,7 +181,7 @@ pub(crate) fn var_of(program: &Program, vars: &mut Vars, ty: Option<TypeId>) -> 
                 }
                 continue;
             }
-            Ty::Unknown => vars.with_term(Term::Err),
+            Ty::Session(_) | Ty::Unknown => vars.with_term(Term::Err),
         };
         memo.insert(t, var);
     }

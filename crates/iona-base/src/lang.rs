@@ -51,11 +51,14 @@ pub enum LangRole {
     Split,
     /// The unsigned 64-bit integer: a plain value stored unboxed as one 64-bit word.
     U64,
+    /// A linear binary session channel endpoint (`Chan[S]`). Strict capability; never copied or
+    /// implicitly dropped.
+    Chan,
 }
 
 impl LangRole {
     /// Every role, in declaration order.
-    pub const ALL: [LangRole; 23] = [
+    pub const ALL: [LangRole; 24] = [
         LangRole::Bool,
         LangRole::Unit,
         LangRole::Option,
@@ -79,6 +82,7 @@ impl LangRole {
         LangRole::NonZeroInt,
         LangRole::Split,
         LangRole::U64,
+        LangRole::Chan,
     ];
     /// The number of roles, for tables indexed by `role as usize`.
     pub const COUNT: usize = LangRole::ALL.len();
@@ -98,6 +102,7 @@ impl LangRole {
                 | LangRole::NonZeroInt
                 | LangRole::Split
                 | LangRole::U64
+                | LangRole::Chan
         )
     }
 
@@ -127,6 +132,7 @@ impl LangRole {
             LangRole::NonZeroInt => "non_zero_int",
             LangRole::Split => "split",
             LangRole::U64 => "u64",
+            LangRole::Chan => "chan",
         }
     }
 

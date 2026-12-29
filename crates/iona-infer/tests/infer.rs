@@ -123,6 +123,15 @@ fn show(c: &Checked, ty: Ty) -> String {
                 &c.program.atoms,
             )
         }
+        Ty::Session(sid) => {
+            let id = c.program.types.lookup(&Ty::Session(sid)).unwrap();
+            c.program.types.show_with_atoms(
+                id,
+                &c.program.defs,
+                &c.program.symbols,
+                &c.program.atoms,
+            )
+        }
     }
 }
 

@@ -268,6 +268,7 @@ pub fn extend(program: &mut Program) {
     let owners = Owners {
         buf: program.lang.get(crate::lang::Lang::Buf),
         slice: program.lang.get(crate::lang::Lang::Slice),
+        chan: program.lang.get(crate::lang::Lang::Chan),
     };
     let Program {
         types,
@@ -368,7 +369,7 @@ fn cap_of(
     }
     visiting[t.index()] = true;
     let cap = match types.get(t) {
-        Ty::Int | Ty::Ref(..) | Ty::Unknown => Cap::Plain,
+        Ty::Int | Ty::Ref(..) | Ty::Session(_) | Ty::Unknown => Cap::Plain,
         // Unbounded type parameters and rigid projections default to `Value` (non-strict).
         Ty::Param { .. } | Ty::Proj { .. } => Cap::Value,
         // Per V2/Syntax.lean: reusable closures are `Value`; `once` closures are `Strict`.
@@ -392,6 +393,7 @@ fn cap_of(
         Ty::Apply(..) => {
             let (head, args) = spine(types, t);
             match types.get(head) {
+                Ty::Data(d) if Some(d) == owners.chan => Cap::Strict,
                 Ty::Data(d) if Some(d) == owners.buf => {
                     // `Buf[T]` is `Strict` iff `T` is `Strict`, otherwise `Value`.
                     let elem_cap = args.first().map_or(Cap::Plain, |&e| {
@@ -441,6 +443,7 @@ fn cap_of(
 struct Owners {
     buf: Option<DefId>,
     slice: Option<DefId>,
+    chan: Option<DefId>,
 }
 
 /// The capability of a declared data type.
@@ -575,7 +578,7 @@ pub fn has_param(types: &Types, ty: TypeId) -> bool {
                 stack.extend(sig.params.iter().copied());
                 stack.push(sig.ret);
             }
-            Ty::Int | Ty::Data(_) | Ty::Union(_) | Ty::Unknown => {}
+            Ty::Int | Ty::Data(_) | Ty::Union(_) | Ty::Session(_) | Ty::Unknown => {}
         }
     }
     false
@@ -608,7 +611,7 @@ fn mentions(types: &Types, root: TypeId, from: usize, edges: &mut [Vec<(usize, b
             Ty::Proj { of, .. } => stack.push(of),
             // Function types break recursive data-type cycles; they are always Cap::Value/Strict.
             Ty::Fn(_) => {}
-            Ty::Int | Ty::Param { .. } | Ty::Unknown => {}
+            Ty::Int | Ty::Param { .. } | Ty::Session(_) | Ty::Unknown => {}
         }
     }
 }
@@ -669,6 +672,99 @@ pub fn components(edges: &[Vec<usize>]) -> Vec<usize> {
         }
     }
     group
+}
+
+/// Whether a value of type `ty` may cross a local task/channel boundary (`Send`).
+///
+/// A type is `Send` when it contains no borrowed references (`Ty::Ref`). Recursive ADTs and
+/// generic applications are traversed iteratively using a visited set so deep or cyclic types
+/// stay linear and never overflow the Rust stack.
+pub fn is_send(program: &Program, ty: TypeId) -> bool {
+    check_transfer(program, ty, false)
+}
+
+/// Whether a value of type `ty` may cross a remote node boundary (`Wire`).
+///
+/// A type is `Wire` when it is `Send` and additionally contains no closures (`Ty::Fn`) and no
+/// local channel endpoints (`Lang::Chan`).
+pub fn is_wire(program: &Program, ty: TypeId) -> bool {
+    check_transfer(program, ty, true)
+}
+
+fn check_transfer(program: &Program, root: TypeId, wire: bool) -> bool {
+    let chan_def = program.lang.get(crate::lang::Lang::Chan);
+    let mut visited = std::collections::HashSet::new();
+    let mut stack = vec![root];
+    while let Some(ty) = stack.pop() {
+        if !visited.insert(ty) {
+            continue;
+        }
+        match program.types.get(ty) {
+            Ty::Int | Ty::Session(_) | Ty::Unknown => {}
+            Ty::Ref(..) => return false,
+            Ty::Fn(sig_id) => {
+                if wire {
+                    return false;
+                }
+                let sig = program.types.fn_sig(sig_id);
+                for &p in sig.params.iter() {
+                    stack.push(p);
+                }
+                stack.push(sig.ret);
+            }
+            Ty::Param { .. } | Ty::Proj { .. } => {}
+            Ty::Data(def) => {
+                if wire && Some(def) == chan_def {
+                    return false;
+                }
+                if let DefKind::Data { ctors } = &program.defs[def.index()].kind {
+                    for &ctor_id in ctors.iter() {
+                        if let DefKind::Ctor { fields, .. } = &program.defs[ctor_id.index()].kind {
+                            for field in fields.iter() {
+                                if let Some(ft) = field.ty {
+                                    stack.push(ft);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ty::Union(index) => {
+                for &member in program.types.union_members(index) {
+                    if let DefKind::Data { ctors } = &program.defs[member.index()].kind {
+                        for &ctor_id in ctors.iter() {
+                            if let DefKind::Ctor { fields, .. } =
+                                &program.defs[ctor_id.index()].kind
+                            {
+                                for field in fields.iter() {
+                                    if let Some(ft) = field.ty {
+                                        stack.push(ft);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ty::Apply(..) => {
+                let (head, args) = spine(&program.types, ty);
+                if wire && matches!(program.types.get(head), Ty::Data(d) if Some(d) == chan_def) {
+                    return false;
+                }
+                for arg in args {
+                    stack.push(arg);
+                }
+                if let Some(per_ctor) = program.instances.get(&ty) {
+                    for fields in per_ctor.iter() {
+                        for &f in fields.iter() {
+                            stack.push(f);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    true
 }
 
 #[cfg(test)]
