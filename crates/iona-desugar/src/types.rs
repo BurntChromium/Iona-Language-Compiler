@@ -255,8 +255,8 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                     }
                     RKind::Session => {
                         let span = ds.span(last);
-                        ds.unsupported(span, "a session type", "18");
-                        return None;
+                        let sid = crate::sessions::resolve_session(ds, def, span)?;
+                        break ds.program.types.intern(Ty::Session(sid));
                     }
                     RKind::Error => return None,
                     _ => {
@@ -340,9 +340,7 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                 break ty;
             }
             NodeKind::TyDual => {
-                let span = ds.span(node);
-                ds.unsupported(span, "a session type", "18");
-                return None;
+                break crate::sessions::lower_dual_type(ds, node)?;
             }
             _ => return None,
         }

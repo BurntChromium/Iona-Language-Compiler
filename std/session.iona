@@ -1,0 +1,34 @@
+// Binary linear session types and local task channels (Phase A §18).
+//
+// `Chan[S]` is a `strict` linear endpoint: it cannot be copied or implicitly dropped and must be
+// consumed by `send`, `receive`, `choose`, `offer`, `select`, or `close`.
+// Values crossing a task boundary transfer with zero deep copy (unique `Vec<u8>` move or atomic-RC
+// promotion in `SharedStore`).
+import std.unit with Unit
+
+// Linear binary session endpoint.
+lang "chan" pub type Chan[S] {}
+
+// Spawns a child task executing `f` with the dual endpoint, returning the parent endpoint.
+pub fn chan_spawn[S] (f : once fn (Chan[dual S]) -> Unit) -> Chan[S]
+
+// Sends a value over a channel endpoint, returning the continuation endpoint.
+pub fn chan_send[T, S] (ch : Chan[S]) (value : T) -> Chan[S]
+
+// Receives a value from a channel endpoint, returning `(value, continuation)`.
+pub fn chan_recv[T, S] (ch : Chan[S]) -> (T, Chan[S])
+
+// Sends a constructor tag for internal choice (`choose`).
+pub fn chan_choose[S] (ch : Chan[S]) (tag : Int) -> Chan[S]
+
+// Receives a constructor tag for external choice (`offer`).
+pub fn chan_offer[S] (ch : Chan[S]) -> (Int, Chan[S])
+
+// Closes a finished channel endpoint (`Chan[end]`).
+pub fn chan_close[S] (ch : Chan[S]) -> Unit
+
+// One-shot timer session that delivers a single `Unit` tick and ends.
+pub session Timer = recv Unit then end
+
+// Creates a one-shot timer channel that fires after `ms` milliseconds.
+pub fn timer_new (ms : Int) -> Chan[Timer]

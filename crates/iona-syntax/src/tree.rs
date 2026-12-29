@@ -212,6 +212,10 @@ pub enum NodeKind {
     Match,
     /// `| pattern -> body`. Children: `Kw` (|), the pattern, the body.
     Arm,
+    /// `select { arms }`. Children: `Kw` (select), `SelectArm`s.
+    Select,
+    /// One arm of a `select`: receive, offer, or timeout.
+    SelectArm,
     /// `if cond block [else (block | if)]`. Children: `Kw` (if), the condition, the block, and
     /// the `Block` or nested `If` of the else branch, if any.
     If,

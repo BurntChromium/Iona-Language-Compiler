@@ -245,8 +245,5 @@ fn a_zero_parameter_function_given_a_value_is_reported_at_the_call() {
 #[test]
 fn a_zero_parameter_function_given_unit_and_a_value_is_reported_at_the_call() {
     let text = "fn two () -> Int = 1\nfn main () -> Int = two ((), 1)\n";
-    assert_eq!(
-        diagnostics(text),
-        vec!["wrong-argument-count 2:21", "not-supported-yet 2:25"]
-    );
+    assert_eq!(diagnostics(text), vec!["wrong-argument-count 2:21"]);
 }

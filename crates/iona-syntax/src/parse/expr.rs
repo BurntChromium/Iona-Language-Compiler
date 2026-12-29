@@ -204,9 +204,13 @@ impl<'a> Parser<'a> {
 
     fn starts_form(&self) -> bool {
         matches!(self.kind(), K::Match | K::If | K::Fn | K::For | K::With)
+            || (self.word("select") && self.kind_at(1) == K::LBrace)
     }
 
     fn form(&mut self) -> Res {
+        if self.word("select") && self.kind_at(1) == K::LBrace {
+            return self.select_expr();
+        }
         match self.kind() {
             K::Match => self.match_expr(),
             K::If => self.if_expr(),
@@ -517,6 +521,60 @@ impl<'a> Parser<'a> {
             return self.expected("`|` or `}` after the arm");
         }
         self.finish(N::Arm, bar, s);
+        Ok(())
+    }
+
+    /// `select { | (val, ch) = receive c -> body | Label ch = offer c -> body | timeout ms -> body }`.
+    fn select_expr(&mut self) -> Res {
+        let s = self.start();
+        let kw = self.bump();
+        self.leaf(N::Kw, kw);
+        self.expect(K::LBrace, "`{` to open the select arms")?;
+        let mut arms = 0usize;
+        loop {
+            self.skip_separators();
+            if matches!(self.kind(), K::RBrace | K::Eof) {
+                break;
+            }
+            self.guarded(Stops::PIPE, |p| p.select_arm());
+            arms += 1;
+        }
+        if arms == 0 {
+            return self.expected("at least one select arm");
+        }
+        self.expect(K::RBrace, "`}`")?;
+        self.finish(N::Select, kw, s);
+        Ok(())
+    }
+
+    /// One arm of a `select` expression.
+    fn select_arm(&mut self) -> Res {
+        let s = self.start();
+        let bar = self.expect(K::Pipe, "`|` to start a select arm")?;
+        self.leaf(N::Kw, bar);
+        if self.word("timeout") {
+            let tkw = self.bump();
+            self.leaf(N::Kw, tkw);
+            self.expr()?;
+            self.expect(K::Arrow, "`->`")?;
+            self.expr()?;
+        } else {
+            self.pattern()?;
+            self.expect(K::Assign, "`=`")?;
+            if self.word("receive") || self.word("offer") {
+                let op = self.bump();
+                self.leaf(N::Kw, op);
+            } else {
+                return self.expected("`receive` or `offer`");
+            }
+            self.expr()?;
+            self.expect(K::Arrow, "`->`")?;
+            self.expr()?;
+        }
+        if !matches!(self.kind(), K::Pipe | K::RBrace | K::Sep | K::Eof) {
+            return self.expected("`|` or `}` after the select arm");
+        }
+        self.finish(N::SelectArm, bar, s);
         Ok(())
     }
 

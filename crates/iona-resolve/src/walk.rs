@@ -470,6 +470,37 @@ impl Walker<'_, '_, '_> {
                 }
                 self.tasks.push(Task::GroupStart);
             }
+            N::Select => self.push_children(node, Role::Expr),
+            N::SelectArm => {
+                let kids = tree.children(node);
+                let mark = self.mark();
+                self.tasks.push(Task::Pop(mark));
+                // Timeout arm: `[Kw(|), Kw(timeout), dur_expr, body]`
+                // Recv/Offer arm: `[Kw(|), pattern, Kw(receive|offer), chan_expr, body]`
+                let is_timeout = kids
+                    .get(1)
+                    .is_some_and(|&k| tree.kinds[k] == N::Kw && self.mx.text(k) == "timeout");
+                if is_timeout {
+                    if let Some(&body) = kids.get(3) {
+                        self.tasks.push(Task::Visit(body, Role::Expr));
+                    }
+                    if let Some(&dur) = kids.get(2) {
+                        self.tasks.push(Task::Visit(dur, Role::Expr));
+                    }
+                } else {
+                    if let Some(&body) = kids.get(4) {
+                        self.tasks.push(Task::Visit(body, Role::Expr));
+                    }
+                    if let Some(&pattern) = kids.get(1) {
+                        self.tasks.push(Task::Visit(pattern, Role::Pattern));
+                    }
+                    self.tasks.push(Task::GroupStart);
+                    // Channel expression is resolved BEFORE the arm's pattern binders are in scope.
+                    if let Some(&chan_expr) = kids.get(3) {
+                        self.tasks.push(Task::Visit(chan_expr, Role::Expr));
+                    }
+                }
+            }
             N::PatCtor | N::PatRecord => self.push_mixed(node, Role::Ctor, Role::Pattern),
             N::PatField | N::PatTuple => self.push_children(node, Role::Pattern),
             N::Bind => {

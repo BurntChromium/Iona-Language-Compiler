@@ -39,10 +39,7 @@ pub(crate) fn declare(ds: &mut Ds<'_>) {
                 NodeKind::Trait => crate::traits::declare_trait(ds, decl),
                 NodeKind::Impl => crate::traits::declare_impl(ds, decl),
                 NodeKind::Resource => declare_resource(ds, decl),
-                NodeKind::Session => {
-                    let span = ds.span(decl);
-                    ds.unsupported(span, "a session", "18");
-                }
+                NodeKind::Session => crate::sessions::declare_session(ds, decl),
                 _ => {}
             }
         }

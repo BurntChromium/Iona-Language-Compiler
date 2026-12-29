@@ -574,6 +574,10 @@ fn expr(ds: &mut Ds<'_>, node: usize) {
         }
         NodeKind::Lambda => lambda(ds, node),
         NodeKind::Match => match_expr(ds, node),
+        NodeKind::Select => {
+            ds.unsupported(span, "a `select` expression", "18");
+            ds.placeholder(span);
+        }
         NodeKind::If => if_expr(ds, node),
         NodeKind::For => for_expr(ds, node),
         NodeKind::With => with_expr(ds, node),

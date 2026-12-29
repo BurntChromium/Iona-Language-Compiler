@@ -40,6 +40,7 @@
 mod body;
 mod decls;
 mod effects;
+mod sessions;
 mod tests;
 mod traits;
 mod types;
@@ -142,6 +143,12 @@ pub(crate) struct Ds<'r> {
     pub core: Vec<Option<DefId>>,
     /// The module and declaration node of each type alias.
     pub aliases: HashMap<RDefId, (ModId, usize)>,
+    /// The module and declaration node of each session declaration.
+    pub sessions: HashMap<RDefId, (ModId, usize)>,
+    /// Memoized interned `SessionId` per declared session.
+    pub session_ids: HashMap<RDefId, iona_core::SessionId>,
+    /// Active recursive session lowering stack (for de Bruijn indices).
+    pub session_stack: Vec<RDefId>,
     /// The position of each type parameter in its declaration's list, by resolver definition. A
     /// parameter's resolver definition belongs to one declaration, so the map is global.
     pub tparams: HashMap<RDefId, u32>,
@@ -215,6 +222,9 @@ impl<'r> Ds<'r> {
             bugs: Vec::new(),
             core: vec![None; res.defs.len()],
             aliases: HashMap::new(),
+            sessions: HashMap::new(),
+            session_ids: HashMap::new(),
+            session_stack: Vec::new(),
             tparams: HashMap::new(),
             method_names: HashSet::new(),
             locals,

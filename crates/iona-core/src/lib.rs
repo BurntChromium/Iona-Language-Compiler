@@ -50,4 +50,4 @@ pub use program::{
     read_list,
 };
 pub use reader::{Read, read};
-pub use types::{FnSig, FnSigId, RefMode, Ty, Types};
+pub use types::{FnSig, FnSigId, RefMode, SessionId, SessionTy, Ty, Types};
