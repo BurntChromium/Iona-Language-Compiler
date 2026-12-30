@@ -4,8 +4,9 @@
 // `Debug` formats values for developer diagnostics (e.g. `"hi".debug` -> `"\"hi\""`).
 import std.bool with Bool, True, False
 import std.unit with Unit
-import std.string with String
+import std.string with String, Bytes
 import std.internals.buffers with Byte, byte_to_int
+import std.internals.bits with U64, u64_to_int
 
 pub trait Display {
   partial fn display (self : view Self) -> String
@@ -77,10 +78,26 @@ impl Debug for Byte {
   partial fn debug (self : view Byte) -> String = int_to_string (byte_to_int self)
 }
 
+impl Display for U64 {
+  partial fn display (self : view U64) -> String = int_to_string (u64_to_int self)
+}
+
+impl Debug for U64 {
+  partial fn debug (self : view U64) -> String = int_to_string (u64_to_int self)
+}
+
 impl Display for String {
   partial fn display (self : view String) -> String = self.concat ""
 }
 
 impl Debug for String {
   partial fn debug (self : view String) -> String = ("\"".concat self).concat "\""
+}
+
+impl Display for Bytes {
+  partial fn display (self : view Bytes) -> String = ("<".concat (int_to_string self.length)).concat " bytes>"
+}
+
+impl Debug for Bytes {
+  partial fn debug (self : view Bytes) -> String = ("Bytes(len=".concat (int_to_string self.length)).concat ")"
 }

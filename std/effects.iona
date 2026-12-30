@@ -6,6 +6,7 @@
 import std.bool with Bool, False
 import std.option with Option, Some
 import std.string with String
+import std.fmt with Display, Debug
 
 pub type IoError {
   | NotFound
@@ -14,6 +15,28 @@ pub type IoError {
   | InvalidUtf8
   | UnexpectedEof
   | Other String
+}
+
+impl Display for IoError {
+  partial fn display (self : view IoError) -> String = match self {
+    | NotFound -> "not found"
+    | PermissionDenied -> "permission denied"
+    | AlreadyExists -> "already exists"
+    | InvalidUtf8 -> "invalid UTF-8"
+    | UnexpectedEof -> "unexpected EOF"
+    | Other msg -> msg.concat ""
+  }
+}
+
+impl Debug for IoError {
+  partial fn debug (self : view IoError) -> String = match self {
+    | NotFound -> "NotFound"
+    | PermissionDenied -> "PermissionDenied"
+    | AlreadyExists -> "AlreadyExists"
+    | InvalidUtf8 -> "InvalidUtf8"
+    | UnexpectedEof -> "UnexpectedEof"
+    | Other msg -> ("Other(\"".concat msg).concat "\")"
+  }
 }
 
 // ROI index domain trait. Implementations define covering order (`covers`: whether `self` grants
