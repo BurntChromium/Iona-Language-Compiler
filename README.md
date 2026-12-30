@@ -10,12 +10,9 @@ Memory safety
 Fast compile times
 
 ```
-import std.io with console
+import std.console with console, println
 
-fn main () -> Unit ! {console.write_line} = {
-  let _ = console.write_line "Hello, World!"
-  ()
-}
+fn main () -> Unit ! {console.write_line} = println "Hello, World!"
 ```
 
 - [Language specification](docs/iona-semantics.md): semantics and open decisions.

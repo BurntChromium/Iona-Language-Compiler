@@ -1,8 +1,7 @@
 // FizzBuzz (1..=n) in Linear Iona.
 //
-// Demonstrates `console.write_line`, modulo arithmetic, integer-to-string
-// conversion, and `for` loops.
-import std.console with console
+// Demonstrates `println`, `display`, modulo arithmetic, and `for` loops.
+import std.console with console, println
 
 partial fn fizzbuzz_one (n : Int) -> String =
   if n % 15 == 0 { "FizzBuzz" }
@@ -12,7 +11,7 @@ partial fn fizzbuzz_one (n : Int) -> String =
 
 partial fn main () -> Unit ! {console.write_line} = {
   for i in 1..31 {
-    let _ = console.write_line (fizzbuzz_one i)
+    println (fizzbuzz_one i)
   }
   ()
 }

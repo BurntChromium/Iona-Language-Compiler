@@ -2,27 +2,14 @@
 //
 // Run with its scoped manifest:
 //   ./target/debug/iona run --manifest examples/read-file/manifest.iona examples/read-file/read_file.iona
-import std.console with console
+import std.console with console, println
 import std.effects with IoError, PermissionDenied, NotFound
 import std.fs with file
 
-fn main () -> Unit ! {file.read, console.write_line} = {
+fn main () -> Unit ! {file.read, console.write_line} =
   match file.read "examples/read-file/hello.txt" {
-    | Ok contents -> {
-      let _ = console.write_line contents
-      ()
-    }
-    | Err NotFound -> {
-      let _ = console.write_line "error: file not found"
-      ()
-    }
-    | Err PermissionDenied -> {
-      let _ = console.write_line "error: permission denied"
-      ()
-    }
-    | Err e -> {
-      let _ = console.write_line "error: could not read file"
-      ()
-    }
+    | Ok contents -> println contents
+    | Err NotFound -> println "error: file not found"
+    | Err PermissionDenied -> println "error: permission denied"
+    | Err e -> println "error: could not read file"
   }
-}

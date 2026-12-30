@@ -23,7 +23,7 @@ enforce its ROI capability grants):
 
 | Directory | Entry file | Manifest | Description |
 | --- | --- | --- | --- |
-| `hello-world/` | `hello.iona` | `manifest.iona` | Prints `"Hello, World!"` via `console.write_line` |
+| `hello-world/` | `hello.iona` | `manifest.iona` | Prints `"Hello, World!"` via `println` |
 | `fizzbuzz/` | `fizzbuzz.iona` | `manifest.iona` | FizzBuzz for `1..=30` |
 | `read-file/` | `read_file.iona` | `manifest.iona` | Reads `hello.txt` via `file.read` and prints it |
 | `two-sum/` | `two_sum.iona` | — | LeetCode #1 using `std.containers.map.HashMap` |

@@ -1,6 +1,3 @@
-import std.console with console
+import std.console with console, println
 
-fn main () -> Unit ! {console.write_line} = {
-  let _ = console.write_line "Hello, World!"
-  ()
-}
+fn main () -> Unit ! {console.write_line} = println "Hello, World!"

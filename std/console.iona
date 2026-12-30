@@ -13,3 +13,15 @@ pub resource console {
   fn write (text : view String) -> Result[Unit, IoError]
   fn write_line (text : view String) -> Result[Unit, IoError]
 }
+
+// Writes `text` to the console, discarding any I/O error.
+pub fn print (text : view String) -> Unit ! {console.write} = {
+  let _ = console.write text
+  ()
+}
+
+// Writes `text` followed by a newline to the console, discarding any I/O error.
+pub fn println (text : view String) -> Unit ! {console.write_line} = {
+  let _ = console.write_line text
+  ()
+}
