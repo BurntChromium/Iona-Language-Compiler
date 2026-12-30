@@ -898,8 +898,12 @@ fn path_info(ds: &Ds<'_>, path: usize) -> PathInfo {
                 break;
             }
             Res::Def(def) => match ds.rdef_kind(def) {
-                // A module, a type or a resource qualifies the name after it.
-                RKind::Module | RKind::Type | RKind::DistinctType | RKind::Resource => continue,
+                // A module, a type, a trait or a resource qualifies the name after it.
+                RKind::Module
+                | RKind::Type
+                | RKind::DistinctType
+                | RKind::Resource
+                | RKind::Trait => continue,
                 _ => {
                     head = Head::Def(def);
                     at = i;

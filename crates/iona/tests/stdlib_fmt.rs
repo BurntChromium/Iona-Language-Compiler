@@ -58,7 +58,10 @@ fn main () -> Bool = {
   let fm = FileMeta { size = 10, is_dir = False, is_file = True }
   let fm1 = display fm == \"FileMeta(size=10, is_dir=False, is_file=True)\"
   let fm2 = debug fm == \"FileMeta { size = 10, is_dir = False, is_file = True }\"
-  i1 and i2 and b1 and b2 and u1 and by and u64 and s1 and s2 and bs1 and bs2 and e1 and e2 and e3 and fm1 and fm2
+  let m1 = 42.display == \"42\"
+  let m2 = Display.display 42 == \"42\"
+  let m3 = Debug.debug \"hi\" == \"\\\"hi\\\"\"
+  i1 and i2 and b1 and b2 and u1 and by and u64 and s1 and s2 and bs1 and bs2 and e1 and e2 and e3 and fm1 and fm2 and m1 and m2 and m3
 }
 ";
     assert_eq!(run_ok("display_debug_all", text), "True");

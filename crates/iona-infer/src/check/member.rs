@@ -55,6 +55,19 @@ pub(super) fn try_member(st: &mut State, program: &Program, index: usize) {
                 return;
             }
             Some(Term::Int) => {
+                let symbol = st.members[index].symbol as usize;
+                let name_id = iona_core::SymbolId::new(symbol);
+                if let Some(head) = program.int_head
+                    && let Some(method) = call::method_named(program, head, name_id)
+                    && let Some(call) = st.members[index].call
+                    && !st.sigs[method.index()]
+                        .as_ref()
+                        .is_some_and(|sig| sig.params.len() > 1)
+                {
+                    finish_member(st, index, None);
+                    call::member_call(st, program, call as usize, head, Vec::new());
+                    return;
+                }
                 let span = st.members[index].span;
                 st.diags.push(
                     Diagnostic::new(Code::TypeMismatch, "`Int` has no fields")
