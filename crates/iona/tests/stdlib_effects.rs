@@ -393,3 +393,50 @@ fn main () -> Bool ! {file.*, env.*, rand.*} = {
         Ran::Stop { name: stop, .. } => panic!("stopped with {stop}"),
     }
 }
+
+#[test]
+fn dir_handle_enforces_containment_with_pure_override() {
+    let text = "\
+import std.bool with Bool, True, False
+import std.effects with IoError, PermissionDenied
+import std.fs with file, FileMeta, DirHandle, open_dir
+import std.result with Result, Ok, Err
+import std.string with String
+import std.unit with Unit
+import std.vec with Vec
+type EchoFile {
+  tag : Int
+  fn read (self : view EchoFile) (path : view String) -> Result[String, IoError] = Ok (path.concat \"\")
+  fn write (self : view EchoFile) (path : view String) (content : view String) -> Result[Unit, IoError] = Ok ()
+  fn list (self : view EchoFile) (path : view String) -> Result[Vec[String], IoError] = Err PermissionDenied
+  fn metadata (self : view EchoFile) (path : view String) -> Result[FileMeta, IoError] = Err PermissionDenied
+}
+partial fn is_denied (r : Result[String, IoError]) -> Bool = match r {
+  | Err PermissionDenied -> True
+  | _ -> False
+}
+partial fn check (d : view DirHandle) -> Bool ! {file.read} = {
+  let ok1 = match d.read \"guide.md\" {
+    | Ok s -> s == \"./docs/guide.md\"
+    | _ -> False
+  }
+  let ok2 = match d.read \"sub/../guide.md\" {
+    | Ok s -> s == \"./docs/sub/../guide.md\"
+    | _ -> False
+  }
+  let d1 = is_denied (d.read \"../secret.txt\")
+  let d2 = is_denied (d.read \"sub/../../secret.txt\")
+  let d3 = is_denied (d.read \"/etc/passwd\")
+  let d4 = is_denied (d.read \"C:\\\\Windows\\\\win.ini\")
+  let d5 = is_denied (d.read \"\")
+  ok1 and ok2 and d1 and d2 and d3 and d4 and d5
+}
+partial fn main () -> Bool ! {} = with file = EchoFile { tag = 0 } {
+  match open_dir \"./docs\" {
+    | Ok d -> check d
+    | Err e -> False
+  }
+}
+";
+    assert_eq!(run_ok("dir_handle_containment", text), "True");
+}

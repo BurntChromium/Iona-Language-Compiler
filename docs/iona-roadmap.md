@@ -407,6 +407,20 @@ the features that need both. One item is worked on at a time, in this order.
     (`LinuxHostBackend` / `UnsupportedHostBackend`) is wired as the fallback in `Op::HostCall`
     via load-time `ResourceDesc` / `HostCtor` resolution across all 11 canonical `HostOp`s
     (`console`, `file`, `env`, `rand`) when no dynamic `with` provider is active.
+  - *ROI index domains, `commute`, `std.effects`, and manifest grants done (`f0682d8`, `c1ed4fb`):*
+    shared `iona-base::index` (`PathGlob`, `NetAddr`, `UrlPrefix`, `parse_atom_str`),
+    `lang "index" pub trait Index` + `IoError` in `std/effects.iona`, `std/io.iona` renamed to
+    `std/console.iona` (fixing module/resource shadowing in `iona-resolve`), resource `index` and
+    `commute` clauses, `SandboxedHostBackend` returning `PermissionDenied`, and static
+    `manifest.iona` parsing (`--manifest` on `iona run`).
+  - *Runtime-contained `DirHandle` done:* `std.fs.open_dir` / `DirHandle` (`read`, `write`, `list`,
+    `metadata`) rejects escaping/absolute relative paths with `Err PermissionDenied` before calling
+    `file.*`.
+  - *Follow-up — statically narrowed capability handles:* syntax/desugar/infer support for
+    `file.dir["./docs"]` where opening the handle carries `file.read["./docs/**"]` and handle
+    methods discharge against the handle's scoped static effect row instead of unindexed `file.*`
+    (alongside `Index.parse` once trait static functions land in Item 15, and full comptime
+    evaluation of user `Index` impls in Item 17 rest).
 - [ ] **17 (rest). Remaining termination:** total-only compile-time evaluation, and Par-style
   deadlock/livelock freedom for tasks holding a live `Chan[S]`.
 - [ ] **17a (rest). Remaining optimizer passes and hints:** common subexpression elimination,

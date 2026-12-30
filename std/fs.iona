@@ -3,12 +3,14 @@
 // Operations are orthogonal under least privilege: `file.read`, `file.write`, `file.list`,
 // and `file.metadata` do not imply one another. Use `file.*` to allow all file operations.
 // Programs may override `file` with `with file = ... { ... }` for pure tests.
-import std.bool with Bool
+import std.bool with Bool, True, False
+import std.option with Option, Some, None
 import std.unit with Unit
-import std.result with Result
+import std.result with Result, Ok, Err
 import std.string with String
 import std.vec with Vec
-import std.effects with IoError, PathGlob
+import std.internals.buffers with byte_to_int
+import std.effects with IoError, PermissionDenied, PathGlob
 
 pub type FileMeta {
   size : Int
@@ -24,3 +26,97 @@ pub resource file {
   fn list (path : view String) -> Result[Vec[String], IoError]
   fn metadata (path : view String) -> Result[FileMeta, IoError]
 }
+
+// Returns the byte value as an `Int` at `i`, or `-1` if out of bounds.
+fn byte_code (s : view String) (i : Int) -> Int = match s.byte_at i {
+  | Some b -> byte_to_int b
+  | None -> 0 - 1
+}
+
+fn is_sep (c : Int) -> Bool = c == 47 or c == 92
+
+// Platform-agnostic O(n) containment check for a relative path inside a `DirHandle`.
+// Rejects empty paths, leading `/` or `\`, drive prefixes (`C:`), NUL bytes, and any `..`
+// segment that would climb above the handle root.
+partial fn check_rel (rel : view String) (i : Int) (n : Int) (depth : Int) (seg_len : Int) (seg_dots : Int) -> Bool =
+  if i >= n {
+    if seg_len == 2 and seg_dots == 2 { depth > 0 } else { True }
+  } else {
+    let c = byte_code rel i
+    if c == 0 {
+      False
+    } else if is_sep c {
+      if seg_len == 2 and seg_dots == 2 {
+        if depth == 0 { False }
+        else { check_rel rel (i + 1) n (depth - 1) 0 0 }
+      } else if seg_len > 0 and not (seg_len == 1 and seg_dots == 1) {
+        check_rel rel (i + 1) n (depth + 1) 0 0
+      } else {
+        check_rel rel (i + 1) n depth 0 0
+      }
+    } else if c == 46 {
+      check_rel rel (i + 1) n depth (seg_len + 1) (seg_dots + 1)
+    } else {
+      check_rel rel (i + 1) n depth (seg_len + 1) seg_dots
+    }
+  }
+
+partial fn is_safe_rel_path (rel : view String) -> Bool = {
+  let n = rel.len
+  if n == 0 { False }
+  else if is_sep (byte_code rel 0) { False }
+  else if n >= 2 and byte_code rel 1 == 58 { False }
+  else { check_rel rel 0 n 0 0 0 }
+}
+
+fn join_dir_path (root : view String) (rel : view String) -> String = {
+  let rn = root.len
+  if rn == 0 { rel.concat "" }
+  else if is_sep (byte_code root (rn - 1)) { root.concat rel }
+  else { (root.concat "/").concat rel }
+}
+
+// A runtime-contained directory handle. Operations reject escaping or absolute relative paths
+// with `Err PermissionDenied` before invoking `file.*`.
+// (Statically narrowed handle rows `file.dir["./docs"]` are tracked as a follow-up in Item 16.)
+pub opaque type DirHandle {
+  root : String
+
+  pub fn root_path (self : view Self) -> String = self.root.concat ""
+
+  pub partial fn read (self : view Self) (rel : view String) -> Result[String, IoError] ! {file.read} =
+    if is_safe_rel_path rel {
+      file.read (join_dir_path self.root rel)
+    } else {
+      Err PermissionDenied
+    }
+
+  pub partial fn write (self : view Self) (rel : view String) (content : view String) -> Result[Unit, IoError] ! {file.write} =
+    if is_safe_rel_path rel {
+      file.write (join_dir_path self.root rel) content
+    } else {
+      Err PermissionDenied
+    }
+
+  pub partial fn list (self : view Self) (rel : view String) -> Result[Vec[String], IoError] ! {file.list} =
+    if is_safe_rel_path rel {
+      file.list (join_dir_path self.root rel)
+    } else {
+      Err PermissionDenied
+    }
+
+  pub partial fn metadata (self : view Self) (rel : view String) -> Result[FileMeta, IoError] ! {file.metadata} =
+    if is_safe_rel_path rel {
+      file.metadata (join_dir_path self.root rel)
+    } else {
+      Err PermissionDenied
+    }
+}
+
+// Opens a scoped directory handle rooted at `root`. Rejects empty roots with `Err PermissionDenied`.
+pub fn open_dir (root : view String) -> Result[DirHandle, IoError] =
+  if root.len == 0 {
+    Err PermissionDenied
+  } else {
+    Ok (DirHandle { root = root.concat "" })
+  }
