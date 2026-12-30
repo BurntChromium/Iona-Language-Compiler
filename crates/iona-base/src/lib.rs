@@ -19,6 +19,7 @@
 
 mod code;
 mod diagnostic;
+pub mod index;
 mod json;
 mod lang;
 pub mod limits;
@@ -32,6 +33,7 @@ pub use diagnostic::{
     Applicability, Bug, Diagnostic, Edit, Fix, Label, Phase, exit_status, has_errors,
     sort_diagnostics,
 };
+pub use index::{IndexKind, parse_atom_str};
 pub use json::{bug_to_json, to_json};
 pub use lang::LangRole;
 pub use render::{Options, color_enabled, render, render_bug};

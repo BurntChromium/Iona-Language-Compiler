@@ -32,6 +32,7 @@ pub mod verify;
 
 pub use codec::{DecodeError, decode, encode};
 pub use insn::{Insn, decode_at, encode_insn};
+pub use iona_base::index;
 pub use op::{Format, Kind, Op, OpInfo};
 pub use unit::{StopCode, Unit};
 pub use verify::{Verified, VerifyError, verify};

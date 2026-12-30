@@ -54,11 +54,13 @@ pub enum LangRole {
     /// A linear binary session channel endpoint (`Chan[S]`). Strict capability; never copied or
     /// implicitly dropped.
     Chan,
+    /// The ROI index domain trait (`Index`): parses, orders (`covers`), and compares disjointness.
+    Index,
 }
 
 impl LangRole {
     /// Every role, in declaration order.
-    pub const ALL: [LangRole; 24] = [
+    pub const ALL: [LangRole; 25] = [
         LangRole::Bool,
         LangRole::Unit,
         LangRole::Option,
@@ -83,6 +85,7 @@ impl LangRole {
         LangRole::Split,
         LangRole::U64,
         LangRole::Chan,
+        LangRole::Index,
     ];
     /// The number of roles, for tables indexed by `role as usize`.
     pub const COUNT: usize = LangRole::ALL.len();
@@ -103,6 +106,7 @@ impl LangRole {
                 | LangRole::Split
                 | LangRole::U64
                 | LangRole::Chan
+                | LangRole::Index
         )
     }
 
@@ -133,6 +137,7 @@ impl LangRole {
             LangRole::Split => "split",
             LangRole::U64 => "u64",
             LangRole::Chan => "chan",
+            LangRole::Index => "index",
         }
     }
 

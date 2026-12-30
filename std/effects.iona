@@ -1,0 +1,44 @@
+// Shared host effect error type, the ROI `Index` trait, and platform-agnostic index domains.
+//
+// Resources across the standard library (`std.console`, `std.fs`, `std.os`) share `IoError`
+// from here so permission/sandbox denials (`PermissionDenied`) and host I/O failures have a
+// single definition.
+import std.bool with Bool, False
+import std.option with Option, Some
+import std.string with String
+
+pub type IoError {
+  | NotFound
+  | PermissionDenied
+  | AlreadyExists
+  | InvalidUtf8
+  | UnexpectedEof
+  | Other String
+}
+
+// ROI index domain trait. Implementations define covering order (`covers`: whether `self` grants
+// authority over `other`) and may declare disjointness (`disjoint`) for commutation and automatic
+// parallelism. (`parse : (raw : view String) -> Option[Self]` waits on trait static functions,
+// roadmap item 15.)
+lang "index" pub trait Index {
+  fn covers (self : view Self) (other : view Self) -> Bool
+  fn disjoint (self : view Self) (other : view Self) -> Bool = False
+}
+
+// Platform-agnostic file path or glob (`*` single segment, `**` recursive).
+// Normalized and matched by the compiler/runtime `IndexKind::PathGlob` domain matcher.
+pub type PathGlob {
+  pattern : String
+}
+
+// Host (exact, `*`, or `*.suffix`) with optional `:port`.
+// Normalized and matched by the compiler/runtime `IndexKind::NetAddr` domain matcher.
+pub type NetAddr {
+  addr : String
+}
+
+// URL prefix (`scheme://host[:port][/path]`).
+// Normalized and matched by the compiler/runtime `IndexKind::UrlPrefix` domain matcher.
+pub type UrlPrefix {
+  prefix : String
+}

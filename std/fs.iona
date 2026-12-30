@@ -8,7 +8,7 @@ import std.unit with Unit
 import std.result with Result
 import std.string with String
 import std.vec with Vec
-import std.io with IoError
+import std.effects with IoError, PathGlob
 
 pub type FileMeta {
   size : Int
@@ -17,6 +17,8 @@ pub type FileMeta {
 }
 
 pub resource file {
+  index PathGlob
+  commute read, list, metadata
   fn read (path : view String) -> Result[String, IoError]
   fn write (path : view String) (content : view String) -> Result[Unit, IoError]
   fn list (path : view String) -> Result[Vec[String], IoError]

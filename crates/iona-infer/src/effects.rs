@@ -419,12 +419,20 @@ fn check_members(
                 if is_handled(program, handled, atom) {
                     continue;
                 }
+                let domain = |res: SymbolId| {
+                    program
+                        .resource_of
+                        .get(&res)
+                        .and_then(|&id| program.resources.get(id as usize))
+                        .map(|r| r.index_kind)
+                        .unwrap_or(iona_core::IndexKind::Exact)
+                };
                 let outside_own = own_set
                     .as_ref()
-                    .is_some_and(|set| !set.covers(&program.atoms, atom));
+                    .is_some_and(|set| !set.covers_with_domain(&program.atoms, atom, domain));
                 let outside_trait = trait_set
                     .as_ref()
-                    .is_some_and(|set| !set.covers(&program.atoms, atom));
+                    .is_some_and(|set| !set.covers_with_domain(&program.atoms, atom, domain));
                 if !(outside_own || outside_trait) || !reported.insert(atom) {
                     continue;
                 }

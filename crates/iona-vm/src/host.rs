@@ -5,7 +5,7 @@
 //! so pure tests never touch the OS.
 
 /// Canonical host operations corresponding to the standard library resources:
-/// `std.io.console`, `std.fs.file`, `std.env.env`, and `std.rand.rand`.
+/// `std.console.console`, `std.fs.file`, `std.os.env`, and `std.os.rand`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HostOp {
     ConsoleReadLine,

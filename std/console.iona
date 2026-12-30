@@ -1,4 +1,4 @@
-// Platform-agnostic console effect and shared I/O error type.
+// Platform-agnostic console effect.
 //
 // `console.read_line`, `console.write`, and `console.write_line` are independent in the
 // effect lattice: granting write access does not grant read access, and vice versa.
@@ -6,15 +6,7 @@
 import std.unit with Unit
 import std.result with Result
 import std.string with String
-
-pub type IoError {
-  | NotFound
-  | PermissionDenied
-  | AlreadyExists
-  | InvalidUtf8
-  | UnexpectedEof
-  | Other String
-}
+import std.effects with IoError
 
 pub resource console {
   fn read_line () -> Result[String, IoError]

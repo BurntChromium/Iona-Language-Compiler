@@ -187,7 +187,8 @@ fn record_lang(mx: &mut Mx<'_, '_>, role: Lang, def: DefId, decl: usize) {
         | Lang::Mul
         | Lang::Div
         | Lang::Rem
-        | Lang::Neg => tree.kinds[decl] == N::Trait,
+        | Lang::Neg
+        | Lang::Index => tree.kinds[decl] == N::Trait,
         // A literal's buffer is built by these three functions, which are declarations of their own.
         Lang::StringNew | Lang::StringPush | Lang::StringFinish => tree.kinds[decl] == N::Fn,
         _ => {

@@ -52,7 +52,7 @@ fn run_ok(name: &str, text: &str) -> String {
 #[test]
 fn file_and_console_ops_are_orthogonal_under_least_privilege() {
     let write_under_read = "\
-import std.io with IoError
+import std.effects with IoError
 import std.fs with file
 import std.unit with Unit
 import std.result with Result
@@ -65,7 +65,8 @@ fn main () -> Int = 0
     );
 
     let read_under_write = "\
-import std.io with IoError, console
+import std.effects with IoError
+import std.console with console
 import std.string with String
 import std.result with Result
 fn f () -> Result[String, IoError] ! {console.write} = console.read_line ()
@@ -77,7 +78,8 @@ fn main () -> Int = 0
     );
 
     let wildcard_covers = "\
-import std.io with IoError, console
+import std.effects with IoError
+import std.console with console
 import std.fs with file, FileMeta
 import std.os with env, rand
 import std.unit with Unit
@@ -100,7 +102,8 @@ fn main () -> Int = 0
 #[test]
 fn with_overrides_discharge_console_and_file_effects() {
     let text = "\
-import std.io with IoError, console
+import std.effects with IoError
+import std.console with console
 import std.unit with Unit
 import std.string with String
 import std.result with Result, Ok
@@ -131,7 +134,7 @@ import std.containers.map with HashMap
 import std.os with rand
 import std.internals.bits with U64, u64_from_int
 import std.string with Bytes
-import std.io with IoError
+import std.effects with IoError
 import std.result with Result, Ok
 type FakeRand {
   seed : U64
@@ -209,7 +212,8 @@ fn default_host_console_works_and_with_takes_precedence() {
     }
 
     let text = "\
-import std.io with IoError, console
+import std.effects with IoError
+import std.console with console
 import std.unit with Unit
 import std.string with String
 import std.result with Result, Ok, Err
@@ -325,7 +329,7 @@ fn default_host_dispatches_file_env_and_rand_ops() {
     }
 
     let text = "\
-import std.io with IoError
+import std.effects with IoError
 import std.fs with file, FileMeta
 import std.os with env, rand
 import std.unit with Unit

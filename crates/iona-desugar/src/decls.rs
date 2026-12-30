@@ -49,7 +49,7 @@ pub(crate) fn declare(ds: &mut Ds<'_>) {
 /// A resource: each operation is a body-less function whose row is its own label, `resource.op`
 /// with no index. A call to it therefore performs that label, and a function that calls it must
 /// declare a label that covers it. Source may declare resources, unlike intrinsics, which only the
-/// standard library may declare. `commute` is not supported yet.
+/// standard library may declare.
 fn declare_resource(ds: &mut Ds<'_>, decl: usize) {
     let Some(resource_node) = ds.child(decl, NodeKind::Name) else {
         return;
@@ -58,10 +58,28 @@ fn declare_resource(ds: &mut Ds<'_>, decl: usize) {
     let resource = ds.symbol(ds.text(resource_node));
     let res_id = ds.program.resources.len() as u32;
     let mut ops = Vec::new();
+    let mut op_names: Vec<(String, u32)> = Vec::new();
+    let mut commute_nodes = Vec::new();
+    let mut index_ty = None;
+    let mut index_kind = iona_core::IndexKind::Exact;
     for op in ds.kids(decl) {
         if ds.kind(op) == NodeKind::Commute {
-            let span = ds.span(op);
-            ds.unsupported(span, "`commute` in a resource", "16");
+            commute_nodes.push(op);
+            continue;
+        }
+        if ds.kind(op) == NodeKind::ResIndex {
+            if let Some(ty_node) = ds
+                .kids(op)
+                .into_iter()
+                .find(|&k| ds.kind(k) != NodeKind::Kw)
+            {
+                let ty_text = ds.text(ty_node);
+                let tail = ty_text.rsplit('.').next().unwrap_or(ty_text).trim();
+                index_kind = iona_core::IndexKind::from_type_name(tail);
+                if let iona_resolve::Res::Def(rdef) = ds.res_of(ty_node) {
+                    index_ty = ds.core.get(rdef.0 as usize).copied().flatten();
+                }
+            }
             continue;
         }
         if ds.kind(op) != NodeKind::ResOp {
@@ -85,6 +103,7 @@ fn declare_resource(ds: &mut Ds<'_>, decl: usize) {
         ds.core[rdef.0 as usize] = Some(def);
         let op_idx = ops.len() as u32;
         ops.push(def);
+        op_names.push((text.clone(), op_idx));
         ds.program.resource_ops.insert(
             def,
             iona_core::ResourceOpInfo {
@@ -109,10 +128,38 @@ fn declare_resource(ds: &mut Ds<'_>, decl: usize) {
             def,
         });
     }
+    let mut commute = Vec::new();
+    for cnode in commute_nodes {
+        for name_node in ds.kids(cnode) {
+            if ds.kind(name_node) != NodeKind::Name {
+                continue;
+            }
+            let op_name = ds.text(name_node);
+            if let Some((_, idx)) = op_names.iter().find(|(n, _)| n == op_name) {
+                commute.push(*idx);
+            } else {
+                ds.diags.push(
+                    Diagnostic::new(
+                        Code::UnknownName,
+                        format!(
+                            "`commute` names `{op_name}`, which is not an operation of resource `{}`",
+                            ds.text(resource_node)
+                        ),
+                    )
+                    .with_primary(ds.span(name_node), "unknown resource operation"),
+                );
+            }
+        }
+    }
+    commute.sort_unstable();
+    commute.dedup();
     ds.program.resources.push(iona_core::ResourceDef {
         name: resource,
         span: resource_span,
         ops,
+        index_ty,
+        index_kind,
+        commute,
     });
     ds.program.resource_of.insert(resource, res_id);
 }

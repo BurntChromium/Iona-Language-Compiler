@@ -25,6 +25,7 @@ pub mod capability;
 mod effects;
 pub mod exhaust;
 mod ids;
+pub use iona_base::index;
 mod intrinsic;
 mod lang;
 mod program;
@@ -41,6 +42,7 @@ pub use intrinsic::{
     Matcher, Primitive, Row, Scalar, Shape, ShapeTypes, TABLE as INTRINSICS, TyView,
     check_declaration,
 };
+pub use iona_base::{IndexKind, parse_atom_str};
 pub use lang::{Lang, LangItems};
 pub use program::{
     AssocValue, Body, Bound, Def, DefKind, Evidence, FUNCTION_SCOPE, Form, Hidden, Kind,

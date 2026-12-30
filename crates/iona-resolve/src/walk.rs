@@ -831,6 +831,20 @@ impl Walker<'_, '_, '_> {
                             return;
                         }
                         Err(Missing::Absent) => {
+                            if i == 1
+                                && let Some(res_def) = self.lookup_type(segs[0].sym)
+                                && self.mx.cx.defs[res_def.0 as usize].kind == DefKind::Resource
+                                && let Some(&op_def) = self.mx.cx.members.get(&(res_def, seg.sym))
+                                && self.mx.cx.defs[op_def.0 as usize].kind == DefKind::ResourceOp
+                            {
+                                self.set(segs[0].node, Res::Def(res_def));
+                                self.set(seg.node, Res::Def(op_def));
+                                if last {
+                                    return;
+                                }
+                                cur = self.cur_of(op_def);
+                                continue;
+                            }
                             let qualifier = segs[i - 1].sym;
                             self.report_module_missing(seg, qualifier, module, ns);
                             return;

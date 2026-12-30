@@ -741,6 +741,19 @@ pub struct ResourceDef {
     pub span: Span,
     /// The definitions of the resource's operations (`DefKind::Fn` without body), in order.
     pub ops: Vec<DefId>,
+    /// Optional index domain type (`index <Type>` in the resource declaration).
+    pub index_ty: Option<DefId>,
+    /// Resolved index domain matcher for this resource (computed once by desugaring).
+    pub index_kind: crate::IndexKind,
+    /// Operation indices marked `commute` (sorted, deduplicated).
+    pub commute: Vec<u32>,
+}
+
+impl ResourceDef {
+    /// Whether two operations on this resource are declared to commute with each other.
+    pub fn commutes(&self, op_a: u32, op_b: u32) -> bool {
+        self.commute.binary_search(&op_a).is_ok() && self.commute.binary_search(&op_b).is_ok()
+    }
 }
 
 /// Identifies the resource and operation index of a host operation definition.

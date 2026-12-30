@@ -11,7 +11,7 @@ use iona_base::{
 use iona_mir::opt::{OptLevel, OptSettings};
 use iona_vm::Limits;
 
-const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona resolve <file>\n       iona desugar <file>\n       iona check <file>\n       iona run [--stats] [--workers <N>] [-O0|-O1|-O2] <file>\n       iona test [--workers <N>] [-O0|-O1|-O2] <file>";
+const USAGE: &str = "usage: iona explain <code>\n       iona parse <file>\n       iona resolve <file>\n       iona desugar <file>\n       iona check <file>\n       iona run [--stats] [--manifest <path>] [--workers <N>] [-O0|-O1|-O2] <file>\n       iona test [--workers <N>] [-O0|-O1|-O2] <file>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -26,11 +26,23 @@ fn main() -> ExitCode {
             let mut stats = false;
             let mut level = OptLevel::O1;
             let mut workers = Limits::default().workers;
+            let mut manifest_path: Option<&str> = None;
             let mut path: Option<&str> = None;
             let mut i = 0;
             while i < rest.len() {
                 match rest[i] {
                     "--stats" => stats = true,
+                    "--manifest" => {
+                        let Some(val) = rest.get(i + 1).copied() else {
+                            eprintln!("{USAGE}");
+                            return ExitCode::from(1);
+                        };
+                        manifest_path = Some(val);
+                        i += 1;
+                    }
+                    other if other.starts_with("--manifest=") => {
+                        manifest_path = Some(&other["--manifest=".len()..]);
+                    }
                     "--workers" => {
                         let Some(val) = rest.get(i + 1).and_then(|s| s.parse::<usize>().ok())
                         else {
@@ -63,7 +75,13 @@ fn main() -> ExitCode {
                 ..Limits::default()
             };
             match path {
-                Some(path) => run_file(path, stats, &limits, &OptSettings::with_level(level)),
+                Some(path) => run_file(
+                    path,
+                    stats,
+                    manifest_path,
+                    &limits,
+                    &OptSettings::with_level(level),
+                ),
                 None => {
                     eprintln!("{USAGE}");
                     ExitCode::from(1)
@@ -239,7 +257,13 @@ fn check_file(path: &str) -> ExitCode {
 ///
 /// Exit status: 0 when `main` returns, 1 when the program has errors, 2 when the run stops,
 /// and 101 for a compiler bug, as [`iona_base::exit_status`] gives.
-fn run_file(path: &str, stats: bool, limits: &Limits, opt: &OptSettings) -> ExitCode {
+fn run_file(
+    path: &str,
+    stats: bool,
+    manifest_path: Option<&str>,
+    limits: &Limits,
+    opt: &OptSettings,
+) -> ExitCode {
     let mut map = SourceMap::new();
     let read = match pipeline::load_program(&mut map, std::path::Path::new(path)) {
         Ok(read) => read,
@@ -263,13 +287,31 @@ fn run_file(path: &str, stats: bool, limits: &Limits, opt: &OptSettings) -> Exit
         return ExitCode::from(exit_status(&diagnostics, false));
     }
 
-    match pipeline::run_main_with_opt_and_host(
-        &read.program,
-        &map,
-        limits,
-        opt,
-        iona_vm::host::default_backend(),
-    ) {
+    let host: Box<dyn iona_vm::host::HostBackend> = if let Some(mpath) = manifest_path {
+        let grants = match iona::manifest::ManifestGrants::load(std::path::Path::new(mpath)) {
+            Ok(m) => m.run,
+            Err(err) => {
+                eprintln!("iona: {err}");
+                return ExitCode::from(1);
+            }
+        };
+        let missing = iona::manifest::check_entry_grants(&read.program, &grants);
+        if !missing.is_empty() {
+            eprintln!(
+                "iona: entry point requires ungranted effects: {}",
+                missing.join(", ")
+            );
+            return ExitCode::from(1);
+        }
+        Box::new(iona_vm::SandboxedHostBackend::new(
+            iona_vm::host::default_backend(),
+            grants,
+        ))
+    } else {
+        iona_vm::host::default_backend()
+    };
+
+    match pipeline::run_main_with_opt_and_host(&read.program, &map, limits, opt, host) {
         Ok(Ran::Value { text, run }) => {
             if text != "Unit" {
                 println!("{text}");

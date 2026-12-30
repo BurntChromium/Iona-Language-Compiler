@@ -157,11 +157,16 @@ fn an_indexed_label_does_not_cover_an_unindexed_call() {
 }
 
 #[test]
-fn commute_is_not_supported_yet() {
-    let text = "resource file {\n  fn read (path : Int) -> Int\n  commute read\n}\nfn main () -> Int = 1\n";
-    let (found, bugs) = located("commute", text);
+fn commute_is_accepted_and_validates_op_names() {
+    let ok = "resource file {\n  fn read (path : Int) -> Int\n  commute read\n}\nfn main () -> Int = 1\n";
+    let (found, bugs) = located("commute_ok", ok);
     assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
-    assert_eq!(found, [("not-supported-yet", 3)]);
+    assert_eq!(found, []);
+
+    let bad = "resource file {\n  fn read (path : Int) -> Int\n  commute nope\n}\nfn main () -> Int = 1\n";
+    let (found, bugs) = located("commute_bad", bad);
+    assert!(bugs.is_empty(), "a compiler bug: {bugs:?}");
+    assert_eq!(found, [("unknown-name", 3)]);
 }
 
 /// A resource and a trait whose `load` performs `file.read`, with a `Point` to implement it for.

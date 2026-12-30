@@ -8,9 +8,10 @@
 //! Covering is decided here and nowhere else: [`Atom::covered_by`] says when one label allows
 //! another, and [`EffectRow::covers`] says when a declared row allows an atom.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::ids::SymbolId;
+use crate::index::{IndexKind, covers_index};
 
 /// One host label. `op` is absent for `resource.*`, and `index` is absent when the label is not
 /// restricted to one index: an absent index covers every index of the operation.
@@ -22,13 +23,24 @@ pub struct Atom {
 }
 
 impl Atom {
-    /// Whether a label written as `other` allows this one: the same resource, the same operation
-    /// or any operation, and the same index or any index. Compared only by equality; index domains
-    /// are not compared yet.
+    /// Whether a label written as `other` allows this one using exact index equality.
     pub fn covered_by(&self, other: &Atom) -> bool {
-        self.resource == other.resource
-            && (other.op.is_none() || other.op == self.op)
-            && (other.index.is_none() || other.index == self.index)
+        self.covered_by_domain(other, IndexKind::Exact)
+    }
+
+    /// Whether a label written as `other` allows this one under the resource's index domain.
+    pub fn covered_by_domain(&self, other: &Atom, kind: IndexKind) -> bool {
+        if self.resource != other.resource {
+            return false;
+        }
+        if other.op.is_some() && other.op != self.op {
+            return false;
+        }
+        match (&other.index, &self.index) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(granted), Some(requested)) => covers_index(kind, granted, requested),
+        }
     }
 
     /// The label as written, for a message: `fs.read["/tmp"]`.
@@ -163,17 +175,14 @@ impl EffectRow {
     }
 }
 
-/// Indexed view of a declared row for O(1) amortized [`CoveredSet::covers`] queries.
-///
-/// Matches [`Atom::covered_by`] identically: an atom `a` is covered when either
-/// - its exact `AtomId` is present,
-/// - `(a.resource, op)` is present with no index restriction, or
-/// - `a.resource.*` is present with no op/index restriction.
+/// Indexed view of a declared row for O(1) amortized [`CoveredSet::covers`] queries on
+/// unindexed/wildcard/exact atoms, plus per-`(resource, op)` domain matching for indexed atoms.
 #[derive(Clone, Debug, Default)]
 pub struct CoveredSet {
     exact: HashSet<AtomId>,
     any_index: HashSet<(SymbolId, SymbolId)>,
     any_op: HashSet<SymbolId>,
+    indexed: HashMap<(SymbolId, Option<SymbolId>), Vec<AtomId>>,
 }
 
 impl CoveredSet {
@@ -183,6 +192,7 @@ impl CoveredSet {
             exact: HashSet::with_capacity(row.len()),
             any_index: HashSet::new(),
             any_op: HashSet::new(),
+            indexed: HashMap::new(),
         };
         for &id in row {
             let atom = &atoms[id.index()];
@@ -195,15 +205,30 @@ impl CoveredSet {
                 }
                 _ => {
                     set.exact.insert(id);
+                    set.indexed
+                        .entry((atom.resource, atom.op))
+                        .or_default()
+                        .push(id);
                 }
             }
         }
         set
     }
 
-    /// Whether some atom in the indexed row allows `id`.
+    /// Whether some atom in the indexed row allows `id` under exact index equality.
     #[inline]
     pub fn covers(&self, atoms: &[Atom], id: AtomId) -> bool {
+        self.covers_with_domain(atoms, id, |_| IndexKind::Exact)
+    }
+
+    /// Whether some atom in the indexed row allows `id` under each resource's [`IndexKind`].
+    #[inline]
+    pub fn covers_with_domain(
+        &self,
+        atoms: &[Atom],
+        id: AtomId,
+        domain: impl Fn(SymbolId) -> IndexKind,
+    ) -> bool {
         let atom = &atoms[id.index()];
         if self.any_op.contains(&atom.resource) {
             return true;
@@ -213,7 +238,31 @@ impl CoveredSet {
         {
             return true;
         }
-        self.exact.contains(&id)
+        if self.exact.contains(&id) {
+            return true;
+        }
+        if atom.index.is_none() {
+            return false;
+        }
+        let kind = domain(atom.resource);
+        if kind == IndexKind::Exact {
+            return false;
+        }
+        if let Some(cands) = self.indexed.get(&(atom.resource, atom.op))
+            && cands
+                .iter()
+                .any(|&d| atom.covered_by_domain(&atoms[d.index()], kind))
+        {
+            return true;
+        }
+        if atom.op.is_some()
+            && let Some(cands) = self.indexed.get(&(atom.resource, None))
+        {
+            return cands
+                .iter()
+                .any(|&d| atom.covered_by_domain(&atoms[d.index()], kind));
+        }
+        false
     }
 }
 

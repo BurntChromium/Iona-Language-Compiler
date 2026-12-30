@@ -693,6 +693,13 @@ impl<'a> Parser<'a> {
             self.finish(N::Commute, t, s);
             return Ok(());
         }
+        if self.word("index") {
+            let t = self.bump();
+            self.leaf(N::Kw, t);
+            self.type_()?;
+            self.finish(N::ResIndex, t, s);
+            return Ok(());
+        }
         let kw = self.expect(K::Fn, "`fn`")?;
         self.leaf(N::Kw, kw);
         let name = self.expect(K::Lower, "an operation name")?;

@@ -23,6 +23,7 @@
 #![forbid(unsafe_code)]
 
 pub mod channel;
+pub mod grants;
 mod heap;
 pub mod host;
 pub mod hotpath;
@@ -38,6 +39,7 @@ pub mod task;
 pub mod timer;
 
 pub use channel::{ChanMsg, ChannelRegistry, RecvOutcome, SelectWait, SendOutcome, TransferItem};
+pub use grants::{GrantRule, GrantSet, SandboxedHostBackend};
 pub use heap::{BIGINT_LAYOUT, BufElemKind, CLOSURE_LAYOUT, Heap, HeapStats, Object};
 pub use hotpath::{HOT_PATHS, HotPathConfig, HotPathId, HotPathInfo};
 pub use machine::{
