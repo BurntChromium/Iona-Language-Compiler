@@ -39,11 +39,11 @@ impl Debug for IoError {
   }
 }
 
-// ROI index domain trait. Implementations define covering order (`covers`: whether `self` grants
-// authority over `other`) and may declare disjointness (`disjoint`) for commutation and automatic
-// parallelism. (`parse : (raw : view String) -> Option[Self]` waits on trait static functions,
-// roadmap item 15.)
+// ROI index domain trait. Implementations parse index string literals (`parse`), define covering
+// order (`covers`: whether `self` grants authority over `other`), and may declare disjointness
+// (`disjoint`) for commutation and automatic parallelism.
 lang "index" pub trait Index {
+  fn parse (raw : view String) -> Option[Self]
   fn covers (self : view Self) (other : view Self) -> Bool
   fn disjoint (self : view Self) (other : view Self) -> Bool = False
 }

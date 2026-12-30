@@ -15,7 +15,7 @@ use iona_core::{Bound, DefId, DefKind, Owner, SymbolId, Ty, TypeId};
 use iona_resolve::{DefKind as RKind, ModId, Res};
 use iona_syntax::NodeKind;
 
-use crate::decls::{has_self_parameter, name_def};
+use crate::decls::name_def;
 use crate::types::translate;
 use crate::{Ds, FnJob};
 
@@ -144,10 +144,6 @@ fn declare_required(
         return None;
     }
     let has_default = ds.has_child(function, NodeKind::Body);
-    if !has_self_parameter(ds, function) {
-        ds.unsupported(span, "a trait function that takes no `self`", "15");
-        return None;
-    }
     let def = ds.new_def(
         text,
         span,

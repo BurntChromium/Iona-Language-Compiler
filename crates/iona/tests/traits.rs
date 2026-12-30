@@ -173,12 +173,13 @@ fn a_trait_method_on_a_data_type_with_no_bound_runs() {
 // ----- Ill-formed programs -----
 
 #[test]
-fn a_trait_method_without_self_is_not_supported_yet() {
-    rejected(
-        "no_self",
-        "trait Show {\n  fn show (x : Int) -> Int\n}\nfn main () -> Int = 1\n",
-        &["not-supported-yet 2:6"],
-    );
+fn a_trait_function_without_self_runs() {
+    let text = "trait Default {\n  fn default () -> Self\n}\n\
+type Count { n : Int }\n\
+impl Default for Count {\n  fn default () -> Count = Count { n = 7 }\n}\n\
+fn make[T] () -> T where T : Default = Default.default ()\n\
+fn main () -> Int = {\n  let c : Count = make ()\n  c.n\n}\n";
+    assert_eq!(run_value("no_self", text), "7");
 }
 
 #[test]
