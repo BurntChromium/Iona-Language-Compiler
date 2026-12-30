@@ -1,6 +1,3 @@
-// Hello World in Linear Iona.
-//
-// Calls `console.write_line` directly using the `{console.write_line}` effect.
 import std.io with console
 
 fn main () -> Unit ! {console.write_line} = {
