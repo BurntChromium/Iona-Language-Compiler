@@ -4,7 +4,6 @@
 // `Vec[Int]` board (0 represents an empty cell). Returns the solved board
 // formatted as a readable grid.
 import std.vec with Vec
-import std.unit with Unit
 import std.internals.buffers with byte_to_int
 
 fn get_cell (board : view Vec[Int]) (idx : Int) -> Int = match board[idx] {

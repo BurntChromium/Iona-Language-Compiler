@@ -7,7 +7,6 @@
 //   - anti-diagonal `r + c`
 //   - main diagonal `r - c + (n - 1)`
 import std.vec with Vec
-import std.unit with Unit
 
 fn make_flags (n : Int) -> Vec[Bool] = {
   let v = Vec.new ()

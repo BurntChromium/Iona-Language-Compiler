@@ -5,8 +5,6 @@
 import std.console with console
 import std.effects with IoError, PermissionDenied, NotFound
 import std.fs with file
-import std.result with Ok, Err
-import std.unit with Unit
 
 fn main () -> Unit ! {file.read, console.write_line} = {
   match file.read "examples/read-file/hello.txt" {

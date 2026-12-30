@@ -4,7 +4,6 @@
 // values add up to `target` in O(n) expected time using `std.containers.map.HashMap`.
 import std.containers.map with HashMap
 import std.vec with Vec
-import std.unit with Unit
 
 type Pair {
   first : Int
