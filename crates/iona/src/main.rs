@@ -91,10 +91,22 @@ fn main() -> ExitCode {
         ["test", rest @ ..] => {
             let mut level = OptLevel::O1;
             let mut workers = Limits::default().workers;
+            let mut manifest_path: Option<&str> = None;
             let mut path: Option<&str> = None;
             let mut i = 0;
             while i < rest.len() {
                 match rest[i] {
+                    "--manifest" => {
+                        let Some(val) = rest.get(i + 1).copied() else {
+                            eprintln!("{USAGE}");
+                            return ExitCode::from(1);
+                        };
+                        manifest_path = Some(val);
+                        i += 1;
+                    }
+                    other if other.starts_with("--manifest=") => {
+                        manifest_path = Some(&other["--manifest=".len()..]);
+                    }
                     "--workers" => {
                         let Some(val) = rest.get(i + 1).and_then(|s| s.parse::<usize>().ok())
                         else {
@@ -127,7 +139,12 @@ fn main() -> ExitCode {
                 ..Limits::default()
             };
             match path {
-                Some(path) => test_file(path, &limits, &OptSettings::with_level(level)),
+                Some(path) => test_file(
+                    path,
+                    manifest_path,
+                    &limits,
+                    &OptSettings::with_level(level),
+                ),
                 None => {
                     eprintln!("{USAGE}");
                     ExitCode::from(1)
@@ -287,28 +304,27 @@ fn run_file(
         return ExitCode::from(exit_status(&diagnostics, false));
     }
 
-    let host: Box<dyn iona_vm::host::HostBackend> = if let Some(mpath) = manifest_path {
-        let grants = match iona::manifest::ManifestGrants::load(std::path::Path::new(mpath)) {
-            Ok(m) => m.run,
-            Err(err) => {
-                eprintln!("iona: {err}");
+    let host: Box<dyn iona_vm::host::HostBackend> = match load_manifest_for(path, manifest_path) {
+        Ok(Some(m)) => {
+            let grants = m.run;
+            let missing = iona::manifest::check_entry_grants(&read.program, &grants);
+            if !missing.is_empty() {
+                eprintln!(
+                    "iona: entry point requires ungranted effects: {}",
+                    missing.join(", ")
+                );
                 return ExitCode::from(1);
             }
-        };
-        let missing = iona::manifest::check_entry_grants(&read.program, &grants);
-        if !missing.is_empty() {
-            eprintln!(
-                "iona: entry point requires ungranted effects: {}",
-                missing.join(", ")
-            );
+            Box::new(iona_vm::SandboxedHostBackend::new(
+                iona_vm::host::default_backend(),
+                grants,
+            ))
+        }
+        Ok(None) => iona_vm::host::default_backend(),
+        Err(err) => {
+            eprintln!("iona: {err}");
             return ExitCode::from(1);
         }
-        Box::new(iona_vm::SandboxedHostBackend::new(
-            iona_vm::host::default_backend(),
-            grants,
-        ))
-    } else {
-        iona_vm::host::default_backend()
     };
 
     match pipeline::run_main_with_opt_and_host(&read.program, &map, limits, opt, host) {
@@ -344,12 +360,31 @@ fn run_file(
     }
 }
 
+fn load_manifest_for(
+    source_path: &str,
+    explicit: Option<&str>,
+) -> Result<Option<iona::manifest::ManifestGrants>, String> {
+    let path = match explicit {
+        Some(p) => std::path::PathBuf::from(p),
+        None => match iona::manifest::find_sibling(std::path::Path::new(source_path)) {
+            Some(p) => p,
+            None => return Ok(None),
+        },
+    };
+    iona::manifest::ManifestGrants::load(&path).map(Some)
+}
+
 /// Runs the tests of the entry file, in declaration order, and prints each one's result with its
 /// location, then a summary line. Diagnostics stop the run as they do for `run`.
 ///
 /// Exit status: 0 when every test passes, 1 when a test fails or stops or the program has errors,
 /// and 101 for a compiler bug, which a fault of a test is.
-fn test_file(path: &str, limits: &Limits, opt: &OptSettings) -> ExitCode {
+fn test_file(
+    path: &str,
+    manifest_path: Option<&str>,
+    limits: &Limits,
+    opt: &OptSettings,
+) -> ExitCode {
     let mut map = SourceMap::new();
     let read = match pipeline::load_program(&mut map, std::path::Path::new(path)) {
         Ok(read) => read,
@@ -367,7 +402,32 @@ fn test_file(path: &str, limits: &Limits, opt: &OptSettings) -> ExitCode {
     {
         return ExitCode::from(exit_status(&read.diagnostics, !read.bugs.is_empty()));
     }
-    let runs = match pipeline::run_tests_with_opt(&read.program, &map, limits, true, opt) {
+    let test_grants = match load_manifest_for(path, manifest_path) {
+        Ok(Some(m)) => {
+            let missing = iona::manifest::check_tests_grants(&read.program, &m.test, true);
+            if !missing.is_empty() {
+                eprintln!(
+                    "iona: tests require ungranted effects: {}",
+                    missing.join(", ")
+                );
+                return ExitCode::from(1);
+            }
+            Some(m.test)
+        }
+        Ok(None) => None,
+        Err(err) => {
+            eprintln!("iona: {err}");
+            return ExitCode::from(1);
+        }
+    };
+    let runs = match pipeline::run_tests_with_opt_and_grants(
+        &read.program,
+        &map,
+        limits,
+        true,
+        opt,
+        test_grants.as_ref(),
+    ) {
         Ok(runs) => runs,
         Err(Failure::Unsupported { what, span, item }) => {
             let diagnostic = pipeline::unsupported_diagnostic(what, item, span);

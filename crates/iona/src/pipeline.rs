@@ -168,7 +168,7 @@ pub fn run_main_and_tests(
     let (loaded, fn_defs) = compile(program, &module, &origins, &OptSettings::default())?;
     let main =
         main_function(program, &fn_defs).and_then(|f| run_loaded_main(&loaded, f, limits, None));
-    let tests = run_loaded_tests(&loaded, &fn_defs, program, limits, entry_only);
+    let tests = run_loaded_tests(&loaded, &fn_defs, program, limits, entry_only, None);
     Ok(Both { main, tests })
 }
 
@@ -373,9 +373,21 @@ pub fn run_tests_with_opt(
     entry_only: bool,
     opt: &OptSettings,
 ) -> Result<Vec<TestRun>, Failure> {
+    run_tests_with_opt_and_grants(program, map, limits, entry_only, opt, None)
+}
+
+/// Runs the tests of a checked program with explicit `opt` settings and optional manifest grants.
+pub fn run_tests_with_opt_and_grants(
+    program: &Program,
+    map: &SourceMap,
+    limits: &Limits,
+    entry_only: bool,
+    opt: &OptSettings,
+    grants: Option<&iona_vm::GrantSet>,
+) -> Result<Vec<TestRun>, Failure> {
     let (module, origins) = iona_sir::lower_tests_with_defs(program, map).map_err(lower_failure)?;
     let (loaded, fn_defs) = compile(program, &module, &origins, opt)?;
-    run_loaded_tests(&loaded, &fn_defs, program, limits, entry_only)
+    run_loaded_tests(&loaded, &fn_defs, program, limits, entry_only, grants)
 }
 
 /// Runs the tests of a loaded program, as [`run_tests`] does.
@@ -385,6 +397,7 @@ fn run_loaded_tests(
     program: &Program,
     limits: &Limits,
     entry_only: bool,
+    grants: Option<&iona_vm::GrantSet>,
 ) -> Result<Vec<TestRun>, Failure> {
     // Each test is found by its definition: the output function copied from it, and the entry of
     // that function. The lookups are maps, built once.
@@ -407,12 +420,21 @@ fn run_loaded_tests(
                 case.name
             )));
         };
-        let (run, value) =
-            run_function_consuming(loaded, function, &[], limits, |heap, words| match result {
-                Some(ty) => read_outcome(&loaded.verified.unit, heap, words, ty),
-                None => Err("a test has no result type".to_owned()),
-            })
-            .map_err(|e| Failure::Bug(format!("run: {e:?}")))?;
+        let consume = |heap: &mut iona_vm::Heap, words: &[u64]| match result {
+            Some(ty) => read_outcome(&loaded.verified.unit, heap, words, ty),
+            None => Err("a test has no result type".to_owned()),
+        };
+        let (run, value) = match grants {
+            Some(g) => {
+                let host = Box::new(iona_vm::SandboxedHostBackend::new(
+                    iona_vm::host::default_backend(),
+                    g.clone(),
+                ));
+                run_function_consuming_with_host(loaded, function, &[], limits, host, consume)
+            }
+            None => run_function_consuming(loaded, function, &[], limits, consume),
+        }
+        .map_err(|e| Failure::Bug(format!("run: {e:?}")))?;
         let verdict = match &run.outcome {
             Outcome::Returned(_) => {
                 let value = match value {

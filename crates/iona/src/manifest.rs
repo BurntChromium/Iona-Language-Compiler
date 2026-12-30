@@ -137,7 +137,34 @@ pub fn check_entry_grants(program: &Program, grants: &GrantSet) -> Vec<String> {
     let Some(main_id) = program.main else {
         return Vec::new();
     };
-    let row = &program.defs[main_id.index()].effects.row;
+    check_def_grants(program, main_id, grants)
+}
+
+/// Checks whether a program's test definitions are allowed to load under `grants`.
+/// Returns ungranted effect atoms (deduplicated, in encounter order).
+pub fn check_tests_grants(program: &Program, grants: &GrantSet, entry_only: bool) -> Vec<String> {
+    let mut missing = Vec::new();
+    for case in &program.tests {
+        if entry_only && !case.entry {
+            continue;
+        }
+        for atom in check_def_grants(program, case.def, grants) {
+            if !missing.contains(&atom) {
+                missing.push(atom);
+            }
+        }
+    }
+    missing
+}
+
+/// Looks for a `manifest.iona` file in the same directory as `source_path`.
+pub fn find_sibling(source_path: &Path) -> Option<std::path::PathBuf> {
+    let candidate = source_path.parent()?.join("manifest.iona");
+    candidate.is_file().then_some(candidate)
+}
+
+fn check_def_grants(program: &Program, def: iona_core::DefId, grants: &GrantSet) -> Vec<String> {
+    let row = &program.defs[def.index()].effects.row;
     let mut missing = Vec::new();
     for &atom_id in row.atoms() {
         let atom = &program.atoms[atom_id.index()];

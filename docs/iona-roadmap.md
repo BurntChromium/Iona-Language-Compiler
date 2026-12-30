@@ -345,8 +345,7 @@ the features that need both. One item is worked on at a time, in this order.
       `hashes : Buf[U64]`, and `entries : Buf[Option[Entry[K, V]]]` instead).
     - `Op::CallClo` with a `ref view T` argument (from `slice_at`) faults at runtime with
       `InvalidAccess(Null)` (`std/iter.iona` pulls owned values via `SliceIter.next` instead).
-    - `iona-resolve`: a module and an imported resource of the same name (`import std.env with env`)
-      resolve `env.get` as a module lookup (`std/os.iona` exports `env` and `rand` instead).
+    - *(Fixed)* `iona-resolve`: a module and an imported resource of the same name (`import std.console with console` / `import std.env with env`) now resolve `resource.op` via the resource in [`walk.rs`](../crates/iona-resolve/src/walk.rs).
 - [ ] **17a. Build: the optimizer (demo slice)** ([proposed design](iona-optimizer.md), awaiting
   approval). A framework and registry for passes over [MIR](iona-implementation.md#mir): each pass
   declares what it needs and preserves, passes are switched on by level and by name, and each is
