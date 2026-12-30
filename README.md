@@ -16,6 +16,14 @@ import std.console with console, println
 fn main () -> Unit ! {console.write_line} = println "Hello, World!"
 ```
 
+---
+
+Two core systems distinguish Iona from existing languages.
+1. A granular effects system (permissions system) that allows you to precisely apply least privileges to your software. Unlike existing effects systems, we split host-machine effects into three components: a resource (files, the network, etc.), an operation (read, write, etc.), and an index (the documents folder, an IP address, etc.). Our effects are algebraic, which means the compiler can infer them based on dependencies, in most cases. Iona applies its effects system at build, test, compile, and run time (which helps protect against malicious install scripts and the like). Iona's compiler has a powerful built-in audit system to trace, record, and manage all effect usage throughout your dependencies.
+2. Iona has no garbage collector and no required lifetime annotations. Resources that can’t be cleaned up statically are tracked via precise reference counting (garbage free). We do this by layering three systems for automatically inferring resource cleanup at compile time. Iona starts with a foundation of linear types and logic (like Par language) and extends that with a Rust-style ownership system which is fully inferred by the compiler (no annotations needed). Together, these largely eliminate the need for runtime garbage collection. The escaping cases are covered by Perceus-style “garbage free” reference counting. Our linear typing lets us take Perceus even further and elide most of the remaining runtime checks that some Perceus implementations leave in.
+
+---
+
 - [Language specification](docs/iona-semantics.md): semantics and open decisions.
 - [Roadmap](docs/iona-roadmap.md): proofs, build stages and open work.
 - [Compiler architecture](docs/iona-architecture.md): draft layers, analysis order, representations and implementation language.
