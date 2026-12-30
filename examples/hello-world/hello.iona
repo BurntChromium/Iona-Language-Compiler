@@ -2,7 +2,6 @@
 //
 // Calls `console.write_line` directly using the `{console.write_line}` effect.
 import std.io with console
-import std.unit with Unit
 
 fn main () -> Unit ! {console.write_line} = {
   let _ = console.write_line "Hello, World!"

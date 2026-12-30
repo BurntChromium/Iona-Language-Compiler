@@ -333,7 +333,7 @@ fn a_name_that_is_imported_but_not_re_exported_is_private_downstream() {
 fn the_prelude_names_are_visible_without_an_import() {
     let p = prog(&[(
         "main.iona",
-        "fn pick (o : Option[Int]) -> Int =\n  match o {\n    | Some v -> v\n    | None -> 0\n  }\n\nfn ok (x : Int) -> Result[Int, Int] = Ok x\n\nfn flag () -> Bool = True\n",
+        "fn pick (o : Option[Int]) -> Int =\n  match o {\n    | Some v -> v\n    | None -> 0\n  }\n\nfn ok (x : Int) -> Result[Int, Int] = Ok x\n\nfn flag () -> Bool = True\n\nfn unit () -> Unit = ()\n",
     )]);
     p.expect_clean();
     assert_eq!(p.refers("main", 3, 12), "local:3:12");
