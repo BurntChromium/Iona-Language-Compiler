@@ -1,13 +1,13 @@
 # The Iona Programming Language
 
 Iona is an experimental, general-purpose, functional programming language. The language's target programs are web services, command line tools, and applications. Iona facilitates supply chain security and exceptional runtime performance. The language and compiler offer:
-Permissions auditing (use of the filesystem, network, console, etc.)
-Automatic, safe concurrency
-No runtime panics
-No deadlocks
-Strong typing
-Memory safety
-Fast compile times
+- Permissions auditing (use of the filesystem, network, console, etc.)
+- Automatic, safe concurrency
+- No runtime panics
+- No deadlocks
+- Strong typing
+- Memory safety
+- Fast compile times
 
 ```
 import std.console with console, println
