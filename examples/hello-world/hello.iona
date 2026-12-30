@@ -1,4 +1,4 @@
-import std.io with console
+import std.console with console
 
 fn main () -> Unit ! {console.write_line} = {
   let _ = console.write_line "Hello, World!"

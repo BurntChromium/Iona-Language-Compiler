@@ -1,0 +1,4 @@
+// Manifest for the fizzbuzz example.
+grants run {
+  "console.write_line",
+}

@@ -2,7 +2,7 @@
 //
 // Demonstrates `console.write_line`, modulo arithmetic, integer-to-string
 // conversion, and `for` loops.
-import std.io with console
+import std.console with console
 import std.unit with Unit
 
 fn digit_to_str (d : Int) -> String = match d {

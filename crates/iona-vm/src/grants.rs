@@ -108,6 +108,28 @@ impl GrantSet {
             .iter()
             .any(|rule| rule.covers(resource, op, index))
     }
+
+    /// Load-time check matching the dynamic-path sandbox rule:
+    /// - Indexed atoms must be strictly covered by a grant rule at load time.
+    /// - Unindexed atoms are permitted to load when at least one grant covers `(resource, op)`
+    ///   (possibly narrowed to an index glob); [`SandboxedHostBackend`] then enforces the exact
+    ///   index bound on every runtime call and returns `HostError::PermissionDenied` on mismatch.
+    pub fn covers_atom_load(&self, resource: &str, op: Option<&str>, index: Option<&str>) -> bool {
+        if self.allow_all {
+            return true;
+        }
+        if index.is_some() {
+            return self.covers_atom(resource, op, index);
+        }
+        self.rules.iter().any(|rule| {
+            rule.resource == resource
+                && match (&rule.op, op) {
+                    (None, _) => true,
+                    (Some(g_op), Some(r_op)) => g_op == r_op,
+                    (Some(_), None) => false,
+                }
+        })
+    }
 }
 
 /// Default index domain for the canonical standard library resources.

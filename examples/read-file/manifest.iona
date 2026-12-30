@@ -1,0 +1,6 @@
+// Manifest for the read-file example.
+// Grants are literal data read statically without executing any code.
+grants run {
+  "file.read[\"examples/read-file/**\"]",
+  "console.write_line",
+}
