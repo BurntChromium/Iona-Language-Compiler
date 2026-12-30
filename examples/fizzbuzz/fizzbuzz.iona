@@ -3,13 +3,13 @@
 // Demonstrates `println`, `display`, modulo arithmetic, and `for` loops.
 import std.console with console, println
 
-partial fn fizzbuzz_one (n : Int) -> String =
+fn fizzbuzz_one (n : Int) -> String =
   if n % 15 == 0 { "FizzBuzz" }
   else if n % 3 == 0 { "Fizz" }
   else if n % 5 == 0 { "Buzz" }
   else { display n }
 
-partial fn main () -> Unit ! {console.write_line} = {
+fn main () -> Unit ! {console.write_line} = {
   for i in 1..31 {
     println (fizzbuzz_one i)
   }

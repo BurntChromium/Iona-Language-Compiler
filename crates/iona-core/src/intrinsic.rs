@@ -57,6 +57,7 @@ pub enum Primitive {
     ByteFromInt,
     U64FromInt,
     U64ToInt,
+    IntToBytes,
     U64WrappingAdd,
     U64WrappingSub,
     U64WrappingMul,
@@ -107,6 +108,8 @@ pub enum Shape {
     SliceRef(RefMode),
     /// `ref[m] Slice[Byte]` for the mode of the reference: a view of a range of a buffer of bytes.
     ByteSliceRef(RefMode),
+    /// `Buf[Byte]` owned by value.
+    ByteBuf,
     /// `Split[T]`: two disjoint slices produced by `slice_split_mut`.
     Split,
     /// `Byte`: an 8-bit unsigned integer value.
@@ -296,6 +299,12 @@ pub const TABLE: &[Row] = &[
         name: "u64_to_int",
         params: &[Shape::U64],
         ret: Shape::Scalar(Int),
+    },
+    Row {
+        prim: Primitive::IntToBytes,
+        name: "int_to_bytes",
+        params: &[Shape::Scalar(Int)],
+        ret: Shape::ByteBuf,
     },
     Row {
         prim: Primitive::U64WrappingAdd,
@@ -695,6 +704,12 @@ impl<'a, S: ShapeTypes> Matcher<'a, S> {
                 _ => false,
             },
             Shape::Byte => types.is_role(ty, Lang::Byte),
+            Shape::ByteBuf => match types.applied(ty) {
+                Some((head, args)) if args.len() == 1 => {
+                    types.is_role(head, Lang::Buf) && types.is_role(args[0], Lang::Byte)
+                }
+                _ => false,
+            },
             Shape::U64 => types.is_role(ty, Lang::U64),
             Shape::Chan => match types.applied(ty) {
                 Some((head, args)) => args.len() == 1 && types.is_role(head, Lang::Chan),
@@ -870,6 +885,7 @@ fn shape_name(shape: Shape) -> &'static str {
         Shape::ResultBuf => "Result[Unit, Buf[T]]",
         Shape::Split => "Split[T]",
         Shape::Byte => "Byte",
+        Shape::ByteBuf => "Buf[Byte]",
         Shape::U64 => "U64",
         Shape::Chan => "Chan[S]",
         Shape::SpawnFn => "once fn (Chan[dual S]) -> Unit",

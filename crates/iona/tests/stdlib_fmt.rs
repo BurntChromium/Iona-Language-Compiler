@@ -40,7 +40,7 @@ import std.fs with FileMeta
 import std.internals.bits with u64_from_int
 import std.internals.buffers with byte_from_int
 
-partial fn main () -> Bool = {
+fn main () -> Bool = {
   let i1 = display 42 == \"42\"
   let i2 = display (0 - 17) == \"-17\"
   let b1 = display True == \"True\"

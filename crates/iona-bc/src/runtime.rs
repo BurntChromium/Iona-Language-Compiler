@@ -90,6 +90,8 @@ pub enum Runtime {
     TimerNew = 37,
     /// Multi-channel/timer wait returning `(chosen_idx, tag_or_val, chan_endpoint)`.
     ChanSelect = 38,
+    /// Formats a tagged `Int` or heap `BigInt` (borrowed) as a decimal ASCII byte buffer (`Buf[Byte]`).
+    IntToBytes = 39,
 }
 
 use Word::{Elem, Int, Ptr};
@@ -399,6 +401,14 @@ pub const TABLE: &[(Runtime, &str, Signature)] = &[
         Signature {
             params: &[Ptr, Int],
             results: &[Int, Int, Ptr],
+        },
+    ),
+    (
+        Runtime::IntToBytes,
+        "int_to_bytes",
+        Signature {
+            params: &[Int],
+            results: &[Ptr],
         },
     ),
 ];

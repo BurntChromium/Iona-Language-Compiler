@@ -18,7 +18,7 @@ pub type IoError {
 }
 
 impl Display for IoError {
-  partial fn display (self : view IoError) -> String = match self {
+  fn display (self : view IoError) -> String = match self {
     | NotFound -> "not found"
     | PermissionDenied -> "permission denied"
     | AlreadyExists -> "already exists"
@@ -29,7 +29,7 @@ impl Display for IoError {
 }
 
 impl Debug for IoError {
-  partial fn debug (self : view IoError) -> String = match self {
+  fn debug (self : view IoError) -> String = match self {
     | NotFound -> "NotFound"
     | PermissionDenied -> "PermissionDenied"
     | AlreadyExists -> "AlreadyExists"

@@ -1608,6 +1608,33 @@ impl<'p> Machine<'p> {
                 let x = self.get(base, a);
                 self.heap.release_int(x).ok_or(Access::Dropped)?;
             }
+            Runtime::IntToBytes => {
+                let x = self.get(base, a);
+                let text = match eval::untag_i63(x) {
+                    Some(n) => n.to_string(),
+                    None => self
+                        .heap
+                        .decode_int(x)
+                        .ok_or_else(|| internal("invalid tagged Int operand"))?
+                        .to_string(),
+                };
+                let raw = text.as_bytes();
+                let buf_len = raw.len() as u64;
+                let buf_size = buf_bytes(buf_len, 1).ok_or_else(|| {
+                    stop(StopCode::HeapExhausted, "object bytes", u64::from(u32::MAX))
+                })?;
+                let buf_ptr = self.alloc_host_obj(BUFFER_LAYOUT, buf_size as u32)?;
+                {
+                    let slot = self.heap.resolve(buf_ptr).ok_or(Access::Dropped)?;
+                    let bytes = &mut self.heap.object_mut(slot).bytes;
+                    bytes[0..8].copy_from_slice(&buf_len.to_le_bytes());
+                    bytes[8..16].copy_from_slice(&buf_len.to_le_bytes());
+                    bytes[16..24].copy_from_slice(&1u64.to_le_bytes());
+                    let start = BUFFER_HEADER_BYTES as usize;
+                    bytes[start..start + raw.len()].copy_from_slice(raw);
+                }
+                self.set(base, a, buf_ptr);
+            }
             Runtime::IntToU64 => {
                 let x = self.get(base, a);
                 let out = match eval::untag_i63(x) {

@@ -20,12 +20,12 @@ pub type FileMeta {
 }
 
 impl Display for FileMeta {
-  partial fn display (self : view FileMeta) -> String =
+  fn display (self : view FileMeta) -> String =
     (((("FileMeta(size=".concat (display self.size)).concat ", is_dir=").concat (display self.is_dir)).concat ", is_file=").concat (display self.is_file) + ")"
 }
 
 impl Debug for FileMeta {
-  partial fn debug (self : view FileMeta) -> String =
+  fn debug (self : view FileMeta) -> String =
     (((("FileMeta { size = ".concat (display self.size)).concat ", is_dir = ").concat (display self.is_dir)).concat ", is_file = ").concat (display self.is_file) + " }"
 }
 

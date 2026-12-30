@@ -178,6 +178,7 @@ fn intrinsic_op(prim: Primitive, args: &[ValueId]) -> Option<Op> {
         | Primitive::ByteFromInt
         | Primitive::U64FromInt
         | Primitive::U64ToInt
+        | Primitive::IntToBytes
         | Primitive::U64WrappingAdd
         | Primitive::U64WrappingSub
         | Primitive::U64WrappingMul
@@ -1653,6 +1654,18 @@ impl<'c, 'a> Lower<'c, 'a> {
                                 &[vals[0]],
                                 Ty::I64,
                             )[0];
+                            return Ok(out);
+                        }
+                        if prim == Primitive::IntToBytes {
+                            let out = crate::build::glue::intrinsic_call(
+                                self.cx,
+                                &mut self.e,
+                                self.block,
+                                Runtime::IntToBytes,
+                                &[vals[0]],
+                                Ty::Ptr,
+                            )[0];
+                            self.release_int(vals[0]);
                             return Ok(out);
                         }
                         if prim == Primitive::U64FoldMul {

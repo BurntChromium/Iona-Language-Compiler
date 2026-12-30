@@ -83,4 +83,7 @@ pub fn byte_to_int (b : Byte) -> Int
 // Converts an integer to a byte, keeping its lowest 8 bits (`n & 0xff`).
 pub fn byte_from_int (n : Int) -> Byte
 
+// Formats an arbitrary-precision `Int` as a decimal ASCII byte buffer.
+pub fn int_to_bytes (n : Int) -> Buf[Byte]
+
 
