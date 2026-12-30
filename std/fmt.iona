@@ -1,0 +1,86 @@
+// Standard formatting traits (`Display` and `Debug`) with implementations for built-in types.
+//
+// `Display` formats values for end-user output (e.g. `42.display` -> `"42"`).
+// `Debug` formats values for developer diagnostics (e.g. `"hi".debug` -> `"\"hi\""`).
+import std.bool with Bool, True, False
+import std.unit with Unit
+import std.string with String
+import std.internals.buffers with Byte, byte_to_int
+
+pub trait Display {
+  partial fn display (self : view Self) -> String
+}
+
+pub trait Debug {
+  partial fn debug (self : view Self) -> String
+}
+
+// Formats any value implementing `Display`.
+pub partial fn display[T] (x : view T) -> String where T : Display = x.display
+
+// Formats any value implementing `Debug`.
+pub partial fn debug[T] (x : view T) -> String where T : Debug = x.debug
+
+fn digit_to_str (d : Int) -> String = match d {
+  | 0 -> "0"
+  | 1 -> "1"
+  | 2 -> "2"
+  | 3 -> "3"
+  | 4 -> "4"
+  | 5 -> "5"
+  | 6 -> "6"
+  | 7 -> "7"
+  | 8 -> "8"
+  | _ -> "9"
+}
+
+partial fn int_to_string (n : Int) -> String =
+  if n < 0 { "-" + int_to_string (0 - n) }
+  else if n < 10 { digit_to_str n }
+  else { int_to_string (n / 10) + digit_to_str (n % 10) }
+
+impl Display for Int {
+  partial fn display (self : view Int) -> String = int_to_string self
+}
+
+impl Debug for Int {
+  partial fn debug (self : view Int) -> String = int_to_string self
+}
+
+impl Display for Bool {
+  partial fn display (self : view Bool) -> String = match self {
+    | True -> "True"
+    | False -> "False"
+  }
+}
+
+impl Debug for Bool {
+  partial fn debug (self : view Bool) -> String = match self {
+    | True -> "True"
+    | False -> "False"
+  }
+}
+
+impl Display for Unit {
+  partial fn display (self : view Unit) -> String = "()"
+}
+
+impl Debug for Unit {
+  partial fn debug (self : view Unit) -> String = "()"
+}
+
+impl Display for Byte {
+  partial fn display (self : view Byte) -> String = int_to_string (byte_to_int self)
+}
+
+impl Debug for Byte {
+  partial fn debug (self : view Byte) -> String = int_to_string (byte_to_int self)
+}
+
+impl Display for String {
+  partial fn display (self : view String) -> String = self.concat ""
+}
+
+impl Debug for String {
+  partial fn debug (self : view String) -> String = ("\"".concat self).concat "\""
+}

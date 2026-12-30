@@ -490,7 +490,7 @@ fn collect_trait(
     for k in mx.kids(decl) {
         match mx.kind(k) {
             N::Fn => {
-                if let Some(f) = make_fn(mx, k, Some(def), false, false) {
+                if let Some(f) = make_fn(mx, k, Some(def), public, false) {
                     add_member(mx, def, f);
                 }
             }
