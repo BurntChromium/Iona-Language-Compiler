@@ -11,6 +11,7 @@ pub mod dce;
 pub mod drop_reuse;
 pub mod inline;
 pub mod join_unbox;
+pub mod par_analyze;
 pub mod rc_cancel;
 pub mod self_tail_loop;
 pub mod simplify;
