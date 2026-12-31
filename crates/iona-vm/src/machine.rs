@@ -342,15 +342,19 @@ impl<'p> Machine<'p> {
             .ok_or_else(|| internal("no frame is running"))
     }
 
+    #[inline(always)]
     fn get(&self, base: usize, register: u8) -> u64 {
         self.regs[base + usize::from(register)]
     }
 
+    #[inline(always)]
     fn set(&mut self, base: usize, register: u8, value: u64) {
         self.regs[base + usize::from(register)] = value;
     }
 
-    /// Grows the register stack to hold `count` registers from `base`, zero filled.
+    /// Grows the register stack to hold `count` registers from `base`, zero filled, plus a 256-word
+    /// slack tail so hot instruction handlers can borrow a `&mut [u64; 256]` window without
+    /// per-operand bounds checks while keeping `#![forbid(unsafe_code)]`.
     fn reserve_registers(&mut self, base: usize, count: usize) -> Result<(), Halt> {
         let end = base + count;
         if end > self.limits.registers {
@@ -360,8 +364,9 @@ impl<'p> Machine<'p> {
                 self.limits.registers as u64,
             ));
         }
-        if self.regs.len() < end {
-            self.regs.resize(end, 0);
+        let alloc = base.max(end).saturating_add(256);
+        if self.regs.len() < alloc {
+            self.regs.resize(alloc, 0);
         }
         Ok(())
     }
@@ -1229,20 +1234,48 @@ impl<'p> Machine<'p> {
     }
 
     /// A one-operand word operator: `a` gets the operator applied to `b`.
+    #[inline(always)]
     fn int1(&mut self, base: usize, insn: Insn, op: impl Fn(u64) -> u64) {
+        if let Some(slice) = self.regs.get_mut(base..base + 256)
+            && let Ok(win) = <&mut [u64; 256]>::try_from(slice)
+        {
+            win[usize::from(insn.a)] = op(win[usize::from(insn.b)]);
+            return;
+        }
         let x = self.get(base, insn.b);
         self.set(base, insn.a, op(x));
     }
 
     /// A two-operand word operator: `a` gets the operator applied to `b` and `x`.
+    #[inline(always)]
     fn int2(&mut self, base: usize, insn: Insn, op: impl Fn(u64, u64) -> u64) {
+        if let Some(slice) = self.regs.get_mut(base..base + 256)
+            && let Ok(win) = <&mut [u64; 256]>::try_from(slice)
+        {
+            let x = win[usize::from(insn.b)];
+            let y = win[usize::from(insn.x as u8)];
+            win[usize::from(insn.a)] = op(x, y);
+            return;
+        }
         let x = self.get(base, insn.b);
         let y = self.get(base, insn.x as u8);
         self.set(base, insn.a, op(x, y));
     }
 
     /// An overflow-reporting operator: the wrapped result in `a`, and the flag in `a + 1`.
+    #[inline(always)]
     fn overflow(&mut self, base: usize, insn: Insn, op: impl Fn(u64, u64) -> (u64, bool)) {
+        if let Some(slice) = self.regs.get_mut(base..base + 256)
+            && let Ok(win) = <&mut [u64; 256]>::try_from(slice)
+            && insn.a < u8::MAX
+        {
+            let x = win[usize::from(insn.b)];
+            let y = win[usize::from(insn.x as u8)];
+            let (value, flag) = op(x, y);
+            win[usize::from(insn.a)] = value;
+            win[usize::from(insn.a + 1)] = u64::from(flag);
+            return;
+        }
         let x = self.get(base, insn.b);
         let y = self.get(base, insn.x as u8);
         let (value, flag) = op(x, y);
