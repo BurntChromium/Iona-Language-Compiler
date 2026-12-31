@@ -3,5 +3,5 @@
 (fn main () Int
   (let (bind a Point) (new P 1 2)
     (let (bind r (ref view Int)) (view a.x)
-      (let (bind u Unit) (call reset (mut a))
-        (copy r))))) ; expect-error: use-after-kill
+      (let (bind u Unit) (call reset (mut a)) ; expect-error: use-after-kill
+        (copy r)))))

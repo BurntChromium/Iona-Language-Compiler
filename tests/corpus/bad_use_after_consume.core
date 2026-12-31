@@ -2,5 +2,5 @@
 (fn main () Int
   (let (bind p Point) (new P 1 2)
     (let (bind r (ref view Int)) (view p.x)
-      (let (bind s Point) (move p)
-        (copy r))))) ; expect-error: use-after-kill
+      (let (bind s Point) (move p) ; expect-error: use-after-kill
+        (copy r)))))

@@ -8,5 +8,5 @@
   (let (bind o Opt) (new Some 1)
     (let (bind z Int) 0
       (let (bind r (ref view Int)) (call payload (view o) (view z))
-        (seq (assign o (new None))
-          (call deref (move r))))))) ; expect-error: use-after-kill
+        (seq (assign o (new None)) ; expect-error: use-after-kill
+          (call deref (move r)))))))

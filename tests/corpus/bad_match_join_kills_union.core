@@ -7,5 +7,5 @@
         (match (view o)
           ((Some (bind v (ref view Int))) (view v))
           ((None) (view p.x)))
-        (let (bind u Unit) (assign p (new P 0 0))
-          (copy r)))))) ; expect-error: use-after-kill
+        (let (bind u Unit) (assign p (new P 0 0)) ; expect-error: use-after-kill
+          (copy r))))))
