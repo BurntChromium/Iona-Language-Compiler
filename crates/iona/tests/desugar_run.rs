@@ -218,3 +218,24 @@ fn a_read_of_a_call_result_evaluates_the_call_once() {
         allocations("field_once_let", once)
     );
 }
+
+#[test]
+fn a_pipe_into_a_function_value_runs() {
+    let text = "fn main () -> Int = {\n\
+  let inc = fn (x : Int) -> x + 1\n\
+  let dbl = fn (x : Int) -> x * 2\n\
+  5 |> inc |> dbl\n\
+}\n";
+    assert_eq!(value("pipe_fn_val", text), "12");
+}
+
+#[test]
+fn a_pipe_into_a_function_value_with_extra_args_and_capture_runs() {
+    let text = "fn add1 (x : Int) -> Int = x + 1\n\
+fn main () -> Int = {\n\
+  let base = 10\n\
+  let f = fn (x : Int) (y : Int) -> x + y + base\n\
+  5 |> add1 |> f 4\n\
+}\n";
+    assert_eq!(value("pipe_fn_cap", text), "20");
+}

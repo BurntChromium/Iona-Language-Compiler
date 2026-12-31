@@ -24,7 +24,16 @@ pub(super) fn pipe(ds: &mut Ds<'_>, node: usize) {
             _ => (stage, false),
         };
         // Only the first stage's value is written here; later stages take the value before them.
-        let tasks = stage_tasks(ds, call, (k == 0).then_some(first));
+        let tasks = if let Some(tasks) = local_stage_tasks(
+            ds,
+            call,
+            if k == 0 { None } else { Some(&mut seq) },
+            (k == 0).then_some(first),
+        ) {
+            tasks
+        } else {
+            stage_tasks(ds, call, (k == 0).then_some(first))
+        };
         if question {
             let span = ds.span(stage);
             let mut scrutinee = std::mem::take(&mut seq);
@@ -35,6 +44,102 @@ pub(super) fn pipe(ds: &mut Ds<'_>, node: usize) {
         }
     }
     ds.push_seq(seq);
+}
+
+/// Lowers `lhs |> f args...` when `f` is a bare local function value (`Res::Local`).
+///
+/// For the first stage (`value = Some(first)`), emits `[Local(f), Expr(first), args..., CallValue]`.
+/// For chained stages (`prev = Some(seq)`), binds `prev` to a temporary once so left-to-right
+/// evaluation order is preserved: `let _ = prev in f _ args...`.
+fn local_stage_tasks(
+    ds: &mut Ds<'_>,
+    node: usize,
+    prev: Option<&mut Vec<Task>>,
+    value: Option<usize>,
+) -> Option<Vec<Task>> {
+    let kids = ds.kids(node);
+    let (&path, args) = kids.split_first()?;
+    let info = path_info(ds, path);
+    if info.generic || !info.members.is_empty() {
+        return None;
+    }
+    let Head::Local(local) = info.head else {
+        return None;
+    };
+    let names: Vec<usize> = ds
+        .kids(path)
+        .into_iter()
+        .filter(|&k| ds.kind(k) == NodeKind::Name)
+        .collect();
+    let &last = names.last()?;
+    if names.len() != 1 {
+        return None;
+    }
+    let span = ds.span(node);
+    let name_span = ds.span(last);
+    let Some(core) = ds.local_of(local) else {
+        return Some(vec![Task::Leaf {
+            kind: Kind::Local,
+            payload: 0,
+            span: name_span,
+        }]);
+    };
+    let mut out = Vec::new();
+    if let Some(prev_seq) = prev {
+        let temp = ds.new_local("");
+        let prev_tasks = std::mem::take(prev_seq);
+        out.push(Task::Leaf {
+            kind: Kind::LetIntro,
+            payload: 0,
+            span,
+        });
+        out.extend(prev_tasks);
+        out.push(Task::Leaf {
+            kind: Kind::PVar,
+            payload: temp,
+            span,
+        });
+        out.push(Task::Leaf {
+            kind: Kind::Local,
+            payload: core,
+            span: name_span,
+        });
+        out.push(Task::Leaf {
+            kind: Kind::Local,
+            payload: temp,
+            span,
+        });
+        out.extend(args.iter().map(|&a| Task::Expr(a)));
+        out.push(Task::Node {
+            kind: Kind::CallValue,
+            payload: 0,
+            span,
+            children: 2 + args.len(),
+        });
+        out.push(Task::Scoped {
+            kind: Kind::Let,
+            span,
+            children: 4,
+            pattern: 2,
+        });
+    } else {
+        out.push(Task::Leaf {
+            kind: Kind::Local,
+            payload: core,
+            span: name_span,
+        });
+        if let Some(first) = value {
+            out.push(Task::Expr(first));
+        }
+        out.extend(args.iter().map(|&a| Task::Expr(a)));
+        out.push(Task::Node {
+            kind: Kind::CallValue,
+            payload: 0,
+            span,
+            children: 2 + args.len(),
+        });
+    }
+    Some(out)
 }
 
 /// What a pipe stage calls, decided once its name is resolved.
@@ -128,9 +233,7 @@ pub(super) fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) ->
             },
             None => {
                 if bare {
-                    if matches!(ds.res_of(last), Res::Local(_)) {
-                        ds.unsupported(name_span, "piping into a function value", "10f");
-                    } else if !ds.is_method_name(symbol) {
+                    if !ds.is_method_name(symbol) {
                         ds.diags.push(
                             Diagnostic::new(
                                 Code::UnknownName,
