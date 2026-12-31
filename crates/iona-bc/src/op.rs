@@ -190,6 +190,7 @@ opcodes! {
     Retain = "retain", Abc, Reg, Unused, Unused;
     Release = "release", Abx, Reg, Unused, Func;
     Cow = "cow", Abc, Reg, Reg, Unused;
+    Reuse = "reuse", Abc, Reg, Reg, Layout;
     Jmp = "jmp", Sj, Unused, Unused, Jump;
     Jt = "jt", Abx, Reg, Unused, Jump;
     Jf = "jf", Abx, Reg, Unused, Jump;

@@ -22,12 +22,15 @@ pub fn run(func: &mut Function, trivial_free: &[bool]) -> bool {
 
     let mut unique_layout: Vec<Option<LayoutId>> = vec![None; n_vals];
     let mut freed: HashMap<LayoutId, Vec<(usize, ValueId)>> = HashMap::new();
+    let mut pending_reuse: Vec<(usize, ValueId)> = Vec::new();
     let mut keep = vec![true; func.insts.len()];
     let mut replace: Vec<Option<ValueId>> = vec![None; n_vals];
+    let mut rewrite_op: Vec<Option<Op>> = vec![None; func.insts.len()];
     let mut changed = false;
 
     for block in &func.blocks {
         freed.clear();
+        pending_reuse.clear();
         for inst_idx in block.insts.ix() {
             let inst = func.insts[inst_idx];
             match inst.op {
@@ -41,6 +44,15 @@ pub fn run(func: &mut Function, trivial_free: &[bool]) -> bool {
                         replace[out.ix()] = Some(reused);
                         // The reused handle is unique again for further chained reuse in this block.
                         unique_layout[reused.ix()] = Some(layout);
+                        changed = true;
+                    } else if let Some((rel_idx, rel_val)) = pending_reuse.pop() {
+                        // Fuse trivial `Release(rel_val)` + `Alloc(layout)` into runtime `Reuse`.
+                        keep[rel_idx] = false;
+                        rewrite_op[inst_idx] = Some(Op::Reuse {
+                            value: rel_val,
+                            layout,
+                        });
+                        unique_layout[out.ix()] = Some(layout);
                         changed = true;
                     } else {
                         unique_layout[out.ix()] = Some(layout);
@@ -56,16 +68,20 @@ pub fn run(func: &mut Function, trivial_free: &[bool]) -> bool {
                     if is_trivial {
                         if let Some(layout) = unique_layout[value.ix()].take() {
                             freed.entry(layout).or_default().push((inst_idx, value));
+                        } else {
+                            pending_reuse.push((inst_idx, value));
                         }
                     } else {
                         // A non-trivial drop may run arbitrary code, so stop tracking freed handles.
                         unique_layout[value.ix()] = None;
                         freed.clear();
+                        pending_reuse.clear();
                     }
                 }
                 // Any operation that could alias or expose a pointer disqualifies it from reuse.
-                Op::Retain(v) | Op::Cow(v) => {
+                Op::Retain(v) | Op::Cow(v) | Op::Reuse { value: v, .. } => {
                     unique_layout[v.ix()] = None;
+                    pending_reuse.clear();
                 }
                 Op::Store { value, .. } => {
                     unique_layout[value.ix()] = None;
@@ -77,6 +93,7 @@ pub fn run(func: &mut Function, trivial_free: &[bool]) -> bool {
                     for &arg in &func.lists[args.ix()] {
                         unique_layout[arg.ix()] = None;
                     }
+                    pending_reuse.clear();
                 }
                 Op::MakeClosure { captures, .. } => {
                     for &cap in &func.lists[captures.ix()] {
@@ -88,6 +105,7 @@ pub fn run(func: &mut Function, trivial_free: &[bool]) -> bool {
                     for &arg in &func.lists[args.ix()] {
                         unique_layout[arg.ix()] = None;
                     }
+                    pending_reuse.clear();
                 }
                 _ => {}
             }
@@ -116,6 +134,9 @@ pub fn run(func: &mut Function, trivial_free: &[bool]) -> bool {
                 continue;
             }
             let mut inst = func.insts[inst_idx];
+            if let Some(op) = rewrite_op[inst_idx] {
+                inst.op = op;
+            }
             super::dce::remap_op(&mut inst.op, &remap);
             new_insts.push(inst);
         }

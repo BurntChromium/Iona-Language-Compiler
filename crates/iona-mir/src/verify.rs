@@ -470,7 +470,7 @@ impl<'a> Checker<'a> {
                 Ok(())
             }
             Op::Free(x) | Op::Retain(x) => self.expect_ty(x, Ty::Ptr, span),
-            Op::Cow(x) => {
+            Op::Cow(x) | Op::Reuse { value: x, .. } => {
                 self.expect_ty(x, Ty::Ptr, span)?;
                 one_result(Ty::Ptr)
             }

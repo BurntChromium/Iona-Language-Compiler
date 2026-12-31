@@ -44,7 +44,7 @@ pub fn run(func: &mut Function) -> bool {
                     // mutates memory via `Cow`, so stop cancelling across it.
                     pending.clear();
                 }
-                Op::Cow(v) | Op::Free(v) => {
+                Op::Cow(v) | Op::Free(v) | Op::Reuse { value: v, .. } => {
                     pending.remove(&v);
                 }
                 // Calls, intrinsics, and host calls may inspect `rc` (via `Cow`) or run destructors.

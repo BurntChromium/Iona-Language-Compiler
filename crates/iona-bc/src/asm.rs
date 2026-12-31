@@ -506,6 +506,13 @@ impl Reader {
                 c.expect(",")?;
                 item.b = self.register(index, c)?;
             }
+            Op::Reuse => {
+                item.a = self.register(index, c)?;
+                c.expect(",")?;
+                item.b = self.register(index, c)?;
+                c.expect(",")?;
+                item.x = operand(c)?;
+            }
             Op::Free | Op::Retain => item.a = self.register(index, c)?,
             Op::Unreachable => {}
             Op::Ret => {

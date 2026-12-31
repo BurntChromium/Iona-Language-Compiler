@@ -222,6 +222,14 @@ fn instruction_text(
         | Op::Cow => {
             format!("{name} {a}, {b}")
         }
+        Op::Reuse => {
+            let layout = unit
+                .layouts
+                .get(x as usize)
+                .map(|l| l.name.clone())
+                .unwrap_or_else(|| format!("layout#{x}"));
+            format!("{name} {a}, {b}, {layout}")
+        }
         Op::Free | Op::Retain => format!("{name} {a}"),
         Op::Unreachable => name.to_owned(),
         Op::Ret => format!("{name} {a}, {}", insn.b),

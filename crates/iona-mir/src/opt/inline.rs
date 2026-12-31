@@ -491,6 +491,10 @@ fn clone_inst(
         Op::Free(v) => Op::Free(val_map[v.ix()]),
         Op::Retain(v) => Op::Retain(val_map[v.ix()]),
         Op::Cow(v) => Op::Cow(val_map[v.ix()]),
+        Op::Reuse { value, layout } => Op::Reuse {
+            value: val_map[value.ix()],
+            layout,
+        },
         Op::Release { value, drop } => Op::Release {
             value: val_map[value.ix()],
             drop,

@@ -230,7 +230,7 @@ pub(super) fn remap_op(op: &mut Op, remap: &[ValueId]) {
             *base = remap[base.ix()];
             *value = remap[value.ix()];
         }
-        Op::Free(v) | Op::Retain(v) | Op::Cow(v) => *v = remap[v.ix()],
+        Op::Free(v) | Op::Retain(v) | Op::Cow(v) | Op::Reuse { value: v, .. } => *v = remap[v.ix()],
         Op::Release { value, .. } => *value = remap[value.ix()],
         Op::Call { .. } | Op::Intrinsic { .. } | Op::PopProv | Op::HostCall { .. } => {}
         Op::PushProv { provider, .. } => *provider = remap[provider.ix()],
@@ -278,7 +278,9 @@ fn mark_op_uses(used: &mut [bool], lists: &[ValueId], op: &Op) {
             used[base.ix()] = true;
             used[value.ix()] = true;
         }
-        Op::Free(v) | Op::Retain(v) | Op::Cow(v) => used[v.ix()] = true,
+        Op::Free(v) | Op::Retain(v) | Op::Cow(v) | Op::Reuse { value: v, .. } => {
+            used[v.ix()] = true
+        }
         Op::Release { value, .. } => used[value.ix()] = true,
         Op::Call { args, .. }
         | Op::Intrinsic { args, .. }

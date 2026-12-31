@@ -554,7 +554,7 @@ fn count_op_uses(uses: &mut [u32], lists: &[ValueId], op: &Op) {
             uses[base.ix()] += 1;
             uses[value.ix()] += 1;
         }
-        Op::Free(v) | Op::Retain(v) | Op::Cow(v) => uses[v.ix()] += 1,
+        Op::Free(v) | Op::Retain(v) | Op::Cow(v) | Op::Reuse { value: v, .. } => uses[v.ix()] += 1,
         Op::Release { value, .. } => uses[value.ix()] += 1,
         Op::Call { callee, args, .. } => {
             if let Callee::Indirect { value, .. } = callee {

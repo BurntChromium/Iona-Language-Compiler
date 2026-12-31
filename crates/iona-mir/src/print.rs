@@ -331,6 +331,7 @@ fn print_op(module: &Module, function: &Function, op: &Op, out: &mut String) {
         Op::Free(x) => write!(out, "free {}", v(x)).unwrap(),
         Op::Retain(x) => write!(out, "retain {}", v(x)).unwrap(),
         Op::Cow(x) => write!(out, "cow {}", v(x)).unwrap(),
+        Op::Reuse { value, layout } => write!(out, "reuse {}, {}", v(value), layout.0).unwrap(),
         Op::Release { value, drop } => write!(
             out,
             "release {}, {}",

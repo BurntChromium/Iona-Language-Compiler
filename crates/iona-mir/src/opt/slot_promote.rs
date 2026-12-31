@@ -77,7 +77,7 @@ pub fn run(func: &mut Function) -> bool {
                 disqualify(&mut slot_eligible, &val_slot, p);
                 disqualify(&mut slot_eligible, &val_slot, n);
             }
-            Op::Free(v) | Op::Retain(v) | Op::Cow(v) => {
+            Op::Free(v) | Op::Retain(v) | Op::Cow(v) | Op::Reuse { value: v, .. } => {
                 disqualify(&mut slot_eligible, &val_slot, v);
             }
             Op::Release { value, .. } => disqualify(&mut slot_eligible, &val_slot, value),

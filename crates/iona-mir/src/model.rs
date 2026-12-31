@@ -448,6 +448,12 @@ pub enum Op {
     Retain(ValueId),
     /// Returns a unique handle (`rc == 1`): `x` itself when unique, or a fresh clone when shared.
     Cow(ValueId),
+    /// Reuses `value` in place if `rc == 1` and its layout matches `layout`; otherwise decrements
+    /// `value` (freeing if zero, assuming a trivial destructor) and allocates a fresh `layout`.
+    Reuse {
+        value: ValueId,
+        layout: LayoutId,
+    },
     /// Releases one reference; at zero, calls `drop` with the object.
     Release {
         value: ValueId,
@@ -729,7 +735,11 @@ pub fn inst_operands(func: &Function, op: &Op, out: &mut Vec<ValueId>) {
         Op::PtrAdd { p, n } => out.extend([p, n]),
         Op::Load { base, .. } => out.push(base),
         Op::Store { base, value, .. } => out.extend([base, value]),
-        Op::Free(x) | Op::Retain(x) | Op::Cow(x) | Op::PushProv { provider: x, .. } => out.push(x),
+        Op::Free(x)
+        | Op::Retain(x)
+        | Op::Cow(x)
+        | Op::Reuse { value: x, .. }
+        | Op::PushProv { provider: x, .. } => out.push(x),
         Op::Release { value, .. } => out.push(value),
         Op::Call { callee, args, .. } => {
             if let Callee::Indirect { value: v, .. } = callee {

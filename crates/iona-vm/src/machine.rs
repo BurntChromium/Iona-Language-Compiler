@@ -761,6 +761,37 @@ impl<'p> Machine<'p> {
                 };
                 self.set(base, insn.a, unique);
             }
+            Op::Reuse => {
+                let pointer = self.get(base, insn.b);
+                let slot = self.counted(pointer)?;
+                let layout = program
+                    .verified
+                    .unit
+                    .layouts
+                    .get(insn.x as usize)
+                    .ok_or_else(|| internal("a layout index is out of range"))?;
+                let obj = self.heap.object(slot);
+                let reused = if obj.count == 1 && obj.layout == insn.x as u32 {
+                    pointer
+                } else {
+                    if self.heap.release(slot).ok_or(Access::Dropped)? {
+                        self.heap.free(slot);
+                    }
+                    match self.heap.alloc(insn.x as u32, layout.size) {
+                        Ok(ptr) => ptr,
+                        Err(Refused::Bytes { limit }) => {
+                            return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
+                        }
+                        Err(Refused::Size { limit }) => {
+                            return Err(stop(StopCode::HeapExhausted, "object bytes", limit));
+                        }
+                        Err(Refused::Objects { limit }) => {
+                            return Err(stop(StopCode::HeapExhausted, "objects", limit as u64));
+                        }
+                    }
+                };
+                self.set(base, insn.a, reused);
+            }
             Op::Release => {
                 let pointer = self.get(base, insn.a);
                 let slot = self.counted(pointer)?;

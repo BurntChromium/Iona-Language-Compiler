@@ -105,7 +105,7 @@ pub fn run(func: &mut Function, trivial_free: &[bool]) -> bool {
                         eligible[cid] = false;
                     }
                 }
-                Op::Cow(v) => disqualify(&mut eligible, &val_alloc, v),
+                Op::Cow(v) | Op::Reuse { value: v, .. } => disqualify(&mut eligible, &val_alloc, v),
                 Op::Bin { a, b, .. } | Op::Ovf { a, b, .. } => {
                     disqualify(&mut eligible, &val_alloc, a);
                     disqualify(&mut eligible, &val_alloc, b);
