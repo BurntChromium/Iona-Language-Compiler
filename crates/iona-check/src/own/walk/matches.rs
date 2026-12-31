@@ -218,6 +218,5 @@ pub(super) fn merge_vals(values: Vec<Val>) -> Val {
         mode: refs[0].0,
         paths: dedup_paths(union),
         span: refs[0].2,
-        local: None,
     }
 }

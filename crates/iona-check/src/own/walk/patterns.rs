@@ -98,7 +98,6 @@ impl<'a, 'e> Walker<'a, 'e> {
                     mode: *mode,
                     paths: dedup_paths(extended),
                     span: *span,
-                    local: None,
                 }
             }
             other => other.clone(),

@@ -115,7 +115,10 @@ impl<'a, 'e> Walker<'a, 'e> {
                 self.vals.push(Val::Error);
             }
             UseMode::Move => {
-                if self.store.has_borrow_conflict(chain.root, &[], RefMode::Mut) {
+                if self
+                    .store
+                    .has_borrow_conflict(chain.root, &[], RefMode::Mut)
+                {
                     self.error(diag::borrow_conflict(&name, chain.span, RefMode::Mut));
                 }
                 let time = self.store.tick();
@@ -159,7 +162,6 @@ impl<'a, 'e> Walker<'a, 'e> {
                     mode,
                     paths,
                     span: chain.span,
-                    local: None,
                 });
             }
         }
@@ -196,7 +198,6 @@ impl<'a, 'e> Walker<'a, 'e> {
                     mode: borrow_mode,
                     paths: Rc::from(paths),
                     span: borrow,
-                    local: Some(chain.root),
                 });
             }
             UseMode::Copy => {
@@ -230,7 +231,6 @@ impl<'a, 'e> Walker<'a, 'e> {
                     mode: new_mode,
                     paths: derived,
                     span: chain.span,
-                    local: None,
                 });
             }
         }
@@ -286,10 +286,12 @@ impl<'a, 'e> Walker<'a, 'e> {
                     let view = self.shown_local(chain.root);
                     self.error(diag::edit_through_view(&name, &view, chain.span, borrow));
                     self.store.set_local(chain.root, Entry::Dead(None));
-                } else if self
-                    .store
-                    .has_other_borrow_conflict(chain.root, &paths, &steps, RefMode::Mut)
-                {
+                } else if self.store.has_other_borrow_conflict(
+                    chain.root,
+                    &paths,
+                    &steps,
+                    RefMode::Mut,
+                ) {
                     self.error(diag::borrow_conflict(&name, chain.span, RefMode::Mut));
                 }
             }

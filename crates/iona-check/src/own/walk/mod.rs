@@ -160,7 +160,6 @@ enum Val {
         mode: RefMode,
         paths: Rc<[RefPath]>,
         span: Span,
-        local: Option<u32>,
     },
     /// The expression failed and its error was reported; nothing after it is checked.
     Error,
@@ -694,7 +693,6 @@ impl<'a, 'e> Walker<'a, 'e> {
                         mode,
                         paths: dedup_paths(paths),
                         span: self.body.origin[i],
-                        local: None,
                     });
                 } else {
                     self.vals.push(Val::Error);

@@ -69,7 +69,9 @@ pub fn use_after_kill(subject: &str, use_span: Span, cause: Cause, borrow: Span)
 pub fn borrow_conflict(subject: &str, span: Span, mode: iona_core::RefMode) -> Diagnostic {
     let (msg, help) = match mode {
         iona_core::RefMode::View => (
-            format!("cannot borrow {subject} as `view` while an overlapping `mut` borrow is active"),
+            format!(
+                "cannot borrow {subject} as `view` while an overlapping `mut` borrow is active"
+            ),
             "end the `mut` borrow before borrowing as `view`",
         ),
         iona_core::RefMode::Mut => (

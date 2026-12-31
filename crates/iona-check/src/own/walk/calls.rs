@@ -154,7 +154,6 @@ impl<'a, 'e> Walker<'a, 'e> {
                     mode,
                     paths: dedup_paths(paths),
                     span: call_span,
-                    local: None,
                 });
             }
             _ => self.vals.push(Val::Value),
