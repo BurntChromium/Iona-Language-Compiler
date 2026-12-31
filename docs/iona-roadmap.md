@@ -26,12 +26,14 @@ Leftovers from the core pipeline, V2 cutover, type checker, traits, buffers, and
   `Contract::writes`/`returns` for kill tracking in `own::walk::calls`. Remove the loop once
   `Terminate` reads call matrices directly.
 - [ ] **3. Remaining generics, arithmetic, error-union, and syntax polish.**
-  - Explicit type arguments on values and generic type aliases.
+  - Explicit type arguments on values, generic type aliases, generic intrinsics, generic
+    constructors/patterns/methods, generic error-union members, and type equality constraints.
   - Non-contiguous error-union widening pairs still emit a helper function (contiguous pairs emit
     inline `Rvalue::Widen` in [`unions.rs`](../crates/iona-sir/src/lower/unions.rs)).
-  - Fixed-width `I64`, `U64`, `I32`, and `Byte` polish; error-union aliases; symmetric widening
-    and type patterns.
-  - `///` doc comments, pipe resolution fix, and call/bracket disambiguation.
+  - Fixed-width `I64`, `U64`, `I32`, and `Byte` polish; floats and non-`Int` literal patterns;
+    error-union aliases; symmetric widening and type patterns.
+  - `///` doc comments, pipe resolution fix, piping into function values, and call/bracket
+    disambiguation.
 - [ ] **4. Remaining trait features and cleanup.**
   - Trait type parameters, bounds on projections, projections in data fields, matching on a value
     of projection type in generic code, and `derives`.
@@ -50,7 +52,7 @@ Leftovers from the core pipeline, V2 cutover, type checker, traits, buffers, and
     reference parameters (which drop at each call site).
   - `release_exit` skips non-heap temporaries, but heap temporaries pending at an exit are still
     released per exit.
-- [ ] **7. Audit cleanup.**
+- [ ] **7. Audit & docs cleanup.**
   - Deduplicate the index-id macro and two small printing helpers.
   - Unify lang-item shape checks between `iona-resolve` and `iona-core`
     ([`lang.rs`](../crates/iona-base/src/lang.rs)).
@@ -63,17 +65,26 @@ Leftovers from the core pipeline, V2 cutover, type checker, traits, buffers, and
     ([`termination.rs`](../crates/iona/tests/termination.rs),
     [`reference_rules.rs`](../crates/iona/tests/reference_rules.rs),
     [`limits.rs`](../crates/iona/tests/limits.rs)) so they do not pin the reporting phase.
+  - Fix stale doc comment in [`terminate.rs`](../crates/iona-check/src/terminate.rs#L20-L24)
+    (claims `ENFORCED` is off, while line 24 sets `true`).
+  - Remove broken links to deleted Lean files in [iona-semantics.md](iona-semantics.md) and
+    [iona-ir-requirements.md](iona-ir-requirements.md).
+  - Update pre-renumbering roadmap item references in [iona-optimizer.md](iona-optimizer.md),
+    [iona-implementation.md](iona-implementation.md), `crates/iona-desugar/` `unsupported(...)`
+    calls, [`code.rs`](../crates/iona-base/src/code.rs#L327-L328), and comments across `crates/`.
 
 ### Effects, totality & security
 
-- [ ] **8. Statically narrowed capability handles & comptime `Index`.**
-  Syntax, desugar, and inference support for scoped handles like `file.dir["./docs"]` where
-  opening the handle carries `file.read["./docs/**"]` and handle methods discharge against the
-  scoped static effect row instead of unindexed `file.*`. Depends on `Index.parse` (trait static
-  functions, item 4) and full comptime evaluation of user `Index` impls (item 9).
+- [ ] **8. Statically narrowed capability handles, row polish & comptime `Index`.**
+  - Syntax, desugar, and inference support for scoped handles like `file.dir["./docs"]` where
+    opening the handle carries `file.read["./docs/**"]` and handle methods discharge against the
+    scoped static effect row instead of unindexed `file.*`. Depends on `Index.parse` (trait static
+    functions, item 4) and full comptime evaluation of user `Index` impls (item 9).
+  - Remaining row-system gaps: `!!` on a trait method, row aliases and row alias entries, open row
+    tails on top-level declarations, and rows as type arguments.
 - [ ] **9. Termination & compile-time evaluation.**
-  Total-only compile-time evaluation, and Par-style deadlock/livelock freedom for tasks holding a
-  live `Chan[S]`.
+  Total-only compile-time evaluation, non-name patterns in `for` loops, and Par-style
+  deadlock/livelock freedom for tasks holding a live `Chan[S]`.
 - [ ] **10. Permissions, grants & auditing.**
   A dependency reaches files, the network, or the environment only if it is granted, and what was
   granted can be audited. Base of the supply-chain story.
@@ -90,15 +101,17 @@ Leftovers from the core pipeline, V2 cutover, type checker, traits, buffers, and
 
 - [ ] **13. Remaining MIR/SIR optimization groundwork.**
   - Multi-block slot promotion, copy propagation, SIR last-copy-to-move, and benchmark runs vs `-O0`.
-  - Cross-function inlining, multi-word unboxed returns, and escape analysis to eliminate the
-    remaining ephemeral `Option`/`Result` allocations profiled in `iter` and `hashmap`.
-    (`join-unbox` and `alloc-elide` already cut allocations by 57.9% in `iter` and 61.7% in
-    `hashmap`.)
+  - Multi-word unboxed returns and escape analysis to eliminate the remaining ephemeral
+    `Option`/`Result` allocations profiled in `iter` and `hashmap`. (`Inline` is registered in
+    [`opt/mod.rs`](../crates/iona-mir/src/opt/mod.rs) with `MAX_CALLER_GROWTH = 256`; `join-unbox`
+    and `alloc-elide` already cut allocations by 57.9% in `iter` and 61.7% in `hashmap`.)
+  - Differentiate `O1` vs `O2` pass selection (currently all 7 passes share
+    `min_level: OptLevel::O1` and `O2` only adjusts pass-internal budgets).
 - [ ] **14. Full optimizer passes & hints.**
-  Common subexpression elimination, inlining, loop-invariant code motion, and read-only
-  retain-to-borrow (Pass 9 in [iona-optimizer.md](iona-optimizer.md)). A call may be removed or
-  moved only when its effects (8) and termination (9) show that this is unobservable. No pass may
-  break the constant-time or erasure guarantees of secret values (11).
+  Common subexpression elimination, loop-invariant code motion, and read-only retain-to-borrow
+  (Pass 9 in [iona-optimizer.md](iona-optimizer.md)). A call may be removed or moved only when its
+  effects (8) and termination (9) show that this is unobservable. No pass may break the
+  constant-time or erasure guarantees of secret values (11).
   - *Optimization hints (syntax decided):* one `@hint[…]` list (`NoOptimize`, `NoInline`,
     `Inline`, `Speed`, `Size`, `UncommonBranch` on branches) plus `hint.black_box` as an ordinary
     call ([hints in detail](iona-optimizer.md#hints-in-detail)).
