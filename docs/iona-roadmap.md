@@ -114,19 +114,58 @@ Leftovers from the core pipeline, V2 cutover, type checker, traits, buffers, and
 
 ### Optimizer & performance
 
+Optimizations ranked against the Pareto frontier (**T1** = ready now, linear, high payoff;
+**T2** = moderate complexity, strong next wave; **Defer** = poor cost/benefit on the VM right now),
+grouped under the **enablers** that unblock them. Ownership/RC/value passes stay in **MIR** (or
+**SIR** for TRMC); dispatch and encoding tricks stay in **bytecode**.
+
+```text
+Ready now (existing IR facts suffice)
+├── [T1] Last-copy-to-move / retain-to-move (SIR/MIR)
+│   ├── [T1] Same-block / loop drop-to-reuse fusion (MIR; branchless when `uniq`)
+│   └── [T2] TRMC — tail recursion modulo context (SIR; pairs with reuse)
+├── [T1] Multi-word unboxed returns & ephemeral `Option`/`Result` scalar replacement (MIR)
+│        (extends `join-unbox` / `alloc-elide`; targets `nbody`, `iter`, `hashmap`)
+├── [T1] Copy propagation + bounded constant-branch folding fixpoint (MIR `simplify`)
+│   ├── [T1] Scalar CSE / GVN (pure, non-allocating ops only)
+│   ├── [T2] Simple scalar LICM (pure, total ops; no calls, allocs, or `ptr.add`)
+│   └── [T2] Canonical-loop bounds-check elimination (`for i in 0..len`, non-resizing)
+└── [T1] Bytecode peephole & 5–10 profiled superinstructions (`iona-bc` / VM only)
+         (targets `fib` and `sieve` dispatch overhead without complicating MIR)
+
+Enablers (not optimizations themselves — unblock later passes)
+├── [enabler] `Own` exports alias classes & param read/write summaries to MIR
+│   ├── [T2] Read-only retain-to-borrow (Pass 9; watch peak live memory)
+│   └── [Defer] Alias-aware load elimination & memory LICM
+├── [enabler] Effects (8) + termination (9) + MIR call class
+│   └── [Defer] Interprocedural pure-call removal / hoisting
+├── [enabler] Differentiate `O1` vs `O2` pass selection + benchmark runs vs `-O0`
+└── [enabler] Static `spawn`/`Chan` boundary metadata (item 15)
+    └── [T2] Non-atomic → atomic RC promotion (worker-local arenas vs shared store)
+
+Deferred (dominated on the VM / wait for native back end)
+├── [Defer] Full interprocedural escape analysis / region inference
+├── [Defer] Heavy loop transforms (unrolling, vectorization, software pipelining)
+└── [Defer] General SMT / range-widening bounds-check elimination
+```
+
 - [ ] **13. Remaining MIR/SIR optimization groundwork.**
   - Multi-block slot promotion, copy propagation, SIR last-copy-to-move, and benchmark runs vs `-O0`.
-  - Multi-word unboxed returns and escape analysis to eliminate the remaining ephemeral
-    `Option`/`Result` allocations profiled in `iter` and `hashmap`. (`Inline` is registered in
-    [`opt/mod.rs`](../crates/iona-mir/src/opt/mod.rs) with `MAX_CALLER_GROWTH = 256`; `join-unbox`
-    and `alloc-elide` already cut allocations by 57.9% in `iter` and 61.7% in `hashmap`.)
+  - Multi-word unboxed returns and ephemeral `Option`/`Result` scalar replacement (before full
+    escape analysis) to eliminate the remaining allocations profiled in `iter` and `hashmap`.
+    (`Inline` is registered in [`opt/mod.rs`](../crates/iona-mir/src/opt/mod.rs) with
+    `MAX_CALLER_GROWTH = 256`; `join-unbox` and `alloc-elide` already cut allocations by 57.9% in
+    `iter` and 61.7% in `hashmap`.)
+  - Same-block / loop drop-to-reuse fusion and `iona-bc` peephole / profiled superinstructions.
   - Differentiate `O1` vs `O2` pass selection (currently all 7 passes share
     `min_level: OptLevel::O1` and `O2` only adjusts pass-internal budgets).
-- [ ] **14. Full optimizer passes & hints.**
-  Common subexpression elimination, loop-invariant code motion, and read-only retain-to-borrow
-  (Pass 9 in [iona-optimizer.md](iona-optimizer.md)). A call may be removed or moved only when its
-  effects (8) and termination (9) show that this is unobservable. No pass may break the
-  constant-time or erasure guarantees of secret values (11).
+- [ ] **14. Full optimizer passes, enablers & hints.**
+  Export `Own` alias classes and parameter read/write summaries to MIR to unblock read-only
+  retain-to-borrow (Pass 9 in [iona-optimizer.md](iona-optimizer.md)) and later alias-aware load
+  passes. Common subexpression elimination, loop-invariant code motion, and canonical-loop
+  bounds-check elimination. A call may be removed or moved only when its effects (8) and
+  termination (9) show that this is unobservable. No pass may break the constant-time or erasure
+  guarantees of secret values (11).
   - *Optimization hints (syntax decided):* one `@hint[…]` list (`NoOptimize`, `NoInline`,
     `Inline`, `Speed`, `Size`, `UncommonBranch` on branches) plus `hint.black_box` as an ordinary
     call ([hints in detail](iona-optimizer.md#hints-in-detail)).
