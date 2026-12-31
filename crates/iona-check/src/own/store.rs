@@ -99,7 +99,7 @@ enum Undo {
     },
     ActiveBorrow {
         id: u32,
-        old: Option<(u32, Vec<VStep>, RefMode)>,
+        old: Vec<(u32, Vec<VStep>, RefMode)>,
     },
 }
 
@@ -129,8 +129,8 @@ pub struct Store {
     pub local_count: u32,
     /// V2 per-root borrow-count path trie (`O(depth)` conflict checks and undo-log rollback).
     pub borrows: BorrowTrie,
-    /// The `(root, vsteps, mode)` currently registered in `borrows` for each bound ref local.
-    active_borrows: Vec<Option<(u32, Vec<VStep>, RefMode)>>,
+    /// The `(root, vsteps, mode)` paths currently registered in `borrows` for each bound ref local.
+    active_borrows: Vec<Vec<(u32, Vec<VStep>, RefMode)>>,
     pub locals: Vec<Option<Entry>>,
     /// The locals that were ever bound to an owned value, on any path. An early exit may hold any
     /// of them, so Own's residue lists them once for the whole body.
@@ -149,7 +149,7 @@ impl Store {
             kill_roots: HashMap::new(),
             local_count,
             borrows: BorrowTrie::new(),
-            active_borrows: vec![None; local_count as usize],
+            active_borrows: vec![Vec::new(); local_count as usize],
             locals: vec![None; local_count as usize],
             owned_ever: vec![false; local_count as usize],
             undo: Vec::new(),
@@ -313,22 +313,24 @@ impl Store {
         }
     }
 
-    fn vpath_of_entry(entry: &Entry) -> Option<(u32, Vec<VStep>, RefMode)> {
+    fn vpaths_of_entry(entry: &Entry) -> Vec<(u32, Vec<VStep>, RefMode)> {
         let Entry::Ref { mode, paths, .. } = entry else {
-            return None;
+            return Vec::new();
         };
-        let p = paths.first()?;
-        Some((p.path.root, p.path.steps.clone(), *mode))
+        paths
+            .iter()
+            .map(|p| (p.path.root, p.path.steps.clone(), *mode))
+            .collect()
     }
 
     fn release_active_borrow(&mut self, id: u32) {
-        if let Some((root, steps, mode)) = self.active_borrows[id as usize].take() {
-            self.borrows.end_borrow(root, &steps, mode);
+        let old = std::mem::take(&mut self.active_borrows[id as usize]);
+        if !old.is_empty() {
+            for (root, steps, mode) in &old {
+                self.borrows.end_borrow(*root, steps, *mode);
+            }
             if self.logging {
-                self.undo.push(Undo::ActiveBorrow {
-                    id,
-                    old: Some((root, steps, mode)),
-                });
+                self.undo.push(Undo::ActiveBorrow { id, old });
             }
         }
     }
@@ -336,16 +338,21 @@ impl Store {
     pub fn set_local(&mut self, id: u32, entry: Entry) {
         self.note_owned(id, &entry);
         self.release_active_borrow(id);
-        if let Some((root, steps, mode)) = Self::vpath_of_entry(&entry) {
+        let new_paths = Self::vpaths_of_entry(&entry);
+        let mut added = Vec::new();
+        for (root, steps, mode) in new_paths {
             let ok = match mode {
                 RefMode::View => self.borrows.borrow_view(root, &steps),
                 RefMode::Mut => self.borrows.borrow_mut(root, &steps),
             };
             if ok {
-                let old = self.active_borrows[id as usize].replace((root, steps, mode));
-                if self.logging {
-                    self.undo.push(Undo::ActiveBorrow { id, old });
-                }
+                added.push((root, steps, mode));
+            }
+        }
+        if !added.is_empty() {
+            let old = std::mem::replace(&mut self.active_borrows[id as usize], added);
+            if self.logging {
+                self.undo.push(Undo::ActiveBorrow { id, old });
             }
         }
         let old = self.locals[id as usize].replace(entry);
