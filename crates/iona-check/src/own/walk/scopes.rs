@@ -23,12 +23,10 @@ impl<'a, 'e> Walker<'a, 'e> {
             let Some(ty) = self.local_ty[id as usize] else {
                 continue;
             };
-            if self.report
-                && matches!(
-                    self.store.locals[id as usize],
-                    Some(Entry::Owned | Entry::Ref { .. })
-                )
-            {
+            if matches!(
+                self.store.locals[id as usize],
+                Some(Entry::Owned | Entry::Ref { .. })
+            ) {
                 self.scope_drops.push(ScopeDrop {
                     scope: scope as u32,
                     local: id,

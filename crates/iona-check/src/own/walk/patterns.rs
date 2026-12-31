@@ -22,7 +22,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                     let ty = self.body.ty[n];
                     self.local_ty[local as usize] = Some(ty);
                     self.size_local[local as usize] = size;
-                    if let (true, Val::Ref { paths, .. }) = (self.report, &v) {
+                    if let Val::Ref { paths, .. } = &v {
                         let roots = self.roots_of(paths);
                         self.node_roots.push(NodeRoots {
                             node: n as u32,

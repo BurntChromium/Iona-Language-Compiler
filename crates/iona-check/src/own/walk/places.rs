@@ -294,9 +294,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 self.store.set_local(chain.root, Entry::Dead(None));
             }
             Some(Entry::Owned) => {
-                if self.report {
-                    self.assigns_full.push(i as u32);
-                }
+                self.assigns_full.push(i as u32);
                 let root = RefPath {
                     path: VPath::root(chain.root),
                     time: now,
@@ -309,10 +307,8 @@ impl<'a, 'e> Walker<'a, 'e> {
                 paths,
                 span: borrow,
             }) => {
-                if self.report {
-                    // A place behind a reference is full: it is not moved out of.
-                    self.assigns_full.push(i as u32);
-                }
+                // A place behind a reference is full: it is not moved out of.
+                self.assigns_full.push(i as u32);
                 if mode == RefMode::View {
                     let view = self.shown_local(chain.root);
                     self.error(diag::edit_through_view(&name, &view, chain.span, borrow));

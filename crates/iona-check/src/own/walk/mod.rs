@@ -115,10 +115,6 @@ impl WriteSet {
     }
 }
 
-/// Maximum path depth stored in a function's `Contract` so SCC fixed-point iteration terminates
-/// even on recursive types and functions.
-const MAX_CONTRACT_DEPTH: usize = 16;
-
 /// What a function does to its reference parameters, as seen from a call. Writes are recorded
 /// with the path into the parameter; returns say which parameter's places the result refers to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -128,13 +124,11 @@ pub struct Contract {
 }
 
 impl Contract {
-    pub fn record_write(&mut self, param: u32, mut steps: Vec<VStep>) {
-        steps.truncate(MAX_CONTRACT_DEPTH);
+    pub fn record_write(&mut self, param: u32, steps: Vec<VStep>) {
         self.writes.push((param, steps));
     }
 
-    pub fn record_return(&mut self, param: u32, mut steps: Vec<VStep>) {
-        steps.truncate(MAX_CONTRACT_DEPTH);
+    pub fn record_return(&mut self, param: u32, steps: Vec<VStep>) {
         self.returns.push((param, steps));
     }
 
@@ -219,13 +213,11 @@ pub struct Walker<'a, 'e> {
     diags: Vec<Diagnostic>,
     /// The releases after matches, which the residue lists.
     drops: Vec<MatchDrop>,
-    /// The locals each scope drops at its end, and the roots of each reference-valued node. Both
-    /// are kept only when the diagnostics are reported, since only that pass leaves residue.
+    /// The locals each scope drops at its end, and the roots of each reference-valued node.
     scope_drops: Vec<ScopeDrop>,
     node_roots: Vec<NodeRoots>,
     /// The assignments whose target held a value, so that the old value is dropped.
     assigns_full: Vec<u32>,
-    report: bool,
     /// The definitions of the component being checked, by index: the calls that stay within it.
     scc: &'e [bool],
     /// The origin of each local, and of each node's value, for the size relations of calls.
@@ -257,17 +249,16 @@ pub(super) struct MoveReason {
     ty: TypeId,
 }
 
-/// Checks one function body under the contracts of the functions it calls. Diagnostics and
-/// residue are produced only when `report` is set; the contract is produced either way.
+/// Checks one function body under the contracts of the functions it calls, returning its contract,
+/// diagnostics, and residue in a single pass.
 pub fn check_body(
     env: &Env<'_>,
     params: &[Named],
     body: &Body,
     contracts: &[Contract],
     scc: &[bool],
-    report: bool,
 ) -> (Contract, Vec<Diagnostic>, Residue) {
-    let mut walker = Walker::new(env, params, body, contracts, scc, report);
+    let mut walker = Walker::new(env, params, body, contracts, scc);
     walker.run();
     let mut drops = walker.drops;
     drops.sort_unstable_by_key(|d| (d.matched, d.local));
@@ -287,9 +278,7 @@ pub fn check_body(
         .collect::<std::collections::BTreeSet<u32>>()
         .into_iter()
         .collect();
-    if report {
-        check_boundary_quals(env, params, body, &local_uniq, &returns, &mut walker.diags);
-    }
+    check_boundary_quals(env, params, body, &local_uniq, &returns, &mut walker.diags);
     let residue = Residue {
         drops,
         scope_drops,
@@ -479,7 +468,6 @@ impl<'a, 'e> Walker<'a, 'e> {
         body: &'a Body,
         contracts: &'e [Contract],
         scc: &'e [bool],
-        report: bool,
     ) -> Self {
         let local_count = body.local_count;
         let mut walker = Walker {
@@ -493,7 +481,6 @@ impl<'a, 'e> Walker<'a, 'e> {
             contract: Contract::default(),
             diags: Vec::new(),
             drops: Vec::new(),
-            report,
             scc,
             size_local: (0..local_count)
                 .map(|p| {
@@ -602,10 +589,7 @@ impl<'a, 'e> Walker<'a, 'e> {
             _ => false,
         };
         self.node_step(i);
-        if leaves_value
-            && self.report
-            && let Some(Val::Ref { paths, .. }) = self.vals.last()
-        {
+        if leaves_value && let Some(Val::Ref { paths, .. }) = self.vals.last() {
             let roots = self.roots_of(paths);
             self.node_roots.push(NodeRoots {
                 node: i as u32,
@@ -748,7 +732,7 @@ impl<'a, 'e> Walker<'a, 'e> {
                 };
                 for &cap in &kids {
                     let _ = self.pop();
-                    if !is_once && self.report {
+                    if !is_once {
                         let cap_ty = body.ty[cap];
                         let is_ref = matches!(self.env.ty(cap_ty), Ty::Ref(..));
                         let is_strict = self.env.program.cap_of(cap_ty).is_strict();
@@ -808,9 +792,7 @@ impl<'a, 'e> Walker<'a, 'e> {
     }
 
     fn error(&mut self, diagnostic: Diagnostic) {
-        if self.report {
-            self.diags.push(diagnostic);
-        }
+        self.diags.push(diagnostic);
     }
 
     /// A local as a message shows it: its name in backticks, or a temporary value.

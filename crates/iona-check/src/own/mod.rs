@@ -1,5 +1,5 @@
-//! The ownership pass: the driver that orders the functions and iterates their contracts, and
-//! the body check it runs on each.
+//! The ownership pass: the driver that orders the functions by SCC and runs the single-pass body
+//! check on each.
 
 pub mod borrow;
 mod diag;
@@ -157,7 +157,7 @@ fn analyze(program: &Program) -> (Vec<Diagnostic>, Vec<(usize, Residue)>) {
             }
         }
         for &m in &members {
-            let checked = check_function(&env, program, m, &contracts, &in_component, true);
+            let checked = check_function(&env, program, m, &contracts, &in_component);
             if !is_recursive {
                 contracts[m] = checked.contract;
                 for &method in env.implemented_methods(m) {
@@ -218,7 +218,6 @@ fn check_function(
     index: usize,
     contracts: &[Contract],
     scc: &[bool],
-    report: bool,
 ) -> Checked {
     let DefKind::Fn {
         params,
@@ -232,7 +231,7 @@ fn check_function(
             residue: Residue::default(),
         };
     };
-    let (contract, diags, residue) = check_body(env, params, body, contracts, scc, report);
+    let (contract, diags, residue) = check_body(env, params, body, contracts, scc);
     Checked {
         contract,
         diags,

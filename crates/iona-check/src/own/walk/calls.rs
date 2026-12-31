@@ -16,9 +16,7 @@ impl<'a, 'e> Walker<'a, 'e> {
         let body = self.body;
         let callee = body.payload[i] as usize;
         let args = body.children(i);
-        if self.report {
-            self.record_matrices(i, callee, &args);
-        }
+        self.record_matrices(i, callee, &args);
         let passes_edit = args
             .iter()
             .any(|&a| matches!(self.env.deref(body.ty[a]), Some((RefMode::Mut, _))));
