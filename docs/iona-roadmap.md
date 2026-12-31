@@ -24,13 +24,18 @@ Leftovers from the core pipeline, V2 cutover, type checker, traits, buffers, and
   - Fixed `Kind::CallValue` reference parameter context propagation in `slot_ctx` and operand
     temporary wrapping in `expand` ([`context.rs`](../crates/iona-check/src/own/modes/context.rs))
     so `Op::CallClo` passes `ref view T` / `ref mut T` arguments as references without faulting.
-- [x] **2. Remove remaining V1 `Contract` SCC loop.**
+- [x] **2. Remove remaining V1 `Contract` SCC loop and kill analysis (V2 cutover).**
   Removed the recursive-SCC `Contract` fixed-point loop, `callers`/`queued` tables,
-  `MAX_CONTRACT_DEPTH`, and always-`true` `report` flag in
-  [`own/mod.rs`](../crates/iona-check/src/own/mod.rs) and `own/walk/`. Recursive SCC members are
-  seeded in `O(params)` with conservative signature-based contracts (`mut` params written at
-  root; reference-bearing params returned at root when the return type is/holds a reference), so
-  every function is checked once while non-recursive singletons keep exact path contracts.
+  `MAX_CONTRACT_DEPTH`, always-`true` `report` flag, `Store::record_kill`/`Store::dead` kill
+  trie, `Contract::writes`, and `Val::Ref.local` across [`own/mod.rs`](../crates/iona-check/src/own/mod.rs),
+  [`own/store.rs`](../crates/iona-check/src/own/store.rs), and `own/walk/`.
+  Enforced V2 `BorrowTrie` exclusivity (`has_borrow_conflict` / `has_other_borrow_conflict` with
+  multi-origin `active_borrows`, `BorrowTrie::add_borrow` for derived reborrows, released-owner
+  checks at match joins, and `endBorrow` via `release_active_borrow` on final copy reads of
+  reference locals). `Contract::returns` remains solely for cross-function return provenance
+  (`reference-escapes`). *Follow-up:* register anonymous `Val::Ref` operand-stack temporaries in
+  `BorrowTrie` while evaluating later sibling arguments of the same call
+  (`bad_later_argument_kills_earlier.core`).
 - [ ] **3. Remaining generics, arithmetic, error-union, and syntax polish.**
   - Explicit type arguments on values, generic type aliases, generic intrinsics, generic
     constructors/patterns/methods, generic error-union members, and type equality constraints.

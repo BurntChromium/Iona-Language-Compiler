@@ -333,16 +333,20 @@ Key limits & structures:
 `analyze` writes back: `local_temporary`, `local_uniq`, `drops`, `scope_drops`, `exit_locals`,
 `node_roots`, `returns`, and `assigns_full`. Lowering reads these columns once.
 
-### 5.3 Single-Pass Recursive SCC Checking
+### 5.3 Single-Pass V2 Borrow Checking
 
 `crates/iona-check/src/own/mod.rs` checks every function body **exactly once**:
 
-- Non-recursive singletons compute and publish exact path-sensitive `Contract` summaries
-  (`writes` and `returns`).
-- Recursive SCC members are seeded up front in `O(params)` with a conservative signature-based
-  `Contract` (every `mut` parameter may be written at its root; if the return type is or holds a
-  reference, every reference-bearing parameter may contribute to it), eliminating the previous
-  fixed-point loop and `MAX_CONTRACT_DEPTH` cap.
+- The V1 `Contract` SCC fixed-point loop, `MAX_CONTRACT_DEPTH`, `Store::record_kill` /
+  `Store::dead` kill trie, and `Contract::writes` are removed.
+- Borrow exclusivity is enforced directly via `own::borrow::BorrowTrie` (`has_borrow_conflict` /
+  `has_other_borrow_conflict` with multi-origin `active_borrows`, `BorrowTrie::add_borrow` for
+  derived reborrows, released-owner checks at match joins, and `endBorrow` on final copy reads of
+  reference locals).
+- `Contract::returns` is retained solely for cross-function return provenance
+  (`reference-escapes`). Recursive SCC members are seeded in `O(params)` from their signatures.
+- *Known gap:* anonymous `Val::Ref` temporaries on the operand stack are not yet registered in
+  `BorrowTrie` while evaluating later sibling arguments of the same call.
 
 ### 5.4 Stratified Termination (`crates/iona-check/src/terminate.rs`)
 
@@ -451,9 +455,11 @@ Flat parallel postorder arrays on `Body` (`kind`, `payload`, `size`, `origin`, `
 Important for the paper's *Implementation*, *Evaluation*, and *Limitations / Threats to Validity*
 sections:
 
-1. **Kill tracking cutover in progress:** The recursive-SCC `Contract` fixed-point loop and
-   `MAX_CONTRACT_DEPTH` cap are removed; cutting over from `Store::record_kill` /
-   `Contract::writes` to V2 `BorrowTrie` exclusivity (`has_borrow_conflict`) is in progress.
+1. **Anonymous call-argument borrows:** The V1 `Contract` SCC loop, kill trie, and
+   `Contract::writes` are removed; `BorrowTrie` enforces V2 exclusivity for bound locals,
+   reborrows, and match joins. Anonymous `Val::Ref` temporaries on the operand stack are not yet
+   registered in `BorrowTrie` while evaluating later sibling arguments of the same call
+   (`bad_later_argument_kills_earlier.core`).
 2. **Stale doc comments/links:** `terminate.rs:20-23` describes `ENFORCED` as off when line 24 sets
    `true`; `iona-semantics.md` and `iona-ir-requirements.md` still link removed Lean files; several
    docs and `crates/` diagnostics/comments still reference pre-renumbering roadmap item IDs
