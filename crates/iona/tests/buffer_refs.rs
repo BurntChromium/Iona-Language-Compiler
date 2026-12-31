@@ -312,7 +312,7 @@ fn main () -> Int = 0\n"
 }
 
 #[test]
-fn a_push_kills_no_element_reference() {
+fn a_push_conflicts_with_an_active_element_view() {
     let text = format!(
         "{IMPORT}{POINT}fn main () -> Int = {{
   let b = buf_new 2
@@ -326,11 +326,11 @@ fn a_push_kills_no_element_reference() {
   }}
 }}\n"
     );
-    assert!(codes("push", &text).is_empty());
+    assert_eq!(codes("push", &text), vec!["use-after-kill".to_owned()]);
 }
 
 #[test]
-fn an_edit_read_kills_no_other_reference_to_the_element() {
+fn an_edit_read_conflicts_with_an_active_element_view() {
     let text = format!(
         "{IMPORT}{POINT}fn main () -> Int = {{
   let b = buf_new 2
@@ -349,11 +349,15 @@ fn an_edit_read_kills_no_other_reference_to_the_element() {
   }}
 }}\n"
     );
-    assert!(codes("edit_borrow", &text).is_empty());
+    let got = codes("edit_borrow", &text);
+    assert!(
+        !got.is_empty() && got.iter().all(|c| c == "use-after-kill"),
+        "got {got:?}"
+    );
 }
 
 #[test]
-fn a_write_to_a_field_of_an_element_keeps_a_view_of_the_element() {
+fn a_view_read_conflicts_with_an_active_element_edit() {
     let text = format!(
         "{IMPORT}{POINT}fn main () -> Int = {{
   let b = buf_new 2
@@ -372,5 +376,9 @@ fn a_write_to_a_field_of_an_element_keeps_a_view_of_the_element() {
   }}
 }}\n"
     );
-    assert!(codes("field_write", &text).is_empty());
+    let got = codes("field_write", &text);
+    assert!(
+        !got.is_empty() && got.iter().all(|c| c == "use-after-kill"),
+        "got {got:?}"
+    );
 }

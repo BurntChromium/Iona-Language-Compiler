@@ -560,8 +560,6 @@ fn every_accepted_program_runs_without_a_bug() {
         "disjoint reference parameters",
         "same variable passed twice",
         "write through a reference parameter",
-        "move in one arm, reference to it in another",
-        "callee write under a live view",
     ] {
         assert!(
             tally.features.get(feature).is_some_and(|&n| n > 0),
