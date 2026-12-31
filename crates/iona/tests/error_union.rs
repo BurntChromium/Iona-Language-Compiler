@@ -346,3 +346,15 @@ fn main () -> Int = {\n  let e = Bad 2\n  g e\n}\n";
         "got {errors:?}"
     );
 }
+
+#[test]
+fn a_non_contiguous_union_widening_remaps_tags_inline() {
+    let text = "type Ea {\n  | A0\n  | A1 Int\n}\n\
+type Eb {\n  | B0\n  | B1 Int\n}\n\
+type Ec {\n  | C0\n  | C1 Int\n}\n\
+fn narrow (n : Int) -> Result[Int, Ea | Ec] = match n {\n  | 0 -> Err A0\n  | 1 -> Err (A1 10)\n  | 2 -> Err C0\n  | 3 -> Err (C1 20)\n  | _ -> Ok n\n}\n\
+fn widen (n : Int) -> Result[Int, Ea | Eb | Ec] = {\n  let v = narrow n?\n  Ok v\n}\n\
+fn code (n : Int) -> Int = match widen n {\n  | Ok v -> v\n  | Err A0 -> 1\n  | Err (A1 x) -> x\n  | Err B0 -> 100\n  | Err (B1 x) -> 100 + x\n  | Err C0 -> 2\n  | Err (C1 x) -> x\n}\n\
+fn main () -> Int = code 0 * 1000 + code 1 * 10 + code 2 * 100 + code 3 + code 5\n";
+    assert_eq!(run_value("non_contiguous", text), "1325");
+}

@@ -611,7 +611,19 @@ fn print_rvalue(m: &Module, func: &Function, rv: Rvalue, out: &mut String) {
             out.push_str(m.name(m.datas[w.from.ix()].name));
             out.push_str(" to ");
             out.push_str(m.name(m.datas[w.to.ix()].name));
-            out.push_str(&format!(" at {}", w.base));
+            if w.remap.len == 0 {
+                out.push_str(&format!(" at {}", w.base));
+            } else {
+                out.push_str(" remap (");
+                let runs = &m.tag_remaps[w.remap.ix()];
+                for (k, &(fb, cnt, tb)) in runs.iter().enumerate() {
+                    if k > 0 {
+                        out.push(' ');
+                    }
+                    out.push_str(&format!("{fb}:{cnt}->{tb}"));
+                }
+                out.push(')');
+            }
         }
         Rvalue::Construct(ctor, targs, args) => {
             out.push_str("construct ");

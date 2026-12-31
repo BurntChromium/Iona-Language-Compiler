@@ -1433,8 +1433,28 @@ impl<'c, 'a> Lower<'c, 'a> {
     /// rewritten. Constant work, whatever the member's size.
     fn widen(&mut self, w: sir::Widening) -> Result<ValueId, BuildError> {
         let v = self.operand(w.src)?;
+        let from_is_tag = self.sir().is_tag_type(w.from);
+        if w.remap.len > 0 {
+            let runs = self.sir().tag_remaps[w.remap.ix()].to_vec();
+            let old = if from_is_tag {
+                v
+            } else {
+                self.load(v, crate::layout::TAG_OFFSET, Ty::I64)
+            };
+            let tag = self.remap_tag(old, &runs);
+            if from_is_tag {
+                if self.sir().is_tag_type(w.to) {
+                    return Ok(tag);
+                }
+                return Err(BuildError {
+                    message: "a remapped tag widening targets a heap union".to_string(),
+                });
+            }
+            self.store(v, crate::layout::TAG_OFFSET, tag);
+            return Ok(v);
+        }
         let offset = self.const_i64(u64::from(w.base));
-        if self.sir().is_tag_type(w.from) {
+        if from_is_tag {
             let tag = self.e.op1(
                 self.block,
                 Ty::I64,
@@ -1467,6 +1487,60 @@ impl<'c, 'a> Lower<'c, 'a> {
         );
         self.store(v, crate::layout::TAG_OFFSET, tag);
         Ok(v)
+    }
+
+    /// Maps `old` through a non-empty sorted list of `(from_base, count, to_base)` tag runs using
+    /// an inline branch chain.
+    fn remap_tag(&mut self, old: ValueId, runs: &[(u32, u32, u32)]) -> ValueId {
+        let shift = |this: &mut Self, block: BlockId, from_base: u32, to_base: u32| -> ValueId {
+            if to_base == from_base {
+                return old;
+            }
+            let (op, delta) = if to_base > from_base {
+                (BinOp::Add, to_base - from_base)
+            } else {
+                (BinOp::Sub, from_base - to_base)
+            };
+            let d = this.const_i64(u64::from(delta));
+            this.e.op1(block, Ty::I64, Op::Bin { op, a: old, b: d })
+        };
+        if runs.len() == 1 {
+            let (from_base, _, to_base) = runs[0];
+            return shift(self, self.block, from_base, to_base);
+        }
+        let join = self.e.block();
+        let result = self.e.param(join, Ty::I64);
+        for &(from_base, count, to_base) in &runs[..runs.len() - 1] {
+            let limit = self.const_i64(u64::from(from_base + count));
+            let cond = self.e.op1(
+                self.block,
+                Ty::I64,
+                Op::Bin {
+                    op: BinOp::Ltu,
+                    a: old,
+                    b: limit,
+                },
+            );
+            let then_bb = self.e.block();
+            let next_bb = self.e.block();
+            let (t, o) = (self.e.target(then_bb, &[]), self.e.target(next_bb, &[]));
+            self.e.term(
+                self.block,
+                Term::Branch {
+                    cond,
+                    then: t,
+                    otherwise: o,
+                },
+            );
+            let mapped = shift(self, then_bb, from_base, to_base);
+            self.e.jump(then_bb, join, &[mapped]);
+            self.block = next_bb;
+        }
+        let (from_base, _, to_base) = runs[runs.len() - 1];
+        let mapped = shift(self, self.block, from_base, to_base);
+        self.e.jump(self.block, join, &[mapped]);
+        self.block = join;
+        result
     }
 
     /// A copy of a value: a heap value is copied by its type's copy function, and a word is

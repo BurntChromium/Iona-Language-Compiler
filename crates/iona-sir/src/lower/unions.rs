@@ -34,18 +34,24 @@ impl<'a> Lowering<'a> {
             _ => None,
         };
         let rv = if let Some(from) = union_source {
+            let from_data = self.union_data(from)?;
             if let Some(base) = self.contiguous_union_offset(from, index) {
-                let from_data = self.union_data(from)?;
                 Rvalue::Widen(Widening {
                     src: val.op,
                     from: from_data,
                     to,
                     base,
+                    remap: Range::default(),
                 })
             } else {
-                let widener = self.union_widener(from, index)?;
-                let args = self.operand_range(&[val.op]);
-                Rvalue::Call(widener, Range::default(), args, Range::default())
+                let remap = self.union_tag_remap(from, index)?;
+                Rvalue::Widen(Widening {
+                    src: val.op,
+                    from: from_data,
+                    to,
+                    base: 0,
+                    remap,
+                })
             }
         } else {
             // A constructor's value is of its member's type, whatever type the node has.
@@ -74,6 +80,7 @@ impl<'a> Lowering<'a> {
                 from,
                 to,
                 base,
+                remap: Range::default(),
             })
         };
         self.emit(Stmt::Assign { dst: whole(t), rv }, i);
@@ -85,7 +92,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// Returns `Some(delta)` when every member of error union `from` sits at `from_base + delta`
-    /// in error union `to`, allowing an inline [`Rvalue::Widen`] without emitting a helper function.
+    /// in error union `to`, allowing an inline [`Rvalue::Widen`] without a tag remap table.
     fn contiguous_union_offset(&self, from: u32, to: u32) -> Option<u32> {
         let mut delta: Option<u32> = None;
         for &member in self.program.types.union_members(from) {
@@ -101,42 +108,18 @@ impl<'a> Lowering<'a> {
         delta
     }
 
-    /// The function that widens a value of the error union `from` to the union `to`, which has all
-    /// of `from`'s members. It matches each constructor of `from` and builds the constructor of `to`
-    /// for the same member constructor, so one function serves every widening of the pair. Its code
-    /// is one arm per constructor of `from`, and each widening is one call.
-    pub(super) fn union_widener(&mut self, from: u32, to: u32) -> Result<GlobalId, LowerError> {
-        if let Some(&global) = self.wideners.get(&(from, to)) {
-            return Ok(global);
-        }
+    /// Builds a sorted run of `(from_base, count, to_base)` tag-remap entries in `self.m.tag_remaps`
+    /// for a non-contiguous union-to-union widening, eliminating any helper function.
+    fn union_tag_remap(&mut self, from: u32, to: u32) -> Result<Range, LowerError> {
         let program = self.program;
-        let from_data = self.union_data(from)?;
-        let to_data = self.union_data(to)?;
-        let from_ty = self.m.intern(Ty::Data(from_data));
-        let to_ty = self.m.intern(Ty::Data(to_data));
-        let text = format!("widen_union_{from}_{to}");
-        let name = self.m.sym(&text);
-        let mut f = Function::new(name, to_ty, self.result);
-        let value = self.m.sym("value");
-        let x = LocalId(f.locals.len() as u32);
-        f.locals.push(Local {
-            name: value,
-            ty: from_ty,
-            kind: LocalKind::Param,
-            region: RegionId(0),
-            roots: Roots::None,
-        });
-        f.params.push(x);
-        // Region 0 holds the match; each arm's body is a region after it.
-        f.regions.push(Region {
-            locals: Range::default(),
-            stmts: Range::default(),
-        });
-        let mut arms: Vec<Arm> = Vec::new();
+        let mut runs: Vec<(u32, u32, u32)> = Vec::new();
         for &member in program.types.union_members(from) {
             let data = self.data_of[member.index()]
                 .ok_or_else(|| bug("an error union member has no data type", String::new()))?;
             let count = self.m.datas[data.ix()].ctors.len;
+            if count == 0 {
+                continue;
+            }
             let from_base = program
                 .types
                 .union_offset(from, member)
@@ -145,97 +128,13 @@ impl<'a> Lowering<'a> {
                 .types
                 .union_offset(to, member)
                 .ok_or_else(|| bug("an error union member is not in its union", String::new()))?;
-            for j in 0..count {
-                let from_ctor = CtorId(self.m.datas[from_data.ix()].ctors.start + from_base + j);
-                let to_ctor = CtorId(self.m.datas[to_data.ix()].ctors.start + to_base + j);
-                let region = RegionId(f.regions.len() as u32);
-                f.regions.push(Region {
-                    locals: Range::default(),
-                    stmts: Range::default(),
-                });
-                let fields = self.m.fields_of(from_ctor).len() as u32;
-                let binders_start = f.lists.len() as u32;
-                let mut binder_ops = Vec::with_capacity(fields as usize);
-                for k in 0..fields {
-                    let ty = self
-                        .m
-                        .field_ty(from_ty, from_ctor, k as usize)
-                        .ok_or_else(|| {
-                            bug("a widened constructor's field has no type", String::new())
-                        })?;
-                    let local = LocalId(f.locals.len() as u32);
-                    let field_name = self.m.sym(&format!("f{k}"));
-                    f.locals.push(Local {
-                        name: field_name,
-                        ty,
-                        kind: LocalKind::Binder,
-                        region,
-                        roots: Roots::None,
-                    });
-                    f.lists.push(local);
-                    binder_ops.push(Operand::Move(whole(local)));
-                }
-                let binders = Range {
-                    start: binders_start,
-                    len: fields,
-                };
-                let args = Range {
-                    start: f.operands.len() as u32,
-                    len: fields,
-                };
-                f.operands.extend(binder_ops);
-                let stmts_start = f.stmts.len() as u32;
-                f.stmts.push(Stmt::Assign {
-                    dst: whole(LocalId(0)),
-                    rv: Rvalue::Construct(to_ctor, Range::default(), args),
-                });
-                f.spans.push(None);
-                f.tail.push(false);
-                f.regions[region.ix()] = Region {
-                    locals: binders,
-                    stmts: Range {
-                        start: stmts_start,
-                        len: 1,
-                    },
-                };
-                arms.push(Arm {
-                    key: ArmKey::Ctor(from_ctor),
-                    binders,
-                    body: region,
-                });
-            }
+            runs.push((from_base, count, to_base));
         }
-        let arms_start = f.arms.len() as u32;
-        let arm_count = arms.len() as u32;
-        f.arms.extend(arms);
-        let stmts_start = f.stmts.len() as u32;
-        f.stmts.push(Stmt::Match {
-            scrut: whole(x),
-            mode: MatchMode::Move,
-            arms: Range {
-                start: arms_start,
-                len: arm_count,
-            },
-        });
-        f.spans.push(None);
-        f.tail.push(false);
-        let lists_start = f.lists.len() as u32;
-        f.lists.push(x);
-        f.regions[0] = Region {
-            locals: Range {
-                start: lists_start,
-                len: 1,
-            },
-            stmts: Range {
-                start: stmts_start,
-                len: 1,
-            },
-        };
-        let fid = FnId(self.m.fns.len() as u32);
-        self.m.fns.push(f);
-        let global = self.push_global(name, GlobalDef::Fn(fid));
-        self.wideners.insert((from, to), global);
-        Ok(global)
+        runs.sort_unstable_by_key(|&(from_base, _, _)| from_base);
+        let start = self.m.tag_remaps.len() as u32;
+        let len = runs.len() as u32;
+        self.m.tag_remaps.extend(runs);
+        Ok(Range { start, len })
     }
     /// The data type of an error union, which must have been declared.
     pub(super) fn union_data(&self, index: u32) -> Result<DataId, LowerError> {

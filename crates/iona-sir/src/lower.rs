@@ -303,8 +303,6 @@ struct Lowering<'a> {
     def_span: Option<CoreSpan>,
     m: Module,
     data_of: Vec<Option<DataId>>,
-    /// The widening functions of error unions already built, by the pair of union indices.
-    wideners: HashMap<(u32, u32), GlobalId>,
     ctor_of: Vec<Option<CtorId>>,
     /// The data type of each error union, by the union's index in the core's interner.
     union_of: Vec<Option<DataId>>,
@@ -397,7 +395,6 @@ impl<'a> Lowering<'a> {
             include_tests: false,
             m,
             data_of: vec![None; program.defs.len()],
-            wideners: HashMap::new(),
             ctor_of: vec![None; program.defs.len()],
             union_of: vec![None; program.types.union_count()],
             global_of: vec![None; program.defs.len()],

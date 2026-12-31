@@ -283,6 +283,16 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn u32_tok(&mut self, what: &str) -> Res<u32> {
+        match self.peek() {
+            Kind::Int(v) if v >= 0 => {
+                self.pos += 1;
+                Ok(v as u32)
+            }
+            _ => self.err(format!("expected {what}, found {}", self.describe())),
+        }
+    }
+
     /// A name that is not a keyword: a declaration's or a local's name.
     fn name(&mut self) -> Res<&'a str> {
         if self.peek() != Kind::Word {
@@ -1330,19 +1340,32 @@ impl<'a> Parser<'a> {
             self.expect_word("to")?;
             let to_name = self.name()?;
             let to = self.data_ref(to_name);
-            self.expect_word("at")?;
-            let base = match self.peek() {
-                Kind::Int(v) if v >= 0 => {
-                    self.pos += 1;
-                    v as u32
+            let (base, remap) = if self.is_word("remap") {
+                self.pos += 1;
+                self.expect_sym("(")?;
+                let start = self.m.tag_remaps.len() as u32;
+                while !self.is_sym(")") {
+                    let fb = self.u32_tok("a source tag")?;
+                    self.expect_sym(":")?;
+                    let cnt = self.u32_tok("a tag count")?;
+                    self.expect_sym("->")?;
+                    let tb = self.u32_tok("a target tag")?;
+                    self.m.tag_remaps.push((fb, cnt, tb));
                 }
-                _ => return self.err(format!("expected a tag, found {}", self.describe())),
+                self.expect_sym(")")?;
+                let len = self.m.tag_remaps.len() as u32 - start;
+                (0, Range { start, len })
+            } else {
+                self.expect_word("at")?;
+                let base = self.u32_tok("a tag")?;
+                (base, Range::default())
             };
             return Ok(Rvalue::Widen(crate::model::Widening {
                 src,
                 from,
                 to,
                 base,
+                remap,
             }));
         }
         if self.is_word("construct") {

@@ -39,12 +39,14 @@ Leftovers from the core pipeline, V2 cutover, type checker, traits, buffers, and
 - [ ] **3. Remaining generics, arithmetic, error-union, and syntax polish.**
   - Explicit type arguments on values, generic type aliases, generic intrinsics, generic
     constructors/patterns/methods, generic error-union members, and type equality constraints.
-  - Non-contiguous error-union widening pairs still emit a helper function (contiguous pairs emit
-    inline `Rvalue::Widen` in [`unions.rs`](../crates/iona-sir/src/lower/unions.rs)).
+  - *Done:* Non-contiguous error-union widening pairs now emit inline `Rvalue::Widen` with
+    tag-remap runs (`Module::tag_remaps`, lowered to an inline branch chain in
+    [`func.rs`](../crates/iona-mir/src/build/func.rs)); the helper function in
+    [`unions.rs`](../crates/iona-sir/src/lower/unions.rs) is removed.
   - Fixed-width `I64`, `U64`, `I32`, and `Byte` polish; floats and non-`Int` literal patterns;
     error-union aliases; symmetric widening and type patterns.
-  - `///` doc comments, pipe resolution fix, piping into function values, and call/bracket
-    disambiguation.
+  - `///` doc comments, pipe resolution fix, and call/bracket disambiguation
+    (*done:* piping into function values).
 - [ ] **4. Remaining trait features and cleanup.**
   - Trait type parameters, bounds on projections, projections in data fields, matching on a value
     of projection type in generic code, and `derives`.

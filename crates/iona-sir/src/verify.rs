@@ -943,26 +943,60 @@ impl<'a> Checker<'a> {
                 }
                 let members = self.m.datas[w.from.ix()].ctors;
                 let union = self.m.datas[w.to.ix()].ctors;
-                let base = w.base as usize;
-                if base + members.count() > union.count() {
-                    return Err(self.e(
-                        Code::Type,
-                        "a widening's tags are outside its union's constructors",
-                    ));
-                }
-                // The member's constructors are the union's at the offset, with the same fields. The
-                // first and the last are checked here, which catches a misnumbered union.
-                if members.count() > 0 {
-                    let last = members.count() - 1;
-                    let pairs = [(0, base), (last, base + last)];
-                    for (m, u) in pairs {
-                        let member = crate::model::CtorId(members.start + m as u32);
-                        let target = crate::model::CtorId(union.start + u as u32);
-                        if self.m.fields_of(member) != self.m.fields_of(target) {
+                if w.remap.len == 0 {
+                    let base = w.base as usize;
+                    if base + members.count() > union.count() {
+                        return Err(self.e(
+                            Code::Type,
+                            "a widening's tags are outside its union's constructors",
+                        ));
+                    }
+                    // The member's constructors are the union's at the offset, with the same fields. The
+                    // first and the last are checked here, which catches a misnumbered union.
+                    if members.count() > 0 {
+                        let last = members.count() - 1;
+                        let pairs = [(0, base), (last, base + last)];
+                        for (m, u) in pairs {
+                            let member = crate::model::CtorId(members.start + m as u32);
+                            let target = crate::model::CtorId(union.start + u as u32);
+                            if self.m.fields_of(member) != self.m.fields_of(target) {
+                                return Err(self.e(
+                                    Code::Type,
+                                    "a widening's constructors do not have the member's fields",
+                                ));
+                            }
+                        }
+                    }
+                } else {
+                    let end = (w.remap.start as usize).saturating_add(w.remap.len as usize);
+                    if end > self.m.tag_remaps.len() {
+                        return Err(self.e(
+                            Code::Type,
+                            "a widening's remap range is outside the module's tag remaps",
+                        ));
+                    }
+                    for &(from_base, count, to_base) in &self.m.tag_remaps[w.remap.ix()] {
+                        let fb = from_base as usize;
+                        let cnt = count as usize;
+                        let tb = to_base as usize;
+                        if fb + cnt > members.count() || tb + cnt > union.count() {
                             return Err(self.e(
                                 Code::Type,
-                                "a widening's constructors do not have the member's fields",
+                                "a widening's remap tags are outside its union's constructors",
                             ));
+                        }
+                        if cnt > 0 {
+                            let last = cnt - 1;
+                            for (m, u) in [(fb, tb), (fb + last, tb + last)] {
+                                let member = crate::model::CtorId(members.start + m as u32);
+                                let target = crate::model::CtorId(union.start + u as u32);
+                                if self.m.fields_of(member) != self.m.fields_of(target) {
+                                    return Err(self.e(
+                                        Code::Type,
+                                        "a widening's constructors do not have the member's fields",
+                                    ));
+                                }
+                            }
                         }
                     }
                 }

@@ -88,6 +88,7 @@ pub fn monomorphize_with_limit(
         current: None,
     };
     mono.out.resources = module.resources.clone();
+    mono.out.tag_remaps = module.tag_remaps.clone();
     mono.run()
 }
 

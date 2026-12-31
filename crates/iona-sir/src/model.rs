@@ -358,8 +358,11 @@ pub struct Widening {
     pub from: DataId,
     /// The union data type the value is widened to.
     pub to: DataId,
-    /// The tag of the member's first constructor among the union's.
+    /// The tag of the member's first constructor among the union's (used when `remap` is empty).
     pub base: u32,
+    /// Optional run of `(from_base, count, to_base)` entries in `Module::tag_remaps` for
+    /// non-contiguous union-to-union widenings. Empty for contiguous widenings.
+    pub remap: Range,
 }
 
 /// The right-hand side of an assignment.
@@ -587,6 +590,8 @@ pub struct Module {
     pub assoc_values: HashMap<(u32, u32, u32), AssocEntry>,
     /// The host resource declarations, indexed by resource id.
     pub resources: Vec<ResourceDesc>,
+    /// Contiguous tag-remap runs `(from_base, count, to_base)` referenced by `Widening::remap`.
+    pub tag_remaps: Vec<(u32, u32, u32)>,
 }
 
 /// A host resource declaration carried through SIR to bytecode for default backend resolution.
