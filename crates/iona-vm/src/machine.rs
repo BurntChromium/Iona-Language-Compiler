@@ -577,207 +577,173 @@ impl<'p> Machine<'p> {
             .frames
             .last()
             .ok_or_else(|| internal("no frame is running"))?;
-        loop {
-            match self.step::<ALL_HOT_PATHS>(&mut frame, hot_paths) {
-                Ok(Some(values)) => return Ok(values),
-                Ok(None) => {}
-                Err(halt) => {
-                    if let Some(top) = self.frames.last_mut() {
-                        top.pc = frame.pc;
-                    }
-                    return Err(halt);
-                }
-            }
+        let result = self.run_loop::<ALL_HOT_PATHS>(&mut frame, hot_paths);
+        if result.is_err()
+            && let Some(top) = self.frames.last_mut()
+        {
+            top.pc = frame.pc;
         }
+        result
     }
 
-    /// Runs one instruction against the cached top `frame`. Returns the entry point's results
-    /// when it returns from the entry.
-    #[inline(always)]
-    fn step<const ALL_HOT_PATHS: bool>(
+    /// Tight fetch-decode-execute loop over verified bytecode. Hoists `code` and avoids returning
+    /// `Result<Option<Vec<u64>>, Halt>` on every instruction.
+    fn run_loop<const ALL_HOT_PATHS: bool>(
         &mut self,
         frame: &mut Frame,
         hot_paths: HotPathConfig,
-    ) -> Result<Option<Vec<u64>>, Halt> {
+    ) -> Result<Vec<u64>, Halt> {
         let program = self.program;
-        let insn: Insn = *program
-            .verified
-            .code
-            .get(frame.pc as usize)
-            .ok_or_else(|| internal("the program counter is outside the code"))?;
-        let here = frame.pc as usize;
-        let base = frame.base;
-        frame.pc += 1;
-        let c = insn.x as u8;
-        match insn.op {
-            Op::Mov => {
-                let value = self.get(base, insn.b);
-                self.set(base, insn.a, value);
-            }
-            Op::LoadK | Op::LoadI | Op::Func => {
-                let value = match insn.op {
-                    Op::LoadK => *program
+        let code = program.verified.code.as_slice();
+        loop {
+            let here = frame.pc as usize;
+            let insn: Insn = *code
+                .get(here)
+                .ok_or_else(|| internal("the program counter is outside the code"))?;
+            let base = frame.base;
+            frame.pc += 1;
+            let c = insn.x as u8;
+            match insn.op {
+                Op::Mov => {
+                    let value = self.get(base, insn.b);
+                    self.set(base, insn.a, value);
+                }
+                Op::LoadK | Op::LoadI | Op::Func => {
+                    let value = match insn.op {
+                        Op::LoadK => *program
+                            .verified
+                            .unit
+                            .constants
+                            .get(insn.x as usize)
+                            .ok_or_else(|| internal("a constant index is out of range"))?,
+                        _ => insn.x as u64,
+                    };
+                    self.set(base, insn.a, value);
+                }
+                Op::Add => self.int2(base, insn, |x, y| x.wrapping_add(y)),
+                Op::Sub => self.int2(base, insn, |x, y| x.wrapping_sub(y)),
+                Op::Mul => self.int2(base, insn, |x, y| x.wrapping_mul(y)),
+                Op::Div => self.int2(base, insn, |x, y| eval::binary(Op::Div, x, y)),
+                Op::Rem => self.int2(base, insn, |x, y| eval::binary(Op::Rem, x, y)),
+                Op::And => self.int2(base, insn, |x, y| x & y),
+                Op::Or => self.int2(base, insn, |x, y| x | y),
+                Op::Xor => self.int2(base, insn, |x, y| x ^ y),
+                Op::Shl => self.int2(base, insn, |x, y| x.wrapping_shl(y as u32)),
+                Op::Shr => self.int2(base, insn, |x, y| x.wrapping_shr(y as u32)),
+                Op::Sar => self.int2(base, insn, |x, y| {
+                    ((x as i64).wrapping_shr(y as u32)) as u64
+                }),
+                Op::Eq => self.int2(base, insn, |x, y| u64::from(x == y)),
+                Op::Ne => self.int2(base, insn, |x, y| u64::from(x != y)),
+                Op::Lt => self.int2(base, insn, |x, y| u64::from((x as i64) < (y as i64))),
+                Op::Le => self.int2(base, insn, |x, y| u64::from((x as i64) <= (y as i64))),
+                Op::Ltu => self.int2(base, insn, |x, y| u64::from(x < y)),
+                Op::Leu => self.int2(base, insn, |x, y| u64::from(x <= y)),
+                Op::FAdd => self.int2(base, insn, |x, y| eval::binary(Op::FAdd, x, y)),
+                Op::FSub => self.int2(base, insn, |x, y| eval::binary(Op::FSub, x, y)),
+                Op::FMul => self.int2(base, insn, |x, y| eval::binary(Op::FMul, x, y)),
+                Op::FDiv => self.int2(base, insn, |x, y| eval::binary(Op::FDiv, x, y)),
+                Op::FEq => self.int2(base, insn, |x, y| eval::binary(Op::FEq, x, y)),
+                Op::FLt => self.int2(base, insn, |x, y| eval::binary(Op::FLt, x, y)),
+                Op::FLe => self.int2(base, insn, |x, y| eval::binary(Op::FLe, x, y)),
+                Op::AddO => self.overflow(base, insn, |x, y| eval::overflow(Op::AddO, x, y)),
+                Op::SubO => self.overflow(base, insn, |x, y| eval::overflow(Op::SubO, x, y)),
+                Op::MulO => self.overflow(base, insn, |x, y| eval::overflow(Op::MulO, x, y)),
+                Op::AddI => self.int1(base, insn, |x| eval::add_immediate(x, insn.x)),
+                Op::Neg => self.int1(base, insn, |x| eval::unary(Op::Neg, x)),
+                Op::Not => self.int1(base, insn, |x| eval::unary(Op::Not, x)),
+                Op::FNeg => self.int1(base, insn, |x| eval::unary(Op::FNeg, x)),
+                Op::I2F => self.int1(base, insn, |x| eval::unary(Op::I2F, x)),
+                Op::F2I => self.int1(base, insn, |x| eval::unary(Op::F2I, x)),
+                Op::Ld8U => self.load(base, insn, 1, false)?,
+                Op::Ld8S => self.load(base, insn, 1, true)?,
+                Op::Ld16U => self.load(base, insn, 2, false)?,
+                Op::Ld16S => self.load(base, insn, 2, true)?,
+                Op::Ld32U => self.load(base, insn, 4, false)?,
+                Op::Ld32S => self.load(base, insn, 4, true)?,
+                Op::Ld64 => self.load(base, insn, 8, false)?,
+                Op::St8 => self.store(base, insn, 1)?,
+                Op::St16 => self.store(base, insn, 2)?,
+                Op::St32 => self.store(base, insn, 4)?,
+                Op::St64 => self.store(base, insn, 8)?,
+                // **Choice (not in the design).** The design makes `ptr.add` total, but a pointer's
+                // offset is 28 bits, so a result outside that range has no representation. It
+                // faults here rather than wrapping into a different valid pointer.
+                Op::PAdd => {
+                    let pointer = self.get(base, insn.b);
+                    let delta = self.get(base, c) as i64;
+                    let moved = i64::from(pointer::offset(pointer)) + delta;
+                    let moved = u64::try_from(moved).map_err(|_| Access::OffsetRange)?;
+                    let moved = pointer::with_offset(pointer, moved).ok_or(Access::OffsetRange)?;
+                    self.set(base, insn.a, moved);
+                }
+                Op::Slot => {
+                    let offsets = &program
+                        .verified
+                        .functions
+                        .get(frame.function as usize)
+                        .ok_or_else(|| internal("a function has no code"))?
+                        .slot_offsets;
+                    let offset = *offsets
+                        .get(insn.x as usize)
+                        .ok_or_else(|| internal("a slot index is out of range"))?;
+                    let at = frame.slot_base as u64 + u64::from(offset);
+                    let at = pointer::with_offset(pointer::make(SLOT_INDEX, frame.serial, 0), at)
+                        .ok_or(Access::OffsetRange)?;
+                    self.set(base, insn.a, at);
+                }
+                Op::Alloc => {
+                    let layout = program
                         .verified
                         .unit
-                        .constants
+                        .layouts
                         .get(insn.x as usize)
-                        .ok_or_else(|| internal("a constant index is out of range"))?,
-                    _ => insn.x as u64,
-                };
-                self.set(base, insn.a, value);
-            }
-            Op::Add => self.int2(base, insn, |x, y| eval::binary(Op::Add, x, y)),
-            Op::Sub => self.int2(base, insn, |x, y| eval::binary(Op::Sub, x, y)),
-            Op::Mul => self.int2(base, insn, |x, y| eval::binary(Op::Mul, x, y)),
-            Op::Div => self.int2(base, insn, |x, y| eval::binary(Op::Div, x, y)),
-            Op::Rem => self.int2(base, insn, |x, y| eval::binary(Op::Rem, x, y)),
-            Op::And => self.int2(base, insn, |x, y| eval::binary(Op::And, x, y)),
-            Op::Or => self.int2(base, insn, |x, y| eval::binary(Op::Or, x, y)),
-            Op::Xor => self.int2(base, insn, |x, y| eval::binary(Op::Xor, x, y)),
-            Op::Shl => self.int2(base, insn, |x, y| eval::binary(Op::Shl, x, y)),
-            Op::Shr => self.int2(base, insn, |x, y| eval::binary(Op::Shr, x, y)),
-            Op::Sar => self.int2(base, insn, |x, y| eval::binary(Op::Sar, x, y)),
-            Op::Eq => self.int2(base, insn, |x, y| eval::binary(Op::Eq, x, y)),
-            Op::Ne => self.int2(base, insn, |x, y| eval::binary(Op::Ne, x, y)),
-            Op::Lt => self.int2(base, insn, |x, y| eval::binary(Op::Lt, x, y)),
-            Op::Le => self.int2(base, insn, |x, y| eval::binary(Op::Le, x, y)),
-            Op::Ltu => self.int2(base, insn, |x, y| eval::binary(Op::Ltu, x, y)),
-            Op::Leu => self.int2(base, insn, |x, y| eval::binary(Op::Leu, x, y)),
-            Op::FAdd => self.int2(base, insn, |x, y| eval::binary(Op::FAdd, x, y)),
-            Op::FSub => self.int2(base, insn, |x, y| eval::binary(Op::FSub, x, y)),
-            Op::FMul => self.int2(base, insn, |x, y| eval::binary(Op::FMul, x, y)),
-            Op::FDiv => self.int2(base, insn, |x, y| eval::binary(Op::FDiv, x, y)),
-            Op::FEq => self.int2(base, insn, |x, y| eval::binary(Op::FEq, x, y)),
-            Op::FLt => self.int2(base, insn, |x, y| eval::binary(Op::FLt, x, y)),
-            Op::FLe => self.int2(base, insn, |x, y| eval::binary(Op::FLe, x, y)),
-            Op::AddO => self.overflow(base, insn, |x, y| eval::overflow(Op::AddO, x, y)),
-            Op::SubO => self.overflow(base, insn, |x, y| eval::overflow(Op::SubO, x, y)),
-            Op::MulO => self.overflow(base, insn, |x, y| eval::overflow(Op::MulO, x, y)),
-            Op::AddI => self.int1(base, insn, |x| eval::add_immediate(x, insn.x)),
-            Op::Neg => self.int1(base, insn, |x| eval::unary(Op::Neg, x)),
-            Op::Not => self.int1(base, insn, |x| eval::unary(Op::Not, x)),
-            Op::FNeg => self.int1(base, insn, |x| eval::unary(Op::FNeg, x)),
-            Op::I2F => self.int1(base, insn, |x| eval::unary(Op::I2F, x)),
-            Op::F2I => self.int1(base, insn, |x| eval::unary(Op::F2I, x)),
-            Op::Ld8U => self.load(base, insn, 1, false)?,
-            Op::Ld8S => self.load(base, insn, 1, true)?,
-            Op::Ld16U => self.load(base, insn, 2, false)?,
-            Op::Ld16S => self.load(base, insn, 2, true)?,
-            Op::Ld32U => self.load(base, insn, 4, false)?,
-            Op::Ld32S => self.load(base, insn, 4, true)?,
-            Op::Ld64 => self.load(base, insn, 8, false)?,
-            Op::St8 => self.store(base, insn, 1)?,
-            Op::St16 => self.store(base, insn, 2)?,
-            Op::St32 => self.store(base, insn, 4)?,
-            Op::St64 => self.store(base, insn, 8)?,
-            // **Choice (not in the design).** The design makes `ptr.add` total, but a pointer's
-            // offset is 28 bits, so a result outside that range has no representation. It
-            // faults here rather than wrapping into a different valid pointer.
-            Op::PAdd => {
-                let pointer = self.get(base, insn.b);
-                let delta = self.get(base, c) as i64;
-                let moved = i64::from(pointer::offset(pointer)) + delta;
-                let moved = u64::try_from(moved).map_err(|_| Access::OffsetRange)?;
-                let moved = pointer::with_offset(pointer, moved).ok_or(Access::OffsetRange)?;
-                self.set(base, insn.a, moved);
-            }
-            Op::Slot => {
-                let offsets = &program
-                    .verified
-                    .functions
-                    .get(frame.function as usize)
-                    .ok_or_else(|| internal("a function has no code"))?
-                    .slot_offsets;
-                let offset = *offsets
-                    .get(insn.x as usize)
-                    .ok_or_else(|| internal("a slot index is out of range"))?;
-                let at = frame.slot_base as u64 + u64::from(offset);
-                let at = pointer::with_offset(pointer::make(SLOT_INDEX, frame.serial, 0), at)
-                    .ok_or(Access::OffsetRange)?;
-                self.set(base, insn.a, at);
-            }
-            Op::Alloc => {
-                let layout = program
-                    .verified
-                    .unit
-                    .layouts
-                    .get(insn.x as usize)
-                    .ok_or_else(|| internal("a layout index is out of range"))?;
-                let pointer = match self.heap.alloc(insn.x as u32, layout.size) {
-                    Ok(pointer) => pointer,
-                    Err(Refused::Bytes { limit }) => {
-                        return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
-                    }
-                    Err(Refused::Size { limit }) => {
-                        return Err(stop(StopCode::HeapExhausted, "object bytes", limit));
-                    }
-                    Err(Refused::Objects { limit }) => {
-                        return Err(stop(StopCode::HeapExhausted, "objects", limit as u64));
-                    }
-                };
-                self.set(base, insn.a, pointer);
-            }
-            Op::Free => {
-                let pointer = self.get(base, insn.a);
-                let slot = match pointer::index(pointer) {
-                    NULL_INDEX => return Err(Access::Null.into()),
-                    SLOT_INDEX => return Err(Access::NotHeap.into()),
-                    index => match self.heap.lookup(index, pointer::generation(pointer)) {
-                        Lookup::Live(slot) => slot,
-                        Lookup::Dead => return Err(Fault::DoubleFree.into()),
-                        Lookup::Unknown => return Err(Access::UnknownHandle.into()),
-                    },
-                };
-                if pointer::offset(pointer) != 0 {
-                    return Err(Access::Interior.into());
+                        .ok_or_else(|| internal("a layout index is out of range"))?;
+                    let pointer = match self.heap.alloc(insn.x as u32, layout.size) {
+                        Ok(pointer) => pointer,
+                        Err(Refused::Bytes { limit }) => {
+                            return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
+                        }
+                        Err(Refused::Size { limit }) => {
+                            return Err(stop(StopCode::HeapExhausted, "object bytes", limit));
+                        }
+                        Err(Refused::Objects { limit }) => {
+                            return Err(stop(StopCode::HeapExhausted, "objects", limit as u64));
+                        }
+                    };
+                    self.set(base, insn.a, pointer);
                 }
-                let count = self.heap.object(slot).count;
-                if count != 1 {
-                    return Err(Fault::SharedFree { count }.into());
+                Op::Free => {
+                    let pointer = self.get(base, insn.a);
+                    let slot = match pointer::index(pointer) {
+                        NULL_INDEX => return Err(Access::Null.into()),
+                        SLOT_INDEX => return Err(Access::NotHeap.into()),
+                        index => match self.heap.lookup(index, pointer::generation(pointer)) {
+                            Lookup::Live(slot) => slot,
+                            Lookup::Dead => return Err(Fault::DoubleFree.into()),
+                            Lookup::Unknown => return Err(Access::UnknownHandle.into()),
+                        },
+                    };
+                    if pointer::offset(pointer) != 0 {
+                        return Err(Access::Interior.into());
+                    }
+                    let count = self.heap.object(slot).count;
+                    if count != 1 {
+                        return Err(Fault::SharedFree { count }.into());
+                    }
+                    self.heap.free(slot);
                 }
-                self.heap.free(slot);
-            }
-            Op::Retain => {
-                let pointer = self.get(base, insn.a);
-                let slot = self.counted(pointer)?;
-                if !self.heap.retain(slot) {
-                    return Err(Fault::CountOverflow.into());
+                Op::Retain => {
+                    let pointer = self.get(base, insn.a);
+                    let slot = self.counted(pointer)?;
+                    if !self.heap.retain(slot) {
+                        return Err(Fault::CountOverflow.into());
+                    }
                 }
-            }
-            Op::Cow => {
-                let pointer = self.get(base, insn.b);
-                let slot = self.counted(pointer)?;
-                let unique = match self.heap.cow_clone(slot) {
-                    Ok(ptr) => ptr,
-                    Err(Refused::Bytes { limit }) => {
-                        return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
-                    }
-                    Err(Refused::Size { limit }) => {
-                        return Err(stop(StopCode::HeapExhausted, "object bytes", limit));
-                    }
-                    Err(Refused::Objects { limit }) => {
-                        return Err(stop(StopCode::HeapExhausted, "objects", limit as u64));
-                    }
-                };
-                self.set(base, insn.a, unique);
-            }
-            Op::Reuse => {
-                let pointer = self.get(base, insn.b);
-                let slot = self.counted(pointer)?;
-                let layout = program
-                    .verified
-                    .unit
-                    .layouts
-                    .get(insn.x as usize)
-                    .ok_or_else(|| internal("a layout index is out of range"))?;
-                let obj = self.heap.object(slot);
-                let reused = if obj.count == 1 && obj.layout == insn.x as u32 {
-                    pointer
-                } else {
-                    if self.heap.release(slot).ok_or(Access::Dropped)? {
-                        self.heap.free(slot);
-                    }
-                    match self.heap.alloc(insn.x as u32, layout.size) {
+                Op::Cow => {
+                    let pointer = self.get(base, insn.b);
+                    let slot = self.counted(pointer)?;
+                    let unique = match self.heap.cow_clone(slot) {
                         Ok(ptr) => ptr,
                         Err(Refused::Bytes { limit }) => {
                             return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
@@ -788,399 +754,429 @@ impl<'p> Machine<'p> {
                         Err(Refused::Objects { limit }) => {
                             return Err(stop(StopCode::HeapExhausted, "objects", limit as u64));
                         }
-                    }
-                };
-                self.set(base, insn.a, reused);
-            }
-            Op::Release => {
-                let pointer = self.get(base, insn.a);
-                let slot = self.counted(pointer)?;
-                let zero = self.heap.release(slot).ok_or(Access::Dropped)?;
-                if zero {
-                    // The drop function runs in a frame above this one, and returns to the
-                    // instruction after this `RELEASE`.
-                    self.top()?.pc = frame.pc;
-                    let regs = usize::from(self.function(frame.function)?.regs);
-                    let new_base = base + regs;
-                    self.enter(insn.x as u32, new_base, Some(pointer))?;
-                    self.regs[new_base] = pointer;
-                    *frame = *self
-                        .frames
-                        .last()
-                        .ok_or_else(|| internal("no frame is running"))?;
+                    };
+                    self.set(base, insn.a, unique);
                 }
-            }
-            Op::Jmp => {
-                let target = insn.x as usize;
-                if target <= here {
-                    self.tick()?;
-                }
-                frame.pc = target as u32;
-            }
-            Op::Jt => {
-                if self.get(base, insn.a) != 0 {
-                    let target = insn.x as usize;
-                    if target <= here {
-                        self.tick()?;
-                    }
-                    frame.pc = target as u32;
-                }
-            }
-            Op::Jf => {
-                if self.get(base, insn.a) == 0 {
-                    let target = insn.x as usize;
-                    if target <= here {
-                        self.tick()?;
-                    }
-                    frame.pc = target as u32;
-                }
-            }
-            Op::Switch => {
-                let table = program
-                    .verified
-                    .tables
-                    .get(insn.x as usize)
-                    .ok_or_else(|| internal("a table index is out of range"))?;
-                let selector = self.get(base, insn.a);
-                let target = match usize::try_from(selector)
-                    .ok()
-                    .and_then(|i| table.targets.get(i))
-                {
-                    Some(&target) => target,
-                    None => table.default,
-                } as usize;
-                if target <= here {
-                    self.tick()?;
-                }
-                frame.pc = target as u32;
-            }
-            Op::Call => {
-                self.tick()?;
-                self.top()?.pc = frame.pc;
-                self.enter(insn.x as u32, base + usize::from(insn.a), None)?;
-                *frame = *self
-                    .frames
-                    .last()
-                    .ok_or_else(|| internal("no frame is running"))?;
-            }
-            Op::CallR => {
-                let value = self.get(base, insn.b);
-                let callee = self.dynamic_target(value, None)?;
-                self.tick()?;
-                self.top()?.pc = frame.pc;
-                self.enter(callee, base + usize::from(insn.a), None)?;
-                *frame = *self
-                    .frames
-                    .last()
-                    .ok_or_else(|| internal("no frame is running"))?;
-            }
-            Op::Tail => {
-                self.tick()?;
-                self.top()?.pc = frame.pc;
-                self.tail(insn.x as u32, insn.a)?;
-                *frame = *self
-                    .frames
-                    .last()
-                    .ok_or_else(|| internal("no frame is running"))?;
-            }
-            Op::TailR => {
-                let value = self.get(base, insn.b);
-                let results = self.function(frame.function)?.results;
-                let callee = self.dynamic_target(value, Some(results))?;
-                self.tick()?;
-                self.top()?.pc = frame.pc;
-                self.tail(callee, insn.a)?;
-                *frame = *self
-                    .frames
-                    .last()
-                    .ok_or_else(|| internal("no frame is running"))?;
-            }
-            Op::Ret => {
-                let result = self.ret(base, insn.a, insn.b)?;
-                if result.is_none() {
-                    *frame = *self
-                        .frames
-                        .last()
-                        .ok_or_else(|| internal("no frame is running"))?;
-                }
-                return Ok(result);
-            }
-            Op::Unreachable => return Err(Fault::Unreachable.into()),
-            Op::Intr => {
-                let dispatch = program
-                    .intrinsics
-                    .get(insn.x as usize)
-                    .copied()
-                    .unwrap_or(IntrDispatch::Missing);
-                match dispatch {
-                    IntrDispatch::Hot(id) if ALL_HOT_PATHS || hot_paths.is_enabled(id) => {
-                        match id {
-                            HotPathId::IntRetain => {
-                                let x = self.get(base, insn.a);
-                                if !eval::is_tagged_int(x) {
-                                    self.int_retain_slow(x)?;
-                                }
-                            }
-                            HotPathId::IntRelease => {
-                                let x = self.get(base, insn.a);
-                                if !eval::is_tagged_int(x) {
-                                    self.int_release_slow(x)?;
-                                }
-                            }
-                            HotPathId::IntAdd => {
-                                let x = self.get(base, insn.a);
-                                let y = self.get(base, insn.a + 1);
-                                if let Some(out) = eval::add_i63(x, y) {
-                                    self.set(base, insn.a, out);
-                                } else {
-                                    self.int_bin_slow(base, insn.a, Runtime::IntAdd, x, y)?;
-                                }
-                            }
-                            HotPathId::IntSub => {
-                                let x = self.get(base, insn.a);
-                                let y = self.get(base, insn.a + 1);
-                                if let Some(out) = eval::sub_i63(x, y) {
-                                    self.set(base, insn.a, out);
-                                } else {
-                                    self.int_bin_slow(base, insn.a, Runtime::IntSub, x, y)?;
-                                }
-                            }
-                            HotPathId::IntMul => {
-                                let x = self.get(base, insn.a);
-                                let y = self.get(base, insn.a + 1);
-                                if let Some(out) = eval::mul_i63(x, y) {
-                                    self.set(base, insn.a, out);
-                                } else {
-                                    self.int_bin_slow(base, insn.a, Runtime::IntMul, x, y)?;
-                                }
-                            }
-                            HotPathId::IntNeg => {
-                                let x = self.get(base, insn.a);
-                                if let Some(out) = eval::neg_i63(x) {
-                                    self.set(base, insn.a, out);
-                                } else {
-                                    self.int_neg_slow(base, insn.a, x)?;
-                                }
-                            }
-                            HotPathId::IntEq => {
-                                let x = self.get(base, insn.a);
-                                let y = self.get(base, insn.a + 1);
-                                if let Some(out) = eval::eq_i63(x, y) {
-                                    self.set(base, insn.a, out);
-                                } else {
-                                    self.int_cmp_slow(base, insn.a, Runtime::IntEq, x, y)?;
-                                }
-                            }
-                            HotPathId::IntLt => {
-                                let x = self.get(base, insn.a);
-                                let y = self.get(base, insn.a + 1);
-                                if let Some(out) = eval::lt_i63(x, y) {
-                                    self.set(base, insn.a, out);
-                                } else {
-                                    self.int_cmp_slow(base, insn.a, Runtime::IntLt, x, y)?;
-                                }
-                            }
-                            HotPathId::IntLe => {
-                                let x = self.get(base, insn.a);
-                                let y = self.get(base, insn.a + 1);
-                                if let Some(out) = eval::le_i63(x, y) {
-                                    self.set(base, insn.a, out);
-                                } else {
-                                    self.int_cmp_slow(base, insn.a, Runtime::IntLe, x, y)?;
-                                }
-                            }
-                            HotPathId::U64FoldMul => {
-                                let x = self.get(base, insn.a);
-                                let y = self.get(base, insn.a + 1);
-                                let p = u128::from(x) * u128::from(y);
-                                self.set(base, insn.a, (p as u64) ^ ((p >> 64) as u64));
-                            }
-                            HotPathId::BufPush => {
-                                if !self.buf_push_fast(base, insn.a)? {
-                                    self.intrinsic(base, insn, Runtime::BufPush)?;
-                                }
-                            }
-                            HotPathId::BufAt => {
-                                self.buf_at_fast(base, insn.a)?;
-                            }
-                        }
-                    }
-                    IntrDispatch::Hot(id) => {
-                        self.intrinsic(base, insn, id.info().runtime)?;
-                    }
-                    IntrDispatch::Slow(runtime) => self.intrinsic(base, insn, runtime)?,
-                    IntrDispatch::Missing => {
-                        let name = program
-                            .verified
-                            .unit
-                            .intrinsics
-                            .get(insn.x as usize)
-                            .map_or_else(String::new, |i| i.name.clone());
-                        return Err(Fault::NoIntrinsic(name).into());
-                    }
-                }
-            }
-            Op::PushProv => {
-                let value = self.get(base, insn.a);
-                let table = insn.x as usize;
-                let frame_depth = self.frames.len();
-                self.providers.push(ProviderFrame {
-                    frame_depth,
-                    table,
-                    value,
-                });
-            }
-            Op::PopProv => {
-                self.providers.pop();
-            }
-            Op::HostCall => {
-                let key = insn.x as u32;
-                let resource = key >> 16;
-                let op = key & 0xffff;
-                let Some(prov) = self.providers.iter().rev().find(|p| {
-                    program
+                Op::Reuse => {
+                    let pointer = self.get(base, insn.b);
+                    let slot = self.counted(pointer)?;
+                    let layout = program
                         .verified
                         .unit
-                        .providers
-                        .get(p.table)
-                        .is_some_and(|t| t.resource == resource)
-                }) else {
-                    if self.host_call_default(base, insn.a, resource, op)? {
-                        return Ok(None);
+                        .layouts
+                        .get(insn.x as usize)
+                        .ok_or_else(|| internal("a layout index is out of range"))?;
+                    let obj = self.heap.object(slot);
+                    let reused = if obj.count == 1 && obj.layout == insn.x as u32 {
+                        pointer
+                    } else {
+                        if self.heap.release(slot).ok_or(Access::Dropped)? {
+                            self.heap.free(slot);
+                        }
+                        match self.heap.alloc(insn.x as u32, layout.size) {
+                            Ok(ptr) => ptr,
+                            Err(Refused::Bytes { limit }) => {
+                                return Err(stop(StopCode::HeapExhausted, "heap bytes", limit));
+                            }
+                            Err(Refused::Size { limit }) => {
+                                return Err(stop(StopCode::HeapExhausted, "object bytes", limit));
+                            }
+                            Err(Refused::Objects { limit }) => {
+                                return Err(stop(StopCode::HeapExhausted, "objects", limit as u64));
+                            }
+                        }
+                    };
+                    self.set(base, insn.a, reused);
+                }
+                Op::Release => {
+                    let pointer = self.get(base, insn.a);
+                    let slot = self.counted(pointer)?;
+                    let zero = self.heap.release(slot).ok_or(Access::Dropped)?;
+                    if zero {
+                        // The drop function runs in a frame above this one, and returns to the
+                        // instruction after this `RELEASE`.
+                        self.top()?.pc = frame.pc;
+                        let regs = usize::from(self.function(frame.function)?.regs);
+                        let new_base = base + regs;
+                        self.enter(insn.x as u32, new_base, Some(pointer))?;
+                        self.regs[new_base] = pointer;
+                        *frame = *self
+                            .frames
+                            .last()
+                            .ok_or_else(|| internal("no frame is running"))?;
                     }
-                    return Err(Fault::NoProvider { resource, op }.into());
-                };
-                let table = &program.verified.unit.providers[prov.table];
-                let Some(&callee) = table.methods.get(op as usize) else {
-                    return Err(Fault::NoProvider { resource, op }.into());
-                };
-                let provider_val = prov.value;
-                let params = usize::from(self.function(callee)?.params);
-                let arg_base = base + usize::from(insn.a);
-                let needed = arg_base.checked_add(params).ok_or_else(|| {
-                    stop(
-                        StopCode::StackExhausted,
-                        "registers",
-                        self.limits.registers as u64,
-                    )
-                })?;
-                if needed > self.limits.registers {
-                    return Err(stop(
-                        StopCode::StackExhausted,
-                        "registers",
-                        self.limits.registers as u64,
-                    ));
                 }
-                if self.regs.len() < needed {
-                    self.regs.resize(needed, 0);
-                }
-                for i in (1..params).rev() {
-                    self.regs[arg_base + i] = self.regs[arg_base + i - 1];
-                }
-                self.regs[arg_base] = provider_val;
-                self.tick()?;
-                self.top()?.pc = frame.pc;
-                self.enter(callee, arg_base, None)?;
-                *frame = *self
-                    .frames
-                    .last()
-                    .ok_or_else(|| internal("no frame is running"))?;
-            }
-            Op::MkClo => {
-                let packed = insn.x as u32;
-                let func_id = packed & 0xffff;
-                let cap_count = (packed >> 16) as usize;
-                let win = base + usize::from(insn.a);
-                let end = win.checked_add(1 + cap_count).ok_or_else(|| {
-                    stop(
-                        StopCode::StackExhausted,
-                        "registers",
-                        self.limits.registers as u64,
-                    )
-                })?;
-                if end > self.regs.len() {
-                    return Err(Fault::BadCall {
-                        value: u64::from(func_id),
+                Op::Jmp => {
+                    let target = insn.x as usize;
+                    if target <= here {
+                        self.tick()?;
                     }
-                    .into());
+                    frame.pc = target as u32;
                 }
-                let mut caps = Vec::with_capacity(cap_count);
-                for i in 0..cap_count {
-                    caps.push(self.regs[win + 1 + i]);
+                Op::Jt => {
+                    if self.get(base, insn.a) != 0 {
+                        let target = insn.x as usize;
+                        if target <= here {
+                            self.tick()?;
+                        }
+                        frame.pc = target as u32;
+                    }
                 }
-                let handle = self.closures.len() as u64;
-                self.closures.push((func_id, caps));
-                self.regs[win] = handle;
-            }
-            Op::CallClo => {
-                let explicit_argc = insn.x as usize;
-                let arg_base = base + usize::from(insn.a);
-                let raw = self.regs[arg_base];
-                let handle = usize::try_from(raw).map_err(|_| Fault::BadCall { value: raw })?;
-                let (callee, cap_len) = match self.closures.get(handle) {
-                    Some((callee, caps)) => (*callee, caps.len()),
-                    None => return Err(Fault::BadCall { value: raw }.into()),
-                };
-                let total_params = explicit_argc.checked_add(cap_len).ok_or_else(|| {
-                    stop(
-                        StopCode::StackExhausted,
-                        "registers",
-                        self.limits.registers as u64,
-                    )
-                })?;
-                let src_len = explicit_argc.checked_add(1).ok_or_else(|| {
-                    stop(
-                        StopCode::StackExhausted,
-                        "registers",
-                        self.limits.registers as u64,
-                    )
-                })?;
-                let needed = arg_base
-                    .checked_add(total_params.max(src_len))
-                    .ok_or_else(|| {
+                Op::Jf => {
+                    if self.get(base, insn.a) == 0 {
+                        let target = insn.x as usize;
+                        if target <= here {
+                            self.tick()?;
+                        }
+                        frame.pc = target as u32;
+                    }
+                }
+                Op::Switch => {
+                    let table = program
+                        .verified
+                        .tables
+                        .get(insn.x as usize)
+                        .ok_or_else(|| internal("a table index is out of range"))?;
+                    let selector = self.get(base, insn.a);
+                    let target = match usize::try_from(selector)
+                        .ok()
+                        .and_then(|i| table.targets.get(i))
+                    {
+                        Some(&target) => target,
+                        None => table.default,
+                    } as usize;
+                    if target <= here {
+                        self.tick()?;
+                    }
+                    frame.pc = target as u32;
+                }
+                Op::Call => {
+                    self.tick()?;
+                    self.top()?.pc = frame.pc;
+                    self.enter(insn.x as u32, base + usize::from(insn.a), None)?;
+                    *frame = *self
+                        .frames
+                        .last()
+                        .ok_or_else(|| internal("no frame is running"))?;
+                }
+                Op::CallR => {
+                    let value = self.get(base, insn.b);
+                    let callee = self.dynamic_target(value, None)?;
+                    self.tick()?;
+                    self.top()?.pc = frame.pc;
+                    self.enter(callee, base + usize::from(insn.a), None)?;
+                    *frame = *self
+                        .frames
+                        .last()
+                        .ok_or_else(|| internal("no frame is running"))?;
+                }
+                Op::Tail => {
+                    self.tick()?;
+                    self.top()?.pc = frame.pc;
+                    self.tail(insn.x as u32, insn.a)?;
+                    *frame = *self
+                        .frames
+                        .last()
+                        .ok_or_else(|| internal("no frame is running"))?;
+                }
+                Op::TailR => {
+                    let value = self.get(base, insn.b);
+                    let results = self.function(frame.function)?.results;
+                    let callee = self.dynamic_target(value, Some(results))?;
+                    self.tick()?;
+                    self.top()?.pc = frame.pc;
+                    self.tail(callee, insn.a)?;
+                    *frame = *self
+                        .frames
+                        .last()
+                        .ok_or_else(|| internal("no frame is running"))?;
+                }
+                Op::Ret => {
+                    if let Some(values) = self.ret(base, insn.a, insn.b)? {
+                        return Ok(values);
+                    }
+                    *frame = *self
+                        .frames
+                        .last()
+                        .ok_or_else(|| internal("no frame is running"))?;
+                }
+                Op::Unreachable => return Err(Fault::Unreachable.into()),
+                Op::Intr => {
+                    let dispatch = program
+                        .intrinsics
+                        .get(insn.x as usize)
+                        .copied()
+                        .unwrap_or(IntrDispatch::Missing);
+                    match dispatch {
+                        IntrDispatch::Hot(id) if ALL_HOT_PATHS || hot_paths.is_enabled(id) => {
+                            match id {
+                                HotPathId::IntRetain => {
+                                    let x = self.get(base, insn.a);
+                                    if !eval::is_tagged_int(x) {
+                                        self.int_retain_slow(x)?;
+                                    }
+                                }
+                                HotPathId::IntRelease => {
+                                    let x = self.get(base, insn.a);
+                                    if !eval::is_tagged_int(x) {
+                                        self.int_release_slow(x)?;
+                                    }
+                                }
+                                HotPathId::IntAdd => {
+                                    let x = self.get(base, insn.a);
+                                    let y = self.get(base, insn.a + 1);
+                                    if let Some(out) = eval::add_i63(x, y) {
+                                        self.set(base, insn.a, out);
+                                    } else {
+                                        self.int_bin_slow(base, insn.a, Runtime::IntAdd, x, y)?;
+                                    }
+                                }
+                                HotPathId::IntSub => {
+                                    let x = self.get(base, insn.a);
+                                    let y = self.get(base, insn.a + 1);
+                                    if let Some(out) = eval::sub_i63(x, y) {
+                                        self.set(base, insn.a, out);
+                                    } else {
+                                        self.int_bin_slow(base, insn.a, Runtime::IntSub, x, y)?;
+                                    }
+                                }
+                                HotPathId::IntMul => {
+                                    let x = self.get(base, insn.a);
+                                    let y = self.get(base, insn.a + 1);
+                                    if let Some(out) = eval::mul_i63(x, y) {
+                                        self.set(base, insn.a, out);
+                                    } else {
+                                        self.int_bin_slow(base, insn.a, Runtime::IntMul, x, y)?;
+                                    }
+                                }
+                                HotPathId::IntNeg => {
+                                    let x = self.get(base, insn.a);
+                                    if let Some(out) = eval::neg_i63(x) {
+                                        self.set(base, insn.a, out);
+                                    } else {
+                                        self.int_neg_slow(base, insn.a, x)?;
+                                    }
+                                }
+                                HotPathId::IntEq => {
+                                    let x = self.get(base, insn.a);
+                                    let y = self.get(base, insn.a + 1);
+                                    if let Some(out) = eval::eq_i63(x, y) {
+                                        self.set(base, insn.a, out);
+                                    } else {
+                                        self.int_cmp_slow(base, insn.a, Runtime::IntEq, x, y)?;
+                                    }
+                                }
+                                HotPathId::IntLt => {
+                                    let x = self.get(base, insn.a);
+                                    let y = self.get(base, insn.a + 1);
+                                    if let Some(out) = eval::lt_i63(x, y) {
+                                        self.set(base, insn.a, out);
+                                    } else {
+                                        self.int_cmp_slow(base, insn.a, Runtime::IntLt, x, y)?;
+                                    }
+                                }
+                                HotPathId::IntLe => {
+                                    let x = self.get(base, insn.a);
+                                    let y = self.get(base, insn.a + 1);
+                                    if let Some(out) = eval::le_i63(x, y) {
+                                        self.set(base, insn.a, out);
+                                    } else {
+                                        self.int_cmp_slow(base, insn.a, Runtime::IntLe, x, y)?;
+                                    }
+                                }
+                                HotPathId::U64FoldMul => {
+                                    let x = self.get(base, insn.a);
+                                    let y = self.get(base, insn.a + 1);
+                                    let p = u128::from(x) * u128::from(y);
+                                    self.set(base, insn.a, (p as u64) ^ ((p >> 64) as u64));
+                                }
+                                HotPathId::BufPush => {
+                                    if !self.buf_push_fast(base, insn.a)? {
+                                        self.intrinsic(base, insn, Runtime::BufPush)?;
+                                    }
+                                }
+                                HotPathId::BufAt => {
+                                    self.buf_at_fast(base, insn.a)?;
+                                }
+                            }
+                        }
+                        IntrDispatch::Hot(id) => {
+                            self.intrinsic(base, insn, id.info().runtime)?;
+                        }
+                        IntrDispatch::Slow(runtime) => self.intrinsic(base, insn, runtime)?,
+                        IntrDispatch::Missing => {
+                            let name = program
+                                .verified
+                                .unit
+                                .intrinsics
+                                .get(insn.x as usize)
+                                .map_or_else(String::new, |i| i.name.clone());
+                            return Err(Fault::NoIntrinsic(name).into());
+                        }
+                    }
+                }
+                Op::PushProv => {
+                    let value = self.get(base, insn.a);
+                    let table = insn.x as usize;
+                    let frame_depth = self.frames.len();
+                    self.providers.push(ProviderFrame {
+                        frame_depth,
+                        table,
+                        value,
+                    });
+                }
+                Op::PopProv => {
+                    self.providers.pop();
+                }
+                Op::HostCall => {
+                    let key = insn.x as u32;
+                    let resource = key >> 16;
+                    let op = key & 0xffff;
+                    let Some(prov) = self.providers.iter().rev().find(|p| {
+                        program
+                            .verified
+                            .unit
+                            .providers
+                            .get(p.table)
+                            .is_some_and(|t| t.resource == resource)
+                    }) else {
+                        if self.host_call_default(base, insn.a, resource, op)? {
+                            continue;
+                        }
+                        return Err(Fault::NoProvider { resource, op }.into());
+                    };
+                    let table = &program.verified.unit.providers[prov.table];
+                    let Some(&callee) = table.methods.get(op as usize) else {
+                        return Err(Fault::NoProvider { resource, op }.into());
+                    };
+                    let provider_val = prov.value;
+                    let params = usize::from(self.function(callee)?.params);
+                    let arg_base = base + usize::from(insn.a);
+                    let needed = arg_base.checked_add(params).ok_or_else(|| {
                         stop(
                             StopCode::StackExhausted,
                             "registers",
                             self.limits.registers as u64,
                         )
                     })?;
-                if needed > self.limits.registers {
-                    return Err(stop(
-                        StopCode::StackExhausted,
-                        "registers",
-                        self.limits.registers as u64,
-                    ));
-                }
-                if self.regs.len() < needed {
-                    self.regs.resize(needed, 0);
-                }
-                // Shift explicit args left over the closure handle slot.
-                for i in 0..explicit_argc {
-                    self.regs[arg_base + i] = self.regs[arg_base + 1 + i];
-                }
-                // Append captured values into trailing parameter slots without allocating.
-                if cap_len > 0 {
-                    let caps = &self.closures[handle].1;
-                    self.regs[arg_base + explicit_argc..arg_base + explicit_argc + cap_len]
-                        .copy_from_slice(caps);
-                }
-                if (callee as usize) >= self.program.verified.unit.functions.len() {
-                    return Err(Fault::BadCall {
-                        value: u64::from(callee),
+                    if needed > self.limits.registers {
+                        return Err(stop(
+                            StopCode::StackExhausted,
+                            "registers",
+                            self.limits.registers as u64,
+                        ));
                     }
-                    .into());
+                    if self.regs.len() < needed {
+                        self.regs.resize(needed, 0);
+                    }
+                    for i in (1..params).rev() {
+                        self.regs[arg_base + i] = self.regs[arg_base + i - 1];
+                    }
+                    self.regs[arg_base] = provider_val;
+                    self.tick()?;
+                    self.top()?.pc = frame.pc;
+                    self.enter(callee, arg_base, None)?;
+                    *frame = *self
+                        .frames
+                        .last()
+                        .ok_or_else(|| internal("no frame is running"))?;
                 }
-                self.tick()?;
-                self.top()?.pc = frame.pc;
-                self.enter(callee, arg_base, None)?;
-                *frame = *self
-                    .frames
-                    .last()
-                    .ok_or_else(|| internal("no frame is running"))?;
+                Op::MkClo => {
+                    let packed = insn.x as u32;
+                    let func_id = packed & 0xffff;
+                    let cap_count = (packed >> 16) as usize;
+                    let win = base + usize::from(insn.a);
+                    let end = win.checked_add(1 + cap_count).ok_or_else(|| {
+                        stop(
+                            StopCode::StackExhausted,
+                            "registers",
+                            self.limits.registers as u64,
+                        )
+                    })?;
+                    if end > self.regs.len() {
+                        return Err(Fault::BadCall {
+                            value: u64::from(func_id),
+                        }
+                        .into());
+                    }
+                    let mut caps = Vec::with_capacity(cap_count);
+                    for i in 0..cap_count {
+                        caps.push(self.regs[win + 1 + i]);
+                    }
+                    let handle = self.closures.len() as u64;
+                    self.closures.push((func_id, caps));
+                    self.regs[win] = handle;
+                }
+                Op::CallClo => {
+                    let explicit_argc = insn.x as usize;
+                    let arg_base = base + usize::from(insn.a);
+                    let raw = self.regs[arg_base];
+                    let handle = usize::try_from(raw).map_err(|_| Fault::BadCall { value: raw })?;
+                    let (callee, cap_len) = match self.closures.get(handle) {
+                        Some((callee, caps)) => (*callee, caps.len()),
+                        None => return Err(Fault::BadCall { value: raw }.into()),
+                    };
+                    let total_params = explicit_argc.checked_add(cap_len).ok_or_else(|| {
+                        stop(
+                            StopCode::StackExhausted,
+                            "registers",
+                            self.limits.registers as u64,
+                        )
+                    })?;
+                    let src_len = explicit_argc.checked_add(1).ok_or_else(|| {
+                        stop(
+                            StopCode::StackExhausted,
+                            "registers",
+                            self.limits.registers as u64,
+                        )
+                    })?;
+                    let needed =
+                        arg_base
+                            .checked_add(total_params.max(src_len))
+                            .ok_or_else(|| {
+                                stop(
+                                    StopCode::StackExhausted,
+                                    "registers",
+                                    self.limits.registers as u64,
+                                )
+                            })?;
+                    if needed > self.limits.registers {
+                        return Err(stop(
+                            StopCode::StackExhausted,
+                            "registers",
+                            self.limits.registers as u64,
+                        ));
+                    }
+                    if self.regs.len() < needed {
+                        self.regs.resize(needed, 0);
+                    }
+                    // Shift explicit args left over the closure handle slot.
+                    for i in 0..explicit_argc {
+                        self.regs[arg_base + i] = self.regs[arg_base + 1 + i];
+                    }
+                    // Append captured values into trailing parameter slots without allocating.
+                    if cap_len > 0 {
+                        let caps = &self.closures[handle].1;
+                        self.regs[arg_base + explicit_argc..arg_base + explicit_argc + cap_len]
+                            .copy_from_slice(caps);
+                    }
+                    if (callee as usize) >= self.program.verified.unit.functions.len() {
+                        return Err(Fault::BadCall {
+                            value: u64::from(callee),
+                        }
+                        .into());
+                    }
+                    self.tick()?;
+                    self.top()?.pc = frame.pc;
+                    self.enter(callee, arg_base, None)?;
+                    *frame = *self
+                        .frames
+                        .last()
+                        .ok_or_else(|| internal("no frame is running"))?;
+                }
+                Op::Ext => return Err(internal("an extension word reached the interpreter")),
             }
-            Op::Ext => return Err(internal("an extension word reached the interpreter")),
         }
-        Ok(None)
     }
 
     /// Returns `count` values from `from` in the frame to the caller, or ends the run.
