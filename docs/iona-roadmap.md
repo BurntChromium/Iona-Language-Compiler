@@ -45,8 +45,9 @@ Leftovers from the core pipeline, V2 cutover, type checker, traits, buffers, and
     [`unions.rs`](../crates/iona-sir/src/lower/unions.rs) is removed.
   - Fixed-width `I64`, `U64`, `I32`, and `Byte` polish; floats and non-`Int` literal patterns;
     error-union aliases; symmetric widening and type patterns.
-  - `///` doc comments and call/bracket disambiguation
-    (*done:* piping into function values, pipe resolution fix — functions in scope beat methods).
+  - Call/bracket disambiguation
+    (*done:* piping into function values, pipe resolution fix — functions in scope beat methods,
+    `///` doc comments).
 - [ ] **4. Remaining trait features and cleanup.**
   - Trait type parameters, bounds on projections, projections in data fields, matching on a value
     of projection type in generic code, and `derives`.

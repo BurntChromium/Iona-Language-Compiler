@@ -133,11 +133,13 @@ impl<'a> Lexer<'a> {
                 {
                     self.module_doc = Some(self.span(start, stop));
                 }
-            } else if body.starts_with("//") {
+            } else if body.starts_with("///") {
                 pending = Some(match pending {
                     Some((start, _, last)) if last + 1 == line_no => (start, content_end, line_no),
                     _ => (pos + indent, content_end, line_no),
                 });
+            } else if body.starts_with("//") {
+                // Plain whole-line comments are not doc comments.
             } else {
                 let first = self.raw.len();
                 self.lex_code(pos + indent, content_end, line_no);

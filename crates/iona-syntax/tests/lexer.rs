@@ -338,33 +338,40 @@ fn an_unmatched_closer_does_not_change_the_brackets() {
 
 #[test]
 fn doc_comments_attach_to_the_token_below_them() {
-    let text = "// The number.\n// Two lines.\nfn f() -> Int = 1\n";
+    let text = "/// The number.\n/// Two lines.\nfn f() -> Int = 1\n";
     let (_, out) = lexed(text);
     assert_eq!(out.docs.len(), 1);
     let doc = out.docs[0];
     assert_eq!(out.tokens[doc.token as usize].kind, K::Fn);
-    assert_eq!(text_of(text, doc.span), "// The number.\n// Two lines.");
+    assert_eq!(text_of(text, doc.span), "/// The number.\n/// Two lines.");
+    assert!(out.module_doc.is_none());
+}
+
+#[test]
+fn plain_line_comments_are_not_doc_comments() {
+    let (_, out) = lexed("// Not a doc.\n\n// Also not a doc.\nfn f() -> Int = 1\n");
+    assert!(out.docs.is_empty());
     assert!(out.module_doc.is_none());
 }
 
 #[test]
 fn a_comment_block_followed_by_a_blank_line_is_not_a_doc() {
-    let (_, out) = lexed("fn g() -> Int = 0\n// Not a doc.\n\nfn f() -> Int = 1\n");
+    let (_, out) = lexed("fn g() -> Int = 0\n/// Not a doc.\n\nfn f() -> Int = 1\n");
     assert!(out.docs.is_empty());
     assert!(out.module_doc.is_none());
 }
 
 #[test]
 fn the_opening_comment_block_is_the_module_doc_when_a_blank_line_follows() {
-    let text = "// A module.\n// About lists.\n\nfn f() -> Int = 1\n";
+    let text = "/// A module.\n/// About lists.\n\nfn f() -> Int = 1\n";
     let (_, out) = lexed(text);
     let module = out.module_doc.expect("the module doc");
-    assert_eq!(text_of(text, module), "// A module.\n// About lists.");
+    assert_eq!(text_of(text, module), "/// A module.\n/// About lists.");
     assert!(out.docs.is_empty());
 }
 
 #[test]
 fn a_trailing_comment_is_not_a_doc() {
-    let (_, out) = lexed("fn f() -> Int = 1 // note\nfn g() -> Int = 2\n");
+    let (_, out) = lexed("fn f() -> Int = 1 /// note\nfn g() -> Int = 2\n");
     assert!(out.docs.is_empty());
 }
