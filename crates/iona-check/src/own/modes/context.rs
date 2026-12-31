@@ -304,7 +304,22 @@ fn slot_ctx(tree: &Tree, cx: &Cx<'_>, node: u32, slot: usize) -> Ctx {
             0 => Ctx::Value(MoveWhy::LetValue),
             _ => Ctx::Value(MoveWhy::Result),
         },
-        Kind::Closure | Kind::CallValue => Ctx::Value(MoveWhy::LetValue),
+        Kind::Closure => Ctx::Value(MoveWhy::LetValue),
+        Kind::CallValue => {
+            if slot == 0 {
+                Ctx::Value(MoveWhy::LetValue)
+            } else {
+                let callee_ty = tree.nodes[entry.kids[0] as usize].ty;
+                let param_ty = match cx.types.get(callee_ty) {
+                    Ty::Fn(sig) => cx.types.fn_sig(sig).params.get(slot - 1).copied(),
+                    _ => None,
+                };
+                match param_ty.map(|ty| cx.types.get(ty)) {
+                    Some(Ty::Ref(mode, _)) => Ctx::Ref(mode),
+                    _ => Ctx::Value(MoveWhy::LetValue),
+                }
+            }
+        }
         _ => Ctx::Plain,
     }
 }
@@ -659,7 +674,7 @@ fn expand(
     match tree.nodes[node as usize].kind {
         // The operands of a call, a constructor and a path are bound around the node, in order, so a
         // temporary that a reference returned by the node refers to outlives that reference.
-        Kind::Call | Kind::Construct | Kind::Field => {
+        Kind::Call | Kind::CallValue | Kind::Construct | Kind::Field => {
             // The root of a chain of fields is bound by its top field, which is expanded first, so an
             // inner field of a chain has no operands of its own: it only queues its children. Walking
             // down to the root from each field would make a chain quadratic in its depth.

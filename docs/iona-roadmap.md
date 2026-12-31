@@ -15,12 +15,15 @@ reserving item numbers; open work is grouped into thematic collections and numbe
 
 Leftovers from the core pipeline, V2 cutover, type checker, traits, buffers, and audits.
 
-- [ ] **1. Known compiler bugs.**
-  - `buf_at_edit` + `for` + `match` on a 3-variant generic sum (`S[K, V] { | E | T | O U64 K V }`)
-    writes `O 0 0 0` on the second probe step (`std/containers/map.iona` currently works around
-    this with parallel `states`, `hashes`, and `entries` buffers).
-  - `Op::CallClo` with a `ref view T` argument (from `slice_at`) faults at runtime with
-    `InvalidAccess(Null)` (`std/iter.iona` currently pulls owned values via `SliceIter.next`).
+- [x] **1. Known compiler bugs.**
+  - Fixed `for`-loop depth tracking in `find_dead_value_match_scrutinees` and
+    `promote_last_use_copies` ([`decide.rs`](../crates/iona-check/src/own/modes/decide.rs)) so
+    outer `Cap::Value` locals are not moved or consumed inside a `for` body (`buf_at_edit` + `for`
+    + `match` on `S[K, V] { | E | T | O U64 K V }` now preserves all probe fields;
+    `std/containers/map.iona` keeps its parallel SoA buffers for compact probing).
+  - Fixed `Kind::CallValue` reference parameter context propagation in `slot_ctx` and operand
+    temporary wrapping in `expand` ([`context.rs`](../crates/iona-check/src/own/modes/context.rs))
+    so `Op::CallClo` passes `ref view T` / `ref mut T` arguments as references without faulting.
 - [ ] **2. Remove remaining V1 `Contract` SCC loop.**
   Non-recursive singletons already skip the pre-pass; recursive SCCs still use
   `Contract::writes`/`returns` for kill tracking in `own::walk::calls`. Remove the loop once

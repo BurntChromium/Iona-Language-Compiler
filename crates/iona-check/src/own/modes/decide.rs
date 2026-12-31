@@ -69,8 +69,13 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
     }
     // Record matches whose whole owned `Cap::Value` scrutinee is dead after the match (and unused
     // inside its arms), so `match_decide` moves it instead of viewing + deep-copying every binder.
+    let mut local_depth = if let Some(&root) = post.last() {
+        compute_local_loop_depths(tree, root)
+    } else {
+        vec![0; tree.local_count as usize]
+    };
     let dead_matches = if let Some(&root) = post.last() {
-        find_dead_value_match_scrutinees(tree, cx, root)
+        find_dead_value_match_scrutinees(tree, cx, root, &local_depth)
     } else {
         vec![false; tree.nodes.len()]
     };
@@ -121,9 +126,59 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
     let post = tree.postorder();
     settle_types(tree, cx, &post);
     if let Some(&root) = post.last() {
-        promote_last_use_copies(tree, cx, root);
+        if (tree.local_count as usize) != local_depth.len() {
+            local_depth = compute_local_loop_depths(tree, root);
+        }
+        promote_last_use_copies(tree, cx, root, &local_depth);
     }
     true
+}
+
+/// Computes the `Kind::For` nesting depth at which each local is declared.
+///
+/// Parameters and locals declared outside any `for` loop have depth `0`. A loop variable and any
+/// local bound inside a `for` body have depth `depth + 1`. Used by both backward liveness passes so
+/// outer `Cap::Value` locals are never moved or consumed inside a loop body that may repeat.
+fn compute_local_loop_depths(tree: &Tree, root: u32) -> Vec<u32> {
+    let mut depths = vec![0u32; tree.local_count as usize];
+    let mut stack = vec![(root, 0u32)];
+    while let Some((node, depth)) = stack.pop() {
+        let entry = &tree.nodes[node as usize];
+        match entry.kind {
+            Kind::For => {
+                let var = entry.payload as usize;
+                if var < depths.len() {
+                    depths[var] = depth + 1;
+                }
+                if let Some(&start) = entry.kids.first() {
+                    stack.push((start, depth));
+                }
+                if let Some(&end) = entry.kids.get(1) {
+                    stack.push((end, depth));
+                }
+                if let Some(&body) = entry.kids.get(2) {
+                    stack.push((body, depth + 1));
+                }
+            }
+            Kind::Let | Kind::Arm => {
+                for &local in tree.list(entry.payload) {
+                    let l = local as usize;
+                    if l < depths.len() {
+                        depths[l] = depth;
+                    }
+                }
+                for &kid in &entry.kids {
+                    stack.push((kid, depth));
+                }
+            }
+            _ => {
+                for &kid in &entry.kids {
+                    stack.push((kid, depth));
+                }
+            }
+        }
+    }
+    depths
 }
 
 /// Records every `Kind::Match` whose scrutinee is a whole owned `Cap::Value` local that is dead
@@ -132,9 +187,15 @@ pub(super) fn decide(tree: &mut Tree, cx: &mut Cx<'_>) -> bool {
 /// Moving such a scrutinee lets `match_decide` bind its fields directly instead of viewing the
 /// scrutinee and wrapping every arm in `bind_copies`, which otherwise deep-copies recursive ADTs
 /// (`Tree`, `List`, etc.) at every recursive step.
-fn find_dead_value_match_scrutinees(tree: &Tree, cx: &Cx<'_>, root: u32) -> Vec<bool> {
+fn find_dead_value_match_scrutinees(
+    tree: &Tree,
+    cx: &Cx<'_>,
+    root: u32,
+    local_depth: &[u32],
+) -> Vec<bool> {
     enum Step {
         Visit(u32),
+        SetLoopDepth(u32),
         MatchArms {
             node: u32,
             scrut: Option<u32>,
@@ -154,9 +215,11 @@ fn find_dead_value_match_scrutinees(tree: &Tree, cx: &Cx<'_>, root: u32) -> Vec<
     }
     let mut dead_matches = vec![false; tree.nodes.len()];
     let mut live = vec![false; tree.local_count as usize];
+    let mut loop_depth = 0u32;
     let mut stack = vec![Step::Visit(root)];
     while let Some(step) = stack.pop() {
         match step {
+            Step::SetLoopDepth(d) => loop_depth = d,
             Step::Visit(node) => match tree.nodes[node as usize].kind {
                 Kind::Local => {
                     let l = tree.nodes[node as usize].payload as usize;
@@ -169,6 +232,20 @@ fn find_dead_value_match_scrutinees(tree: &Tree, cx: &Cx<'_>, root: u32) -> Vec<
                     let l = tree.nodes[r as usize].payload as usize;
                     if l < live.len() {
                         live[l] = true;
+                    }
+                }
+                Kind::For => {
+                    let kids = &tree.nodes[node as usize].kids;
+                    if let Some(&start) = kids.first() {
+                        stack.push(Step::Visit(start));
+                    }
+                    if let Some(&end) = kids.get(1) {
+                        stack.push(Step::Visit(end));
+                    }
+                    if let Some(&body) = kids.get(2) {
+                        stack.push(Step::SetLoopDepth(loop_depth));
+                        loop_depth += 1;
+                        stack.push(Step::Visit(body));
                     }
                 }
                 Kind::Match => {
@@ -216,7 +293,13 @@ fn find_dead_value_match_scrutinees(tree: &Tree, cx: &Cx<'_>, root: u32) -> Vec<
                     if let Some(s) = scrut {
                         if tree.nodes[s as usize].kind == Kind::Local {
                             let l = tree.nodes[s as usize].payload as usize;
-                            if l < live.len() && !live[l] && is_value_owned_local(tree, cx, l) {
+                            let local_in_loop =
+                                local_depth.get(l).copied().unwrap_or(0) >= loop_depth;
+                            if l < live.len()
+                                && !live[l]
+                                && local_in_loop
+                                && is_value_owned_local(tree, cx, l)
+                            {
                                 dead_matches[node as usize] = true;
                             }
                         }
@@ -254,9 +337,10 @@ fn find_dead_value_match_scrutinees(tree: &Tree, cx: &Cx<'_>, root: u32) -> Vec<
 /// This is the core Perceus last-use optimization: when a `Value` (e.g. `Buf`, `String`, `Vec`) is
 /// never used again on any path after a `Copy` site, moving it avoids an unnecessary `Retain`/`Drop`
 /// pair and keeps `rc == 1` so subsequent CoW mutations stay in-place instead of cloning.
-fn promote_last_use_copies(tree: &mut Tree, cx: &Cx<'_>, root: u32) {
+fn promote_last_use_copies(tree: &mut Tree, cx: &Cx<'_>, root: u32, local_depth: &[u32]) {
     enum Step {
         Visit(u32),
+        SetLoopDepth(u32),
         /// Save liveness snapshot and begin arm `next` of `arms`.
         MatchArms {
             scrut: Option<u32>,
@@ -275,15 +359,19 @@ fn promote_last_use_copies(tree: &mut Tree, cx: &Cx<'_>, root: u32) {
         },
     }
     let mut live = vec![false; tree.local_count as usize];
+    let mut loop_depth = 0u32;
     let mut stack = vec![Step::Visit(root)];
     while let Some(step) = stack.pop() {
         match step {
+            Step::SetLoopDepth(d) => loop_depth = d,
             Step::Visit(node) => match tree.nodes[node as usize].kind {
                 Kind::Local => {
                     let l = tree.nodes[node as usize].payload as usize;
                     if l < live.len() {
+                        let local_in_loop = local_depth.get(l).copied().unwrap_or(0) >= loop_depth;
                         if tree.nodes[node as usize].mode == Some(UseMode::Copy)
                             && !live[l]
+                            && local_in_loop
                             && is_value_owned_local(tree, cx, l)
                         {
                             tree.nodes[node as usize].mode = Some(UseMode::Move);
@@ -296,6 +384,20 @@ fn promote_last_use_copies(tree: &mut Tree, cx: &Cx<'_>, root: u32) {
                     let l = tree.nodes[r as usize].payload as usize;
                     if l < live.len() {
                         live[l] = true;
+                    }
+                }
+                Kind::For => {
+                    let kids = &tree.nodes[node as usize].kids;
+                    if let Some(&start) = kids.first() {
+                        stack.push(Step::Visit(start));
+                    }
+                    if let Some(&end) = kids.get(1) {
+                        stack.push(Step::Visit(end));
+                    }
+                    if let Some(&body) = kids.get(2) {
+                        stack.push(Step::SetLoopDepth(loop_depth));
+                        loop_depth += 1;
+                        stack.push(Step::Visit(body));
                     }
                 }
                 Kind::Match => {
