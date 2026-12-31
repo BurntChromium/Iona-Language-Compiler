@@ -121,13 +121,15 @@ grouped under the **enablers** that unblock them. Ownership/RC/value passes stay
 
 ```text
 Ready now (existing IR facts suffice)
-├── [T1] Last-copy-to-move / retain-to-move (SIR/MIR)
-│   ├── [T1] Same-block / loop drop-to-reuse fusion (MIR; branchless when `uniq`)
+├── [done: MIR] Same-block retain-to-move (`rc-cancel`)
+│   │   (still open: SIR last-copy-to-move / cross-block)
+│   ├── [done: same-block] Drop-to-reuse fusion (`drop-reuse` + `MatchMode::Move` reuse pool + runtime `Op::Reuse`)
+│   │   (still open: cross-call / cross-block `pending_reuse` for `nbody`, loop reuse)
 │   └── [T2] TRMC — tail recursion modulo context (SIR; pairs with reuse)
 ├── [T1] Multi-word unboxed returns & ephemeral `Option`/`Result` scalar replacement (MIR)
 │        (extends `join-unbox` / `alloc-elide`; targets `nbody`, `iter`, `hashmap`)
-├── [T1] Copy propagation + bounded constant-branch folding fixpoint (MIR `simplify`)
-│   ├── [T1] Scalar CSE / GVN (pure, non-allocating ops only)
+├── [T1] Copy propagation + bounded constant-branch folding fixpoint (MIR `simplify`; constant `Switch` folding [done])
+│   ├── [done: per-block] Scalar CSE (`cse`; pure, non-allocating ops only; global GVN still open)
 │   ├── [T2] Simple scalar LICM (pure, total ops; no calls, allocs, or `ptr.add`)
 │   └── [T2] Canonical-loop bounds-check elimination (`for i in 0..len`, non-resizing)
 └── [T1] Bytecode peephole & 5–10 profiled superinstructions (`iona-bc` / VM only)
@@ -150,19 +152,27 @@ Deferred (dominated on the VM / wait for native back end)
 ```
 
 - [ ] **13. Remaining MIR/SIR optimization groundwork.**
+  - *Done:* Per-block pure scalar CSE ([`cse.rs`](../crates/iona-mir/src/opt/cse.rs)), constant
+    `Term::Switch` folding ([`simplify.rs`](../crates/iona-mir/src/opt/simplify.rs)), same-block
+    `Retain`/`Release` cancellation ([`rc_cancel.rs`](../crates/iona-mir/src/opt/rc_cancel.rs)),
+    compile-time `MatchMode::Move` freed-slot reuse ([`func.rs`](../crates/iona-mir/src/build/func.rs)),
+    and runtime `Op::Reuse` opcode + same-block trivial `Release`+`Alloc` fusion
+    ([`drop_reuse.rs`](../crates/iona-mir/src/opt/drop_reuse.rs)). Cut allocations by 50.0% in
+    `list` (4.0M → 2.0M), 32.1% in `mergesort` (5.2M → 3.5M), and 25.0% in `sieve` (799K → 599K).
   - Multi-block slot promotion, copy propagation, SIR last-copy-to-move, and benchmark runs vs `-O0`.
   - Multi-word unboxed returns and ephemeral `Option`/`Result` scalar replacement (before full
     escape analysis) to eliminate the remaining allocations profiled in `iter` and `hashmap`.
     (`Inline` is registered in [`opt/mod.rs`](../crates/iona-mir/src/opt/mod.rs) with
     `MAX_CALLER_GROWTH = 256`; `join-unbox` and `alloc-elide` already cut allocations by 57.9% in
     `iter` and 61.7% in `hashmap`.)
-  - Same-block / loop drop-to-reuse fusion and `iona-bc` peephole / profiled superinstructions.
-  - Differentiate `O1` vs `O2` pass selection (currently all 7 passes share
+  - Cross-call / cross-block `pending_reuse` in `drop-reuse` (for `nbody`) and loop drop-to-reuse;
+    `iona-bc` peephole / profiled superinstructions.
+  - Differentiate `O1` vs `O2` pass selection (currently all 10 passes share
     `min_level: OptLevel::O1` and `O2` only adjusts pass-internal budgets).
 - [ ] **14. Full optimizer passes, enablers & hints.**
   Export `Own` alias classes and parameter read/write summaries to MIR to unblock read-only
   retain-to-borrow (Pass 9 in [iona-optimizer.md](iona-optimizer.md)) and later alias-aware load
-  passes. Common subexpression elimination, loop-invariant code motion, and canonical-loop
+  passes. Global CSE/GVN, loop-invariant code motion, and canonical-loop
   bounds-check elimination. A call may be removed or moved only when its effects (8) and
   termination (9) show that this is unobservable. No pass may break the constant-time or erasure
   guarantees of secret values (11).
