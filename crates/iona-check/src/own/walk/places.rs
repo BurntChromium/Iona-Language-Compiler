@@ -149,7 +149,10 @@ impl<'a, 'e> Walker<'a, 'e> {
                 } else {
                     RefMode::Mut
                 };
-                let _ = self.store.has_borrow_conflict(chain.root, &steps, mode);
+                if self.store.has_borrow_conflict(chain.root, &steps, mode) {
+                    let name = self.path_text(chain);
+                    self.error(diag::borrow_conflict(&name, chain.span, mode));
+                }
                 self.vals.push(Val::Ref {
                     mode,
                     paths,
@@ -265,10 +268,6 @@ impl<'a, 'e> Walker<'a, 'e> {
             if self.store.is_abstract(root) {
                 let param = root - self.body.local_count;
                 self.contract.record_write(param, target.path.steps.clone());
-            } else {
-                let _ = self
-                    .store
-                    .has_borrow_conflict(root, &target.path.steps, RefMode::Mut);
             }
             self.store.record_kill(&target.path, cause);
         }

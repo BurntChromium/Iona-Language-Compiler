@@ -75,6 +75,23 @@ pub fn use_after_kill(subject: &str, use_span: Span, cause: Cause, borrow: Span)
     .with_help(help)
 }
 
+/// A V2 borrow-exclusivity conflict detected by the per-root borrow-count path trie.
+pub fn borrow_conflict(subject: &str, span: Span, mode: iona_core::RefMode) -> Diagnostic {
+    let (msg, help) = match mode {
+        iona_core::RefMode::View => (
+            format!("cannot borrow {subject} as `view` while an overlapping `mut` borrow is active"),
+            "end the `mut` borrow before borrowing as `view`",
+        ),
+        iona_core::RefMode::Mut => (
+            format!("cannot borrow {subject} as `mut` while an overlapping borrow is active"),
+            "end all overlapping `view` and `mut` borrows before borrowing as `mut`",
+        ),
+    };
+    Diagnostic::new(Code::UseAfterKill, msg)
+        .with_primary(span, "conflicting borrow here")
+        .with_help(help)
+}
+
 /// A part of an owned value moved out on its own.
 pub fn partial_move(path: &str, span: Span) -> Diagnostic {
     Diagnostic::new(
