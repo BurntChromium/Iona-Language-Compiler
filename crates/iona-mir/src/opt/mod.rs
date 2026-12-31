@@ -8,6 +8,7 @@
 pub mod alloc_elide;
 pub mod cse;
 pub mod dce;
+pub mod drop_reuse;
 pub mod inline;
 pub mod join_unbox;
 pub mod rc_cancel;
@@ -40,6 +41,7 @@ pub enum PassId {
     JoinUnbox,
     AllocElide,
     RcCancel,
+    DropReuse,
     DeadCode,
     SelfTailLoop,
 }
@@ -87,6 +89,11 @@ pub const PASSES: &[PassInfo] = &[
     PassInfo {
         id: PassId::RcCancel,
         name: "rc-cancel",
+        min_level: OptLevel::O1,
+    },
+    PassInfo {
+        id: PassId::DropReuse,
+        name: "drop-reuse",
         min_level: OptLevel::O1,
     },
     PassInfo {
@@ -163,6 +170,7 @@ pub fn run_pass(pass: PassId, func_id: FuncId, func: &mut Function) -> bool {
         PassId::JoinUnbox => join_unbox::run(func, &[]),
         PassId::AllocElide => alloc_elide::run(func, &[]),
         PassId::RcCancel => rc_cancel::run(func),
+        PassId::DropReuse => drop_reuse::run(func, &[]),
         PassId::DeadCode => dce::run(func),
         PassId::SelfTailLoop => self_tail_loop::run(func_id, func),
     }
@@ -176,6 +184,7 @@ pub fn run(module: Module, settings: &OptSettings) -> Result<Module, VerifyError
     let mut current = module;
     let trivial_free = if settings.enabled(PassId::AllocElide.info())
         || settings.enabled(PassId::JoinUnbox.info())
+        || settings.enabled(PassId::DropReuse.info())
     {
         alloc_elide::trivial_free_table(&current)
     } else {
@@ -197,6 +206,9 @@ pub fn run(module: Module, settings: &OptSettings) -> Result<Module, VerifyError
                     }
                     PassId::AllocElide => {
                         alloc_elide::run(&mut current.functions[idx], &trivial_free)
+                    }
+                    PassId::DropReuse => {
+                        drop_reuse::run(&mut current.functions[idx], &trivial_free)
                     }
                     other => run_pass(other, fid, &mut current.functions[idx]),
                 };

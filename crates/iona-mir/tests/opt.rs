@@ -161,6 +161,29 @@ fn main(%x: i64) -> (i64) {
 }
 
 #[test]
+fn drop_reuse_same_block_agrees() {
+    let src = "\
+module drp
+layout Box 8 8
+entry main main
+fn main(%x: i64, %y: i64) -> (i64) {
+  ^entry():
+    %p = alloc Box;
+    store 64 %p+0, %x;
+    %a: i64 = load 64 %p+0;
+    free %p;
+    %q = alloc Box;
+    store 64 %q+0, %y;
+    %b: i64 = load 64 %q+0;
+    free %q;
+    %r = add %a, %b;
+    return %r
+}
+";
+    assert_same(src, "main", &[19, 23], vec![42]);
+}
+
+#[test]
 fn slot_promote_agrees() {
     let src = "\
 module slotp
