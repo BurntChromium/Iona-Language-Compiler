@@ -246,7 +246,7 @@ fn translate_in(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
                         let &(module, decl) = ds.aliases.get(&def)?;
                         ds.module = module;
                         node = alias_body(ds, decl)?;
-                        // An alias names a type, not a position: a union in its body is refused.
+                        // Preserves the caller's `error_position` so error-union aliases compose.
                     }
                     RKind::Trait => {
                         let span = ds.span(last);
@@ -453,16 +453,19 @@ fn alias_body(ds: &mut Ds<'_>, decl: usize) -> Option<usize> {
     }
 }
 
-/// The error union written at `node`: its members are data types, and the union is their
-/// canonical set (see [`iona_core::Types::union`]). A member that is not a plain data type is an
-/// error, since members are data types and a union is not a member of a union.
+/// The error union written at `node`: its members are data types (or aliases to error unions, which
+/// are flattened), and the union is their canonical set (see [`iona_core::Types::union`]).
 fn union(ds: &mut Ds<'_>, node: usize) -> Option<TypeId> {
     let mut members: Vec<DefId> = Vec::new();
     for member in ds.kids(node) {
         let span = ds.span(member);
+        ds.union_here = true;
         let ty = translate(ds, member)?;
         match ds.program.types.get(ty) {
             Ty::Data(def) if ds.program.defs[def.index()].arity() == 0 => members.push(def),
+            Ty::Union(index) => {
+                members.extend_from_slice(ds.program.types.union_members(index));
+            }
             Ty::Data(_) | Ty::Apply(..) => {
                 ds.unsupported(span, "a generic error union member", "14");
                 return None;

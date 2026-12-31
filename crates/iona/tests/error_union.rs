@@ -358,3 +358,17 @@ fn code (n : Int) -> Int = match widen n {\n  | Ok v -> v\n  | Err A0 -> 1\n  | 
 fn main () -> Int = code 0 * 1000 + code 1 * 10 + code 2 * 100 + code 3 + code 5\n";
     assert_eq!(run_value("non_contiguous", text), "1325");
 }
+
+#[test]
+fn an_error_union_alias_works_directly_and_inside_another_union() {
+    let text = "type Ea {\n  | A0\n}\n\
+type Eb {\n  | B0\n}\n\
+type Ec {\n  | C0\n}\n\
+alias Eab = Ea | Eb\n\
+alias Eabc = Eab | Ec\n\
+fn narrow (n : Int) -> Result[Int, Eab] = if n == 0 { Err A0 } else { Err B0 }\n\
+fn wide (n : Int) -> Result[Int, Eabc] = {\n  if n == 2 { Err C0 } else { let v = narrow n?\n    Ok v }\n}\n\
+fn code (n : Int) -> Int = match wide n {\n  | Ok v -> v\n  | Err A0 -> 1\n  | Err B0 -> 2\n  | Err C0 -> 3\n}\n\
+fn main () -> Int = code 0 * 100 + code 1 * 10 + code 2\n";
+    assert_eq!(run_value("union_alias", text), "123");
+}
