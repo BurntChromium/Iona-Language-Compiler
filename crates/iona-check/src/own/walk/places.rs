@@ -115,6 +115,9 @@ impl<'a, 'e> Walker<'a, 'e> {
                 self.vals.push(Val::Error);
             }
             UseMode::Move => {
+                if self.store.has_borrow_conflict(chain.root, &[], RefMode::Mut) {
+                    self.error(diag::borrow_conflict(&name, chain.span, RefMode::Mut));
+                }
                 let time = self.store.tick();
                 self.note_move(time, why, result);
                 let cause = Cause {
@@ -122,7 +125,6 @@ impl<'a, 'e> Walker<'a, 'e> {
                     span: chain.span,
                     kind: CauseKind::Moved,
                 };
-                self.store.record_kill(&VPath::root(chain.root), cause);
                 self.store.set_local(chain.root, Entry::Dead(Some(cause)));
                 self.vals.push(Val::Value);
             }
@@ -173,15 +175,6 @@ impl<'a, 'e> Walker<'a, 'e> {
         borrow: Span,
     ) {
         let name = self.path_text(chain);
-        if let Some(cause) = paths
-            .iter()
-            .find_map(|rp| self.store.dead(&rp.path, rp.time))
-        {
-            self.error(diag::use_after_kill(&name, chain.span, cause, borrow));
-            self.store.set_local(chain.root, Entry::Dead(None));
-            self.vals.push(Val::Error);
-            return;
-        }
         match mode {
             UseMode::Move if !chain.fields.is_empty() => {
                 self.error(diag::move_out_of_reference(&name, chain.span, borrow));
@@ -255,31 +248,12 @@ impl<'a, 'e> Walker<'a, 'e> {
         dedup_paths(self.store.extend_all(paths, steps, now))
     }
 
-    /// Applies a write to each target, and records it in the contract when the target is under
-    /// a parameter.
-    pub(super) fn write_targets(&mut self, targets: &[RefPath], span: Span, now: u32) {
-        let cause = Cause {
-            time: now,
-            span,
-            kind: CauseKind::Written,
-        };
-        for target in targets {
-            let root = target.path.root;
-            if self.store.is_abstract(root) {
-                let param = root - self.body.local_count;
-                self.contract.record_write(param, target.path.steps.clone());
-            }
-            self.store.record_kill(&target.path, cause);
-        }
-    }
-
     pub(super) fn assign(&mut self, i: usize) {
         let value_top = i - 1;
         let target_top = value_top - self.body.size[value_top] as usize;
         let _value = self.pop();
         let chain = self.chain(target_top);
         let name = self.path_text(&chain);
-        let now = self.store.tick();
         let steps = self.chain_steps(&chain);
         match self.store.locals[chain.root as usize].clone() {
             None | Some(Entry::Dead(None)) => {}
@@ -294,17 +268,15 @@ impl<'a, 'e> Walker<'a, 'e> {
             }
             Some(Entry::Owned) => {
                 self.assigns_full.push(i as u32);
-                let root = RefPath {
-                    path: VPath::root(chain.root),
-                    time: now,
-                };
-                let targets = self.derive(&[root], &steps, now);
-                self.write_targets(&targets, chain.span, now);
+                if self
+                    .store
+                    .has_borrow_conflict(chain.root, &steps, RefMode::Mut)
+                {
+                    self.error(diag::borrow_conflict(&name, chain.span, RefMode::Mut));
+                }
             }
             Some(Entry::Ref {
-                mode,
-                paths,
-                span: borrow,
+                mode, span: borrow, ..
             }) => {
                 // A place behind a reference is full: it is not moved out of.
                 self.assigns_full.push(i as u32);
@@ -312,15 +284,6 @@ impl<'a, 'e> Walker<'a, 'e> {
                     let view = self.shown_local(chain.root);
                     self.error(diag::edit_through_view(&name, &view, chain.span, borrow));
                     self.store.set_local(chain.root, Entry::Dead(None));
-                } else if let Some(cause) = paths
-                    .iter()
-                    .find_map(|rp| self.store.dead(&rp.path, rp.time))
-                {
-                    self.error(diag::use_after_kill(&name, chain.span, cause, borrow));
-                    self.store.set_local(chain.root, Entry::Dead(None));
-                } else {
-                    let targets = self.derive(&paths, &steps, now);
-                    self.write_targets(&targets, chain.span, now);
                 }
             }
         }

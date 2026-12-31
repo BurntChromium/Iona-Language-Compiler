@@ -18,7 +18,7 @@ use iona_core::{
 use super::borrow::{VPath, VStep};
 use super::diag;
 use super::env::Env;
-use super::store::{CONTENTS, Cause, CauseKind, ELEMENT, Entry, Kill, RefPath, Store, dedup_paths};
+use super::store::{CONTENTS, Cause, CauseKind, ELEMENT, Entry, RefPath, Store, dedup_paths};
 use crate::terminate::{LE, LT, Matrix};
 
 mod calls;
@@ -115,19 +115,13 @@ impl WriteSet {
     }
 }
 
-/// What a function does to its reference parameters, as seen from a call. Writes are recorded
-/// with the path into the parameter; returns say which parameter's places the result refers to.
+/// Reference return provenance of a function: which parameter paths its result may refer to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contract {
-    pub writes: Vec<(u32, Vec<VStep>)>,
     pub returns: Vec<(u32, Vec<VStep>)>,
 }
 
 impl Contract {
-    pub fn record_write(&mut self, param: u32, steps: Vec<VStep>) {
-        self.writes.push((param, steps));
-    }
-
     pub fn record_return(&mut self, param: u32, steps: Vec<VStep>) {
         self.returns.push((param, steps));
     }
@@ -135,11 +129,8 @@ impl Contract {
     /// The union of two contracts, in a fixed order so that equal contracts compare equal.
     pub fn union(&self, other: &Contract) -> Contract {
         let mut out = Contract {
-            writes: self.writes.iter().chain(&other.writes).cloned().collect(),
             returns: self.returns.iter().chain(&other.returns).cloned().collect(),
         };
-        out.writes.sort();
-        out.writes.dedup();
         out.returns.sort();
         out.returns.dedup();
         out
@@ -177,7 +168,6 @@ enum Val {
 
 struct ArmOutcome {
     deltas: Vec<(u32, Option<Entry>)>,
-    kills: Vec<Kill>,
     result: Val,
     /// Whether the arm's path left by an early exit.
     exited: bool,
@@ -188,7 +178,6 @@ struct MatchFrame {
     /// The origin of the scrutinee, which each arm's pattern binds from.
     scrut_size: Option<SizeOrigin>,
     mark: (usize, usize),
-    kills_start: usize,
     arms: Vec<ArmOutcome>,
 }
 

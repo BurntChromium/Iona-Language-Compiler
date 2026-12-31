@@ -9,7 +9,7 @@ mod store;
 mod walk;
 
 use iona_base::Diagnostic;
-use iona_core::{Body, DefKind, Evidence, Kind, Named, Owner, Program, RefMode, TypeId};
+use iona_core::{Body, DefKind, Evidence, Kind, Named, Owner, Program, TypeId};
 
 use env::Env;
 use walk::{Contract, Residue, check_body};
@@ -17,19 +17,17 @@ use walk::{Contract, Residue, check_body};
 use crate::terminate::{self, Matrix};
 
 /// Conservative `Contract` for a member of a recursive SCC, derived purely from its signature in
-/// `O(params)`: every `mut` parameter may be written at its root, and when the return type is or
-/// holds a reference, every reference-bearing parameter may contribute to the returned reference.
+/// `O(params)`: when the return type is or holds a reference, every reference-bearing parameter may
+/// contribute to the returned reference.
 fn conservative_contract(env: &Env<'_>, params: &[Named], ret: Option<TypeId>) -> Contract {
     let mut contract = Contract::default();
     let ret_may_borrow = ret.is_some_and(|t| env.deref(t).is_some() || env.holds_reference(t));
-    for (i, param) in params.iter().enumerate() {
-        let Some(ty) = param.ty else { continue };
-        let is_ref = env.deref(ty);
-        if matches!(is_ref, Some((RefMode::Mut, _))) {
-            contract.writes.push((i as u32, Vec::new()));
-        }
-        if ret_may_borrow && (is_ref.is_some() || env.holds_reference(ty)) {
-            contract.returns.push((i as u32, Vec::new()));
+    if ret_may_borrow {
+        for (i, param) in params.iter().enumerate() {
+            let Some(ty) = param.ty else { continue };
+            if env.deref(ty).is_some() || env.holds_reference(ty) {
+                contract.returns.push((i as u32, Vec::new()));
+            }
         }
     }
     contract

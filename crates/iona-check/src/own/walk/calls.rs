@@ -25,27 +25,10 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
         match &self.env.program.defs[callee].kind {
             DefKind::Fn { body: Some(_), .. } => {
-                let contract = self.callee_contract(callee);
-                for (param, steps) in &contract.writes {
-                    // A write of an `Int` changes no part of a data value, so it breaks no relation.
-                    let int = !steps.is_empty()
-                        && args
-                            .get(*param as usize)
-                            .and_then(|&a| self.env.path_ty(body.ty[a], steps))
-                            .is_some_and(|ty| matches!(self.env.ty(ty), Ty::Int));
-                    if int {
-                        continue;
+                for &arg in &args {
+                    if matches!(self.env.deref(body.ty[arg]), Some((RefMode::Mut, _))) {
+                        self.write_at(self.size_node[arg].clone());
                     }
-                    let origin = args
-                        .get(*param as usize)
-                        .and_then(|&a| self.size_node[a].clone())
-                        .map(|o| {
-                            steps.iter().fold(o, |o, step| match *step {
-                                VStep::Field { field, .. } => o.part(field),
-                                VStep::SplitL(_) | VStep::SplitR(_) => o,
-                            })
-                        });
-                    self.write_at(origin);
                 }
             }
             // An intrinsic's writes are not described per place, so they may write anywhere.
@@ -114,7 +97,6 @@ impl<'a, 'e> Walker<'a, 'e> {
         let def_index = body.payload[i] as usize;
         let arg_tops = self.body.children(i);
         let args = self.pop_n(arg_tops.len());
-        let spans: Vec<Span> = arg_tops.iter().map(|&t| body.origin[t]).collect();
         let call_span = body.origin[i];
         let def = &self.env.program.defs[def_index];
         let (ret, contract) = match &def.kind {
@@ -151,39 +133,6 @@ impl<'a, 'e> Walker<'a, 'e> {
             self.vals.push(Val::Error);
             return;
         }
-        // Every reference argument must be live once all the arguments are evaluated.
-        for (j, arg) in args.iter().enumerate() {
-            let Val::Ref {
-                paths,
-                span: borrow,
-                local,
-                ..
-            } = arg
-            else {
-                continue;
-            };
-            if let Some(cause) = paths
-                .iter()
-                .find_map(|rp| self.store.dead(&rp.path, rp.time))
-            {
-                let shown =
-                    local.map_or_else(|| "the argument".to_string(), |id| self.shown_local(id));
-                self.error(diag::use_after_kill(&shown, spans[j], cause, *borrow));
-                if let Some(id) = local {
-                    self.store.set_local(*id, Entry::Dead(None));
-                }
-                self.vals.push(Val::Error);
-                return;
-            }
-        }
-        // The writes the callee makes, then the references it returns.
-        let now = self.store.tick();
-        for (p, steps) in contract.writes.iter() {
-            if let Some(Val::Ref { paths, .. }) = args.get(*p as usize) {
-                let targets = self.store.extend_all(paths, steps, now);
-                self.write_targets(&targets, call_span, now);
-            }
-        }
         let ret_now = self.store.tick();
         let mode = match ret {
             Some(t) => match self.env.ty(t) {
@@ -213,10 +162,8 @@ impl<'a, 'e> Walker<'a, 'e> {
     }
 }
 
-/// The contract of an intrinsic: it writes through each edit parameter at its root, and its
-/// result, when it is a reference, refers to every reference parameter. Buffer element references
-/// are reached through [`CONTENTS`] then [`ELEMENT`], so a write of the buffer kills them while
-/// an element write does not kill the buffer.
+/// The return-provenance contract of an intrinsic: buffer element references are reached through
+/// [`CONTENTS`] then [`ELEMENT`].
 pub(super) fn intrinsic_contract(
     env: &Env<'_>,
     prim: Option<Primitive>,
@@ -230,31 +177,10 @@ pub(super) fn intrinsic_contract(
     });
     for (i, param) in params.iter().enumerate() {
         let Some(ty) = param.ty else { continue };
-        let Some((mode, _buffer)) = env.deref(ty) else {
+        if env.deref(ty).is_none() {
             continue;
         };
         let i = i as u32;
-        // Only a change of the buffer's shape writes it: a pop or a grow. A push adds an element past
-        // the fill mark, a borrow is a read, and an element write is written at the element below.
-        let shape = !matches!(
-            prim,
-            Some(
-                Primitive::BufPush
-                    | Primitive::BufAt
-                    | Primitive::BufAtEdit
-                    | Primitive::BufSlice
-                    | Primitive::BufSliceEdit
-                    | Primitive::SliceLen
-                    | Primitive::SliceAt
-                    | Primitive::SliceAtEdit
-                    | Primitive::SliceSwap
-                    | Primitive::SliceCopy
-                    | Primitive::SliceSplitMut
-            )
-        );
-        if mode == RefMode::Mut && shape {
-            contract.writes.push((i, Vec::new()));
-        }
         let contents = VStep::Field {
             ctor: CONTENTS,
             field: 0,
@@ -267,14 +193,6 @@ pub(super) fn intrinsic_contract(
             _ => None,
         };
         contract.returns.push((i, steps.unwrap_or_default()));
-        match (prim, i) {
-            (Some(Primitive::SliceSwap), 0) | (Some(Primitive::SliceCopy), 1) => {
-                if let Some(e) = element {
-                    contract.writes.push((i, vec![e]));
-                }
-            }
-            _ => {}
-        }
     }
     contract
 }

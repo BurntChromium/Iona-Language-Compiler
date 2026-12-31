@@ -32,20 +32,9 @@ impl<'a, 'e> Walker<'a, 'e> {
                     local: id,
                 });
             }
-            if self.env.deref(ty).is_none() {
-                let time = self.store.tick();
-                let span = self.body.origin[body_top];
-                self.store.record_kill(
-                    &VPath::root(id),
-                    Cause {
-                        time,
-                        span,
-                        kind: CauseKind::Dropped,
-                    },
-                );
-            }
             // The local is no longer bound. Recorded as a change, so an enclosing match's join
             // sees it leave the scope in the arm that bound it and does not drop it after.
+            let _ = (ty, body_top);
             self.store.end_local(id);
         }
     }
@@ -73,8 +62,8 @@ impl<'a, 'e> Walker<'a, 'e> {
         }
     }
 
-    /// The function's result: a reference must refer to a reference parameter, and must still
-    /// be live. Its places become the contract's returns.
+    /// The function's result: a reference must refer to a reference parameter. Its places become
+    /// the contract's returns.
     pub(super) fn check_return(&mut self, result: Val) {
         let Val::Ref {
             paths,
@@ -85,12 +74,6 @@ impl<'a, 'e> Walker<'a, 'e> {
             return;
         };
         let root_span = self.body.origin[self.body.len().saturating_sub(1)];
-        for rp in paths.iter() {
-            if let Some(cause) = self.store.dead(&rp.path, rp.time) {
-                self.error(diag::use_after_kill("the result", root_span, cause, borrow));
-                return;
-            }
-        }
         for rp in paths.iter() {
             match self.abstract_param_of(rp.path.root) {
                 Some(param) => {
@@ -103,8 +86,6 @@ impl<'a, 'e> Walker<'a, 'e> {
                 }
             }
         }
-        self.contract.writes.sort();
-        self.contract.writes.dedup();
         self.contract.returns.sort();
         self.contract.returns.dedup();
         let ctx: Vec<Option<super::super::borrow::VEntry>> = self

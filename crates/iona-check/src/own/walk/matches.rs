@@ -13,12 +13,10 @@ impl<'a, 'e> Walker<'a, 'e> {
             .and_then(|n| self.size_node[n].clone());
         self.store.set_logging(true);
         let mark = self.store.mark();
-        let kills_start = self.store.kills.len();
         self.frames.push(MatchFrame {
             scrut,
             scrut_size,
             mark,
-            kills_start,
             arms: Vec::new(),
         });
     }
@@ -35,16 +33,11 @@ impl<'a, 'e> Walker<'a, 'e> {
             return;
         };
         let mark = frame.mark;
-        let kills_start = frame.kills_start;
-        // The result's paths that this arm did not kill are settled at the match's join; see
-        // [`settle_result`]. Checked here, before the rollback, against this arm's kills alone.
-        pend_result(&self.store, &mut result);
         let touched = self.store.touched_since(mark);
         let deltas = touched
             .into_iter()
             .map(|id| (id, self.store.locals[id as usize].clone()))
             .collect();
-        let kills = self.store.kills.split_off(kills_start);
         self.store.rollback(mark);
         // The rollback restores the binders' entries as they were before the arm bound them, so
         // they are unbound again: a binder is out of scope outside its arm.
@@ -55,7 +48,6 @@ impl<'a, 'e> Walker<'a, 'e> {
         if let Some(frame) = self.frames.last_mut() {
             frame.arms.push(ArmOutcome {
                 deltas,
-                kills,
                 result,
                 exited,
             });
@@ -140,46 +132,8 @@ impl<'a, 'e> Walker<'a, 'e> {
             }
             start = end;
         }
-        self.store.kills.truncate(frame.kills_start);
-        // Kill slots are maxima, so keeping only the latest kill per (path, kind) avoids
-        // multiplying kills across nested matches.
-        let mut latest: std::collections::HashMap<(VPath, CauseKind), Kill> =
-            std::collections::HashMap::new();
-        for kill in live.iter().flat_map(|a| a.kills.iter()) {
-            let key = (kill.path.clone(), kill.cause.kind);
-            let keep = match latest.get(&key) {
-                Some(old) => old.cause.time < kill.cause.time,
-                None => true,
-            };
-            if keep {
-                latest.insert(key, kill.clone());
-            }
-        }
-        let mut applied: Vec<Kill> = latest.into_values().collect();
-        applied.sort_by_key(|k| k.cause.time);
-        for kill in applied {
-            self.store.record_kill(&kill.path, kill.cause);
-        }
-        // The arms' results are settled at the join, after the arms' kills have been replayed: a
-        // kill of another arm, replayed here, does not reach a reference this arm made.
-        let joined = self.store.tick();
-        let results: Vec<Val> = live
-            .iter()
-            .map(|a| settle_result(a.result.clone(), joined))
-            .collect();
-        // One drop per released local, after the arms' kills: each is a kill at the end of
-        // the match, so it kills every reference into the local, including the arms' results.
-        let time = self.store.tick();
-        let span = self.body.origin[node];
+        let results: Vec<Val> = live.iter().map(|a| a.result.clone()).collect();
         for id in released {
-            self.store.record_kill(
-                &VPath::root(id),
-                Cause {
-                    time,
-                    span,
-                    kind: CauseKind::Dropped,
-                },
-            );
             self.drops.push(MatchDrop {
                 matched: node as u32,
                 local: id,
@@ -191,63 +145,6 @@ impl<'a, 'e> Walker<'a, 'e> {
             merge_vals(results)
         };
         self.vals.push(result);
-    }
-}
-
-/// The creation time of a result path that its arm did not kill, until the match joins.
-const PENDING: u32 = u32::MAX;
-
-/// Marks the paths of an arm's result that the arm's own kills leave live. A dead path keeps
-/// its creation time, so the replayed kill that killed it still applies.
-fn pend_result(store: &Store, result: &mut Val) {
-    if let Val::Ref { paths, .. } = result {
-        let pended: Vec<RefPath> = paths
-            .iter()
-            .map(|rp| {
-                if store.dead(&rp.path, rp.time).is_none() {
-                    RefPath {
-                        path: rp.path.clone(),
-                        time: PENDING,
-                    }
-                } else {
-                    rp.clone()
-                }
-            })
-            .collect();
-        *paths = Rc::from(pended);
-    }
-}
-
-/// Gives the pending paths of an arm's result the join's time.
-fn settle_result(result: Val, joined: u32) -> Val {
-    match result {
-        Val::Ref {
-            mode,
-            paths,
-            span,
-            local,
-        } => {
-            let settled: Vec<RefPath> = paths
-                .iter()
-                .map(|rp| {
-                    if rp.time == PENDING {
-                        RefPath {
-                            path: rp.path.clone(),
-                            time: joined,
-                        }
-                    } else {
-                        rp.clone()
-                    }
-                })
-                .collect();
-            Val::Ref {
-                mode,
-                paths: Rc::from(settled),
-                span,
-                local,
-            }
-        }
-        other => other,
     }
 }
 

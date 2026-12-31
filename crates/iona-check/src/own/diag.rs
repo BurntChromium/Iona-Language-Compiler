@@ -54,16 +54,6 @@ pub fn use_after_kill(subject: &str, use_span: Span, cause: Cause, borrow: Span)
             "moved here",
             "use the reference before the value is moved",
         ),
-        CauseKind::Dropped => (
-            "dropped",
-            "ends here",
-            "use the reference before the value is dropped",
-        ),
-        CauseKind::Written => (
-            "changed",
-            "written here",
-            "borrow the value again after the change",
-        ),
     };
     Diagnostic::new(
         Code::UseAfterKill,

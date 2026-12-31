@@ -5,8 +5,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use super::borrow::VStep;
-use super::store::{CONTENTS, ELEMENT};
 use iona_core::{DefId, DefKind, Lang, Named, Program, RefMode, Ty, TypeId};
 
 /// Which references a type holds, as far as the reference rules need: whether any part of a value
@@ -192,24 +190,6 @@ impl<'a> Env<'a> {
             }
             _ => None,
         }
-    }
-
-    /// The type of the place `steps` reaches from a place of type `ty`, if each step applies.
-    pub fn path_ty(&self, mut ty: TypeId, steps: &[VStep]) -> Option<TypeId> {
-        for &step in steps {
-            let inner = self.deref(ty).map_or(ty, |(_, inner)| inner);
-            ty = match step {
-                VStep::Field { ctor: CONTENTS, .. } => inner,
-                VStep::Field { ctor: ELEMENT, .. } => self.buffer_element(inner)?,
-                VStep::Field { ctor, field } => {
-                    let data = self.data_of(inner)?;
-                    let &ctor_def = self.ctors(data).get(ctor as usize)?;
-                    self.program.field_type(inner, ctor_def, field as usize)?
-                }
-                VStep::SplitL(_) | VStep::SplitR(_) => inner,
-            };
-        }
-        Some(ty)
     }
 
     /// The types of the fields of a constructor, at a parent type, in declaration order.
