@@ -208,7 +208,7 @@ impl Store {
             .collect()
     }
 
-    fn release_active_borrow(&mut self, id: u32) {
+    pub(super) fn release_active_borrow(&mut self, id: u32) {
         let old = std::mem::take(&mut self.active_borrows[id as usize]);
         if !old.is_empty() {
             for (root, steps, mode) in &old {

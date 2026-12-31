@@ -212,6 +212,9 @@ pub struct Walker<'a, 'e> {
     /// The origin of each local, and of each node's value, for the size relations of calls.
     size_local: Vec<Option<SizeOrigin>>,
     size_node: Vec<Option<SizeOrigin>>,
+    /// Postorder index of the last `Kind::Local` occurrence of each local (outside enclosing `for`
+    /// loops), used to emit V2 `endBorrow` as soon as a reference local's final read completes.
+    last_use: Vec<u32>,
     /// The places the body has written, from the point the walk has reached: a parameter and a
     /// path into it. A value whose origin overlaps one of them is no longer what its origin says,
     /// so a call that passes it relates nothing to that parameter. A write to a place with no
@@ -480,6 +483,18 @@ impl<'a, 'e> Walker<'a, 'e> {
                 })
                 .collect(),
             size_node: vec![None; body.len()],
+            last_use: {
+                let mut last = vec![u32::MAX; local_count as usize];
+                for i in 0..body.len() {
+                    if body.kind[i] == Kind::Local {
+                        let l = body.payload[i] as usize;
+                        if l < last.len() {
+                            last[l] = i as u32;
+                        }
+                    }
+                }
+                last
+            },
             writes: WriteSet::default(),
             unknown_write: false,
             calls: Vec::new(),
@@ -584,6 +599,20 @@ impl<'a, 'e> Walker<'a, 'e> {
                 node: i as u32,
                 roots,
             });
+        }
+        // V2 endBorrow: once a reference local's final read yields a plain value (e.g. the copy
+        // emitted by `bind_copies` on arm entry), release its borrow immediately so a subsequent
+        // write in the same block does not falsely conflict with it.
+        if body.kind[i] == Kind::Local
+            && matches!(self.vals.last(), Some(Val::Value))
+            && body.mode[i] == Some(UseMode::Copy)
+        {
+            let l = body.payload[i] as usize;
+            if self.last_use.get(l).copied() == Some(i as u32)
+                && matches!(self.store.locals[l], Some(Entry::Ref { .. }))
+            {
+                self.store.release_active_borrow(l as u32);
+            }
         }
     }
 
