@@ -163,18 +163,24 @@ Leftovers from the core pipeline, V2 cutover, type checker, traits, buffers, and
 - [ ] **19. In-language benchmark harness (`benchmarks { ... }` / `iona bench`).**
   Mirrors `test` / `tests { ... }` using the same semantic pattern with benchmark names and runner
   reporting (separate from the Rust-side Criterion harness in `crates/iona-bench`).
-- [ ] **20. Advanced developer tools.**
+- [ ] **20. Testing framework.**
+  - Mock host effects in tests using `with` blocks.
+  - Collect and report multiple test failures in a single run instead of stopping at the first.
+  - Later: Antithesis-style deterministic fault-injection testing (allocation failures, grey/failing
+    disks, etc.) — first in the runtime/harness for programs written in Iona, and much later for
+    the compiler itself (see [Later, order not decided](#later-order-not-decided)).
+- [ ] **21. Advanced developer tools.**
   A language server, documentation generation, a debugger, and a profiler.
 
 ### Scale & ecosystem
 
-- [ ] **21. Packages, interfaces and incremental compilation.**
+- [ ] **22. Packages, interfaces and incremental compilation.**
   Modules checked against their dependencies' interfaces
   ([architecture rule 8](iona-architecture.md#rules)),
   [parallel](iona-implementation.md#parallel-compilation) and
   [incremental](iona-implementation.md#incremental-compilation) compilation, and several packages
   with their own manifests.
-- [ ] **22. Automatic parallelism.**
+- [ ] **23. Automatic parallelism.**
   Scheduling of commuting subterms (proven for V2 disjoint `view`, exclusive `mut`, and `splitMut`
   in [`Resolution.lean`](../formalization/Iona/V2/Resolution.lean)), on the same M:N work-stealing
   pool ([Tasks and host calls](iona-implementation.md#tasks-and-host-calls)) and
@@ -186,10 +192,10 @@ Leftovers from the core pipeline, V2 cutover, type checker, traits, buffers, and
   - *Proofs:* deferred for the scheduler and cost model; soundness prerequisites are V2
     `view`/exclusive `mut`/`splitMut` commutation (`Iona/V2/Resolution.lean`) and distinct-endpoint
     commutation (below).
-- [ ] **23. Distribution of libraries.**
+- [ ] **24. Distribution of libraries.**
   The library system and dependency management, with permissions part of what a dependency declares
   and is granted, and language versioning.
-- [ ] **24. Signed packages, dependencies & reproducible builds.**
+- [ ] **25. Signed packages, dependencies & reproducible builds.**
   So that a package's author is known and its build can be checked against its source.
 
 ## Later, order not decided
@@ -208,12 +214,19 @@ Leftovers from the core pipeline, V2 cutover, type checker, traits, buffers, and
 - Compile time and compiler memory, parallel compilation included.
 - A fast regular-expression library.
 - Standard file formats: plain text, CSV and TSV, a SQLite driver, a standard log format.
+- Antithesis-style deterministic fault-injection testing for the compiler itself (allocation
+  failures, grey/failing disks, etc.), after the runtime/harness support for Iona programs
+  (item 20).
 - [Higher-kinded types and GATs](iona-implementation.md#higher-kinded-types-and-gats).
 
 ## Later formalization
 
 Standard results, or extensions of what is proven, to formalize once the compiler exists.
 
+- [ ] **Adversarial semantic model testing in Lean.** Construct adversarial scenarios designed to
+  break the V2 memory model ([`Iona/V2/`](../formalization/Iona/V2/))—combining borrows, `splitMut`,
+  CoW slices, closures, `strict` resources, early exits, and `opaque`/generic boundaries—and patch
+  any holes found in the specification, proofs, or checker.
 - [ ] **Effects, categorically.** An older Iona repository (the last before IsoRev) has a
   categorical semantics of ROI effects. Bring it in, with the foreign call as the top effect.
 - [ ] **Recursion.** A function table with each body checked once, recursive calls and any number
