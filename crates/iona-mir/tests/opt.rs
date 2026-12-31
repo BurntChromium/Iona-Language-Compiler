@@ -96,6 +96,47 @@ fn main() -> (i64) {
 }
 
 #[test]
+fn switch_fold_agrees() {
+    let src = "\
+module swfold
+entry main main
+fn main() -> (i64) {
+  ^entry():
+    %s = const i64 2;
+    switch %s [0: ^z(), 2: ^two()] default ^def()
+  ^z():
+    %a = const i64 1;
+    return %a
+  ^two():
+    %b = const i64 42;
+    return %b
+  ^def():
+    %c = const i64 9;
+    return %c
+}
+";
+    assert_same(src, "main", &[], vec![42]);
+}
+
+#[test]
+fn cse_commutative_and_duplicate_agree() {
+    let src = "\
+module cse_t
+entry main main
+fn main(%x: i64, %y: i64) -> (i64) {
+  ^entry():
+    %a = add %x, %y;
+    %b = add %y, %x;
+    %c = mul %a, %b;
+    %d = mul %b, %a;
+    %e = add %c, %d;
+    return %e
+}
+";
+    assert_same(src, "main", &[3, 4], vec![98]);
+}
+
+#[test]
 fn slot_promote_agrees() {
     let src = "\
 module slotp

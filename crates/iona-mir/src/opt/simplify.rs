@@ -125,17 +125,35 @@ pub fn run(func: &mut Function) -> bool {
         }
 
         // Fold constant conditional branches to direct jumps.
-        if let Term::Branch {
-            cond,
-            then,
-            otherwise,
-        } = func.blocks[block_idx].term
-            && let Some((_, bits)) = consts[cond.ix()]
-        {
-            let target = if bits != 0 { then } else { otherwise };
-            func.blocks[block_idx].term = Term::Jump(target);
-            branch_folded = true;
-            changed = true;
+        match func.blocks[block_idx].term {
+            Term::Branch {
+                cond,
+                then,
+                otherwise,
+            } => {
+                if let Some((_, bits)) = consts[cond.ix()] {
+                    let target = if bits != 0 { then } else { otherwise };
+                    func.blocks[block_idx].term = Term::Jump(target);
+                    branch_folded = true;
+                    changed = true;
+                }
+            }
+            Term::Switch {
+                sel,
+                cases,
+                default,
+            } => {
+                if let Some((_, bits)) = consts[sel.ix()] {
+                    let target = func.cases[cases.ix()]
+                        .iter()
+                        .find(|c| c.key == bits as i64)
+                        .map_or(default, |c| c.target);
+                    func.blocks[block_idx].term = Term::Jump(target);
+                    branch_folded = true;
+                    changed = true;
+                }
+            }
+            Term::Jump(_) | Term::Return(_) | Term::Tail { .. } | Term::Unreachable => {}
         }
     }
 

@@ -6,6 +6,7 @@
 //! pass that modifies it.
 
 pub mod alloc_elide;
+pub mod cse;
 pub mod dce;
 pub mod inline;
 pub mod join_unbox;
@@ -34,6 +35,7 @@ pub enum PassId {
     Inline,
     SlotPromote,
     Simplify,
+    Cse,
     JoinUnbox,
     AllocElide,
     DeadCode,
@@ -63,6 +65,11 @@ pub const PASSES: &[PassInfo] = &[
     PassInfo {
         id: PassId::Simplify,
         name: "simplify",
+        min_level: OptLevel::O1,
+    },
+    PassInfo {
+        id: PassId::Cse,
+        name: "cse",
         min_level: OptLevel::O1,
     },
     PassInfo {
@@ -145,6 +152,7 @@ pub fn run_pass(pass: PassId, func_id: FuncId, func: &mut Function) -> bool {
         PassId::Inline => false,
         PassId::SlotPromote => slot_promote::run(func),
         PassId::Simplify => simplify::run(func),
+        PassId::Cse => cse::run(func),
         PassId::JoinUnbox => join_unbox::run(func, &[]),
         PassId::AllocElide => alloc_elide::run(func, &[]),
         PassId::DeadCode => dce::run(func),

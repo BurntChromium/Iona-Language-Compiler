@@ -85,7 +85,7 @@ impl Range {
 }
 
 /// The type of a value. Booleans and tags are `I64`; narrow integers exist only in memory.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     I64,
     F64,
@@ -114,7 +114,7 @@ impl Ty {
 }
 
 /// A binary operator. Each operator has a fixed operand and result type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BinOp {
     Add,
     Sub,
@@ -250,7 +250,7 @@ impl OvfOp {
 }
 
 /// A unary operator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnOp {
     Neg,
     Not,
