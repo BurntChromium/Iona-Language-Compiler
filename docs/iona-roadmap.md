@@ -24,10 +24,13 @@ Leftovers from the core pipeline, V2 cutover, type checker, traits, buffers, and
   - Fixed `Kind::CallValue` reference parameter context propagation in `slot_ctx` and operand
     temporary wrapping in `expand` ([`context.rs`](../crates/iona-check/src/own/modes/context.rs))
     so `Op::CallClo` passes `ref view T` / `ref mut T` arguments as references without faulting.
-- [ ] **2. Remove remaining V1 `Contract` SCC loop.**
-  Non-recursive singletons already skip the pre-pass; recursive SCCs still use
-  `Contract::writes`/`returns` for kill tracking in `own::walk::calls`. Remove the loop once
-  `Terminate` reads call matrices directly.
+- [x] **2. Remove remaining V1 `Contract` SCC loop.**
+  Removed the recursive-SCC `Contract` fixed-point loop, `callers`/`queued` tables,
+  `MAX_CONTRACT_DEPTH`, and always-`true` `report` flag in
+  [`own/mod.rs`](../crates/iona-check/src/own/mod.rs) and `own/walk/`. Recursive SCC members are
+  seeded in `O(params)` with conservative signature-based contracts (`mut` params written at
+  root; reference-bearing params returned at root when the return type is/holds a reference), so
+  every function is checked once while non-recursive singletons keep exact path contracts.
 - [ ] **3. Remaining generics, arithmetic, error-union, and syntax polish.**
   - Explicit type arguments on values, generic type aliases, generic intrinsics, generic
     constructors/patterns/methods, generic error-union members, and type equality constraints.

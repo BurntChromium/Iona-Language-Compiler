@@ -333,13 +333,16 @@ Key limits & structures:
 `analyze` writes back: `local_temporary`, `local_uniq`, `drops`, `scope_drops`, `exit_locals`,
 `node_roots`, `returns`, and `assigns_full`. Lowering reads these columns once.
 
-### 5.3 Remaining `Contract` SCC Loop (Important Caveat for Paper)
+### 5.3 Single-Pass Recursive SCC Checking
 
-Unlike the idealized single-pass model in `V2/Typing.lean` and `iona-architecture.md`, the
-current `crates/iona-check/src/own/mod.rs:128-237` **still executes a `Contract` SCC
-fixed-point loop** for recursive SCCs (non-recursive singletons skip the pre-pass; fixed-point
-depth capped at `MAX_CONTRACT_DEPTH = 16` in `own/walk/mod.rs:120`), alongside a per-parameter
-`WriteSet` field-path trie (`own/walk.rs:76`). Removing this loop is tracked as roadmap item 2.
+`crates/iona-check/src/own/mod.rs` checks every function body **exactly once**:
+
+- Non-recursive singletons compute and publish exact path-sensitive `Contract` summaries
+  (`writes` and `returns`).
+- Recursive SCC members are seeded up front in `O(params)` with a conservative signature-based
+  `Contract` (every `mut` parameter may be written at its root; if the return type is or holds a
+  reference, every reference-bearing parameter may contribute to it), eliminating the previous
+  fixed-point loop and `MAX_CONTRACT_DEPTH` cap.
 
 ### 5.4 Stratified Termination (`crates/iona-check/src/terminate.rs`)
 
@@ -448,8 +451,9 @@ Flat parallel postorder arrays on `Body` (`kind`, `payload`, `size`, `origin`, `
 Important for the paper's *Implementation*, *Evaluation*, and *Limitations / Threats to Validity*
 sections:
 
-1. **`Contract` SCC loop still present:** `iona-check/src/own/mod.rs` still runs the
-   fixed-point loop for recursive SCCs (`MAX_CONTRACT_DEPTH = 16`; roadmap item 2).
+1. **Kill tracking cutover in progress:** The recursive-SCC `Contract` fixed-point loop and
+   `MAX_CONTRACT_DEPTH` cap are removed; cutting over from `Store::record_kill` /
+   `Contract::writes` to V2 `BorrowTrie` exclusivity (`has_borrow_conflict`) is in progress.
 2. **Stale doc comments/links:** `terminate.rs:20-23` describes `ENFORCED` as off when line 24 sets
    `true`; `iona-semantics.md` and `iona-ir-requirements.md` still link removed Lean files; several
    docs and `crates/` diagnostics/comments still reference pre-renumbering roadmap item IDs
