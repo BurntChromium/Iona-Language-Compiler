@@ -159,7 +159,7 @@
   complete functional language and compiler featuring panic-free totality (exact `i63`/`BigInt`
   arithmetic, total division, exhaustive matching, and size-change termination), host-only
   Rémy–Leijen effect rows with capability sandboxing, $O("path depth")$ borrow checking via a path
-  trie, static CoW elision, a seven-pass mid-level optimizer, and a 64-bit generation-tagged
+  trie, static CoW elision, a seven-pass MIR optimizer, and a 64-bit generation-tagged
   bytecode virtual machine with per-worker arenas and zero-copy promotion to atomic reference
   counting.
 ]
@@ -221,6 +221,51 @@ computation carries no annotations and external I/O flows through a closed host 
 by Rémy–Leijen open effect rows, locally overridable with `with` blocks and sandboxed at runtime
 by manifest-derived grants.
 
+== Positioning Against Closest Semantic Models
+
+While the contrast with tracing garbage collectors and Rust-style lifetime borrow checkers frames
+the ergonomics problem for programmers, the sharper question for programming-language designers is
+what `Iona.V2` buys over its two closest formal neighbors: *pure linear type systems* and
+*vanilla Perceus* reference counting.
+
+*Beyond simple linear types.* A single substructural rule ("use every value exactly once") is
+clean metatheoretically, but forces ordinary data and scarce resources through the same
+bottleneck. By splitting the capability lattice into `plain`, `value`, and `strict`, Linear Iona
+decouples copyability from resource linearity: pure data flows freely without manual `dup`/`drop`
+threading, while `strict` preserves genuine linearity for OS handles and session endpoints. Lexical
+`view`, `mut`, and `splitMut` borrows allow in-place updates and syntactically disjoint mutation
+without returning `(result, value)` tuples at every step. Crucially, `opaque` types and generics
+expose *only* their capability tier—never internal aliasing structure or structural alias-kill
+sets—preserving representation independence across module boundaries. Finally, coupling linearity
+with structured `blk`/`exit` unwinding (`VDone`) guarantees leak freedom and empty heaps on `plain`
+exits even under early return, while disjointness yields proof-carrying commutation facts that
+license future reordering and automatic parallelism.
+
+*Beyond vanilla Perceus.* Vanilla Perceus (as in Koka) is a *compilation and runtime mechanism*
+for functional-but-in-place execution over reference-counted values, not a static ownership
+discipline. Turning uniqueness, disjointness, and borrowing into first-class semantic invariants
+buys five properties that dynamic RC alone cannot deliver:
+
++ *Static uniqueness (`AllRcOne`) over dynamic `rc == 1` checks.* Rather than emitting a runtime
+  uniqueness branch and fallback clone path on every update, `uniq` proves statically that every
+  reachable heap cell has reference count $1$, compiling CoW into branchless in-place mutation.
++ *True linearity for non-memory resources.* Reference counting governs memory lifetime; it cannot
+  forbid duplicating a socket or forgetting to close a channel before returning. `strict` enforces
+  single-use protocol discipline statically.
++ *Zero-RC lexical borrows.* Read-only traversal and nested field updates via `view`/`mut` avoid
+  temporary `retain`/`release` traffic while keeping outer owners statically frozen.
++ *Tiered runtime costs justified by semantics.* `plain` guarantees zero heap and RC traffic even
+  under polymorphism; worker-local non-atomic RC and zero-copy atomic promotion across task
+  boundaries follow from explicit ownership rather than fragile escape analysis.
++ *A sound refinement target for optimization.* In-place reuse, CoW elision, and disjoint write
+  commutation become local, composable theorems that survive abstraction boundaries rather than
+  best-effort optimizer heuristics.
+
+In both comparisons, the explicit trade-off is that *borrows cannot escape into heap data*: without
+lifetime parameters, references cannot live inside returned structs or long-lived closures, and
+values that must outlive a lexical scope fall back to bitwise copy (`plain`) or $O(1)$ reference
+counting with CoW (`value`).
+
 == Contributions and Paper Structure
 
 This paper makes four main contributions:
@@ -242,7 +287,7 @@ This paper makes four main contributions:
   $O("path depth")$ borrow-count path trie and stratified size-change termination checking.
 + *A single-computation compiler pipeline and generation-tagged VM (§6).* We describe a layered
   compiler where every semantic fact is computed once and carried forward as data, featuring static
-  `Cow` elision directly realizing our uniqueness theorem, a seven-pass mid-level optimizer, and a
+  `Cow` elision directly realizing our uniqueness theorem, a seven-pass MIR optimizer, and a
   64-bit generation-tagged pointer VM with worker-local arenas and zero-copy promotion to atomic
   reference counting.
 
@@ -917,7 +962,7 @@ layers.
     #grid(
       columns: (1fr, 14pt, 1fr, 14pt, 1fr),
       gutter: 2pt,
-      stage("Mid-Level IR (MIR)", "Explicit RC & host ops;\nstatic Cow elision"),
+      stage("Machine IR (MIR)", "Explicit RC & host ops;\nstatic Cow elision"),
       rarrow,
       stage("7-Pass MIR Optimizer", "Inlining, slot promotion, folding,\nunboxing, alloc elision, DCE, loops"),
       rarrow,
@@ -939,7 +984,7 @@ layers.
   when discriminants are contiguous and via shared helper functions otherwise. Worklist
   monomorphization eliminates type parameters, associated-type projections, and trait evidence
   while incrementally extending capability metadata, guarded by a bounded instantiation ceiling.
-- *Mid-Level IR (MIR) and Static CoW Elision.* MIR lowers structured operations into explicit
+- *Machine IR (MIR) and Static CoW Elision.* MIR lowers structured operations into explicit
   arithmetic (including overflow-checking variants), memory loads/stores, stack-slot addressing,
   Perceus memory primitives (`Alloc`, `Free`, `Retain`, `Release`, `Cow`), dynamic effect
   providers (`PushProv`, `PopProv`, `HostCall`), and closure creation/calls. Directly realizing
@@ -1030,7 +1075,11 @@ and first-class linear resource safety without pause latency. Compared with life
 borrow checkers, it trades the ability to store borrowed references inside long-lived heap data for
 lifetime-free function signatures, capability-only parametricity, and representation-independent
 opaque types—relying on $O(1)$ reference counting, CoW slices, and static CoW elision wherever
-values must outlive a lexical scope.
+values must outlive a lexical scope. Compared with pure linear type systems and vanilla Perceus,
+its core contribution is elevating capability tiers, static uniqueness (`AllRcOne`), and disjoint
+lexical borrows into first-class semantic invariants—turning what are otherwise manual threading
+boilerplate or fragile dynamic heuristics into local, composable theorems that survive abstraction
+boundaries.
 
 This design also highlights four natural directions for future work:
 
@@ -1077,6 +1126,6 @@ unique owners, capability-only parametricity, opaque representation independence
 end-to-end safety and modularity properties. Around this core, the Linear Iona language, compiler,
 and virtual machine combine linear-time $O("path depth")$ borrow checking, stratified termination
 analysis, exact `i63`/`BigInt` arithmetic, sandboxed Rémy–Leijen host effects, static `Cow`
-elision, a seven-pass mid-level optimizer, and a 64-bit generation-tagged pointer runtime. Taken
+elision, a seven-pass MIR optimizer, and a 64-bit generation-tagged pointer runtime. Taken
 together, these results point toward a practical middle ground where deterministic resource safety
 and ergonomic functional abstraction reinforce rather than undermine one another.
