@@ -137,6 +137,30 @@ fn main(%x: i64, %y: i64) -> (i64) {
 }
 
 #[test]
+fn rc_cancel_pair_agrees() {
+    let src = "\
+module rcc
+layout Box 8 8
+entry main main
+fn drop_box(%p: ptr) -> () {
+  ^entry():
+    return
+}
+fn main(%x: i64) -> (i64) {
+  ^entry():
+    %p = alloc Box;
+    store 64 %p+0, %x;
+    retain %p;
+    %v: i64 = load 64 %p+0;
+    release %p, drop_box;
+    release %p, drop_box;
+    return %v
+}
+";
+    assert_same(src, "main", &[42], vec![42]);
+}
+
+#[test]
 fn slot_promote_agrees() {
     let src = "\
 module slotp

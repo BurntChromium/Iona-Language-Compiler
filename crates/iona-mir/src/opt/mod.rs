@@ -10,6 +10,7 @@ pub mod cse;
 pub mod dce;
 pub mod inline;
 pub mod join_unbox;
+pub mod rc_cancel;
 pub mod self_tail_loop;
 pub mod simplify;
 pub mod slot_promote;
@@ -38,6 +39,7 @@ pub enum PassId {
     Cse,
     JoinUnbox,
     AllocElide,
+    RcCancel,
     DeadCode,
     SelfTailLoop,
 }
@@ -80,6 +82,11 @@ pub const PASSES: &[PassInfo] = &[
     PassInfo {
         id: PassId::AllocElide,
         name: "alloc-elide",
+        min_level: OptLevel::O1,
+    },
+    PassInfo {
+        id: PassId::RcCancel,
+        name: "rc-cancel",
         min_level: OptLevel::O1,
     },
     PassInfo {
@@ -155,6 +162,7 @@ pub fn run_pass(pass: PassId, func_id: FuncId, func: &mut Function) -> bool {
         PassId::Cse => cse::run(func),
         PassId::JoinUnbox => join_unbox::run(func, &[]),
         PassId::AllocElide => alloc_elide::run(func, &[]),
+        PassId::RcCancel => rc_cancel::run(func),
         PassId::DeadCode => dce::run(func),
         PassId::SelfTailLoop => self_tail_loop::run(func_id, func),
     }
