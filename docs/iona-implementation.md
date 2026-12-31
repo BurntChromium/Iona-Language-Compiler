@@ -2499,10 +2499,10 @@ whole module to finish checking:
 - **Inference needs signatures, not bodies.** Public functions have written signatures, so a
   module's bodies are inferred in parallel with its dependencies' bodies. This is the same
   pipelining Rust gets from splitting crate metadata from code generation, at a finer grain.
-- **Ownership needs contracts.** A call's effect on the caller comes from the callee's
-  contract, which Own infers from the callee's body, so Own waits per *callee SCC*, not per
-  module. A trait method's contract is declared in the trait and checked against each
-  implementation, so a call through evidence waits for nothing.
+- **Ownership needs return provenance.** Under V2, borrow exclusivity is checked locally via
+  `BorrowTrie`; only cross-function return provenance (`Contract::returns`) flows from callee to
+  caller, and recursive SCC members are seeded in `O(params)` from their signatures so Own checks
+  every function body once.
 
 ### The executor
 

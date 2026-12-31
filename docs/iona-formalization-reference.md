@@ -22,7 +22,7 @@ Every claim below is tagged by provenance where ambiguity could arise:
 | 3-tier capability lattice (`plain ≤ value ≤ strict`) | **Yes** (`V2/Syntax.lean`) | **Yes** (`iona-core::capability`) | Exact match; `CapBound` adds `Send`/`Wire` in Rust |
 | Capability-only generics & `opaque` types | **Yes** (`hasVCmd_subst`, `hasVCmd_no_alias_kill`) | **Yes** (`iona-core`, `iona-infer`, `iona-sir`) | No alias-kill predicates in typing |
 | Perceus RC & CoW buffers (`incVal`/`decVal`/`cowBuf`) | **Yes** (`V2/Heap.lean`, `V2/Soundness.lean`) | **Yes** (`iona-mir`, `iona-vm::heap`) | Static `uniq` elides `Op::Cow` in MIR |
-| Scoped `view`, exclusive `mut`, disjoint `splitMut` | **Yes** (`V2/Syntax.lean`, `V2/Typing.lean`) | **Yes** (`iona-check::own::borrow`) | `own/mod.rs` still retains a `Contract` SCC loop (§5.3) |
+| Scoped `view`, exclusive `mut`, disjoint `splitMut` | **Yes** (`V2/Syntax.lean`, `V2/Typing.lean`) | **Yes** (`iona-check::own::borrow`) | Single-pass `BorrowTrie` enforced; kill trie & SCC loop removed (§5.3) |
 | First-class reusable closures (`mkClo`/`callClo`) | **Yes** (`V2/Typing.lean`, `V2/Eval.lean`) | **Yes** (`iona-infer`, `iona-mir`, `iona-vm`) | `once fn` owning captures not yet in `V2/` |
 | Strict linear resources & `blk`/`exit` (`VDone`) | **Yes** (`strict_linear_no_leak`) | **Yes** (`iona-check`, `iona-sir`) | Early `?` return lowers through `Exit` |
 | Optional `unique`/`local` boundary qualifiers | Partially (`Uniq.uniq`, `VDone`) | **Yes** (`BoundaryQual` in `iona-core::capability`) | `accepts_uniq` / `may_escape` enforced in `Own` |

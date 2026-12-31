@@ -1,6 +1,6 @@
-//! The type facts the ownership judgment needs: the fields of a constructor, the payload types
-//! of a type (for the alias kill), and copyability. The payload and copy facts are memoized per
-//! interned type, so each is computed once however many writes and copies mention it.
+//! The type facts the ownership judgment needs: the fields of a constructor, reference facts,
+//! and copyability. Reference facts are memoized per interned type, so each is computed once
+//! however many uses and copies mention it.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

@@ -1042,11 +1042,11 @@ overrides, and binary session types would bring the entire static discipline und
 roof. Establishing a formal refinement link from `Iona.V2` through MIR down to the worker-local /
 atomic-promotion memory model is an ambitious longer-term goal.
 
-*Single-pass recursive ownership and deeper optimization.* Whereas `Iona.V2` checks commands in a
-single structural pass, recursive call-graph SCCs currently resolve interprocedural ownership
-summaries via a bounded fixed-point loop paired with a per-parameter field-write trie. Converging
-recursive ownership checking to a direct single-pass summary aligned with the core calculus will
-simplify the checker and tighten the correspondence with the mechanized rules. In the optimizer,
+*Single-pass recursive ownership and deeper optimization.* Both `Iona.V2` and the Rust checker
+now verify every function body in a single structural pass using `BorrowTrie` exclusivity, with
+the bounded fixed-point contract loop and kill trie removed (only `Contract::returns` remains for
+cross-function return provenance, seeded in `O(params)` for recursive SCCs; anonymous operand-stack
+reference temporaries across sibling call arguments remain a small follow-up). In the optimizer,
 extending higher optimization tiers beyond pass-budget scaling to interprocedural uniqueness
 specialization and alias-guided reference-count fusion is a promising next step.
 
