@@ -244,6 +244,7 @@ pub fn lower<'a>(cx: &mut Ctx<'a>, f: &'a sir::Function) -> Result<Function, Bui
         targets,
         tail,
         done: false,
+        reuse_pool: Vec::new(),
     };
     lw.body()?;
     let Lower { cx, e, .. } = lw;
@@ -546,11 +547,32 @@ struct Lower<'c, 'a> {
     tail: Vec<bool>,
     /// Whether the current block already ends in a tail call, so no jump or return follows.
     done: bool,
+    /// Deferred `Op::Free(o)` from `MatchMode::Move` arms in the current block, paired with their
+    /// `LayoutId` so a subsequent same-layout constructor allocation can reuse `o` in place.
+    reuse_pool: Vec<(crate::model::LayoutId, ValueId)>,
 }
 
 impl<'c, 'a> Lower<'c, 'a> {
     fn sir(&self) -> &'a sir::Module {
         self.cx.sir
+    }
+
+    fn flush_reuse(&mut self) {
+        if !self.reuse_pool.is_empty() {
+            let pending = std::mem::take(&mut self.reuse_pool);
+            for (_, o) in pending {
+                self.e.op0(self.block, Op::Free(o));
+            }
+        }
+    }
+
+    fn alloc_or_reuse(&mut self, block: BlockId, layout: crate::model::LayoutId) -> ValueId {
+        if block == self.block
+            && let Some(pos) = self.reuse_pool.iter().rposition(|&(l, _)| l == layout)
+        {
+            return self.reuse_pool.swap_remove(pos).1;
+        }
+        self.e.op1(block, Ty::Ptr, Op::Alloc(layout))
     }
 
     /// A call of a buffer operation, at the current block, which is left at the block where the call's
@@ -1524,6 +1546,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             let then_bb = self.e.block();
             let next_bb = self.e.block();
             let (t, o) = (self.e.target(then_bb, &[]), self.e.target(next_bb, &[]));
+            self.flush_reuse();
             self.e.term(
                 self.block,
                 Term::Branch {
@@ -1538,6 +1561,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         }
         let (from_base, _, to_base) = runs[runs.len() - 1];
         let mapped = shift(self, self.block, from_base, to_base);
+        self.flush_reuse();
         self.e.jump(self.block, join, &[mapped]);
         self.block = join;
         result
@@ -1611,7 +1635,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 }
                 let layout =
                     self.cx.ctor_layout[ctor.ix()].expect("a heap constructor has a layout");
-                let n = self.e.op1(self.block, Ty::Ptr, Op::Alloc(layout));
+                let n = self.alloc_or_reuse(self.block, layout);
                 let tag = self.const_i64(u64::from(c.tag));
                 self.store(n, crate::layout::TAG_OFFSET, tag);
                 for (k, v) in vals.into_iter().enumerate() {
@@ -1999,6 +2023,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let body_blk = self.e.block();
                 let exit_blk = self.e.block();
                 let i_val = self.e.param(header, Ty::I64);
+                self.flush_reuse();
                 self.e.jump(self.block, header, &[start_v]);
                 let cond = crate::build::glue::intrinsic_call(
                     self.cx,
@@ -2082,6 +2107,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             Stmt::Exit(id) => self.exit(id)?,
             Stmt::Match { scrut, mode, arms } => self.start_match(gidx, scrut, mode, arms)?,
             Stmt::Unreachable => {
+                self.flush_reuse();
                 self.e.term(self.block, Term::Unreachable);
                 self.done = true;
             }
@@ -2102,6 +2128,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         };
         let vals = self.operands(args)?;
         let list = self.e.list(&vals);
+        self.flush_reuse();
         self.e.tail_call(self.block, FuncId(fid.0), list);
         self.done = true;
         Ok(())
@@ -2158,6 +2185,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let zero = self.const_i64(0);
         self.store(fa, 0, zero);
         emit_drop(self, v)?;
+        self.flush_reuse();
         self.e.jump(self.block, cont, &[]);
         self.block = cont;
         Ok(())
@@ -2220,6 +2248,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let arm_blocks: Vec<BlockId> = arm_list.iter().map(|_| self.e.block()).collect();
         let dests = self.dests.get(&gidx).cloned().unwrap_or_default();
         if arm_list.len() == 1 {
+            self.flush_reuse();
             self.e.jump(self.block, arm_blocks[0], &[]);
         } else {
             let mut cases = Vec::new();
@@ -2238,6 +2267,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             let cases = self.e.cases(&cases);
             let last = arm_blocks[arm_list.len() - 1];
             let default = self.e.target(last, &[]);
+            self.flush_reuse();
             self.e.term(
                 self.block,
                 Term::Switch {
@@ -2291,7 +2321,13 @@ impl<'c, 'a> Lower<'c, 'a> {
             self.fill_local(b, v);
         }
         if let (MatchMode::Move, Some(o)) = (mode, obj) {
-            self.e.op0(self.block, Op::Free(o));
+            if let ArmKey::Ctor(c) = arm.key
+                && let Some(layout) = self.cx.ctor_layout[c.ix()]
+            {
+                self.reuse_pool.push((layout, o));
+            } else {
+                self.e.op0(self.block, Op::Free(o));
+            }
         }
         self.frames.push(WFrame::Region {
             id: arm.body,
@@ -2319,6 +2355,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                     None => return self.err("a match destination is not filled by an arm"),
                 }
             }
+            self.flush_reuse();
             self.e.jump(self.block, join, &args);
             if let Some(WFrame::Arms(frame)) = self.frames.last_mut() {
                 frame.live = true;
@@ -2408,6 +2445,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 &[frame.i_val, tagged_one],
                 Ty::I64,
             )[0];
+            self.flush_reuse();
             self.e.jump(self.block, frame.header, &[next]);
         }
         self.block = frame.exit_blk;
@@ -2424,6 +2462,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             return self.err("an exit names a block that is not open");
         }
         let join = self.join_block_at(index);
+        self.flush_reuse();
         self.e.jump(self.block, join, &[]);
         self.done = true;
         Ok(())
@@ -2451,6 +2490,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let index = self.frames.len() - 1;
         if fallthrough && !self.done {
             let join = self.join_block_at(index);
+            self.flush_reuse();
             self.e.jump(self.block, join, &[]);
         }
         let Some(WFrame::Block(frame)) = self.frames.pop() else {
@@ -2556,6 +2596,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let loc = self.local_loc(LocalId(0))?;
         let ret_repr = repr(self.sir(), ret);
         let v = self.value_of(loc, ret_repr);
+        self.flush_reuse();
         self.e.ret(self.block, &[v]);
         Ok(())
     }
