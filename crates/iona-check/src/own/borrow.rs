@@ -251,6 +251,13 @@ impl BorrowTrie {
         self.adjust_counts(root, steps, mode, false);
     }
 
+    /// Registers a borrow count at `(root, steps)` without checking conflicts (used when
+    /// binding a derived/reborrowed reference local whose conflict was already checked at the
+    /// borrow site, so later writes through a parent reference detect the active child borrow).
+    pub fn add_borrow(&mut self, root: u32, steps: &[VStep], mode: RefMode) {
+        self.adjust_counts(root, steps, mode, true);
+    }
+
     /// Splits an active `mut` borrow at `(root, steps)` into two incomparable `splitL`/`splitR`
     /// `mut` borrows, returning `(left_steps, right_steps)` on success.
     pub fn split_mut(&mut self, root: u32, steps: &[VStep]) -> Option<(Vec<VStep>, Vec<VStep>)> {

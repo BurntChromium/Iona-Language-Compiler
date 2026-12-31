@@ -172,6 +172,32 @@ impl Store {
         }
     }
 
+    /// Returns whether writing/borrowing `paths` (extended by `steps`) conflicts with any active
+    /// borrow *other* than those held by `owner` itself.
+    pub fn has_other_borrow_conflict(
+        &mut self,
+        owner: u32,
+        paths: &[RefPath],
+        steps: &[VStep],
+        mode: RefMode,
+    ) -> bool {
+        let saved_logging = self.borrows.logging;
+        self.borrows.logging = false;
+        let own = &self.active_borrows[owner as usize];
+        for (root, s, m) in own {
+            self.borrows.end_borrow(*root, s, *m);
+        }
+        let conflict = paths.iter().any(|rp| {
+            let full = extend_path(&rp.path, steps);
+            self.has_borrow_conflict(full.root, &full.steps, mode)
+        });
+        for (root, s, m) in own {
+            self.borrows.add_borrow(*root, s, *m);
+        }
+        self.borrows.logging = saved_logging;
+        conflict
+    }
+
     fn vpaths_of_entry(entry: &Entry) -> Vec<(u32, Vec<VStep>, RefMode)> {
         let Entry::Ref { mode, paths, .. } = entry else {
             return Vec::new();
@@ -198,18 +224,11 @@ impl Store {
         self.note_owned(id, &entry);
         self.release_active_borrow(id);
         let new_paths = Self::vpaths_of_entry(&entry);
-        let mut added = Vec::new();
-        for (root, steps, mode) in new_paths {
-            let ok = match mode {
-                RefMode::View => self.borrows.borrow_view(root, &steps),
-                RefMode::Mut => self.borrows.borrow_mut(root, &steps),
-            };
-            if ok {
-                added.push((root, steps, mode));
+        if !new_paths.is_empty() {
+            for (root, steps, mode) in &new_paths {
+                self.borrows.add_borrow(*root, steps, *mode);
             }
-        }
-        if !added.is_empty() {
-            let old = std::mem::replace(&mut self.active_borrows[id as usize], added);
+            let old = std::mem::replace(&mut self.active_borrows[id as usize], new_paths);
             if self.logging {
                 self.undo.push(Undo::ActiveBorrow { id, old });
             }

@@ -133,17 +133,27 @@ impl<'a, 'e> Walker<'a, 'e> {
             start = end;
         }
         let results: Vec<Val> = live.iter().map(|a| a.result.clone()).collect();
+        let mut result = if live.is_empty() {
+            Val::Error
+        } else {
+            merge_vals(results)
+        };
+        if let Val::Ref { paths, span, .. } = &result {
+            for &id in &released {
+                if paths.iter().any(|rp| rp.path.root == id) {
+                    let name = self.shown_local(id);
+                    self.error(diag::borrow_conflict(&name, *span, RefMode::Mut));
+                    result = Val::Error;
+                    break;
+                }
+            }
+        }
         for id in released {
             self.drops.push(MatchDrop {
                 matched: node as u32,
                 local: id,
             });
         }
-        let result = if live.is_empty() {
-            Val::Error
-        } else {
-            merge_vals(results)
-        };
         self.vals.push(result);
     }
 }

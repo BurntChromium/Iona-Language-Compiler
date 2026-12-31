@@ -276,7 +276,9 @@ impl<'a, 'e> Walker<'a, 'e> {
                 }
             }
             Some(Entry::Ref {
-                mode, span: borrow, ..
+                mode,
+                paths,
+                span: borrow,
             }) => {
                 // A place behind a reference is full: it is not moved out of.
                 self.assigns_full.push(i as u32);
@@ -284,6 +286,11 @@ impl<'a, 'e> Walker<'a, 'e> {
                     let view = self.shown_local(chain.root);
                     self.error(diag::edit_through_view(&name, &view, chain.span, borrow));
                     self.store.set_local(chain.root, Entry::Dead(None));
+                } else if self
+                    .store
+                    .has_other_borrow_conflict(chain.root, &paths, &steps, RefMode::Mut)
+                {
+                    self.error(diag::borrow_conflict(&name, chain.span, RefMode::Mut));
                 }
             }
         }
