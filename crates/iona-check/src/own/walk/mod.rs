@@ -527,14 +527,13 @@ impl<'a, 'e> Walker<'a, 'e> {
                         path: VPath::root(root),
                         time: 0,
                     };
-                    self.store.set_local(
-                        i as u32,
-                        Entry::Ref {
-                            mode,
-                            paths: Rc::from([rp]),
-                            span: param.span,
-                        },
-                    );
+                    // A reference parameter is the root binding for `param_root(i)` inside this
+                    // body, not an active borrow competing with reborrows derived from it.
+                    self.store.locals[i] = Some(Entry::Ref {
+                        mode,
+                        paths: Rc::from([rp]),
+                        span: param.span,
+                    });
                 }
                 None => self.store.set_local(i as u32, Entry::Owned),
             }
