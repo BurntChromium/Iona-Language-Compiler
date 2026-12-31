@@ -207,15 +207,6 @@ pub(super) fn stage_tasks(ds: &mut Ds<'_>, node: usize, value: Option<usize>) ->
             _ => None,
         };
         match resolved {
-            Some(def)
-                if bare && ds.rdef_kind(def) == RKind::Function && ds.is_method_name(symbol) =>
-            {
-                let candidate = match ds.core_of(def) {
-                    Some(core) => core.raw(),
-                    None => NO_CANDIDATE,
-                };
-                Stage::Pipe { candidate }
-            }
             Some(def) => match ds.callee(def, name_span) {
                 Some(Callee::Fun(f)) => Stage::Known {
                     kind: Kind::Call,

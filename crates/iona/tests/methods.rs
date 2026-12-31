@@ -210,13 +210,13 @@ fn a_shared_constructor_name_is_an_argument_of_a_method() {
 // ----- Pipes -----
 
 #[test]
-fn a_pipe_into_a_name_calls_the_method_of_the_value_before_a_function() {
+fn a_pipe_into_a_name_calls_the_function_before_a_method() {
     value(
-        "pipe_method_first",
+        "pipe_function_first",
         "type Pair {\n  a : Int\n  b : Bool\n  pub fn first (self : view Self) -> Int = self.a\n}\n\
          fn first (p : Pair) -> Int = 100\n\
          fn main () -> Int = {\n  let p = Pair { a = 1, b = True }\n  p |> first\n}\n",
-        "1",
+        "100",
     );
 }
 
@@ -236,8 +236,8 @@ fn pipes_pass_the_value_to_a_method_and_chain() {
     value(
         "pipe_chain",
         &format!(
-            "{COUNTER}fn get (x : Int) -> Int = x\n\
-             fn main () -> Int = {{\n  let c = Counter {{ n = 4 }}\n  let a = c |> get\n  let b = c |> add 3\n  let d = Counter.make 10 |> get\n  a + b + d + (2 |> get)\n}}\n"
+            "{COUNTER}fn id (x : Int) -> Int = x\n\
+             fn main () -> Int = {{\n  let c = Counter {{ n = 4 }}\n  let a = c |> get\n  let b = c |> add 3\n  let d = Counter.make 10 |> get\n  a + b + d + (2 |> id)\n}}\n"
         ),
         "23",
     );
@@ -440,13 +440,13 @@ fn a_unit_value_that_is_not_a_literal_is_sequenced_before_a_function_with_no_par
 }
 
 #[test]
-fn a_pipe_into_a_method_takes_the_method_over_the_function_for_any_value() {
-    value(
-        "pipe_method_over_function",
+fn a_pipe_into_a_function_with_no_parameters_is_not_hijacked_by_a_method() {
+    rejected(
+        "pipe_function_not_hijacked",
         "type Other {\n  k : Int\n  pub fn seven (self : view Self) -> Int = self.k\n}\n\
          fn seven () -> Int = 7\n\
          fn main () -> Int = (Other { k = 2 }) |> seven\n",
-        "2",
+        &["wrong-argument-count 6:22"],
     );
 }
 
