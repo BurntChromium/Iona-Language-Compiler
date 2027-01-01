@@ -27,6 +27,45 @@ ona
 
 ---
 
+### Effects Demo
+
+What happens if you don't annotate the effect?
+
+```iona
+fn main () -> Unit ! {} = println "Hello, World!"
+```
+
+```sh
+$ cargo run --release --bin iona run examples/hello-world/hello.iona
+
+error[undeclared-effect]: `main` performs `console.write_line`, which its row does not declare
+ --> examples/hello-world/hello.iona:3:27
+  |
+3 | fn main () -> Unit ! {} = println "Hello, World!"
+  |    ---- the row of `main` is declared here
+  |                           ^^^^^^^ this call performs `console.write_line`
+  |
+  = help: allow the label in the row, or remove the call
+```
+
+What happens if you remove the grant authorizing console?
+
+```iona
+// Manifest for the hello-world example.
+grants run {
+//  "console.write_line",
+}
+```
+
+```sh
+$ cargo run --release --bin iona run examples/hello-world/hello.iona
+iona: entry point requires ungranted effects: console.write_line
+```
+
+---
+
+## What's Special About Iona?
+
 Two core systems distinguish Iona from existing languages.
 1. A granular effects system (permissions system) that allows you to precisely apply least privileges to your software. Unlike existing effects systems, we split host-machine effects into three components: a resource (files, the network, etc.), an operation (read, write, etc.), and an index (the documents folder, an IP address, etc.). Our effects are algebraic, which means the compiler can infer them based on dependencies, in most cases. Iona applies its effects system at build, test, compile, and run time (which helps protect against malicious install scripts and the like). Iona's compiler has a powerful built-in audit system to trace, record, and manage all effect usage throughout your dependencies.
 2. Iona has no garbage collector and no required lifetime annotations. Resources that can’t be cleaned up statically are tracked via precise reference counting (garbage free). We do this by layering three systems for automatically inferring resource cleanup at compile time. Iona starts with a foundation of linear types and logic (like Par language) but relaxes that with a Rust-style ownership system which is fully inferred by the compiler (no annotations needed) to offer more natural ergonomics. Together, these largely eliminate the need for runtime garbage collection. The escaping cases are covered by Perceus-style “garbage free” reference counting. Our linear typing lets us take Perceus even further and elide most of the remaining runtime checks that some Perceus implementations leave in.
