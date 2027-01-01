@@ -1,0 +1,18 @@
+@article{OxCaml,
+author = {Lorenzen, Anton and White, Leo and Dolan, Stephen and Eisenberg, Richard A. and Lindley, Sam},
+title = {Oxidizing OCaml with Modal Memory Management},
+year = {2024},
+issue_date = {August 2024},
+publisher = {Association for Computing Machinery},
+address = {New York, NY, USA},
+volume = {8},
+number = {ICFP},
+url = {https://doi.org/10.1145/3674642},
+doi = {10.1145/3674642},
+abstract = {Programmers can often improve the performance of their programs by reducing heap allocations: either by allocating on the stack or reusing existing memory in-place. However, without safety guarantees, these optimizations can easily lead to use-after-free errors and even type unsoundness. In this paper, we present a design based on modes which allows programmers to safely reduce allocations by using stack allocation and in-place updates of immutable structures. We focus on three mode axes: affinity, uniqueness and locality. Modes are fully backwards compatible with existing OCaml code and can be completely inferred. Our work makes manual memory management in OCaml safe and convenient and charts a path towards bringing the benefits of Rust to OCaml.},
+journal = {Proc. ACM Program. Lang.},
+month = aug,
+articleno = {253},
+numpages = {30},
+keywords = {Theory of computation → Modal and temporal logics, Linear logic, Software and its engineering → Garbage collection, Modal Types, Type Qualifiers, Stack Allocation, Uniqueness Types}
+}

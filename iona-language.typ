@@ -21,3 +21,9 @@
 The Iona programming language was designed to answer two questions: (1) how far can we push the _ergonomics_ of a static memory management system like Rust's ownership rules or linear typing, and (2) how can we secure the software supply chain against attacks on infrastructure (build systems, CI/CD, etc.)?
 
 To answer the first question, we need to understand the shortcomings of existing memory systems. Manual memory management (C, assembly, etc.) is effectively unusable in practice due to the safety risks. The number of large programs written directly in C without memory soundness issues can be counted on one hand.#footnote("Obviously, programs lowered into C by a formally verified system can be safe.") The other extreme, tracing garbage collection, can automatic memory safety with no programmer effort (barring bugs or incomplete semantics, like Golang), but introduces unpredictable pauses during program execution. Within the last 15 years, systems for _statically_ managing memory safely (e.g. at compile time) have become more popular, with Rust's ownership and lifetime system being the most well known. Rust applies a "Mutable XOR Aliased" rule to memory accesses: you can have multiple "read" references at once, or you can have one "write" reference, but not both at the same time.  
+
+= Semantics
+
+A property is *deep* if it applies to all components of an object @OxCaml.
+
+#bibliography("references/references.bib")
