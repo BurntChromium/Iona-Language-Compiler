@@ -72,9 +72,14 @@ Two core systems distinguish Iona from existing languages.
 
 ---
 
+_Note_: anything in /docs folder is largely AI written. Things in the root path are mostly human written.
+
+[**Draft Paper**](iona-language.pdf) (human authored, in progress).
+
 - [Language specification](docs/iona-semantics.md): semantics and open decisions.
 - [Roadmap](docs/iona-roadmap.md): proofs, build stages and open work.
 - [Compiler architecture](docs/iona-architecture.md): draft layers, analysis order, representations and implementation language.
 - [Implementation reference](docs/iona-implementation.md): the surface grammar, the exact IR and bytecode forms, layer handoffs, the interpreter and the REPL.
+- [Rough Draft Paper on Formalization](docs/iona-paper.pdf): a (sort of) PLDI style paper summarizing the language innovations. (Written by Neon, not me.)
 - `crates/`: the compiler, in Rust (`cargo build` from the repository root).
 - `formalization/`: the Lean 4 proofs (`lake build` from that directory). The proofs the design depends on are done; the specification's roadmap lists them and what they leave out.
