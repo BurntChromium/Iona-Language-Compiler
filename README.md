@@ -10,10 +10,19 @@ Iona is an experimental, general-purpose, functional programming language. The l
 - Memory safety
 - Fast compile times
 
-```
+Hello, World in Iona:
+
+```iona
 import std.console with console, println
 
 fn main () -> Unit ! {console.write_line} = println "Hello, World!"
+```
+
+Run the [example Hello, World program](/examples/hello-world/hello.iona).
+
+```sh
+ cargo run --release --bin iona run examples/hello-world/hello.i
+ona
 ```
 
 ---
